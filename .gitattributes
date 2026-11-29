@@ -1,0 +1,6 @@
+# Helper scripts, packaging and test tooling: not counted in GitHub's language stats.
+scripts/** linguist-detectable=false
+packaging/** linguist-detectable=false
+tests/env-matrix/** linguist-detectable=false
+crates/prostir-client/tests/models/*.py linguist-detectable=false
+*.nix linguist-detectable=false
