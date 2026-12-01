@@ -17,6 +17,8 @@
 use super::*;
 use crate::world::auto::IfAdded;
 
+mod resize;
+
 /// The same random numbers every run.
 struct Lcg(u64);
 
@@ -268,11 +270,16 @@ impl Trial {
 
     /// Every pair of displays cutting into each other.
     fn cutting(&self) -> Vec<(u32, u32)> {
+        // Further apart than both reach: they cannot.
+        let reach = |d: &(u32, Placement, f32)| d.1.width.hypot(d.2) / 2.0;
+        let near = |a: &(u32, Placement, f32), b: &(u32, Placement, f32)| {
+            a.1.position.distance(b.1.position) <= reach(a) + reach(b)
+        };
         let all = self.shown_displays();
         let mut out = Vec::new();
         for (i, a) in all.iter().enumerate() {
             for b in &all[i + 1..] {
-                if cut_by(SHRINK * self.larger, &a.1, a.2, &b.1, b.2) {
+                if near(a, b) && cut_by(SHRINK * self.larger, &a.1, a.2, &b.1, b.2) {
                     out.push((a.0, b.0));
                 }
             }
@@ -674,18 +681,42 @@ impl Trial {
         }
         let (mut at, mut width) = ((0.0, 0.0), from.width);
         let mut done = Vec::new();
-        let mut carried = false;
+        // Until it is first resized, the stick's hand only carries it, and where a hand
+        // puts it is its own.
+        let (mut begun, mut carried) = (both, false);
         let was_larger = self.larger;
         self.one_resized |= m > 100 || group.iter().any(|f| *f > 100);
         let whole = self.sim.s.move_all || !group.is_empty();
-        for _ in 0..3 {
-            let to = from.width * (0.4 + rng.f() * rng.f() * 2.6);
-            let turn = ((rng.f() - 0.5) * 0.4, (rng.f() - 0.5) * 0.2);
+        let mut seen_before = resize::depths(self);
+        let mut targets: Vec<(f32, (f32, f32))> = (0..3)
+            .map(|_| {
+                let to = from.width * (0.4 + rng.f() * rng.f() * 2.6);
+                (to, ((rng.f() - 0.5) * 0.4, (rng.f() - 0.5) * 0.2))
+            })
+            .collect();
+        // Then back to where and as large as it was taken, and to the last again.
+        let last = targets[2];
+        targets.extend([(from.width, (0.0, 0.0)), last]);
+        for (n, &(to, turn)) in targets.iter().enumerate() {
             let (at0, w0) = (at, width);
-            for i in 1..=8 {
+            // Back where it was taken, as long as it takes to be as large as then.
+            let more = if n == 3 { 12 } else { 0 };
+            let each = if n < 3 { 1 } else { 4 };
+            let steps = (each..=8).step_by(each);
+            for (frame, i) in steps.chain(std::iter::repeat_n(8, more)).enumerate() {
+                if n == 3 && frame >= 2 && self.sim.world.place(thing)?.width == from.width {
+                    break;
+                }
                 let t = i as f32 / 8.0;
-                width = w0 + (to - w0) * t;
+                width = if i == 8 { to } else { w0 + (to - w0) * t };
                 at = (at0.0 + (turn.0 - at0.0) * t, at0.1 + (turn.1 - at0.1) * t);
+                if i == 8 {
+                    at = turn;
+                }
+                if !begun {
+                    // As the hand has put it before the resize begins is its own.
+                    seen_before = resize::depths(self);
+                }
                 let sim = &mut self.sim;
                 if both {
                     sim.world.resize(&sim.s, width, eye);
@@ -705,21 +736,60 @@ impl Trial {
                 p.position =
                     eye + Quat::from_rotation_y(-at.0) * Quat::from_axis_angle(side, at.1) * d;
                 p.rotation = layout::facing(p.position, eye);
+                if at == (0.0, 0.0) {
+                    (p.position, p.rotation) = (from.position, from.rotation);
+                }
                 if !both {
                     p.width = width;
                 }
-                let was = sim.world.place(thing)?.width;
                 sim.world.drag(&sim.s, thing, p, eye);
-                // By the stick at the least or the most it may be, it is only carried:
-                // where the hand puts it is its own.
                 let now = sim.world.place(thing)?.width;
-                let sized = both || now != was;
+                // Also where there was no room for another size: the others made room.
+                begun |= sim.world.apart.on();
+                if !both && i % 3 == 0 {
+                    // A moment in the stick's dead zone: no other size.
+                    p.width = now;
+                    sim.world.drag(&sim.s, thing, p, eye);
+                }
                 if whole {
                     self.larger = was_larger * (now / from.width).max(1.0);
                 }
-                carried |= !sized;
-                if sized && !self.new_cuts(&cut_before, &format!("{i} to {to}, dragged")) {
+                if !begun {
+                    carried = true;
+                    continue;
+                }
+                self.new_cuts(&cut_before, &format!("{i} to {to}, dragged"));
+                if !whole {
+                    // The PC's own displays go as one piece, as they stand to each
+                    // other in the room, but one resized on its own.
+                    let piece = |(a, b): (u32, u32)| m <= 100 && a > 100 && b > 100;
+                    let (pair, deep) = resize::deeper(self, &seen_before);
+                    if deep > resize::SEEN_DEEPER && !piece(pair) {
+                        let deeper = format!("{i} to {to}: {pair:?} seen {deep:.2} deeper");
+                        self.resized.push(deeper);
+                    }
+                }
+                if !self.resized.is_empty() {
                     break;
+                }
+            }
+            // Where the hand and the size are as when it was taken, so is all else.
+            // (On a wall one is turned square to it as it is held, so one tilted is
+            // not.)
+            let same = |p: Placement| {
+                p.position.distance(from.position) < 1e-4
+                    && p.rotation.dot(from.rotation).abs() > 1.0 - 1e-6
+                    && (p.width - from.width).abs() < 1e-4
+            };
+            let back = self.sim.world.place(thing).is_some_and(same);
+            let turned = self.sim.s.preset == Preset::Wall;
+            if n == 3 && !whole && begun && !back && !turned && self.resized.is_empty() {
+                self.resized.push("it does not get back itself".into());
+            }
+            if n == 3 && !whole && begun && back && self.resized.is_empty() {
+                let (one, off) = resize::furthest(self, &before, m);
+                if off > 0.001 {
+                    self.resized.push(format!("back, {one} is {off:.3} m off"));
                 }
             }
             done.push((to / from.width, turn));
@@ -735,7 +805,7 @@ impl Trial {
         }
         let hidden = hid(self);
         // Made larger as one piece, it stays as it was in the room, not as seen.
-        if !hidden.is_empty() && !carried && !whole {
+        if !hidden.is_empty() && begun && !carried && !whole {
             self.resized.push(format!("hidden as it ended {hidden:?}"));
         }
         let sim = &mut self.sim;

@@ -155,7 +155,7 @@ impl Sim {
         self.world.follow_head(&self.s, dt, self.head);
         self.world.place_button(&self.s);
         self.world.animate(&self.s, dt);
-        self.world.settle(self.now);
+        self.world.settle(&self.s, self.now);
         while let Some((pc, rows)) = self.world.take_arrange() {
             self.told.push(pc);
             if pc == self.pc {
@@ -938,7 +938,7 @@ fn the_desktop_is_told_without_frames() {
     let mut told = None;
     for _ in 0..20 {
         sim.now += Duration::from_millis(100);
-        sim.world.settle(sim.now);
+        sim.world.settle(&sim.s, sim.now);
         if let Some(t) = sim.world.take_arrange() {
             told = Some(t);
             break;

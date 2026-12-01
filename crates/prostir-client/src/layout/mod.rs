@@ -24,7 +24,9 @@ mod stick;
 #[cfg(test)]
 mod tests;
 
-pub use apart::Apart;
+#[cfg(test)]
+pub use apart::seen_shared;
+pub use apart::{Apart, Role, Rule, SEEN_SLACK, seen_depth};
 pub use arrange::{
     Circle, Physical, ahead, alone_out_of_view, arrange, arrange_sized, carried, clear_along_up,
     covers_any, cut_any, edge_to, facing_yaw, frame, further, glued_pairs, hidden_pairs, in_view,
