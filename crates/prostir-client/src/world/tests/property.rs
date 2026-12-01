@@ -54,12 +54,17 @@ const SHRINK: f32 = 0.001;
 /// made `SHRINK` smaller on every side first. Worked out apart from the code under
 /// test: points along every edge of one inside the other.
 fn cut(a: &Placement, ah: f32, b: &Placement, bh: f32) -> bool {
+    cut_by(SHRINK, a, ah, b, bh)
+}
+
+/// [`cut`], each made `shrink` smaller on every side.
+fn cut_by(shrink: f32, a: &Placement, ah: f32, b: &Placement, bh: f32) -> bool {
     let inside = |r: &Placement, rh: f32, p: Vec3| {
         let l = r.rotation.inverse() * (p - r.position);
-        l.x.abs() < r.width / 2.0 - SHRINK && l.y.abs() < rh / 2.0 - SHRINK
+        l.x.abs() < r.width / 2.0 - shrink && l.y.abs() < rh / 2.0 - shrink
     };
     let edges = |r: &Placement, rh: f32| {
-        let (x, y) = (r.width / 2.0 - SHRINK, rh / 2.0 - SHRINK);
+        let (x, y) = (r.width / 2.0 - shrink, rh / 2.0 - shrink);
         let c = [(-x, -y), (x, -y), (x, y), (-x, y)]
             .map(|(u, v)| r.position + r.rotation * Vec3::new(u, v, 0.0));
         [(c[0], c[1]), (c[1], c[2]), (c[2], c[3]), (c[3], c[0])]
@@ -194,6 +199,12 @@ struct Trial {
     /// Monitors of a group carried that came apart from its anchor: the anchor, the
     /// one, how far (metres or radians).
     torn: Vec<(u32, u32, f32)>,
+    /// What went wrong as one was resized, and whether one of the PC's own was.
+    resized: Vec<String>,
+    one_resized: bool,
+    /// How many times as large everything was made as one piece: so is what two of it
+    /// may reach into each other.
+    larger: f32,
 }
 
 impl Trial {
@@ -229,6 +240,9 @@ impl Trial {
             sizes: later,
             dropped: Vec::new(),
             torn: Vec::new(),
+            resized: Vec::new(),
+            one_resized: false,
+            larger: 1.0,
         }
     }
 
@@ -257,7 +271,7 @@ impl Trial {
         let mut out = Vec::new();
         for (i, a) in all.iter().enumerate() {
             for b in &all[i + 1..] {
-                if cut(&a.1, a.2, &b.1, b.2) {
+                if cut_by(SHRINK * self.larger, &a.1, a.2, &b.1, b.2) {
                     out.push((a.0, b.0));
                 }
             }
@@ -409,7 +423,7 @@ impl Trial {
             })
         });
         if troubles || group.contains(&o) {
-            self.sim.world.cancel_holds();
+            self.sim.world.cancel_holds(&self.sim.s);
             return None;
         }
         self.dropped = std::iter::once(m).chain(group.iter().copied()).collect();
@@ -579,7 +593,7 @@ impl Trial {
             });
         if troubles {
             self.sim.world.placements = before;
-            self.sim.world.cancel_holds();
+            self.sim.world.cancel_holds(&self.sim.s);
             return None;
         }
         self.dropped = moved;
@@ -609,6 +623,149 @@ impl Trial {
             "carry {m} with {group:?} (yaw {yaw:.2}, pitch {pitch:.2}, reach {reach:.2}, stuck \
              {stuck})"
         ))
+    }
+
+    /// A random display (the PC's own too) resized by hand, larger and smaller in small
+    /// steps, the hand that holds it turning it round the eye a little: with both hands
+    /// (or a controller's stick), the magnet or "move all together" on or off; then a
+    /// tremor of the one hand, and let go. At every step nothing cuts into anything,
+    /// and nothing is hidden that was not as the resize ends (what is goes into
+    /// `resized`).
+    fn resize(&mut self, rng: &mut Lcg) -> Option<String> {
+        let all = self.shown_displays();
+        let m = all[rng.below(all.len())].0;
+        let (cut_before, before) = (self.cutting(), self.shown_displays());
+        // Two with one in front of the other already may go on so.
+        let eye = self.sim.world.center.0;
+        let over = |a: u32, b: u32| {
+            let of = |n: u32| before.iter().find(|d| d.0 == n);
+            of(a).zip(of(b)).is_some_and(|(a, b)| {
+                let over = |p: &(u32, Placement, f32), q: &(u32, Placement, f32)| {
+                    prostir_layout::space::seen_over(&p.1, p.2, &q.1, q.2, eye)
+                };
+                over(a, b).max(over(b, a)) > f64::from(HIDDEN)
+            })
+        };
+        let hid = |d: &Self| -> Vec<(u32, u32, f32)> {
+            d.hiding()
+                .into_iter()
+                // A seam seen at a slant may have been just under the line before.
+                .filter(|h| h.2 > HIDDEN + 0.02)
+                .filter(|h| !over(h.0, h.1))
+                .map(|h| (h.0, h.1, h.2))
+                .collect()
+        };
+        let both = rng.f() < 0.7;
+        self.sim.s.magnet = rng.f() < 0.5;
+        self.sim.s.move_all = rng.f() < 0.1;
+        let (eye, thing) = (self.sim.head.0, Thing::Display(k(m)));
+        let from = self.sim.world.hold(thing, &self.sim.s)?;
+        let group: Vec<u32> = self
+            .sim
+            .world
+            .groups
+            .iter()
+            .flatten()
+            .map(|f| f.id.0)
+            .collect();
+        if both {
+            self.sim.world.resize_start(k(m))?;
+        }
+        let (mut at, mut width) = ((0.0, 0.0), from.width);
+        let mut done = Vec::new();
+        let mut carried = false;
+        let was_larger = self.larger;
+        self.one_resized |= m > 100 || group.iter().any(|f| *f > 100);
+        let whole = self.sim.s.move_all || !group.is_empty();
+        for _ in 0..3 {
+            let to = from.width * (0.4 + rng.f() * rng.f() * 2.6);
+            let turn = ((rng.f() - 0.5) * 0.4, (rng.f() - 0.5) * 0.2);
+            let (at0, w0) = (at, width);
+            for i in 1..=8 {
+                let t = i as f32 / 8.0;
+                width = w0 + (to - w0) * t;
+                at = (at0.0 + (turn.0 - at0.0) * t, at0.1 + (turn.1 - at0.1) * t);
+                let sim = &mut self.sim;
+                if both {
+                    sim.world.resize(&sim.s, width, eye);
+                    let now = sim.world.place(thing)?.width;
+                    if whole {
+                        self.larger = was_larger * (now / from.width).max(1.0);
+                    }
+                    if !self.new_cuts(&cut_before, format!("{i} to {to}")) {
+                        break;
+                    }
+                }
+                let sim = &mut self.sim;
+                let mut p = sim.world.place(thing)?;
+                let d = from.position - eye;
+                let level = Vec3::new(d.x, 0.0, d.z).normalize_or(Vec3::NEG_Z);
+                let side = level.cross(Vec3::Y);
+                p.position =
+                    eye + Quat::from_rotation_y(-at.0) * Quat::from_axis_angle(side, at.1) * d;
+                p.rotation = layout::facing(p.position, eye);
+                if !both {
+                    p.width = width;
+                }
+                let was = sim.world.place(thing)?.width;
+                sim.world.drag(&sim.s, thing, p, eye);
+                // By the stick at the least or the most it may be, it is only carried:
+                // where the hand puts it is its own.
+                let now = sim.world.place(thing)?.width;
+                let sized = both || now != was;
+                if whole {
+                    self.larger = was_larger * (now / from.width).max(1.0);
+                }
+                carried |= !sized;
+                if sized && !self.new_cuts(&cut_before, format!("{i} to {to}, dragged")) {
+                    break;
+                }
+            }
+            done.push((to / from.width, turn));
+        }
+        if both {
+            self.sim.world.resize_end();
+        }
+        if !self.resized.is_empty() {
+            return Some(format!(
+                "resize {m} (both {both}, all {}, group {group:?}): {done:?}",
+                self.sim.s.move_all
+            ));
+        }
+        let hidden = hid(self);
+        // Made larger as one piece, it stays as it was in the room, not as seen.
+        if !hidden.is_empty() && !carried && !whole {
+            self.resized.push(format!("hidden as it ended {hidden:?}"));
+        }
+        let sim = &mut self.sim;
+        let mut p = sim.world.place(thing)?;
+        p.position += Vec3::new(rng.f() - 0.5, rng.f() - 0.5, rng.f() - 0.5) * 0.01;
+        p.rotation = layout::facing(p.position, eye);
+        sim.world.drag(&sim.s, thing, p, eye);
+        // Now and then by the system menu opening over the app.
+        let stuck = if rng.f() < 0.2 {
+            sim.world.cancel_holds(&sim.s);
+            false
+        } else {
+            sim.world.let_go(thing, &sim.s, sim.now)
+        };
+        self.new_cuts(&cut_before, "let go".into());
+        let sim = &self.sim;
+        Some(format!(
+            "resize {m} (both {both}, group {group:?}, magnet {}, all {}, stuck {stuck}): {done:?}",
+            sim.s.magnet, sim.s.move_all
+        ))
+    }
+
+    /// Notes in `resized` what cuts now and did not (`before`). Whether nothing does.
+    fn new_cuts(&mut self, before: &[(u32, u32)], when: String) -> bool {
+        let mut cutting = self.cutting();
+        cutting.retain(|c| !before.contains(c));
+        let none = cutting.is_empty();
+        if !none {
+            self.resized.push(format!("{when}: cut {cutting:?}"));
+        }
+        none
     }
 
     /// One to three of the PC's own displays shown, side by side on its desktop.
@@ -645,6 +802,7 @@ enum Step {
     LineUp,
     PcDisplays,
     Carry,
+    Resize,
     /// Laid out on a wall, or lying down (overhead).
     Wall,
     Overhead,
@@ -692,6 +850,7 @@ fn holds_through_on(ppd: Option<f32>, sizes: &'static [(u32, u32)], steps: &[Ste
                 Step::LineUp => desk.line_up(),
                 Step::PcDisplays => desk.show_pc_displays(&mut rng),
                 Step::Carry => desk.carry(&mut rng),
+                Step::Resize => desk.resize(&mut rng),
                 Step::Wall => desk.preset(Preset::Wall),
                 Step::Overhead => desk.preset(Preset::Overhead),
             };
@@ -719,11 +878,31 @@ fn holds_through_on(ppd: Option<f32>, sizes: &'static [(u32, u32)], steps: &[Ste
                 Vec::new()
             };
             let torn = std::mem::take(&mut desk.torn);
-            if !cutting.is_empty() || !unglued.is_empty() || !hiding.is_empty() || !torn.is_empty()
+            let resized = std::mem::take(&mut desk.resized);
+            // One of the PC's own displays resized on its own stands as the hand made it.
+            let unglued = if desk.one_resized {
+                Vec::new()
+            } else {
+                unglued
+            };
+            // What the other steps make of sizes a hand left is not what is tried here:
+            // a desk they cut on goes no further.
+            if kind != Step::Resize && steps.contains(&Step::Resize) {
+                if cutting.is_empty() {
+                    continue;
+                }
+                break;
+            }
+            if !cutting.is_empty()
+                || !unglued.is_empty()
+                || !hiding.is_empty()
+                || !torn.is_empty()
+                || !resized.is_empty()
             {
                 failures.push(format!(
                     "{ppd:?} case {case} {first:?}: {done:?}: cut {cutting:?}, glued apart \
-                     {unglued:?}, hidden (by, share, meeting) {hiding:?}, torn {torn:?}"
+                     {unglued:?}, hidden (by, share, meeting) {hiding:?}, torn {torn:?}, \
+                     resized {resized:?}"
                 ));
                 if std::env::var_os("PROSTIR_CUT_DEBUG").is_some() {
                     for (n, p) in &desk.sim.world.placements {
@@ -1210,4 +1389,155 @@ fn an_add_into_the_row_leaves_the_row_over_it_in_view() {
         "in view with it"
     );
     assert_eq!(desk.cutting(), []);
+}
+
+/// The owner's desk of 2026-12 (build 3c046fd): a portrait monitor in the middle of a
+/// row goes, which leaves two equal ones side by side (with or without "Line up") over
+/// the picture of one of the PC's own displays; one of the two is enlarged with both
+/// hands, held by its middle or so that it goes along with the hand a little. Nothing
+/// cuts into anything at any step, nor once let go, with the magnet on and off; and it
+/// does grow.
+#[test]
+fn enlarged_after_the_middle_one_is_gone_it_cuts_into_nothing() {
+    for (lined, magnet, sway) in [
+        (true, false, 0.0),
+        (false, false, 0.0),
+        (true, true, 0.0),
+        (true, true, 0.1),
+        (false, true, 0.1),
+    ] {
+        for id in [1, 3] {
+            let case = format!("{id}, lined up {lined}, magnet {magnet}, sway {sway}");
+            let mut desk = Trial::new(&[(2560, 1440), (1440, 2560), (2560, 1440)]);
+            let rect = [0, 0, 1920, 1080];
+            desk.list.push(pc_display(101, (1920, 1080), rect));
+            desk.sim.list(desk.list.clone());
+            desk.sim.stream(101, (1920, 1080));
+            desk.sim.after(1000);
+            desk.sim.world.stream_ended(k(2));
+            desk.list.retain(|d| d.id.0 != 2);
+            desk.sim.list(desk.list.clone());
+            if lined {
+                desk.line_up();
+            }
+            desk.sim.after(1000);
+            assert_eq!(desk.cutting(), [], "{case}: before");
+            desk.sim.s.magnet = magnet;
+            let eye = desk.sim.head.0;
+            let thing = Thing::Display(k(id));
+            let from = desk.sim.world.hold(thing, &desk.sim.s).expect("taken");
+            let start = desk.sim.world.resize_start(k(id)).expect("resized");
+            for i in 1..=20 {
+                let t = i as f32 / 20.0;
+                let sim = &mut desk.sim;
+                sim.world.resize(&sim.s, start * (1.0 + 0.8 * t), eye);
+                // The first hand still holds it, and turns it round the eye to face it.
+                let turn = Quat::from_rotation_y(-sway * t);
+                let mut p = sim.world.place(thing).expect("placed");
+                p.position = turn * (from.position - eye) + eye;
+                p.rotation = layout::facing(p.position, eye);
+                sim.world.drag(&sim.s, thing, p, eye);
+                assert_eq!(desk.cutting(), [], "{case}: step {i}");
+            }
+            desk.sim.world.resize_end();
+            assert_eq!(desk.cutting(), [], "{case}: ended");
+            desk.sim.world.let_go(thing, &desk.sim.s, desk.sim.now);
+            desk.sim.after(1000);
+            assert_eq!(desk.cutting(), [], "{case}: let go");
+            let now = desk.sim.place(k(id)).width;
+            assert!((now / start - 1.8).abs() < 0.01, "{case}: {now} of {start}");
+        }
+    }
+}
+
+/// A monitor resized by hand, larger and smaller, on many desks (a few rows, portrait
+/// and wide monitors, around the user, on a wall and lying down, the PC's own displays
+/// under them, some monitors dropped or carried by hand before): whatever is resized,
+/// at every step and once let go nothing cuts into anything.
+#[test]
+fn a_resize_cuts_into_nothing_on_many_desks() {
+    use Step::{Carry, Drop, LineUp, Overhead, PcDisplays, Resize, Wall};
+    for ppd in [None, Some(25.0)] {
+        holds_through_on(ppd, &SIZES, &[Resize], 150);
+        holds_through_on(ppd, &SIZES, &[Resize, PcDisplays, LineUp], 150);
+        holds_through_on(ppd, &WIDE, &[Resize, PcDisplays], 100);
+    }
+    for preset in [Wall, Overhead] {
+        holds_through(&[preset, Resize, Resize, PcDisplays], 100);
+    }
+    holds_through(&[Resize, Drop, Carry], 150);
+}
+
+/// A monitor in a glued row of three over the picture of one of the PC's displays,
+/// resized by both hands in small steps, around the user, on a wall and lying down:
+/// its neighbours and the picture move as it does, with no jump; the seams of the row
+/// stay closed as it grows; and back at its size everything is where it was.
+#[test]
+fn a_resized_monitor_pushes_its_row_and_lets_it_back() {
+    for preset in [Preset::Arc, Preset::Wall, Preset::Overhead] {
+        for id in 1..=3 {
+            let case = format!("{preset:?}, {id}");
+            let mut desk = Trial::new(&[(2560, 1440), (2560, 1440), (2560, 1440)]);
+            desk.list
+                .push(pc_display(101, (1920, 1080), [0, 0, 1920, 1080]));
+            desk.sim.list(desk.list.clone());
+            desk.sim.stream(101, (1920, 1080));
+            desk.sim.s.preset = preset;
+            desk.sim.s.magnet = false;
+            desk.sim.world.preset_chosen(&desk.sim.s, desk.sim.now);
+            desk.sim.settled();
+            let sim = &mut desk.sim;
+            let (eye, was) = (sim.head.0, sim.places());
+            sim.world
+                .hold(Thing::Display(k(id)), &sim.s)
+                .expect("taken");
+            let start = sim.world.resize_start(k(id)).expect("resized");
+            let steps = 100;
+            let mut last = was.clone();
+            for i in (0..=steps).chain((0..steps).rev()) {
+                let sim = &mut desk.sim;
+                let width = start * (1.0 + i as f32 / steps as f32);
+                sim.world.resize(&sim.s, width, eye);
+                let now = sim.places();
+                assert!((now[&k(id)].width - width).abs() < 1e-5, "{case}: step {i}");
+                for (other, p) in &now {
+                    let moved = p.position.distance(last[other].position);
+                    assert!(moved < 0.06, "{case}: step {i}: {other} jumps {moved}");
+                }
+                // Drawn where it goes at once: no monitor is drawn into another.
+                sim.frame(0.011);
+                for other in now.keys() {
+                    assert!(
+                        near(&sim.drawn(*other), &now[other]),
+                        "{case}: step {i}: {other} drawn {:?}, goes {:?}",
+                        sim.drawn(*other),
+                        now[other]
+                    );
+                }
+                assert_eq!(desk.cutting(), [], "{case}: step {i}");
+                let world = &desk.sim.world;
+                let frame = layout::frame(world.center, world.tilt);
+                let edge = |n: u32, side: f32| {
+                    let p = now[&k(n)];
+                    let at =
+                        frame.to_local(p.position + p.rotation * Vec3::X * side * p.width / 2.0);
+                    if preset == Preset::Wall {
+                        at.x
+                    } else {
+                        at.x.atan2(-at.z)
+                    }
+                };
+                for (left, right) in [(1, 2), (2, 3)] {
+                    let gap = edge(right, -1.0) - edge(left, 1.0);
+                    assert!(
+                        gap.abs() < 0.004,
+                        "{case}: step {i}: {left} and {right}: {gap}"
+                    );
+                }
+                last = now;
+            }
+            desk.sim.world.resize_end();
+            assert!(same_places(&last, &was), "{case}: back as it was");
+        }
+    }
 }

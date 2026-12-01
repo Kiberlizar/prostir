@@ -836,7 +836,13 @@ pub fn refit(p: Placement, was: PixelSize, now: PixelSize) -> Placement {
 /// `p` moved along the row it stands in: turned about the eye by `angle` (radians,
 /// positive to the right as seen), or on a wall (`wall`) carried along its plane by
 /// `metres`.
-fn along_row(p: Placement, frame: &Frame, wall: bool, angle: f32, metres: f32) -> Placement {
+pub(super) fn along_row(
+    p: Placement,
+    frame: &Frame,
+    wall: bool,
+    angle: f32,
+    metres: f32,
+) -> Placement {
     if wall {
         return Placement {
             position: p.position + frame.turn * Vec3::X * metres,

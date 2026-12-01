@@ -5,11 +5,13 @@
 //! make and the PC desktop made of those is `prostir_layout`, the code the PC runs too;
 //! here the headset's state goes in and out of it. Pure functions, by topic: where a
 //! ray meets a monitor ([`hit`]), the magnet ([`stick`]), the presets, a new monitor
-//! and "Line up" ([`arrange`]), cinema ([`cinema`]), a thing held ([`grab`]), where a monitor may stand ([`limit`]), the PC's
+//! and "Line up" ([`arrange`]), the room made for one being resized ([`apart`]), cinema
+//! ([`cinema`]), a thing held ([`grab`]), where a monitor may stand ([`limit`]), the PC's
 //! desktop ([`desktop`]), the order of drawing ([`draw`]) and the files ([`saved`]).
 
 #![forbid(unsafe_code)]
 
+mod apart;
 mod arrange;
 mod cinema;
 mod desktop;
@@ -22,6 +24,7 @@ mod stick;
 #[cfg(test)]
 mod tests;
 
+pub use apart::Apart;
 pub use arrange::{
     Circle, Physical, ahead, alone_out_of_view, arrange, arrange_sized, carried, clear_along_up,
     covers_any, cut_any, edge_to, facing_yaw, frame, further, glued_pairs, hidden_pairs, in_view,

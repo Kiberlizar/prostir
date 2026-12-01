@@ -900,6 +900,47 @@ fn a_drag_over_a_seam_takes_no_memory() {
     assert_eq!(allocations() - before, 0, "a drag over a seam");
 }
 
+/// A monitor glued beside the main one made larger and smaller by a controller's stick:
+/// the main one makes room for it each frame, and that takes no memory.
+#[test]
+fn a_resize_takes_no_memory() {
+    let mut l = connected(16);
+    let key = |n: u32| DisplayKey::new(PC, DisplayId(n));
+    let (one, two) = (
+        *l.m.world().shown(key(1)).expect("drawn"),
+        *l.m.world().shown(key(2)).expect("drawn"),
+    );
+    // Held by its outer edge side: it grows towards the main one.
+    let target = two.position + (two.position - one.position) * 0.4;
+    let sized = move |i: u32| {
+        let mut grab = Button::default();
+        grab.update(1.0);
+        if i > 0 {
+            grab.update(1.0);
+        }
+        HandState {
+            ray: ray_at(target),
+            grab,
+            stick: glam::Vec2::new(if i / 40 % 2 == 0 { 0.8 } else { -0.8 }, 0.0),
+            ..HandState::default()
+        }
+    };
+    for i in 0..60 {
+        l.frame(sized(i));
+    }
+    let held = l.hands.held().find_map(prostir::ids::Thing::display);
+    assert_eq!(held, Some(key(2)), "holds the second monitor");
+    let mut most = 0.0f32;
+    let before = allocations();
+    for i in 60..360 {
+        l.frame(sized(i));
+        let at = l.m.world().placement(key(1)).expect("placed").position;
+        most = most.max(at.distance(one.position));
+    }
+    assert_eq!(allocations() - before, 0, "a resize");
+    assert!(most > 0.05, "the main one made room: {most}");
+}
+
 /// The effects of the hands' layer (step 8.2): a pinch held on a monitor shows a ring
 /// under it and one closing in, takes it with a wave, and a ring shows where the hand
 /// holds it while it is carried, all without memory. (Taking and letting go change the

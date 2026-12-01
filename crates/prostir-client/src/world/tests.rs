@@ -388,7 +388,7 @@ fn cinema_leaves_the_desk_as_it_was() {
     p.position += Vec3::new(0.4, 0.3, 0.5);
     sim.world
         .drag(&sim.s, Thing::Display(screen), p, sim.head.0);
-    sim.world.cancel_holds();
+    sim.world.cancel_holds(&sim.s);
     sim.world.hold(Thing::Display(screen), &sim.s);
     sim.world.resize_start(screen);
     sim.world.resize(&sim.s, 1.0, sim.head.0);
@@ -439,7 +439,7 @@ fn the_system_menu_lets_a_drag_go() {
         "nothing kept while it moves"
     );
     let there = sim.place(k(1));
-    sim.world.cancel_holds();
+    sim.world.cancel_holds(&sim.s);
     assert!(!sim.world.holding() && !sim.world.holds(Thing::Display(k(1))));
     let mut saves = sim.world.take_saves();
     assert_eq!(
@@ -1302,7 +1302,7 @@ fn the_other_hand_pulls_one_out_of_the_group() {
         sim.place(third).position.distance(was[&third].position) > 0.1,
         "the rest went along"
     );
-    sim.world.cancel_holds();
+    sim.world.cancel_holds(&sim.s);
 
     for (move_all, magnet) in [(false, false), (true, true)] {
         let mut sim = Sim::at_desk();

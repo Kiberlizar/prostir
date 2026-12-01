@@ -94,6 +94,11 @@
   Line up no longer puts monitors into each other: a row leaned back stands with the
   edges nearer you meeting, and a row is never closed onto the row before it through
   one of its monitors.
+- Resizing a monitor (with both hands, or with the controller's stick) no longer puts
+  it into the others. The ones beside it move along the row, edge to edge with it, and
+  the ones over or under it, the PC's own displays too, move just out of its way; as it
+  gets smaller again, before you let go, they come back. Where there is no room left
+  around you, it stops growing.
 - A monitor stays in its row while you move it about. A portrait monitor between two
   others no longer jumps into a row of its own when one of them is nudged; a monitor
   leaves its row only when you clearly move it out.
