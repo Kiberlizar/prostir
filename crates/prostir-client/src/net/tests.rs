@@ -375,9 +375,21 @@ fn forgetting_during_a_dial_opens_no_session() {
         "the Forget was not handled in time",
         |e| matches!(e, NetEvent::Paired(list) if list.iter().all(|p| p.pc != id)),
     );
+    // The new list is told before the Forget leaves the connections it knows as the
+    // PC's, and a dial let through now could be left (closed) after it took its PC,
+    // before it was offered. The network thread does one command after the other: once
+    // it answers the Forget of a PC it does not keep, the first Forget is done. (The
+    // first list is read above, so the next one is the answer to this Forget.)
+    net.send(NetCmd::Forget(PcId::of(&[42; 32])));
+    seen.extend(until(
+        &rx,
+        "the second Forget was not answered in time",
+        |e| matches!(e, NetEvent::Paired(_)),
+    ));
+    wait_pc(&pc, |h| *h == Happened::Held);
     assert!(
         pc.events().try_recv().is_err(),
-        "the PC answered the handshake while it was held"
+        "the PC went on while the handshake was held"
     );
     pc.hold_handshakes(false);
     // Up to its end, or to a session opening (which the check below names).
