@@ -1640,7 +1640,16 @@ impl Model {
     /// pointer is drawn there at once, until the PC's word of it catches up.
     fn mouse_to(&mut self, id: DisplayKey, u: u16, v: u16) {
         self.send_to(id.pc, ClientMsg::MouseTo { id: id.id, u, v });
-        self.cursors.moved_here(id.pc, id.id, u, v, self.now);
+        self.pointer_moved_here(id, u, v, self.now);
+    }
+
+    /// The headset put PC `id.pc`'s mouse on display `id` itself: its pointer is drawn
+    /// there for now. Not over a window panel: its pictures have the pointer in them,
+    /// so one drawn here would be a second one.
+    fn pointer_moved_here(&mut self, id: DisplayKey, u: u16, v: u16, now: Instant) {
+        if !self.world.is_window(id) {
+            self.cursors.moved_here(id.pc, id.id, u, v, now);
+        }
     }
 
     /// Rest reminders: after so many minutes of wearing, a short message. Every 20

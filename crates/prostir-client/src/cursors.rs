@@ -191,6 +191,14 @@ impl Cursors {
         })
     }
 
+    /// Every PC's pointer that is to be drawn at `now`, whatever display it is over: a
+    /// monitor or a display of the PC itself (never a window panel, whose pictures have
+    /// the pointer in them). What is drawn needs its look uploaded, so the looks to
+    /// upload are these, not only those over the monitors.
+    pub fn shown(&self, now: Instant) -> impl Iterator<Item = Shown<'_>> {
+        self.pcs.iter().filter_map(move |p| self.of(p.pc, now))
+    }
+
     /// The pointer over monitor `id` at `now`, if its PC's is there.
     pub fn on(&self, id: DisplayKey, now: Instant) -> Option<Shown<'_>> {
         self.of(id.pc, now).filter(|s| s.id == id)
