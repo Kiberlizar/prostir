@@ -1541,3 +1541,62 @@ fn a_resized_monitor_pushes_its_row_and_lets_it_back() {
         }
     }
 }
+
+/// "Reset" of the monitors' size puts those still here back where they stood before,
+/// larger than they are now, where a monitor added since, resized by hand or come back
+/// at another resolution may stand: nothing cuts into anything, at 25 pixels a degree.
+#[cfg(feature = "preview")]
+#[test]
+fn reset_size_cuts_into_nothing_on_many_desks() {
+    use crate::clarity::{Dev, MonitorSize};
+    let mut rng = Lcg(5);
+    let mut failures = Vec::new();
+    for case in 0..200 {
+        let n = 2 + rng.below(3);
+        let first: Vec<(u32, u32)> = (0..n).map(|_| SIZES[rng.below(SIZES.len())]).collect();
+        let mut desk = Trial::of_on(&first, &SIZES, Some(25.0));
+        let mut done = Vec::new();
+        if rng.below(2) == 0 {
+            done.extend(desk.show_pc_displays(&mut rng));
+            desk.sim.after(1000);
+        }
+        let sim = &mut desk.sim;
+        let size = [MonitorSize::Scale85, MonitorSize::Standard][rng.below(2)];
+        let dev = Dev {
+            size,
+            ..*sim.world.dev()
+        };
+        sim.world.set_dev(&sim.s, dev, sim.now);
+        desk.sim.after(1000);
+        // One gone (as the owner's middle one), and changes to the rest.
+        let gone = desk.monitors()[rng.below(n)];
+        desk.sim.world.stream_ended(k(gone));
+        desk.list.retain(|d| d.id.0 != gone);
+        desk.sim.list(desk.list.clone());
+        for _ in 0..3 {
+            done.extend(match rng.below(4) {
+                0 | 1 => desk.add(&mut rng, false),
+                2 => desk.resize(&mut rng),
+                _ => desk.refit(&mut rng),
+            });
+            desk.sim.s.move_all = false;
+            desk.sim.after(1000);
+        }
+        let sim = &mut desk.sim;
+        sim.world.reset_size(&sim.s, sim.head.1, sim.now);
+        desk.sim.after(1000);
+        let (cutting, placed) = (desk.cutting(), desk.shown_displays().len());
+        if !cutting.is_empty() || placed != desk.list.len() {
+            failures.push(format!(
+                "case {case} {first:?} {size:?}, {gone} gone, {done:?}: cut {cutting:?}, {placed} \
+                 placed"
+            ));
+        }
+    }
+    assert!(
+        failures.is_empty(),
+        "{} desks:\n{}",
+        failures.len(),
+        failures.join("\n")
+    );
+}

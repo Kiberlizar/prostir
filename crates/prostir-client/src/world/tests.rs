@@ -2333,7 +2333,7 @@ fn the_sizes_for_development_and_reset() {
         }
     }
     assert!(sim.world.can_reset_size());
-    sim.world.reset_size(sim.now);
+    sim.world.reset_size(&sim.s, sim.head.1, sim.now);
     sim.settled();
     assert!(same_places(&sim.places(), &before), "back as it was");
     assert_eq!(sim.world.dev().size, MonitorSize::default());

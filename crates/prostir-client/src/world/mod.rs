@@ -198,6 +198,8 @@ struct Clear {
 #[derive(Debug, Clone)]
 struct BeforeDev {
     placements: HashMap<DisplayKey, Placement>,
+    /// The stream size each was made for (see [`World::placed_for`]).
+    sizes: HashMap<DisplayKey, PixelSize>,
     radius: f32,
     tilt: f32,
     sized: layout::Sizes,
@@ -3578,6 +3580,7 @@ impl World {
         if self.before_dev.is_none() {
             self.before_dev = Some(BeforeDev {
                 placements: self.placements.clone(),
+                sizes: self.placed_for.clone(),
                 radius: self.radius,
                 tilt: self.tilt,
                 sized: self.sized,
@@ -3595,25 +3598,65 @@ impl World {
 
     /// "Reset": the size of new monitors as by default, and the monitors back where
     /// they stood before the first size of "For development" laid them out again: those
-    /// still here. A monitor added in between stays where it was put, and nothing else
-    /// moves.
+    /// still here (one with another resolution since, at the size of its pixels then,
+    /// its neighbours making room). A display added in between stays where it was put,
+    /// unless one put back would go into it or be seen over it: then it is placed again
+    /// as a new one. Nothing else moves. `gaze`: where the head looks.
     #[cfg(feature = "preview")]
-    pub fn reset_size(&mut self, now: Instant) {
+    pub fn reset_size(&mut self, s: &Settings, gaze: Vec3, now: Instant) {
         self.dev.size = clarity::MonitorSize::default();
         // Cinema shows its own view: the desk arrangement is not the one to put back.
         let Some(before) = self.before_dev.take().filter(|_| !self.cinema) else {
             self.sized = clarity::start_sizes(self.ppd, self.dev.size);
             return;
         };
-        for (id, p) in before.placements {
-            if let Some(at) = self.placements.get_mut(&id) {
-                *at = p;
+        let mut larger = Vec::new();
+        for (&id, &p) in &before.placements {
+            let Some(at) = self.placements.get_mut(&id) else {
+                continue;
+            };
+            *at = p;
+            if let (Some(&was), Some(&now)) = (before.sizes.get(&id), self.placed_for.get(&id)) {
+                *at = layout::refit(p, was, now);
+                if was != now {
+                    larger.push(id);
+                }
             }
         }
         self.radius = before.radius;
         self.tilt = before.tilt;
         self.sized = before.sized;
         self.drop_holds();
+        // Those back first, then those added since, out of their way. In order, so the
+        // same every time.
+        let (back, added): (Vec<_>, Vec<_>) = self
+            .sizes
+            .iter()
+            .filter(|m| self.placements.contains_key(&m.0))
+            .copied()
+            .partition(|m| before.placements.contains_key(&m.0));
+        larger.sort_unstable();
+        let group = self.placed_group();
+        let at = (self.center, self.tilt);
+        let wall = s.preset == Preset::Wall;
+        for id in larger {
+            layout::make_room(&mut self.placements, &back, at, wall, &group, id);
+        }
+        let in_the_way: Vec<DisplayKey> = added
+            .iter()
+            .filter(|&&(id, w, h)| {
+                self.placements
+                    .get(&id)
+                    .is_some_and(|p| layout::covers_any(&self.placements, &back, id, (w, h), p, at))
+            })
+            .map(|m| m.0)
+            .collect();
+        for id in &in_the_way {
+            self.placements.remove(id);
+        }
+        if !in_the_way.is_empty() {
+            self.place_missing(s, gaze, now);
+        }
         self.rearranged = true;
         self.save_layout();
         self.send_layout(now);
