@@ -359,18 +359,30 @@ pub trait Windows {
 
 /// Every normal window of the desktop, asked from any thread.
 pub trait WindowList: Send + Sync {
-    fn all(&self) -> Vec<AppWindow>;
+    /// The windows, the topmost first where the desktop knows the stacking order (KDE),
+    /// else the most recently used first (Hyprland has no order of layers). `None`: the
+    /// desktop did not answer, which is not the same as having no windows (`Some` of an
+    /// empty list).
+    fn all(&self) -> Option<Vec<AppWindow>>;
 }
 
 /// A window, as [`WindowList::all`] lists it.
 #[derive(Debug, Clone)]
 pub struct AppWindow {
+    /// What the desktop calls it (KDE's `internalId`, Hyprland's `address`): the same
+    /// for as long as the window exists, and not meant to be compared with the id of a
+    /// window of another program.
+    pub id: String,
     /// The process that shows it.
     pub pid: u32,
     /// Its program, as the desktop calls it (Wayland app id or X11 class).
     pub class: String,
     /// The output it is on.
     pub output: OutputKey,
+    /// It fills its output (as a video player does), not only maximised.
+    pub fullscreen: bool,
+    /// It is minimised (hidden from view). False on a desktop that cannot tell.
+    pub minimised: bool,
 }
 
 /// Where the mouse is. Moving it is the virtual input's ([`Injector::pointer_to`]).

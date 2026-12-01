@@ -142,7 +142,8 @@ fn output(windows: &dyn WindowList) -> Option<OutputKey> {
     if playing.is_empty() {
         return None;
     }
-    let windows = windows.all();
+    // A failed list reads as no windows, as before (the next change tells them apart).
+    let windows = windows.all().unwrap_or_default();
     for (pid, binary) in &playing {
         // The process itself or one of its parents (browsers play from a helper
         // process).
@@ -196,7 +197,7 @@ mod live {
         let mut desktop =
             crate::platform::connect(&crate::platform::GpuDevices::default()).unwrap();
         let list = desktop.windows().unwrap().list();
-        for w in list.all() {
+        for w in list.all().unwrap_or_default() {
             eprintln!("window {w:?}");
         }
         eprintln!("playing {:?}", super::playing());
