@@ -14,7 +14,7 @@ use std::ops::Range;
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicBool, AtomicU32, Ordering};
 use std::sync::mpsc::{self, Receiver, RecvTimeoutError, Sender};
-use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
+use std::sync::{Arc, Condvar, Mutex, MutexGuard, PoisonError};
 use std::thread::JoinHandle;
 use std::time::{Duration, Instant};
 
@@ -254,6 +254,10 @@ struct Shared {
     generation: AtomicU32,
     /// Frames sent, by display, over every session.
     frames: Mutex<std::collections::BTreeMap<DisplayId, u64>>,
+    /// Whether handshakes are held (see [`FakePc::hold_handshakes`]), and what wakes
+    /// the connection waiting for that to end.
+    held: Mutex<bool>,
+    released: Condvar,
 }
 
 impl Shared {
@@ -272,6 +276,17 @@ impl Shared {
 
     fn next_generation(&self) -> Gen {
         Gen(self.generation.fetch_add(1, Ordering::Relaxed) + 1)
+    }
+
+    /// Waits for as long as handshakes are held (or the fake PC is stopped).
+    fn wait_while_held(&self) {
+        let mut held = lock(&self.held);
+        while *held && !self.stop.load(Ordering::Relaxed) {
+            held = self
+                .released
+                .wait(held)
+                .unwrap_or_else(PoisonError::into_inner);
+        }
     }
 }
 
@@ -354,6 +369,8 @@ impl FakePc {
             ping_when_left: AtomicBool::new(false),
             generation: AtomicU32::new(0),
             frames: Mutex::default(),
+            held: Mutex::new(false),
+            released: Condvar::new(),
         });
         let key = identity.public;
         let finding = FindConfig {
@@ -437,6 +454,16 @@ impl FakePc {
         self.shared.ping_when_left.store(on, Ordering::Relaxed);
     }
 
+    /// While `on`, a headset's connection is accepted but its handshake is not
+    /// answered: the headset cannot learn who the PC is, nor go any further, until
+    /// this is called again with `false` (or the fake PC stops). For a test that needs
+    /// something on the headset's side to have happened before the dial gets on, so
+    /// that the order is certain and not just likely.
+    pub fn hold_handshakes(&self, on: bool) {
+        *lock(&self.shared.held) = on;
+        self.shared.released.notify_all();
+    }
+
     /// Ends the session with a goodbye saying `reason` (a `PcGoodbye` code).
     pub fn goodbye(&self, reason: u8) -> bool {
         self.shared.command(Cmd::Goodbye(reason))
@@ -449,6 +476,10 @@ impl FakePc {
 
     fn shut_down(&mut self) {
         self.shared.stop.store(true, Ordering::Relaxed);
+        // Taking the lock first, so a connection that is about to wait for the hold
+        // sees the stop, and one already waiting is woken by it.
+        drop(lock(&self.shared.held));
+        self.shared.released.notify_all();
         self.drop_connection();
         // Wakes the listener.
         let _ = TcpStream::connect_timeout(&self.addr, Duration::from_secs(1));
@@ -527,6 +558,7 @@ fn session(
     config: &PcConfig,
     shared: &Arc<Shared>,
 ) -> Result<()> {
+    shared.wait_while_held();
     stream.set_read_timeout(Some(Duration::from_secs(10)))?;
     let Link {
         mut sender,
