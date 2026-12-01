@@ -548,9 +548,9 @@ mod tests {
             }
         ";
         std::fs::write(&path, format!("{pretend}\n{}", windows_script())).unwrap();
-        let out = match std::process::Command::new("node").arg(&path).output() {
-            Ok(out) => out,
-            Err(_) => return, // no Node: nothing to run it with
+        // No Node: nothing to run it with.
+        let Ok(out) = std::process::Command::new("node").arg(&path).output() else {
+            return;
         };
         assert!(
             out.status.success(),

@@ -124,10 +124,10 @@ impl Chooser {
         windowed.sort_by_key(|(first_look, index, _)| std::cmp::Reverse((*first_look, *index)));
 
         // The window of each program that plays, kept or chosen again.
-        let mut before = std::mem::take(&mut self.programs);
+        let before = std::mem::take(&mut self.programs);
         let mut outputs: HashMap<Program, OutputKey> = HashMap::new();
         for (program, own) in &found {
-            let Some((window, chosen)) = choose(before.remove(program), own) else {
+            let Some((window, chosen)) = choose(before.get(program), own) else {
                 continue;
             };
             outputs.insert(program.clone(), window.output.clone());
@@ -143,7 +143,7 @@ impl Chooser {
             Some(held) => windowed
                 .iter()
                 .find(|(first_look, index, _)| (*index, *first_look) == held || *first_look < now)
-                .or(windowed.first()),
+                .or_else(|| windowed.first()),
         };
         self.leader = leader.map(|(first_look, index, _)| (*index, *first_look));
         leader.and_then(|(_, _, program)| outputs.get(program).cloned())
@@ -185,14 +185,14 @@ fn locate<'a>(
 
 /// The window of a program: the one it had (`was`) while it fits, else the best of its
 /// windows `own` (never empty), and what to remember. `None` for no windows.
-fn choose<'a>(was: Option<Chosen>, own: &[&'a AppWindow]) -> Option<(&'a AppWindow, Chosen)> {
+fn choose<'a>(was: Option<&Chosen>, own: &[&'a AppWindow]) -> Option<(&'a AppWindow, Chosen)> {
     // Not minimised, then full screen, then the first in the list.
     let best = *own
         .iter()
         .enumerate()
         .min_by_key(|(place, w)| (w.minimised, !w.fullscreen, *place))?
         .1;
-    let window = match &was {
+    let window = match was {
         Some(was) => {
             let kept = own
                 .iter()
@@ -468,7 +468,7 @@ mod tests {
             Some("DP-1".into())
         );
         // Alone, it gives nothing.
-        assert_eq!(look(&mut c, &[nobody.clone()], &list), None);
+        assert_eq!(look(&mut c, std::slice::from_ref(&nobody), &list), None);
         // And it does not hold up one that has a window, at once, as nothing was chosen.
         assert_eq!(
             look(&mut c, &[nobody, telegram(1)], &list),
@@ -714,7 +714,10 @@ mod tests {
         ];
         let video = stream(4, 300, "mpv");
         let mut c = Chooser::default();
-        assert_eq!(look(&mut c, &[video.clone()], &list), Some("DP-2".into()));
+        assert_eq!(
+            look(&mut c, std::slice::from_ref(&video), &list),
+            Some("DP-2".into())
+        );
         // The call (index 5) starts, and leads from its second look.
         let call = stream(5, 200, "discord");
         assert_eq!(

@@ -258,7 +258,7 @@ mod tests {
         let out = |name: &str| Some(Some(OutputKey::new(name)));
 
         let mut chooser = Chooser::default();
-        assert_eq!(at(&mut chooser, &[call.clone()]), out("DP-1"));
+        assert_eq!(at(&mut chooser, std::slice::from_ref(&call)), out("DP-1"));
         // The video starts: one look is not enough to take the direction.
         assert_eq!(
             at(&mut chooser, &[call.clone(), video.clone()]),
