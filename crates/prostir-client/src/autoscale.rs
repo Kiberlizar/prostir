@@ -5,8 +5,10 @@
 //!
 //! The number is `k`, headset pixels per logical pixel: the headset pixels a pixel of
 //! the stream takes (`clarity::shown`, worked out by the world for each monitor where it
-//! goes) times the scale. Monitors glued edge to edge get scales chosen together, so
-//! their `k` is as alike as the steps allow and the seam between them stays seamless.
+//! goes) times the scale. Monitors glued edge to edge (a row, a stack) get one scale,
+//! or a window would change its size across the seam: the smallest at which `k` reaches
+//! the line on each of them. One whose scale was chosen by hand keeps it and has no say,
+//! but those on either side of it are of one row.
 //! Nothing is asked while a monitor is in a hand or being resized: only once the
 //! arrangement held for [`SETTLE`], past a margin either way ([`UP_BELOW`],
 //! [`DOWN_FROM`]), at most every [`EVERY`] for a monitor, and never again a scale the
@@ -63,83 +65,51 @@ pub fn smallest(p: f32, scales: &[u16], line: f32) -> Option<u16> {
         .or_else(|| ok().max())
 }
 
-/// The scales of monitors glued together, shown at `ps` (headset pixels per stream
-/// pixel), into `out` (as long as `ps`): each its own [`smallest`] at least, raised
-/// where that brings the `k` of the group closer together, never past the `k` the
-/// one needing the most has anyway. Neighbours of one size get one scale. Nothing is
-/// allocated.
-pub fn for_group(ps: &[f32], scales: &[u16], line: f32, out: &mut [u16]) {
-    let n = ps.len().min(out.len());
-    let mut top = 0.0_f32;
-    for (i, &p) in ps.iter().enumerate().take(n) {
-        out[i] = smallest(p, scales, line).unwrap_or(100);
-        top = top.max(k(p, out[i]));
-    }
-    if n < 2 {
-        return;
-    }
-    // Each `k` some member has at some scale, from the line up to `top`, as the least
-    // the group stands at: the one whose spread is smallest (the lower on a tie).
-    let mut best: Option<(f32, f32)> = None;
-    for &p in &ps[..n] {
-        for &s in scales.iter().filter(|s| **s >= 100) {
-            let floor = k(p, s);
-            if floor < line || floor > top {
-                continue;
-            }
-            let spread = spread_at(&ps[..n], scales, floor);
-            let better = match best {
-                None => true,
-                Some((f, sp)) => spread < sp - 1e-4 || (spread <= sp + 1e-4 && floor < f),
-            };
-            if better {
-                best = Some((floor, spread));
-            }
-        }
-    }
-    if let Some((floor, _)) = best {
-        for (i, &p) in ps.iter().enumerate().take(n) {
-            out[i] = smallest(p, scales, floor).unwrap_or(out[i]);
-        }
-    }
+/// The one scale of a row of glued monitors, each shown at so many headset pixels per
+/// stream pixel and at its scale now (`row`), by `line`: the smallest at which `k`
+/// reaches the line on each of them. A row that has one scale goes to it only where one
+/// of them is past the margin (see [`settle_by`]); one with several (a monitor joined
+/// it) always does. None for an empty row, or without a scale of 100 % or more.
+pub fn for_row(
+    row: impl Iterator<Item = (f32, u16)> + Clone,
+    scales: &[u16],
+    line: f32,
+) -> Option<u16> {
+    let least = row.clone().map(|(p, _)| p).min_by(f32::total_cmp)?;
+    let to = smallest(least, scales, line)?;
+    let (_, now) = row.clone().next()?;
+    let stays = row
+        .into_iter()
+        .all(|(p, n)| n == now && settle_by(line, p, now, to) == now);
+    Some(if stays { now } else { to })
 }
 
-/// How far apart the `k` of a group is when each takes the smallest scale reaching
-/// `floor`.
-fn spread_at(ps: &[f32], scales: &[u16], floor: f32) -> f32 {
-    let (mut lo, mut hi) = (f32::MAX, f32::MIN);
-    for &p in ps {
-        let s = smallest(p, scales, floor).unwrap_or(100);
-        lo = lo.min(k(p, s));
-        hi = hi.max(k(p, s));
-    }
-    hi - lo
-}
-
-/// The scale a monitor at `now` percent goes to, shown at `p`, the group choosing `to`
-/// for it, `own` its own choice, by the line [`LINE`]: up only once `k` fell below
-/// [`UP_BELOW`] (or to stand as its glued neighbours, `to` above `own`), down only where
-/// `k` stays at [`DOWN_FROM`] or more.
-pub fn settle_on(p: f32, now: u16, to: u16, own: u16) -> u16 {
-    settle_by(LINE, p, now, to, own)
+/// The scale a monitor at `now` percent goes to, shown at `p`, `to` chosen for it, by
+/// the line [`LINE`]: up only once `k` fell below [`UP_BELOW`], down only where `k`
+/// stays at [`DOWN_FROM`] or more.
+pub fn settle_on(p: f32, now: u16, to: u16) -> u16 {
+    settle_by(LINE, p, now, to)
 }
 
 /// [`settle_on`] by the line `line`, the margin [`MARGIN`] either way.
-pub fn settle_by(line: f32, p: f32, now: u16, to: u16, own: u16) -> u16 {
+pub fn settle_by(line: f32, p: f32, now: u16, to: u16) -> u16 {
     use std::cmp::Ordering::{Equal, Greater, Less};
     match to.cmp(&now) {
         Equal => now,
-        Greater if k(p, now) < line - MARGIN || to > own => to,
+        Greater if k(p, now) < line - MARGIN => to,
         Less if k(p, to) >= line + MARGIN => to,
         _ => now,
     }
 }
 
-/// A monitor in Auto as the headset sees it now.
+/// A virtual monitor as the headset sees it now.
 #[derive(Debug, Clone, Copy, PartialEq)]
 pub struct Monitor {
     pub key: DisplayKey,
-    /// Headset pixels per stream pixel where it goes.
+    /// In Auto; else its scale was chosen by hand: never asked for, it only joins the
+    /// monitors glued to it into one group.
+    pub auto: bool,
+    /// Headset pixels per stream pixel where it goes (one in Auto).
     pub p: f32,
     /// Its scale now, percent.
     pub now: u16,
@@ -188,9 +158,22 @@ impl Auto {
         self.line = (LINES.contains(&line) && line != 85).then_some(line);
     }
 
-    /// The scale a monitor shown at `p` is made at, of `scales`: by the line, alone.
-    pub fn new_scale(&self, p: f32, scales: &[u16]) -> u16 {
-        smallest(p, scales, self.line()).unwrap_or(100)
+    /// The scale a monitor shown at `p` is made at, of `scales`, glued to those of the
+    /// `row` (as [`for_row`] takes them): the row's with it, so it needs no other once it
+    /// is there. Alone, by the line.
+    pub fn new_scale(
+        &self,
+        p: f32,
+        row: impl Iterator<Item = (f32, u16)> + Clone,
+        scales: &[u16],
+    ) -> u16 {
+        let line = self.line();
+        let own = || smallest(p, scales, line);
+        // As a monitor of the row at its scale.
+        let joined = row.clone().next().map(|(_, now)| (p, now));
+        for_row(joined.into_iter().chain(row), scales, line)
+            .or_else(own)
+            .unwrap_or(100)
     }
 
     /// Whether the monitors are to be looked at `now` (at most every [`LOOK_EVERY`]).
@@ -205,14 +188,13 @@ impl Auto {
         true
     }
 
-    /// The scales to ask now for `monitors` (in Auto, of one PC, with their groups) out
-    /// of `scales` (the PC's), into `asks` (emptied first; nothing allocated once long
-    /// enough). The margin either way is the group's: where one of its monitors would
-    /// change, each takes the scale chosen for the group, else all stay. A group is
-    /// asked for whole, in one look, once each of its changes held [`SETTLE`] and none
-    /// was asked in the last [`EVERY`], so its seams never stand mismatched and the
-    /// desktop is laid out once. `moving`: something is in a hand, nothing is asked and
-    /// the wait starts again.
+    /// The scales to ask now for those of `monitors` in Auto (of one PC, with their
+    /// groups) out of `scales` (the PC's), into `asks` (emptied first; nothing allocated
+    /// once long enough). A group takes one scale (see [`for_row`]), or where one of it
+    /// was not given that one, the scale that one keeps. It is asked for whole, in one
+    /// look, once each of its changes held [`SETTLE`] and none was asked in the last
+    /// [`EVERY`], so its seams never stand mismatched and the desktop is laid out once.
+    /// `moving`: something is in a hand, nothing is asked and the wait starts again.
     pub fn due(
         &mut self,
         monitors: &[Monitor],
@@ -224,40 +206,9 @@ impl Auto {
         asks.clear();
         let n = monitors.len().min(MAX);
         let line = self.line();
-        let mut target = [100_u16; MAX];
-        let mut ps = [0.0_f32; MAX];
-        let mut members = [0_usize; MAX];
-        let mut out = [100_u16; MAX];
-        for (g, first) in monitors.iter().enumerate().take(n) {
-            // Each group once, from its first monitor.
-            if first.group != g {
-                continue;
-            }
-            let mut m = 0;
-            for (i, mon) in monitors.iter().enumerate().take(n) {
-                if mon.group == g {
-                    members[m] = i;
-                    ps[m] = mon.p;
-                    m += 1;
-                }
-            }
-            for_group(&ps[..m], scales, line, &mut out[..m]);
-            let moves = members[..m].iter().enumerate().any(|(j, &i)| {
-                let mon = &monitors[i];
-                let own = smallest(mon.p, scales, line).unwrap_or(100);
-                settle_by(line, mon.p, mon.now, out[j], own) != mon.now
-            });
-            for (j, &i) in members[..m].iter().enumerate() {
-                target[i] = if moves { out[j] } else { monitors[i].now };
-            }
-        }
-        // Each monitor: what it wants, since when; whether it holds a group back.
-        let mut waits = [false; MAX];
-        let mut wants = [false; MAX];
-        for (i, mon) in monitors.iter().enumerate().take(n) {
-            let to = target[i];
+        // A refusal holds while the monitor keeps its size.
+        for mon in monitors.iter().take(n).filter(|m| m.auto) {
             let track = self.tracks.entry(mon.key).or_default();
-            // A refusal holds while the monitor keeps its size.
             if track.refused.is_some_and(|(_, size)| size != mon.size) {
                 track.refused = None;
             }
@@ -269,10 +220,49 @@ impl Auto {
                 track.refused = Some((s, mon.size));
                 track.asked = None;
             }
-            if to == mon.now || track.refused.is_some_and(|(s, _)| s == to) {
-                track.want = None;
+        }
+        let refused = |mon: &Monitor, scale: u16| {
+            let track = self.tracks.get(&mon.key);
+            track.is_some_and(|t| t.refused.is_some_and(|(s, _)| s == scale))
+        };
+        let mut target = [None; MAX];
+        for (g, first) in monitors.iter().enumerate().take(n) {
+            // Each group once, from its first monitor.
+            if first.group != g {
                 continue;
             }
+            let row = monitors
+                .iter()
+                .take(n)
+                .filter(move |m| m.auto && m.group == g);
+            let Some(to) = for_row(row.clone().map(|m| (m.p, m.now)), scales, line) else {
+                continue;
+            };
+            // Not given to one of them: the others go where that one stays, if they can.
+            let to = match row.clone().find(|m| m.now != to && refused(m, to)) {
+                Some(m) => Some(m.now).filter(|s| {
+                    scales.contains(s) && !row.clone().any(|m| m.now != *s && refused(m, *s))
+                }),
+                None => Some(to),
+            };
+            for (i, _) in monitors
+                .iter()
+                .enumerate()
+                .take(n)
+                .filter(|(_, m)| m.auto && m.group == g)
+            {
+                target[i] = to;
+            }
+        }
+        // Each monitor: what it wants, since when; whether it holds a group back.
+        let mut waits = [false; MAX];
+        let mut wants = [false; MAX];
+        for (i, mon) in monitors.iter().enumerate().take(n).filter(|m| m.1.auto) {
+            let track = self.tracks.entry(mon.key).or_default();
+            let Some(to) = target[i].filter(|to| *to != mon.now) else {
+                track.want = None;
+                continue;
+            };
             wants[i] = true;
             let since = match track.want {
                 Some((s, since)) if s == to && !moving => since,
@@ -297,10 +287,11 @@ impl Auto {
             }
             for i in group().filter(|&i| wants[i]) {
                 let mon = &monitors[i];
+                let Some(to) = target[i] else { continue };
                 if let Some(track) = self.tracks.get_mut(&mon.key) {
-                    track.asked = Some((target[i], now));
+                    track.asked = Some((to, now));
                 }
-                asks.push((mon.key, target[i]));
+                asks.push((mon.key, to));
             }
         }
     }
@@ -390,6 +381,7 @@ mod tests {
     fn monitor(id: u32, p: f32, now: u16) -> Monitor {
         Monitor {
             key: key(id),
+            auto: true,
             p,
             now,
             size: (2560, 1440),
@@ -415,42 +407,40 @@ mod tests {
         assert_eq!(smallest(0.59, &[100, 125, 200], LINE), Some(200));
     }
 
-    /// Neighbours of one size take one scale; of different density, the scales that
-    /// bring their `k` closest without going past the one needing the most.
+    /// A row takes one scale, the smallest that reaches the line on each of it,
+    /// whatever its sizes: never one for the 4K and another for those beside it.
     #[test]
-    fn glued_monitors_choose_together() {
-        let mut out = [0; 2];
-        for_group(&[0.70, 0.70], &SCALES, LINE, &mut out);
-        assert_eq!(out, [125, 125]);
+    fn a_row_takes_one_scale() {
+        let of = |row: &[(f32, u16)]| for_row(row.iter().copied(), &SCALES, LINE);
+        assert_eq!(of(&[(0.70, 100), (0.70, 100)]), Some(125));
+        // A 4K made at 125 % beside two 2560x1440 at 100 %: each has its line by its own,
+        // and they stood so for good.
+        assert_eq!(of(&[(0.90, 100), (0.90, 100), (0.70, 125)]), Some(125));
+        // All within the margin at 100 %, the 4K made at 125 %.
+        assert_eq!(of(&[(0.83, 100), (0.83, 100), (0.83, 125)]), Some(125));
+        // All have enough at 100 %, the 4K made elsewhere at 125 %.
+        assert_eq!(of(&[(0.99, 100), (0.99, 100), (0.86, 125)]), Some(100));
         // 2560x1440 next to 1920x1080 of the same height: 0.59 and 0.79.
-        for_group(&[0.59, 0.79], &SCALES, LINE, &mut out);
-        assert_eq!(out, [175, 125], "k 1.03 and 0.99");
-        let spread = (k(0.59, out[0]) - k(0.79, out[1])).abs();
-        assert!(spread < 0.05);
-        // Alone: its own.
-        let mut one = [0; 1];
-        for_group(&[0.59], &SCALES, LINE, &mut one);
-        assert_eq!(one, [150]);
+        assert_eq!(of(&[(0.59, 100), (0.79, 100)]), Some(150));
+        // One scale already, within the margin: it stays.
+        assert_eq!(of(&[(0.83, 100), (0.99, 100)]), Some(100));
+        assert_eq!(of(&[(0.59, 100)]), Some(150));
+        assert_eq!(of(&[]), None);
     }
 
     /// Up only below 0.82, down only where 0.88 holds: about the line nothing goes
-    /// back and forth; to stand as its neighbours it goes up anyway.
+    /// back and forth.
     #[test]
     fn a_margin_either_way() {
-        assert_eq!(settle_on(0.83, 100, 125, 125), 100, "0.83 is enough");
-        assert_eq!(settle_on(0.81, 100, 125, 125), 125);
-        assert_eq!(
-            settle_on(0.86, 125, 100, 100),
-            125,
-            "0.86 at 100 % is too near"
-        );
-        assert_eq!(settle_on(0.89, 125, 100, 100), 100);
-        assert_eq!(settle_on(0.95, 100, 125, 100), 125, "as its neighbours");
+        assert_eq!(settle_on(0.83, 100, 125), 100, "0.83 is enough");
+        assert_eq!(settle_on(0.81, 100, 125), 125);
+        assert_eq!(settle_on(0.86, 125, 100), 125, "0.86 at 100 % is too near");
+        assert_eq!(settle_on(0.89, 125, 100), 100);
         // Moved back and forth about the line: one change at most.
         let mut now = 100;
         for p in [0.84, 0.83, 0.86, 0.84, 0.87, 0.83] {
             let own = smallest(p, &SCALES, LINE).unwrap();
-            now = settle_on(p, now, own, own);
+            now = settle_on(p, now, own);
         }
         assert_eq!(now, 100);
     }
@@ -508,16 +498,13 @@ mod tests {
     #[test]
     fn another_line() {
         let mut auto = Auto::default();
-        assert_eq!(auto.new_scale(0.77, &SCALES), 125);
+        let alone = std::iter::empty::<(f32, u16)>;
+        assert_eq!(auto.new_scale(0.77, alone(), &SCALES), 125);
         auto.set_line(100);
         assert_eq!(auto.line_percent(), 100);
-        assert_eq!(auto.new_scale(0.77, &SCALES), 150);
-        assert_eq!(
-            settle_by(1.0, 0.99, 100, 125, 125),
-            100,
-            "within the margin"
-        );
-        assert_eq!(settle_by(1.0, 0.96, 100, 125, 125), 125);
+        assert_eq!(auto.new_scale(0.77, alone(), &SCALES), 150);
+        assert_eq!(settle_by(1.0, 0.99, 100, 125), 100, "within the margin");
+        assert_eq!(settle_by(1.0, 0.96, 100, 125), 125);
         auto.set_line(85);
         assert_eq!(auto.line(), LINE);
         auto.set_line(42);
@@ -560,6 +547,140 @@ mod tests {
         let stay = glued((0.84, 100), (0.83, 100));
         assert!(due_of(&mut auto, &stay, false, at(0)).is_empty());
         assert!(due_of(&mut auto, &stay, false, at(5000)).is_empty());
+    }
+
+    /// Monitors of one group, by what each is shown at and its scale now; the one
+    /// `by_hand` not in Auto.
+    fn row(of: &[(f32, u16)], by_hand: Option<u32>) -> Vec<Monitor> {
+        of.iter()
+            .zip(1..)
+            .map(|(&(p, now), id)| Monitor {
+                auto: by_hand != Some(id),
+                ..monitor(id, p, now)
+            })
+            .collect()
+    }
+
+    /// Asked over and over for `secs` seconds from `from` (a look every 0.2 s), the PC
+    /// giving each scale asked at once: how many times each was asked.
+    fn given(auto: &mut Auto, row: &mut [Monitor], from: Instant, secs: u64) -> Vec<usize> {
+        let mut asked = vec![0; row.len()];
+        for i in 0..secs * 5 {
+            let now = from + LOOK_EVERY * i as u32;
+            for (key, scale) in due_of(auto, row, false, now) {
+                for (m, n) in row.iter_mut().zip(&mut asked) {
+                    if m.key == key {
+                        m.now = scale;
+                        *n += 1;
+                    }
+                }
+            }
+        }
+        asked
+    }
+
+    /// A 4K joins a row of two 2560x1440, leaves it, and is resized in it: one scale for
+    /// the row each time, each monitor asked once at most, and then never again; looked
+    /// at for a minute each time, nothing goes back and forth.
+    #[test]
+    fn joined_left_and_resized_the_row_has_one_scale() {
+        let mut auto = Auto::default();
+        let t0 = Instant::now();
+        let at = |s: u64| t0 + Duration::from_secs(s);
+        let scales = |row: &[Monitor]| row.iter().map(|m| m.now).collect::<Vec<_>>();
+        // The 4K joins at 125 %, which it needs; the others went without.
+        let mut three = row(&[(0.90, 100), (0.90, 100), (0.70, 125)], None);
+        assert_eq!(given(&mut auto, &mut three, at(0), 60), [1, 1, 0]);
+        assert_eq!(scales(&three), [125, 125, 125]);
+        // It leaves: they go back, it stays.
+        three[2].group = 2;
+        assert_eq!(given(&mut auto, &mut three, at(100), 60), [1, 1, 0]);
+        assert_eq!(scales(&three), [100, 100, 125]);
+        // It joins again, larger: 100 % is enough for all.
+        three[2].group = 0;
+        three[2].p = 0.95;
+        assert_eq!(given(&mut auto, &mut three, at(200), 60), [0, 0, 1]);
+        assert_eq!(scales(&three), [100, 100, 100]);
+        // Made smaller in the row, down to the margin, then past it.
+        three[2].p = 0.83;
+        assert_eq!(given(&mut auto, &mut three, at(300), 60), [0, 0, 0]);
+        three[2].p = 0.81;
+        assert_eq!(given(&mut auto, &mut three, at(400), 60), [1, 1, 1]);
+        assert_eq!(scales(&three), [125, 125, 125]);
+        // About the line, resized every few seconds: it stays.
+        for (i, p) in [0.84, 0.86, 0.83, 0.85, 0.87].into_iter().enumerate() {
+            three[2].p = p;
+            for m in &mut three[..2] {
+                m.p = p;
+            }
+            let from = at(500 + 10 * i as u64);
+            assert_eq!(given(&mut auto, &mut three, from, 5), [0, 0, 0], "{p}");
+        }
+    }
+
+    /// One whose scale was chosen by hand keeps it and has no say, but those on either
+    /// side of it are of one row: one scale.
+    #[test]
+    fn a_monitor_set_by_hand_joins_its_row_only() {
+        let mut list = row(&[(0.90, 100), (0.30, 150), (0.70, 125)], Some(2));
+        group(&mut list, |a, b| {
+            [(1, 2), (2, 3)]
+                .iter()
+                .any(|&(x, y)| (key(x), key(y)) == (a, b))
+        });
+        assert!(list.iter().all(|m| m.group == 0));
+        let mut auto = Auto::default();
+        let asked = given(&mut auto, &mut list, Instant::now(), 30);
+        assert_eq!(asked, [1, 0, 0]);
+        assert_eq!(
+            list.iter().map(|m| m.now).collect::<Vec<_>>(),
+            [125, 150, 125]
+        );
+        // First in the list, and alone, too.
+        for mut list in [
+            row(&[(0.30, 100), (0.90, 100), (0.70, 125)], Some(1)),
+            row(&[(0.30, 100)], Some(1)),
+        ] {
+            let asked = given(&mut auto, &mut list, Instant::now(), 30);
+            assert_eq!(asked[0], 0);
+            assert_eq!(list[0].now, 100);
+            assert!(list[1..].iter().all(|m| m.now == 125));
+        }
+    }
+
+    /// A scale one of a row was not given: the others go to the one it keeps, and
+    /// nothing more is asked.
+    #[test]
+    fn one_not_given_the_scale_keeps_the_row_to_its_own() {
+        let mut auto = Auto::default();
+        let t0 = Instant::now();
+        let mut list = row(&[(0.80, 100), (0.80, 100)], None);
+        let later = |ms| t0 + Duration::from_millis(ms);
+        assert!(due_of(&mut auto, &list, false, t0).is_empty());
+        assert_eq!(
+            due_of(&mut auto, &list, false, later(1000)),
+            [(key(1), 125), (key(2), 125)]
+        );
+        list[0].now = 125;
+        auto.refused(key(2), 125, list[1].size);
+        let asked = given(&mut auto, &mut list, later(5000), 60);
+        assert_eq!(asked, [1, 0]);
+        assert_eq!((list[0].now, list[1].now), (100, 100));
+        // Neither it nor the one it has are to be had for both: they stay.
+        let mut list = row(&[(0.80, 125), (0.80, 110)], None);
+        assert_eq!(given(&mut auto, &mut list, later(100_000), 60), [0, 0]);
+    }
+
+    /// A new monitor is made at the row's scale with it, so nothing changes once it is
+    /// there; where it needs more, the row follows.
+    #[test]
+    fn a_new_monitor_is_made_at_its_rows_scale() {
+        let auto = Auto::default();
+        let new = |p, row: &[(f32, u16)]| auto.new_scale(p, row.iter().copied(), &SCALES);
+        assert_eq!(new(0.83, &[]), 125);
+        assert_eq!(new(0.83, &[(0.83, 100)]), 100, "within the margin");
+        assert_eq!(new(0.99, &[(0.70, 125), (0.70, 125)]), 125);
+        assert_eq!(new(0.70, &[(0.99, 100), (0.99, 100)]), 125);
     }
 
     /// A headset model not in the table has no `p`: the app puts no such monitor in

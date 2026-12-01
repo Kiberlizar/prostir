@@ -92,17 +92,26 @@ fn seen_on(n: &Placement, m: &Placement, mh: f32, eye: Vec3) -> Option<(Vec2, Ve
 /// `SHARES` of the shorter edge (a corner meeting a corner is no seam), at about the
 /// same distance from the eye.
 fn glued_pair<K>(n: &Part<K>, m: &Part<K>, eye: Vec3) -> bool {
-    use prostir_layout::tidy::{OVERLAP_MAX, SHARES};
     let depth = m.1.position.distance(eye) / n.1.position.distance(eye).max(0.05);
-    if !(0.75..=1.33).contains(&depth) {
-        return false;
-    }
-    let Some((lo, hi)) = seen_on(&n.1, &m.1, m.2, eye) else {
+    (0.75..=1.33).contains(&depth) && seam_seen((&n.1, n.2), (&m.1, m.2), eye)
+}
+
+/// Whether `n` and `m` (place, height) are seen edge to edge from `eye`, as
+/// [`glued_pair`] says, however far each is.
+pub fn seen_edge_to_edge(n: (&Placement, f32), m: (&Placement, f32), eye: Vec3) -> bool {
+    seam_seen(n, m, eye) || seam_seen(m, n, eye)
+}
+
+/// Whether an edge of `m` (place, height) is seen from `eye` along an edge of `n` (see
+/// [`glued_pair`]).
+fn seam_seen((n, nh): (&Placement, f32), (m, mh): (&Placement, f32), eye: Vec3) -> bool {
+    use prostir_layout::tidy::{OVERLAP_MAX, SHARES};
+    let Some((lo, hi)) = seen_on(n, m, mh, eye) else {
         return false;
     };
-    let (nw2, nh2) = (n.1.width / 2.0, n.2 / 2.0);
+    let (nw2, nh2) = (n.width / 2.0, nh / 2.0);
     // Its own size, not as seen: turned far round, it is seen on the plane as a line.
-    let (mw, mh) = (m.1.width, m.2);
+    let mw = m.width;
     let gx = (lo.x - nw2).max(-nw2 - hi.x);
     let gy = (lo.y - nh2).max(-nh2 - hi.y);
     let shared_x = hi.x.min(nw2) - lo.x.max(-nw2);
@@ -110,8 +119,8 @@ fn glued_pair<K>(n: &Part<K>, m: &Part<K>, eye: Vec3) -> bool {
     let seam = |gap: f32, deep: f32, shared: f32, short: f32| {
         gap < GLUED && gap > -OVERLAP_MAX * deep && shared >= SHARES * short
     };
-    seam(gx, mw.min(n.1.width), shared_y, mh.min(n.2))
-        || seam(gy, mh.min(n.2), shared_x, mw.min(n.1.width))
+    seam(gx, mw.min(n.width), shared_y, mh.min(nh))
+        || seam(gy, mh.min(nh), shared_x, mw.min(n.width))
 }
 
 /// `m` (`mh` high) as seen from `eye` against `n` (`nh` high). `None` when `m` is not

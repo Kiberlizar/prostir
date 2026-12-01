@@ -15,6 +15,7 @@
 //! monitors made "1:1" (`clarity`).
 
 use super::*;
+use crate::world::auto::IfAdded;
 
 /// The same random numbers every run.
 struct Lcg(u64);
@@ -692,7 +693,7 @@ impl Trial {
                     if whole {
                         self.larger = was_larger * (now / from.width).max(1.0);
                     }
-                    if !self.new_cuts(&cut_before, format!("{i} to {to}")) {
+                    if !self.new_cuts(&cut_before, &format!("{i} to {to}")) {
                         break;
                     }
                 }
@@ -717,7 +718,7 @@ impl Trial {
                     self.larger = was_larger * (now / from.width).max(1.0);
                 }
                 carried |= !sized;
-                if sized && !self.new_cuts(&cut_before, format!("{i} to {to}, dragged")) {
+                if sized && !self.new_cuts(&cut_before, &format!("{i} to {to}, dragged")) {
                     break;
                 }
             }
@@ -749,7 +750,7 @@ impl Trial {
         } else {
             sim.world.let_go(thing, &sim.s, sim.now)
         };
-        self.new_cuts(&cut_before, "let go".into());
+        self.new_cuts(&cut_before, "let go");
         let sim = &self.sim;
         Some(format!(
             "resize {m} (both {both}, group {group:?}, magnet {}, all {}, stuck {stuck}): {done:?}",
@@ -758,7 +759,7 @@ impl Trial {
     }
 
     /// Notes in `resized` what cuts now and did not (`before`). Whether nothing does.
-    fn new_cuts(&mut self, before: &[(u32, u32)], when: String) -> bool {
+    fn new_cuts(&mut self, before: &[(u32, u32)], when: &str) -> bool {
         let mut cutting = self.cutting();
         cutting.retain(|c| !before.contains(c));
         let none = cutting.is_empty();
@@ -1528,6 +1529,12 @@ fn a_resized_monitor_pushes_its_row_and_lets_it_back() {
                     }
                 };
                 for (left, right) in [(1, 2), (2, 3)] {
+                    // Still one row for Auto's scale too, however much further from
+                    // the eye its edges are than its neighbours'.
+                    assert!(
+                        desk.sim.world.glued(k(left), k(right)),
+                        "{case}: step {i}: {left} and {right} glued"
+                    );
                     let gap = edge(right, -1.0) - edge(left, 1.0);
                     assert!(
                         gap.abs() < 0.004,
@@ -1599,4 +1606,48 @@ fn reset_size_cuts_into_nothing_on_many_desks() {
         failures.len(),
         failures.join("\n")
     );
+}
+
+/// What a monitor not added yet would be shown at and glued to is what it is once added
+/// (Auto makes it at the scale of that row): on many desks, at the end of a row, in the
+/// middle of one that makes room, over one; a few are then taken further away with the
+/// whole arrangement to be in view.
+#[test]
+fn a_monitor_not_added_yet_is_known_as_it_will_be() {
+    let mut rng = Lcg(3);
+    let (mut beside, mut wrong) = (0, Vec::new());
+    for case in 0..200 {
+        let sizes = [&SIZES[..], &WIDE[..]][rng.below(2)];
+        let n = 1 + rng.below(3);
+        let first: Vec<(u32, u32)> = (0..n).map(|_| sizes[rng.below(sizes.len())]).collect();
+        let mut desk = Trial::of_on(&first, &SIZES, Some(25.0));
+        let size = sizes[rng.below(sizes.len())];
+        let sim = &mut desk.sim;
+        let known = sim
+            .world
+            .if_added(size, sim.head.1, &sim.s)
+            .expect("the headset's pixels are known");
+        desk.list.push(monitor(9, size));
+        desk.sim.list(desk.list.clone());
+        desk.sim.stream(9, size);
+        desk.sim.settled();
+        let world = &desk.sim.world;
+        let is = IfAdded {
+            p: world.shown_scale(k(9)).expect("shown"),
+            glued: world
+                .monitors()
+                .iter()
+                .map(|m| m.0)
+                .filter(|o| *o != k(9) && world.glued(*o, k(9)))
+                .collect(),
+        };
+        beside += usize::from(!is.glued.is_empty());
+        if known.glued != is.glued || (known.p - is.p).abs() > 1e-3 {
+            wrong.push(format!(
+                "case {case} {first:?}, {size:?}: {known:?}, is {is:?}"
+            ));
+        }
+    }
+    assert!(beside > 50, "glued on {beside} desks only");
+    assert!(wrong.len() < 10, "{}:\n{}", wrong.len(), wrong.join("\n"));
 }

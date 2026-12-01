@@ -23,15 +23,67 @@ impl Model {
     }
 
     /// The scale a monitor of `size` pixels added now in Auto is made at, so it needs
-    /// no second change once shown: the smallest of the PC's scales its place in the
-    /// room wants; 100 % where the headset's pixels per degree are not known.
-    pub(super) fn new_auto_scale(&self, size: (u32, u32)) -> u16 {
-        let Some(limits) = self.pc().limits.as_ref() else {
+    /// no second change once shown: the one its glued row takes with it, or alone the
+    /// smallest of the PC's scales its place in the room wants; 100 % where the
+    /// headset's pixels per degree are not known.
+    pub(super) fn new_auto_scale(&mut self, size: (u32, u32)) -> u16 {
+        let new = self.world.if_added(size, self.head.1, &self.settings);
+        let Some(new) = new.filter(|_| self.pc().limits.is_some()) else {
             return 100;
         };
-        self.world
-            .shown_if_added(size, self.head.1, &self.settings)
-            .map_or(100, |p| self.auto.new_scale(p, &limits.scales))
+        match self.session.main() {
+            Some(pc) => self.list_auto(pc),
+            None => self.auto_list.clear(),
+        }
+        let list = &self.auto_list;
+        let joins = |group: usize| {
+            list.iter()
+                .any(|m| m.group == group && new.glued.contains(&m.key))
+        };
+        let row = list
+            .iter()
+            .filter(|m| m.auto && joins(m.group))
+            .map(|m| (m.p, m.now));
+        let scales = self.pc().limits.as_ref().map_or(&[][..], |l| &l.scales);
+        self.auto.new_scale(new.p, row, scales)
+    }
+
+    /// Lists the virtual monitors of PC `pc` that show, those in Auto with how each is
+    /// shown, in the groups they are glued in. A display of the PC and a window panel
+    /// take no scale and join no row. Nothing is allocated once the list is long
+    /// enough.
+    fn list_auto(&mut self, pc: PcId) {
+        let list = &mut self.auto_list;
+        list.clear();
+        let Some(state) = self.session.pc(pc).map(|p| &p.state) else {
+            return;
+        };
+        let (Some(auto), Some(displays)) = (state.scale_auto.as_ref(), state.displays.as_ref())
+        else {
+            return;
+        };
+        for &(key, w, h) in self.world.monitors() {
+            if key.pc != pc || list.len() >= autoscale::MAX {
+                continue;
+            }
+            let Some(d) = displays
+                .get(key.id)
+                .filter(|d| d.kind == DisplayKind::Virtual)
+            else {
+                continue;
+            };
+            let p = self.world.shown_scale(key).filter(|_| auto.has(key.id));
+            list.push(Monitor {
+                key,
+                auto: p.is_some(),
+                p: p.unwrap_or_default(),
+                now: d.mode.scale,
+                size: (w, h),
+                group: 0,
+            });
+        }
+        let world = &self.world;
+        autoscale::group(list, |a, b| world.glued(a, b));
     }
 
     /// The line Auto's scale reaches, in hundredths, as "For development" shows it.
@@ -65,48 +117,25 @@ impl Model {
             return;
         };
         let main = state.access.is_some_and(|a| a.is_main());
-        let (Some(auto), Some(limits), Some(displays)) = (
-            state.scale_auto.as_ref(),
-            state.limits.as_ref(),
-            state.displays.as_ref(),
-        ) else {
+        let (Some(auto), true) = (state.scale_auto.as_ref(), state.limits.is_some()) else {
             return;
         };
         // Not in cinema: each change would lay the PC's windows out again for nothing.
         if !main || !self.can_auto() || auto.auto.is_empty() || self.world.cinema() {
             return;
         }
-        let list = &mut self.auto_list;
-        list.clear();
-        for &(key, w, h) in self.world.monitors() {
-            if key.pc != pc || !auto.has(key.id) || list.len() >= autoscale::MAX {
-                continue;
-            }
-            let Some(d) = displays
-                .get(key.id)
-                .filter(|d| d.kind == DisplayKind::Virtual)
-            else {
-                continue;
-            };
-            let Some(p) = self.world.shown_scale(key) else {
-                continue;
-            };
-            list.push(Monitor {
-                key,
-                p,
-                now: d.mode.scale,
-                size: (w, h),
-                group: 0,
-            });
-        }
-        let world = &self.world;
-        autoscale::group(list, |a, b| world.glued(a, b));
-        let moving = world.moving();
+        self.list_auto(pc);
+        let moving = self.world.moving();
         let mut asks = std::mem::take(&mut self.auto_asks);
-        self.auto.due(list, &limits.scales, moving, now, &mut asks);
-        // Gone monitors are forgotten (no allocation).
-        let listed = |k: DisplayKey| k.pc != pc || auto.has(k.id);
-        self.auto.retain(listed);
+        asks.clear();
+        if let Some(state) = self.session.pc(pc).map(|p| &p.state)
+            && let (Some(auto), Some(limits)) = (state.scale_auto.as_ref(), state.limits.as_ref())
+        {
+            let list = &self.auto_list;
+            self.auto.due(list, &limits.scales, moving, now, &mut asks);
+            // Gone monitors are forgotten (no allocation).
+            self.auto.retain(|k| k.pc != pc || auto.has(k.id));
+        }
         for &(key, scale) in &asks {
             self.ask_auto_scale(key, scale);
         }
