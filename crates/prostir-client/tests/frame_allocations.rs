@@ -921,7 +921,14 @@ fn a_resize_takes_no_memory() {
         HandState {
             ray: ray_at(target),
             grab,
-            stick: glam::Vec2::new(if i / 40 % 2 == 0 { 0.8 } else { -0.8 }, 0.0),
+            stick: glam::Vec2::new(
+                if (i / 40).is_multiple_of(2) {
+                    0.8
+                } else {
+                    -0.8
+                },
+                0.0,
+            ),
             ..HandState::default()
         }
     };
