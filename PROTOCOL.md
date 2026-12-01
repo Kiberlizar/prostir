@@ -1253,11 +1253,11 @@ more (on one of a glued row; a row with more than one scale always goes to one),
 monitor at most every 3 s, and does not ask again a scale the host did not give while
 the monitor keeps its size: the others of its row then take the one it keeps.
 A headset whose pixels per degree it does not know asks nothing; a guest asks nothing.
-A monitor it adds in Auto it asks for at the scale its place wants already, with the
-row it will be glued to (`AddDisplay`'s `mode.scale`), so it needs no second change; one added at a scale chosen
-by hand it takes out of Auto (`SetScaleAuto`) once made. A profile keeps which of its
-monitors were in Auto: switched to, the headset turns Auto on for those and gives the
-others the profile's scale.
+A monitor it adds in Auto it asks for at the scale its place wants already, with the row
+it will be glued to (`AddDisplay`'s `mode.scale`), so it needs no second change; one
+added at a scale chosen by hand it takes out of Auto (`SetScaleAuto`) once made. A
+profile keeps which of its monitors were in Auto: switched to, the headset turns Auto on
+for those and gives the others the profile's scale.
 
 The host gives a scale its desktop does not take for that size as the nearest it takes
 among `Limits.scales`, the larger of two as near (Hyprland takes only scales that make
