@@ -280,21 +280,33 @@ fn forgetting_a_pc_not_kept_still_answers() {
     let _ = std::fs::remove_dir_all(&dir);
 }
 
-/// The events until the connection of step `step` ended (within 10 s), in order.
-fn until_ended(rx: &Receiver<NetEvent>, step: u32) -> Vec<NetEvent> {
-    let until = Instant::now() + Duration::from_secs(10);
+/// The events until `done` says so about one (within 10 s, else a panic with
+/// `timeout`), that one last, in order.
+fn until(
+    rx: &Receiver<NetEvent>,
+    timeout: &str,
+    done: impl Fn(&NetEvent) -> bool,
+) -> Vec<NetEvent> {
+    let end = Instant::now() + Duration::from_secs(10);
     let mut seen = Vec::new();
     loop {
-        let left = until.saturating_duration_since(Instant::now());
-        let e = rx
-            .recv_timeout(left)
-            .expect("the connection did not end in time");
-        let end = matches!(e, NetEvent::Ended { step: s, .. } if s == StepId(step));
+        let left = end.saturating_duration_since(Instant::now());
+        let e = rx.recv_timeout(left).expect(timeout);
+        let last = done(&e);
         seen.push(e);
-        if end {
+        if last {
             return seen;
         }
     }
+}
+
+/// The events until the connection of step `step` ended (within 10 s), in order.
+fn until_ended(rx: &Receiver<NetEvent>, step: u32) -> Vec<NetEvent> {
+    until(
+        rx,
+        "the connection did not end in time",
+        |e| matches!(e, NetEvent::Ended { step: s, .. } if *s == StepId(step)),
+    )
 }
 
 /// A dial that takes another PC (the cable leads elsewhere than the PC wanted): the
@@ -344,15 +356,53 @@ fn a_dial_lets_go_a_pc_it_does_not_take() {
 
 /// Forgotten while its dial is still on the way (before the PC said who it is): no
 /// session opens with it; it is a PC like any other now, offered to the user.
+///
+/// The fake PC accepts the connection but holds its handshake until the test has seen
+/// the Forget handled (the new list of PCs): the dial cannot look its PC up before
+/// that, whatever the machine is doing. Without the hold, the dial could finish
+/// before the Forget was handled, and a session opened by then is not wrong.
 #[test]
 fn forgetting_during_a_dial_opens_no_session() {
     let dir = temp_dir("forget-dialing");
     let (pc, mut net, rx, _) = start(&dir, false, false);
     let id = PcId::of(&pc.key());
     wait(&rx, |e| matches!(e, NetEvent::Paired(_)).then_some(()));
+    pc.hold_handshakes(true);
     dial(&net, 1, pc.addr());
     net.send(NetCmd::Forget(id));
-    let seen = until_ended(&rx, 1);
+    let mut seen = until(
+        &rx,
+        "the Forget was not handled in time",
+        |e| matches!(e, NetEvent::Paired(list) if list.iter().all(|p| p.pc != id)),
+    );
+    // The new list is told before the Forget leaves the connections it knows as the
+    // PC's, and a dial let through now could be left (closed) after it took its PC,
+    // before it was offered. The network thread does one command after the other: once
+    // it answers the Forget of a PC it does not keep, the first Forget is done. (The
+    // first list is read above, so the next one is the answer to this Forget.)
+    net.send(NetCmd::Forget(PcId::of(&[42; 32])));
+    seen.extend(until(
+        &rx,
+        "the second Forget was not answered in time",
+        |e| matches!(e, NetEvent::Paired(_)),
+    ));
+    wait_pc(&pc, |h| *h == Happened::Held);
+    assert!(
+        pc.events().try_recv().is_err(),
+        "the PC went on while the handshake was held"
+    );
+    pc.hold_handshakes(false);
+    // Up to its end, or to a session opening (which the check below names).
+    seen.extend(until(&rx, "the connection did not end in time", |e| {
+        matches!(e, NetEvent::Connected { .. })
+            || matches!(
+                e,
+                NetEvent::Ended {
+                    step: StepId(1),
+                    ..
+                }
+            )
+    }));
     assert!(
         !seen.iter().any(|e| matches!(e, NetEvent::Connected { .. })),
         "a session with the PC forgotten"

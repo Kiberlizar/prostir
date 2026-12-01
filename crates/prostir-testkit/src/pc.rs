@@ -14,7 +14,7 @@ use std::ops::Range;
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicBool, AtomicU32, Ordering};
 use std::sync::mpsc::{self, Receiver, RecvTimeoutError, Sender};
-use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
+use std::sync::{Arc, Condvar, Mutex, MutexGuard, PoisonError};
 use std::thread::JoinHandle;
 use std::time::{Duration, Instant};
 
@@ -155,6 +155,9 @@ pub struct Event {
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum Happened {
+    /// A headset's connection was accepted and waits, its handshake held (see
+    /// [`FakePc::hold_handshakes`]).
+    Held,
     /// A headset connected and the encrypted handshake is done.
     Connected,
     /// A headset it trusts opened the session, saying this about itself.
@@ -254,6 +257,10 @@ struct Shared {
     generation: AtomicU32,
     /// Frames sent, by display, over every session.
     frames: Mutex<std::collections::BTreeMap<DisplayId, u64>>,
+    /// Whether handshakes are held (see [`FakePc::hold_handshakes`]), and what wakes
+    /// the connection waiting for that to end.
+    held: Mutex<bool>,
+    released: Condvar,
 }
 
 impl Shared {
@@ -272,6 +279,20 @@ impl Shared {
 
     fn next_generation(&self) -> Gen {
         Gen(self.generation.fetch_add(1, Ordering::Relaxed) + 1)
+    }
+
+    /// Waits for as long as handshakes are held (or the fake PC is stopped).
+    fn wait_while_held(&self) {
+        let mut held = lock(&self.held);
+        if *held {
+            self.tell(Happened::Held);
+        }
+        while *held && !self.stop.load(Ordering::Relaxed) {
+            held = self
+                .released
+                .wait(held)
+                .unwrap_or_else(PoisonError::into_inner);
+        }
     }
 }
 
@@ -354,6 +375,8 @@ impl FakePc {
             ping_when_left: AtomicBool::new(false),
             generation: AtomicU32::new(0),
             frames: Mutex::default(),
+            held: Mutex::new(false),
+            released: Condvar::new(),
         });
         let key = identity.public;
         let finding = FindConfig {
@@ -437,6 +460,18 @@ impl FakePc {
         self.shared.ping_when_left.store(on, Ordering::Relaxed);
     }
 
+    /// While `on`, a headset's connection is accepted but its handshake is not
+    /// answered: the headset cannot learn who the PC is, nor go any further, until
+    /// this is called again with `false` (or the fake PC stops, which closes it
+    /// unanswered). Each one waiting says [`Happened::Held`]. For a test that needs
+    /// something on the headset's side to have happened before the dial gets on, so
+    /// that the order is certain and not just likely. Turning it off and straight on
+    /// again may leave a waiting connection waiting: let it go before holding anew.
+    pub fn hold_handshakes(&self, on: bool) {
+        *lock(&self.shared.held) = on;
+        self.shared.released.notify_all();
+    }
+
     /// Ends the session with a goodbye saying `reason` (a `PcGoodbye` code).
     pub fn goodbye(&self, reason: u8) -> bool {
         self.shared.command(Cmd::Goodbye(reason))
@@ -449,6 +484,10 @@ impl FakePc {
 
     fn shut_down(&mut self) {
         self.shared.stop.store(true, Ordering::Relaxed);
+        // Taking the lock first, so a connection that is about to wait for the hold
+        // sees the stop, and one already waiting is woken by it.
+        drop(lock(&self.shared.held));
+        self.shared.released.notify_all();
         self.drop_connection();
         // Wakes the listener.
         let _ = TcpStream::connect_timeout(&self.addr, Duration::from_secs(1));
@@ -527,6 +566,12 @@ fn session(
     config: &PcConfig,
     shared: &Arc<Shared>,
 ) -> Result<()> {
+    shared.wait_while_held();
+    // Stopped while it waited: the connection is closed unanswered. Going on would
+    // open a session that `stop` then has to wait for.
+    if shared.stop.load(Ordering::Relaxed) {
+        bail!("the fake PC was stopped");
+    }
     stream.set_read_timeout(Some(Duration::from_secs(10)))?;
     let Link {
         mut sender,
@@ -1017,6 +1062,32 @@ mod tests {
                 return e;
             }
         }
+    }
+
+    /// Stopped while a handshake is held: the held connection is closed unanswered, no
+    /// session opens, and `stop` does not wait for one.
+    #[test]
+    fn stopping_while_a_handshake_is_held_opens_no_session() {
+        let dir = temp_dir("stop-held");
+        let (pc, mut keys) = started(&dir, 1);
+        pc.hold_handshakes(true);
+        let addr = pc.addr();
+        let dialing = std::thread::spawn(move || FakeHeadset::connect(addr, &mut keys, None));
+        wait_for(&pc, |h| *h == Happened::Held);
+        let (stopped, stop_done) = mpsc::channel();
+        let stopping = std::thread::spawn(move || {
+            pc.stop();
+            let _ = stopped.send(());
+        });
+        // A session opened by the stop would keep it waiting for as long as the
+        // headset stays (the headset is kept until the stop is over).
+        stop_done
+            .recv_timeout(Duration::from_secs(2))
+            .expect("the fake PC did not stop while a handshake was held");
+        stopping.join().unwrap();
+        let connected = dialing.join().unwrap();
+        assert!(connected.is_err(), "a session opened while the PC stopped");
+        let _ = std::fs::remove_dir_all(&dir);
     }
 
     #[test]
