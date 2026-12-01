@@ -421,14 +421,13 @@ impl Pictures {
                 .insert(id, (health, model.texts().clone(), layer));
         }
         // The PCs' pointers: a picture for each PC whose pointer shows, made once, the
-        // look drawn in it when it changes. Never the end of the frame.
+        // look drawn in it when it changes, whatever display it is over (the PC's own
+        // displays too). Never the end of the frame.
         let cursors = model.cursors();
         self.pc_cursors.retain(|p| cursors.knows(p.pc));
-        for &(id, _, _) in world.monitors() {
-            let Some(shown) = cursors.on(id, model.now()) else {
-                continue;
-            };
-            let i = match self.pc_cursors.iter().position(|p| p.pc == id.pc) {
+        for shown in cursors.shown(model.now()) {
+            let pc = shown.id.pc;
+            let i = match self.pc_cursors.iter().position(|p| p.pc == pc) {
                 Some(i) => i,
                 None => {
                     let gpu = Gpu {
@@ -436,7 +435,7 @@ impl Pictures {
                         gl,
                         format,
                     };
-                    self.pc_cursors.push(PcPointer::new(&gpu, id.pc));
+                    self.pc_cursors.push(PcPointer::new(&gpu, pc));
                     self.pc_cursors.len() - 1
                 }
             };

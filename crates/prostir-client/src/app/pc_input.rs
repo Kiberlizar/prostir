@@ -299,7 +299,7 @@ impl Model {
                     },
                 );
                 // The PC moves the mouse there first: its pointer is drawn there now.
-                self.cursors.moved_here(id.pc, id.id, at.0, at.1, now);
+                self.pointer_moved_here(id, at.0, at.1, now);
                 self.held.button(id, at, button, down, now);
             }
             PcInput::Scroll { id, dx, dy } => {

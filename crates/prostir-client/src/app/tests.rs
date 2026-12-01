@@ -2636,6 +2636,118 @@ fn the_pcs_pointer_is_drawn_over_its_monitor() {
     assert!(!sim.m.cursors().has(PC, 7));
 }
 
+/// Over a display of the PC itself (a mirror) the pointer is drawn as over a monitor,
+/// and each look it takes there is among those to upload: the arrow, then the text
+/// cursor, which never showed over a monitor. (Only the looks over the monitors were
+/// uploaded once, so any other look vanished over the mirror.)
+#[test]
+fn every_look_of_the_pointer_over_a_mirror_is_uploaded() {
+    use crate::layers::{Layer, Plan};
+    let mut sim = Sim::new();
+    sim.connect(&[1]);
+    sim.menu(Action::Close);
+    let hdmi = physical(117, "HDMI-A-1", false, true, [0, 1440, 1920, 1080]);
+    sim.list_with(vec![hdmi]);
+    sim.stream(117, Gen(1), (1920, 1080));
+    sim.frames(Duration::from_secs(1));
+    let (arrow, text) = (7, 8);
+    for (shape, hot_x, hot_y) in [(arrow, 5, 1), (text, 12, 12)] {
+        let look = crate::cursors::Look {
+            w: 24,
+            h: 24,
+            hot_x,
+            hot_y,
+            rgba: vec![255; 24 * 24 * 4],
+        };
+        sim.net(NetEvent::CursorShape {
+            pc: PC,
+            shape,
+            look,
+        });
+    }
+    let mut plan = Plan::new();
+    for (display, shape) in [(1, arrow), (117, arrow), (117, text), (1, text)] {
+        sim.net(NetEvent::CursorAt {
+            pc: PC,
+            display: Some(DisplayId(display)),
+            u: 30_000,
+            v: 30_000,
+            shape,
+        });
+        crate::layers::plan(&sim.m, &Hands::new(), &AllReady, &mut plan);
+        let layers = plan.layers();
+        let i = layers
+            .iter()
+            .position(|l| matches!(l, Layer::PcCursor { .. }))
+            .expect("the pointer is drawn");
+        assert!(
+            matches!(layers[i - 1], Layer::Monitor(m) if m.id == k(display)),
+            "over display {display}: {layers:?}"
+        );
+        assert!(
+            matches!(layers[i], Layer::PcCursor { pc: PC, shape: s, .. } if s == shape),
+            "look {shape}: {layers:?}"
+        );
+        let uploaded: Vec<_> = sim
+            .m
+            .cursors()
+            .shown(sim.m.now())
+            .map(|s| (s.id, s.shape))
+            .collect();
+        assert_eq!(uploaded, [(k(display), shape)]);
+    }
+}
+
+/// A window panel's pictures have the pointer in them: where the headset itself puts
+/// the mouse on one, no second pointer is drawn (over a monitor it is, at once).
+#[test]
+fn no_second_pointer_over_a_window_panel() {
+    let mut sim = Sim::new();
+    sim.connect(&[1]);
+    let panel = Display {
+        kind: DisplayKind::Window {
+            title: "Editor".into(),
+        },
+        ..physical(10, "panel", false, true, [0, 0, 1920, 1080])
+    };
+    sim.list_with(vec![panel]);
+    sim.stream(10, Gen(1), (1920, 1080));
+    sim.frames(Duration::from_secs(1));
+    assert!(sim.m.world().is_window(k(10)));
+    sim.net(NetEvent::CursorShape {
+        pc: PC,
+        shape: 7,
+        look: crate::cursors::Look {
+            w: 2,
+            h: 2,
+            hot_x: 0,
+            hot_y: 0,
+            rgba: vec![255; 16],
+        },
+    });
+    sim.net(NetEvent::CursorAt {
+        pc: PC,
+        display: Some(DisplayId(1)),
+        u: 0,
+        v: 0,
+        shape: 7,
+    });
+    // Off every display it draws a pointer for (as the PC says over a panel), the look
+    // still the last one.
+    sim.net(NetEvent::CursorAt {
+        pc: PC,
+        display: None,
+        u: 0,
+        v: 0,
+        shape: 7,
+    });
+    sim.m.mouse_to(k(10), 30_000, 30_000);
+    assert_eq!(sim.m.cursors().shown(sim.m.now()).count(), 0);
+    sim.m.mouse_to(k(1), 30_000, 30_000);
+    let over: Vec<_> = sim.m.cursors().shown(sim.m.now()).map(|s| s.id).collect();
+    assert_eq!(over, [k(1)]);
+}
+
 /// A PC's pointer goes with its monitor when the compositor's layers are too few for
 /// every monitor: never drawn over nothing, and taking no place then.
 #[test]
