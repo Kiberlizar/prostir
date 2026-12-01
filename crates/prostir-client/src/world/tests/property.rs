@@ -1679,9 +1679,9 @@ fn reset_size_cuts_into_nothing_on_many_desks() {
 }
 
 /// What a monitor not added yet would be shown at and glued to is what it is once added
-/// (Auto makes it at the scale of that row): on many desks, at the end of a row, in the
-/// middle of one that makes room, over one; a few are then taken further away with the
-/// whole arrangement to be in view.
+/// (Auto makes it at the scale of that row), and so for the monitors there are: on many
+/// desks, at the end of a row, in the middle of one that makes room, over one, the whole
+/// arrangement taken further away to be in view. Asking changes nothing.
 #[test]
 fn a_monitor_not_added_yet_is_known_as_it_will_be() {
     let mut rng = Lcg(3);
@@ -1693,10 +1693,16 @@ fn a_monitor_not_added_yet_is_known_as_it_will_be() {
         let mut desk = Trial::of_on(&first, &SIZES, Some(25.0));
         let size = sizes[rng.below(sizes.len())];
         let sim = &mut desk.sim;
+        let before = (sim.places(), sim.world.radius, sim.world.sizes.clone());
         let known = sim
             .world
             .if_added(size, sim.head.1, &sim.s)
             .expect("the headset's pixels are known");
+        assert!(before == (sim.places(), sim.world.radius, sim.world.sizes.clone()));
+        // The PC lists its monitors in the rows it was told, the new one last.
+        let line: Vec<u32> = sim.world.monitors().iter().map(|m| m.0.id.0).collect();
+        desk.list
+            .sort_by_key(|d| line.iter().position(|n| *n == d.id.0));
         desk.list.push(monitor(9, size));
         desk.sim.list(desk.list.clone());
         desk.sim.stream(9, size);
@@ -1704,6 +1710,12 @@ fn a_monitor_not_added_yet_is_known_as_it_will_be() {
         let world = &desk.sim.world;
         let is = IfAdded {
             p: world.shown_scale(k(9)).expect("shown"),
+            others: world
+                .monitors()
+                .iter()
+                .filter(|m| m.0 != k(9))
+                .map(|m| (m.0, world.shown_scale(m.0).expect("shown")))
+                .collect(),
             glued: world
                 .monitors()
                 .iter()
@@ -1712,12 +1724,22 @@ fn a_monitor_not_added_yet_is_known_as_it_will_be() {
                 .collect(),
         };
         beside += usize::from(!is.glued.is_empty());
-        if known.glued != is.glued || (known.p - is.p).abs() > 1e-3 {
+        let alike = |a: f32, b: f32| (a - b).abs() < 1e-3;
+        // As the list has them, whose order may be another with the new one in it.
+        let mut now = (known.glued.clone(), is.glued.clone());
+        now.0.sort_unstable();
+        now.1.sort_unstable();
+        let others = known.others.iter().all(|(k, p)| {
+            let there = is.others.iter().find(|o| o.0 == *k);
+            there.is_some_and(|o| alike(o.1, *p))
+        });
+        let count = known.others.len() == is.others.len();
+        if now.0 != now.1 || !alike(known.p, is.p) || !others || !count {
             wrong.push(format!(
                 "case {case} {first:?}, {size:?}: {known:?}, is {is:?}"
             ));
         }
     }
     assert!(beside > 50, "glued on {beside} desks only");
-    assert!(wrong.len() < 10, "{}:\n{}", wrong.len(), wrong.join("\n"));
+    assert!(wrong.is_empty(), "{}:\n{}", wrong.len(), wrong.join("\n"));
 }

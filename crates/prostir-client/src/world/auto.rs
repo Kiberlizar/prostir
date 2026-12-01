@@ -10,7 +10,7 @@ use super::World;
 use crate::clarity;
 use crate::ids::DisplayKey;
 use crate::layout::{self, Placement};
-use crate::settings::{Preset, Settings};
+use crate::settings::Settings;
 
 /// Two monitors whose edges are this close where they go (metres) are glued: the
 /// magnet leaves them edge to edge (`layout::stick`), a hand's tremor apart at most.
@@ -28,47 +28,55 @@ pub struct IfAdded {
     pub p: f32,
     /// The monitors it would stand edge to edge with.
     pub glued: Vec<DisplayKey>,
+    /// The same as `p` of each monitor there is: to bring a new one into view, all may go
+    /// further away.
+    pub others: Vec<(DisplayKey, f32)>,
 }
 
 impl World {
     /// How a monitor of `size` pixels added now (the user looking along `gaze`) would
     /// be shown: where it goes once its picture comes, in the main row too, whose
-    /// monitors then make room (its placeholder waits further away). None where the
+    /// monitors then make room (its placeholder waits further away), all of them further
+    /// away where that brings them into view. Tried and put back. None where the
     /// headset's pixels per degree are not known, or in cinema (new monitors are not
     /// placed there).
-    pub fn if_added(&self, size: (u32, u32), gaze: Vec3, s: &Settings) -> Option<IfAdded> {
+    pub fn if_added(&mut self, size: (u32, u32), gaze: Vec3, s: &Settings) -> Option<IfAdded> {
         let ppd = self.ppd.filter(|_| !self.cinema)?;
+        // A number no display has: it is not there yet.
+        let new = DisplayKey::new(self.pc()?, DisplayId(u32::MAX));
         let (place, into_row) = self.place_for_new(size, gaze);
-        let eye = self.center.0;
-        let height = place.width * size.1 as f32 / size.0.max(1) as f32;
-        let mut placements = self.placements.clone();
+        let (placements, sizes) = (self.placements.clone(), self.sizes.clone());
+        let radius = self.radius;
+        self.placements.insert(new, place);
+        self.sizes.push((new, size.0, size.1));
         if into_row {
-            // A number no display has: it is not there yet.
-            let new = DisplayKey::new(self.pc()?, DisplayId(u32::MAX));
-            placements.insert(new, place);
-            let mut sizes = self.sizes.clone();
-            sizes.push((new, size.0, size.1));
-            layout::make_room(
-                &mut placements,
-                &sizes,
-                (self.center, self.tilt),
-                s.preset == Preset::Wall,
-                &self.placed_group(),
-                new,
-            );
+            self.make_room_for(s, new);
+            self.further_into_view(s, &[]);
         }
-        let glued = self
-            .monitors()
-            .iter()
-            .filter(|(k, ..)| {
-                placements
-                    .get(k)
-                    .is_some_and(|p| meet((&place, height), (p, self.height_of(*k)), eye))
-            })
-            .map(|m| m.0)
-            .collect();
-        let p = clarity::shown(&place, size.0, eye, self.curve_radius(s), ppd);
-        Some(IfAdded { p, glued })
+        let (eye, curve) = (self.center.0, self.curve_radius(s));
+        let at = |k: DisplayKey, w: u32, h: u32| {
+            let p = self.placements.get(&k)?;
+            let height = p.width * h as f32 / w.max(1) as f32;
+            Some((p, height, clarity::shown(p, w, eye, curve, ppd)))
+        };
+        let added = at(new, size.0, size.1).map(|(place, height, p)| {
+            let mut added = IfAdded {
+                p,
+                glued: Vec::new(),
+                others: Vec::new(),
+            };
+            for &(k, w, h) in &self.lineup {
+                if let Some((there, high, p)) = at(k, w, h) {
+                    added.others.push((k, p));
+                    if meet((place, height), (there, high), eye) {
+                        added.glued.push(k);
+                    }
+                }
+            }
+            added
+        });
+        (self.placements, self.sizes, self.radius) = (placements, sizes, radius);
+        added
     }
 
     /// A monitor is in a hand or being resized, or a profile is being switched to:

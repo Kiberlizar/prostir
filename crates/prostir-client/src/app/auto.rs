@@ -40,10 +40,10 @@ impl Model {
             list.iter()
                 .any(|m| m.group == group && new.glued.contains(&m.key))
         };
-        let row = list
-            .iter()
-            .filter(|m| m.auto && joins(m.group))
-            .map(|m| (m.p, m.now));
+        let row = list.iter().filter(|m| m.auto && joins(m.group)).map(|m| {
+            let then = new.others.iter().find(|o| o.0 == m.key);
+            (Some(m.key), then.map_or(m.p, |o| o.1), m.now)
+        });
         let scales = self.pc().limits.as_ref().map_or(&[][..], |l| &l.scales);
         self.auto.new_scale(new.p, row, scales)
     }

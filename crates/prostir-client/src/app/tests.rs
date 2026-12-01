@@ -3182,11 +3182,8 @@ fn auto_in_profiles_and_new_monitors() {
     // Added in Auto: at the scale its place wants (the headset knows its pixels).
     sim.frames(Duration::from_secs(1));
     sim.take();
-    let new = sim
-        .m
-        .world()
-        .if_added((3840, 2160), sim.m.head.1, &sim.m.settings)
-        .expect("known");
+    let (gaze, s) = (sim.m.head.1, sim.m.settings);
+    let new = sim.m.world.if_added((3840, 2160), gaze, &s).expect("known");
     let want = crate::autoscale::smallest(new.p, &[100, 125, 150], crate::autoscale::LINE).unwrap();
     sim.menu(Action::Add {
         width: 3840,

@@ -127,9 +127,55 @@ struct Track {
     want: Option<(u16, Instant)>,
     /// The scale asked last, when.
     asked: Option<(u16, Instant)>,
-    /// A scale the PC did not give, at the size it had then.
-    refused: Option<(u16, (u32, u32))>,
+    /// The scales the PC did not give, at the size it had then.
+    refused: Refused,
 }
+
+/// Scales the PC did not give a monitor, while it keeps its size. All of them: with the
+/// last one only, two that each rule out the other would be asked in turn for ever.
+#[derive(Debug, Clone, Copy, Default)]
+struct Refused {
+    size: (u32, u32),
+    scales: [u16; 16],
+    len: usize,
+}
+
+impl Refused {
+    /// Whether `scale` is one of them (any, once there are more than it can hold).
+    fn has(&self, scale: u16) -> bool {
+        self.len == self.scales.len() || self.scales[..self.len].contains(&scale)
+    }
+
+    fn add(&mut self, scale: u16, size: (u32, u32)) {
+        if self.size != size {
+            *self = Self {
+                size,
+                ..Self::default()
+            };
+        }
+        if !self.has(scale) {
+            self.scales[self.len] = scale;
+            self.len += 1;
+        }
+    }
+
+    /// The monitor has `scale` now, of `size`: the PC gives it after all (it took
+    /// longer), and what it did not give at another size counts no more.
+    fn seen(&mut self, scale: u16, size: (u32, u32)) {
+        if self.size != size {
+            self.len = 0;
+        } else if self.len < self.scales.len()
+            && let Some(i) = self.scales[..self.len].iter().position(|s| *s == scale)
+        {
+            self.len -= 1;
+            self.scales[i] = self.scales[self.len];
+        }
+    }
+}
+
+/// A monitor of a row as its scale is chosen: which one (none: not added yet), how it is
+/// shown and its scale now.
+pub type InRow = (Option<DisplayKey>, f32, u16);
 
 /// Auto of one headset: what it asked and was refused, for each monitor.
 #[derive(Debug, Default)]
@@ -159,21 +205,47 @@ impl Auto {
     }
 
     /// The scale a monitor shown at `p` is made at, of `scales`, glued to those of the
-    /// `row` (as [`for_row`] takes them): the row's with it, so it needs no other once it
-    /// is there. Alone, by the line.
+    /// `row`: the row's with it (see [`Auto::pick`]), so it needs no other once it is
+    /// there. Alone, by the line.
     pub fn new_scale(
         &self,
         p: f32,
-        row: impl Iterator<Item = (f32, u16)> + Clone,
+        row: impl Iterator<Item = InRow> + Clone,
         scales: &[u16],
     ) -> u16 {
-        let line = self.line();
-        let own = || smallest(p, scales, line);
         // As a monitor of the row at its scale.
-        let joined = row.clone().next().map(|(_, now)| (p, now));
-        for_row(joined.into_iter().chain(row), scales, line)
-            .or_else(own)
+        let joined = row.clone().next().map(|(_, _, now)| (None, p, now));
+        self.pick(&joined.into_iter().chain(row), scales)
+            .or_else(|| smallest(p, scales, self.line()))
             .unwrap_or(100)
+    }
+
+    /// The one scale for a `row`, of `scales`: by [`for_row`]; where the PC did not give
+    /// one of it that, the scale that one keeps, if the others can have it; else the
+    /// next larger and then the next smaller that none was refused. A row that has one
+    /// scale keeps it then. None where there is no such scale: all stay as they are.
+    fn pick(&self, row: &(impl Iterator<Item = InRow> + Clone), scales: &[u16]) -> Option<u16> {
+        let to = for_row(row.clone().map(|(_, p, now)| (p, now)), scales, self.line())?;
+        let refused = |(key, _, now): InRow, scale: u16| {
+            let track = key.and_then(|k| self.tracks.get(&k));
+            now != scale && track.is_some_and(|t| t.refused.has(scale))
+        };
+        let free = |scale: u16| !row.clone().any(|m| refused(m, scale));
+        if free(to) {
+            return Some(to);
+        }
+        let (_, _, first) = row.clone().next()?;
+        if row.clone().all(|(_, _, now)| now == first) {
+            return Some(first);
+        }
+        let kept = row
+            .clone()
+            .filter(|m| refused(*m, to))
+            .map(|(_, _, now)| now)
+            .find(|now| scales.contains(now) && free(*now));
+        let other = || scales.iter().copied().filter(|s| *s >= 100 && free(*s));
+        kept.or_else(|| other().filter(|s| *s > to).min())
+            .or_else(|| other().filter(|s| *s < to).max())
     }
 
     /// Whether the monitors are to be looked at `now` (at most every [`LOOK_EVERY`]).
@@ -190,11 +262,11 @@ impl Auto {
 
     /// The scales to ask now for those of `monitors` in Auto (of one PC, with their
     /// groups) out of `scales` (the PC's), into `asks` (emptied first; nothing allocated
-    /// once long enough). A group takes one scale (see [`for_row`]), or where one of it
-    /// was not given that one, the scale that one keeps. It is asked for whole, in one
-    /// look, once each of its changes held [`SETTLE`] and none was asked in the last
-    /// [`EVERY`], so its seams never stand mismatched and the desktop is laid out once.
-    /// `moving`: something is in a hand, nothing is asked and the wait starts again.
+    /// once long enough). A group takes one scale (see [`Auto::pick`]). It is asked for
+    /// whole, in one look, once each of its changes held [`SETTLE`], none was asked in
+    /// the last [`EVERY`] and none may still be answered, so its seams never stand
+    /// mismatched and the desktop is laid out once. `moving`: something is in a hand,
+    /// nothing is asked and the wait starts again.
     pub fn due(
         &mut self,
         monitors: &[Monitor],
@@ -205,53 +277,31 @@ impl Auto {
     ) {
         asks.clear();
         let n = monitors.len().min(MAX);
-        let line = self.line();
-        // A refusal holds while the monitor keeps its size.
         for mon in monitors.iter().take(n).filter(|m| m.auto) {
             let track = self.tracks.entry(mon.key).or_default();
-            if track.refused.is_some_and(|(_, size)| size != mon.size) {
-                track.refused = None;
-            }
+            track.refused.seen(mon.now, mon.size);
             // Asked, answered, and still not at it: not given.
             if let Some((s, at)) = track.asked
                 && s != mon.now
                 && now.saturating_duration_since(at) >= GIVEN_WITHIN
             {
-                track.refused = Some((s, mon.size));
+                track.refused.add(s, mon.size);
                 track.asked = None;
             }
         }
-        let refused = |mon: &Monitor, scale: u16| {
-            let track = self.tracks.get(&mon.key);
-            track.is_some_and(|t| t.refused.is_some_and(|(s, _)| s == scale))
-        };
         let mut target = [None; MAX];
         for (g, first) in monitors.iter().enumerate().take(n) {
             // Each group once, from its first monitor.
             if first.group != g {
                 continue;
             }
-            let row = monitors
-                .iter()
-                .take(n)
-                .filter(move |m| m.auto && m.group == g);
-            let Some(to) = for_row(row.clone().map(|m| (m.p, m.now)), scales, line) else {
-                continue;
-            };
-            // Not given to one of them: the others go where that one stays, if they can.
-            let to = match row.clone().find(|m| m.now != to && refused(m, to)) {
-                Some(m) => Some(m.now).filter(|s| {
-                    scales.contains(s) && !row.clone().any(|m| m.now != *s && refused(m, *s))
-                }),
-                None => Some(to),
-            };
-            for (i, _) in monitors
-                .iter()
-                .enumerate()
-                .take(n)
-                .filter(|(_, m)| m.auto && m.group == g)
-            {
-                target[i] = to;
+            let of = |m: &&Monitor| m.auto && m.group == g;
+            let row = monitors.iter().take(n).filter(of);
+            let to = self.pick(&row.map(|m| (Some(m.key), m.p, m.now)), scales);
+            for (i, m) in monitors.iter().enumerate().take(n) {
+                if of(&m) {
+                    target[i] = to;
+                }
             }
         }
         // Each monitor: what it wants, since when; whether it holds a group back.
@@ -272,9 +322,11 @@ impl Auto {
                     continue;
                 }
             };
+            // Nor while the last request may still be answered: asked again, it would
+            // never count as not given.
             let recent = track
                 .asked
-                .is_some_and(|(_, at)| now.saturating_duration_since(at) < EVERY);
+                .is_some_and(|(s, at)| s != mon.now || now.saturating_duration_since(at) < EVERY);
             waits[i] = recent || now.saturating_duration_since(since) < SETTLE;
         }
         for (g, first) in monitors.iter().enumerate().take(n) {
@@ -305,7 +357,7 @@ impl Auto {
     /// it keeps that size.
     pub fn refused(&mut self, key: DisplayKey, scale: u16, size: (u32, u32)) {
         let track = self.tracks.entry(key).or_default();
-        track.refused = Some((scale, size));
+        track.refused.add(scale, size);
         track.asked = None;
     }
 
@@ -498,7 +550,7 @@ mod tests {
     #[test]
     fn another_line() {
         let mut auto = Auto::default();
-        let alone = std::iter::empty::<(f32, u16)>;
+        let alone = std::iter::empty::<InRow>;
         assert_eq!(auto.new_scale(0.77, alone(), &SCALES), 125);
         auto.set_line(100);
         assert_eq!(auto.line_percent(), 100);
@@ -666,9 +718,120 @@ mod tests {
         let asked = given(&mut auto, &mut list, later(5000), 60);
         assert_eq!(asked, [1, 0]);
         assert_eq!((list[0].now, list[1].now), (100, 100));
-        // Neither it nor the one it has are to be had for both: they stay.
+        // Neither it nor the one that one has (which the PC does not offer) is to be had
+        // for both: the next larger is, once each.
         let mut list = row(&[(0.80, 125), (0.80, 110)], None);
-        assert_eq!(given(&mut auto, &mut list, later(100_000), 60), [0, 0]);
+        assert_eq!(given(&mut auto, &mut list, later(100_000), 60), [1, 1]);
+        assert_eq!((list[0].now, list[1].now), (150, 150));
+        // Nothing is: they stay.
+        let mut list = row(&[(0.80, 125), (0.80, 110)], None);
+        for scale in SCALES {
+            auto.refused(key(2), scale, list[1].size);
+        }
+        assert_eq!(given(&mut auto, &mut list, later(200_000), 60), [0, 0]);
+        // A new monitor beside it is made at none of those, so it changes but once.
+        let mut auto = Auto::default();
+        auto.refused(key(1), 125, (2560, 1440));
+        let beside = std::iter::once((Some(key(1)), 0.80, 100));
+        assert_eq!(auto.new_scale(0.80, beside, &SCALES), 100);
+    }
+
+    /// A PC that gives each monitor only some of the scales it offers (as Hyprland does,
+    /// by its size): asked another, it gives the nearest of those (the larger of two as
+    /// near) and says it is done, after `delay`. Asked over and over for `secs` seconds:
+    /// when each request was made, and the scales each monitor had, in turn.
+    fn nearest_given(
+        auto: &mut Auto,
+        row: &mut [Monitor],
+        gives: &[Vec<u16>],
+        delay: Duration,
+        secs: u64,
+    ) -> (Vec<u64>, Vec<Vec<u16>>) {
+        let from = Instant::now();
+        let (mut asked, mut had) = (Vec::new(), vec![Vec::new(); row.len()]);
+        let mut coming: Vec<(Instant, usize, u16)> = Vec::new();
+        for i in 0..secs * 5 {
+            let now = from + LOOK_EVERY * i as u32;
+            coming.retain(|&(at, m, scale)| {
+                if at <= now {
+                    row[m].now = scale;
+                }
+                at > now
+            });
+            for (h, m) in had.iter_mut().zip(row.iter()) {
+                if h.last() != Some(&m.now) {
+                    h.push(m.now);
+                }
+            }
+            for (key, scale) in due_of(auto, row, false, now) {
+                asked.push(i / 5);
+                let m = row.iter().position(|m| m.key == key).expect("listed");
+                let near = |s: &u16| (s.abs_diff(scale), u16::MAX - s);
+                let given = *gives[m].iter().min_by_key(|s| near(s)).expect("some");
+                coming.push((now + delay, m, given));
+            }
+        }
+        (asked, had)
+    }
+
+    /// A PC that gives the nearest scale it can and says it is done, on many rows: each
+    /// of one to four monitors gives some of the scales, answering at once or just
+    /// before or after the next request may be made (3 s) and one counts as not given
+    /// (5 s). The requests stop, none of a monitor for one scale twice, and where some
+    /// scale is to be had for all of a row it ends with one.
+    #[test]
+    fn a_pc_that_gives_the_nearest_is_not_asked_forever() {
+        let mut seed: u64 = 9;
+        let mut below = |n: usize| {
+            seed = seed
+                .wrapping_mul(6_364_136_223_846_793_005)
+                .wrapping_add(1_442_695_040_888_963_407);
+            (seed >> 33) as usize % n
+        };
+        let (mut asking, mut mixed, mut most) = (Vec::new(), Vec::new(), 0);
+        let mut rows = 0;
+        for case in 0..400 {
+            let n = 1 + below(4);
+            let gives: Vec<Vec<u16>> = (0..n)
+                .map(|_| {
+                    let mut some: Vec<u16> =
+                        SCALES.iter().copied().filter(|_| below(3) > 0).collect();
+                    if some.is_empty() {
+                        some.push(SCALES[below(5)]);
+                    }
+                    some
+                })
+                .collect();
+            for delay in [0, 1500, 2900, 3100, 4900, 5100] {
+                rows += 1;
+                let of: Vec<(f32, u16)> = gives
+                    .iter()
+                    .map(|g| (0.45 + below(60) as f32 / 100.0, g[below(g.len())]))
+                    .collect();
+                let mut list = row(&of, None);
+                let mut auto = Auto::default();
+                let delay = Duration::from_millis(delay);
+                let (asked, had) = nearest_given(&mut auto, &mut list, &gives, delay, 240);
+                let say = || format!("{case} {delay:?} {of:?} {gives:?}: {had:?}, {asked:?}");
+                if asked.iter().any(|at| *at >= 180) {
+                    asking.push(say());
+                }
+                let all = |s: &u16| gives.iter().all(|g| g.contains(s));
+                if SCALES.iter().any(all) && list.iter().any(|m| m.now != list[0].now) {
+                    mixed.push(say());
+                }
+                most = most.max(had.iter().map(Vec::len).max().unwrap_or(0));
+            }
+        }
+        eprintln!(
+            "still asked: {} of {rows}, more than one scale: {}, scales one had at most: {most}",
+            asking.len(),
+            mixed.len()
+        );
+        assert!(asking.is_empty(), "{}", asking[0]);
+        assert!(mixed.is_empty(), "{}", mixed[0]);
+        // The one it had, and each of the scales once at most.
+        assert!(most <= 1 + SCALES.len(), "{most}");
     }
 
     /// A new monitor is made at the row's scale with it, so nothing changes once it is
@@ -676,7 +839,14 @@ mod tests {
     #[test]
     fn a_new_monitor_is_made_at_its_rows_scale() {
         let auto = Auto::default();
-        let new = |p, row: &[(f32, u16)]| auto.new_scale(p, row.iter().copied(), &SCALES);
+        let new = |p, row: &[(f32, u16)]| {
+            let row = row.iter().zip(1..);
+            auto.new_scale(
+                p,
+                row.map(|(&(p, now), id)| (Some(key(id)), p, now)),
+                &SCALES,
+            )
+        };
         assert_eq!(new(0.83, &[]), 125);
         assert_eq!(new(0.83, &[(0.83, 100)]), 100, "within the margin");
         assert_eq!(new(0.99, &[(0.70, 125), (0.70, 125)]), 125);

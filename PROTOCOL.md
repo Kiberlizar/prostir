@@ -1250,8 +1250,10 @@ keeps its size across the seam; one not in Auto keeps its own, has no say, and j
 those glued to it. It asks only after the arrangement held for 0.8 s with nothing in a
 hand, goes up only once `k` fell below 0.82 and down only where `k` stays at 0.88 or
 more (on one of a glued row; a row with more than one scale always goes to one), asks a
-monitor at most every 3 s, and does not ask again a scale the host did not give while
-the monitor keeps its size: the others of its row then take the one it keeps.
+monitor at most every 3 s and not while a request for it may still be answered (5 s:
+one it does not have by then was not given), and does not ask again a scale the host
+did not give while the monitor keeps its size: the others of its row then take the one
+it keeps, or where they cannot another one that all can have.
 A headset whose pixels per degree it does not know asks nothing; a guest asks nothing.
 A monitor it adds in Auto it asks for at the scale its place wants already, with the row
 it will be glued to (`AddDisplay`'s `mode.scale`), so it needs no second change; one
