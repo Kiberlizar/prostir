@@ -736,10 +736,10 @@ mod tests {
         assert_eq!(auto.new_scale(0.80, beside, &SCALES), 100);
     }
 
-    /// A PC that gives each monitor only some of the scales it offers (as Hyprland does,
-    /// by its size): asked another, it gives the nearest of those (the larger of two as
-    /// near) and says it is done, after `delay`. Asked over and over for `secs` seconds:
-    /// when each request was made, and the scales each monitor had, in turn.
+    /// A PC that gives each monitor only some of the scales it offers (by its size):
+    /// asked another, it gives the nearest of those (the larger of two as near) and says
+    /// it is done, after `delay`. Asked over and over for `secs` seconds: when each
+    /// request was made, and the scales each monitor had, in turn.
     fn nearest_given(
         auto: &mut Auto,
         row: &mut [Monitor],
