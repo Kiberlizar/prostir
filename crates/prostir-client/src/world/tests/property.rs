@@ -1400,7 +1400,7 @@ fn an_add_into_the_row_leaves_the_row_over_it_in_view() {
 /// does grow.
 #[test]
 fn enlarged_after_the_middle_one_is_gone_it_cuts_into_nothing() {
-    for (lined, magnet, sway) in [
+    for (lined, magnet, drift) in [
         (true, false, 0.0),
         (false, false, 0.0),
         (true, true, 0.0),
@@ -1408,7 +1408,7 @@ fn enlarged_after_the_middle_one_is_gone_it_cuts_into_nothing() {
         (false, true, 0.1),
     ] {
         for id in [1, 3] {
-            let case = format!("{id}, lined up {lined}, magnet {magnet}, sway {sway}");
+            let case = format!("{id}, lined up {lined}, magnet {magnet}, drift {drift}");
             let mut desk = Trial::new(&[(2560, 1440), (1440, 2560), (2560, 1440)]);
             let rect = [0, 0, 1920, 1080];
             desk.list.push(pc_display(101, (1920, 1080), rect));
@@ -1433,7 +1433,7 @@ fn enlarged_after_the_middle_one_is_gone_it_cuts_into_nothing() {
                 let sim = &mut desk.sim;
                 sim.world.resize(&sim.s, start * (1.0 + 0.8 * t), eye);
                 // The first hand still holds it, and turns it round the eye to face it.
-                let turn = Quat::from_rotation_y(-sway * t);
+                let turn = Quat::from_rotation_y(-drift * t);
                 let mut p = sim.world.place(thing).expect("placed");
                 p.position = turn * (from.position - eye) + eye;
                 p.rotation = layout::facing(p.position, eye);
