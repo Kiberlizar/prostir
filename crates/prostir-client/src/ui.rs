@@ -74,6 +74,9 @@ pub enum Picture {
     Recovering,
     /// It cannot be shown, for this reason (in the menu's words).
     NotShown(String),
+    /// The PC paused it for a while (its lock screen, a UAC prompt), for this reason
+    /// (in the menu's words): nothing is wrong, so it is not drawn as a fault.
+    Paused(String),
 }
 
 /// A display of the PC itself, with its switch.
@@ -3090,6 +3093,7 @@ fn monitor_list(s: &UiState, items: &mut Vec<Item>, lx: f32, lw: f32, mut y: f32
             ),
             Picture::Recovering => (WAIT, l.t("headset-video-trouble").to_owned()),
             Picture::NotShown(why) => (DANGER, why.clone()),
+            Picture::Paused(why) => (MUTED, why.clone()),
         };
         let mut info = text_in(
             primary.left() - lx - 10.0,

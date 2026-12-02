@@ -2012,6 +2012,44 @@ fn gazes(fx: &[Effect]) -> Vec<(Option<DisplayId>, u16, u16)> {
         .collect()
 }
 
+/// A monitor the PC paused (its lock screen) is told in the menu as what it is, not
+/// as a picture that failed, and shows again once the PC lists it running.
+#[test]
+fn a_paused_monitor_is_not_a_failed_picture() {
+    use prostir_proto::state::ErrorCode;
+    let mut sim = Sim::new();
+    sim.connect(&[1, 2]);
+    let picture = |sim: &Sim| {
+        crate::view::build(&sim.m)
+            .monitors
+            .into_iter()
+            .find(|m| m.id == k(2))
+            .map(|m| m.picture)
+    };
+    let list = |sim: &mut Sim, second: Display| {
+        let part = Displays {
+            displays: vec![monitor(1), second],
+            primary: Some(DisplayId(1)),
+        };
+        sim.net(NetEvent::Part(PC, HostMsg::Displays { part }));
+    };
+    list(
+        &mut sim,
+        Display {
+            state: DisplayState::Paused {
+                error: ErrorCode::LOCKED,
+            },
+            ..monitor(2)
+        },
+    );
+    let Some(ui::Picture::Paused(why)) = picture(&sim) else {
+        panic!("a paused monitor is not a failed one");
+    };
+    assert!(!why.is_empty());
+    list(&mut sim, monitor(2));
+    assert_eq!(picture(&sim), Some(ui::Picture::Shows));
+}
+
 /// A PC that takes the gaze (`GAZE`) hears which monitor is looked at, once for each
 /// time it changes (not every frame), and that none is looked at any more; the menu
 /// shows none of it.

@@ -74,7 +74,7 @@ pub fn build(m: &Model) -> UiState {
     let videos = m.videos();
     let picture = |id| {
         if let Some(error) = world.paused(id) {
-            return ui::Picture::NotShown(video::paused_text(error, m.texts()));
+            return ui::Picture::Paused(video::paused_text(error, m.texts()));
         }
         match videos.health(id) {
             Health::Fine => ui::Picture::Shows,
