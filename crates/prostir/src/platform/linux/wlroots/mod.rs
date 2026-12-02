@@ -20,6 +20,9 @@ use std::time::{Duration, Instant};
 
 use anyhow::Result;
 use log::{info, warn};
+use wayland_client::globals::{GlobalListContents, registry_queue_init};
+use wayland_client::protocol::wl_registry;
+use wayland_client::{Connection, Dispatch, QueueHandle};
 
 use crate::encoder::Encoder;
 use crate::platform::linux::{is_panel, screenshot as shot};
@@ -412,6 +415,37 @@ pub fn whole_pixel_scales(w: u32, h: u32) -> Scales {
             .filter_map(|p| u16::try_from(p).ok())
             .collect(),
     )
+}
+
+/// The interfaces the compositor of this session offers this program (one look at
+/// its registry, on a connection of its own); empty when it cannot be reached.
+pub fn protocols() -> Vec<String> {
+    let Ok(conn) = Connection::connect_to_env() else {
+        return Vec::new();
+    };
+    let Ok((globals, _queue)) = registry_queue_init::<Probe>(&conn) else {
+        return Vec::new();
+    };
+    globals
+        .contents()
+        .clone_list()
+        .into_iter()
+        .map(|g| g.interface)
+        .collect()
+}
+
+struct Probe;
+
+impl Dispatch<wl_registry::WlRegistry, GlobalListContents> for Probe {
+    fn event(
+        _: &mut Self,
+        _: &wl_registry::WlRegistry,
+        _: wl_registry::Event,
+        _: &GlobalListContents,
+        _: &Connection,
+        _: &QueueHandle<Self>,
+    ) {
+    }
 }
 
 /// A picture of `output` (or of every output) with `grim`.

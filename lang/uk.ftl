@@ -145,6 +145,10 @@ pc-kde-version = (KWin { $version })
 pc-kde-sandboxed = KWin { $version } не дає Prostir доступу до екрана, бо програма працює в пісочниці (Flatpak чи Snap). Запустіть Prostir із пакета чи зі збірки, поза пісочницею.
 pc-kde-not-offered = KWin не пропонує Prostir свій інтерфейс захоплення екрана. Якщо Plasma щойно оновлювалась, вийдіть і ввійдіть знову.
 
+## src/platform/linux/sway/mod.rs
+
+pc-sway-no-screencopy = Sway не дає Prostir захоплювати свої виходи (wlr-screencopy), тож віртуальні монітори додати не можна. Дисплеї цього ПК показувати можна.
+
 ## src/platform/linux/dialogs.rs
 
 pc-dialogs-a-headset-wants-to-connect-type =

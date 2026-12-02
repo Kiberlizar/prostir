@@ -7,7 +7,7 @@ use std::path::PathBuf;
 use anyhow::{Context, Result};
 
 use crate::platform::audio;
-use crate::platform::linux::hyprland;
+use crate::platform::linux::{hyprland, sway};
 
 /// Whether the laptop lid is open (true on machines without a lid).
 pub fn lid_open() -> bool {
@@ -115,11 +115,13 @@ pub fn watcher() -> Option<u32> {
     crate::platform::lock::holder(&runtime_dir().join("prostir.lock"), "watcher")
 }
 
-/// Removes what a run that crashed left behind: Hyprland's monitors (without the
-/// headset nobody sees their windows) and the sound devices.
+/// Removes what a run that crashed left behind: Hyprland's and Sway's monitors
+/// (without the headset nobody sees their windows) and the sound devices.
 pub fn clean_up_after_crash() {
     if hyprland::running() {
         hyprland::remove_leftovers();
+    } else if sway::present() {
+        sway::remove_leftovers();
     }
     audio::restore_after_crash();
 }
