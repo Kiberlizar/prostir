@@ -294,7 +294,13 @@ fn a_newer_pcs_tails_are_skipped() {
         _ => None,
     });
     assert_eq!(displays.displays.len(), 1, "{displays:?}");
-    assert!(pc.send_with_tail(HostMsg::command(ReqId(5), Command::Recenter), vec![1, 2, 3]));
+    // The fake PC takes commands once its session is in place, just after the
+    // snapshot went out.
+    let until = Instant::now() + Duration::from_secs(10);
+    while !pc.send_with_tail(HostMsg::command(ReqId(5), Command::Recenter), vec![1, 2, 3]) {
+        assert!(Instant::now() < until, "the fake PC never had a session");
+        std::thread::sleep(Duration::from_millis(10));
+    }
     let (req, asked) = wait(&rx, |e| match e {
         NetEvent::Command { req, asked, .. } => Some((req, asked)),
         _ => None,
