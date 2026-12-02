@@ -2526,6 +2526,7 @@ impl World {
         );
         // Of the group or held: those go along or are the hand's.
         let along = |k: DisplayKey| k == id || group.contains(&k) || self.slot_of(k).is_some();
+        let own = self.physical();
         seen && group.iter().all(|f| {
             let Some(was) = self.placements.get(f) else {
                 return true;
@@ -2534,7 +2535,11 @@ impl World {
             let bounds = self.bounds.loosened_for(was, aspect, head);
             let p = moved_along(was, before, after, scale);
             let at_first = moved_along(was, before, &taken, back);
-            layout::within(&p, aspect, head, self.floor, &bounds)
+            // The PC's own displays go along as one piece wherever the row takes them,
+            // as the hand could take the row back: one of them far out of reach does
+            // not keep the row where it is. Into another or over one, none goes.
+            let mine = own.iter().any(|o| o.0 == *f);
+            (mine || layout::within(&p, aspect, head, self.floor, &bounds))
                 && !self.worse_for(*f, (&at_first, &p), aspect, head, along)
         })
     }
@@ -2626,7 +2631,8 @@ impl World {
             if s.drag == Drag::Row && self.anchor_of(&group) == Some(id) {
                 group.retain(|f| *f != id);
                 // The PC's own displays go as one piece: one of them glued to the row
-                // takes the others along, glued to it or not.
+                // takes the others along, glued to it or not, and those whose picture
+                // is away for now too (they come back where they stand).
                 let own = self.physical();
                 if group.iter().any(|f| own.iter().any(|p| p.0 == *f)) {
                     for &(p, _) in own {
@@ -2634,7 +2640,6 @@ impl World {
                             && !group.contains(&p)
                             && Some(p) != held
                             && !self.groups[other].contains(&p)
-                            && self.streams.contains_key(&p)
                         {
                             group.push(p);
                         }

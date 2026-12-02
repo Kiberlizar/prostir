@@ -2926,6 +2926,64 @@ fn a_row_carries_all_the_pcs_displays_or_none() {
     assert!(along > 0, "the row glued to them carries them");
 }
 
+/// The same with one of the PC's own displays out of reach (7 m away, past the bounds)
+/// or its picture away for now: the row still goes where the hand takes it, and that
+/// display with the others, as it stood to them.
+#[test]
+fn a_row_takes_the_pcs_displays_out_of_reach_or_away() {
+    for away in [false, true] {
+        let (mut sim, sizes) = with_three_pc_displays();
+        sim.s.drag = Drag::Row;
+        sim.s.magnet = true;
+        if away {
+            sim.world.stream_ended(k(103));
+        } else {
+            let p = sim.world.placements.get_mut(&k(103)).expect("placed");
+            p.position = sim.head.0 + (p.position - sim.head.0).normalize() * 7.0;
+        }
+        sim.settled();
+        let was = sim.places();
+        // The monitor whose row the PC's displays are glued to.
+        let m = (1..=3)
+            .find(|m| {
+                let thing = Thing::Display(k(*m));
+                sim.world.hold(thing, &sim.s).expect("taken");
+                let carries = sim.world.groups.iter().flatten().any(|f| *f == k(101));
+                sim.world.cancel_holds(&sim.s);
+                carries
+            })
+            .expect("one carries them");
+        assert!(sim.places() == was, "{away}: nothing moved yet");
+        let thing = Thing::Display(k(m));
+        sim.world.hold(thing, &sim.s).expect("taken");
+        for step in 1..=10 {
+            let mut p = was[&k(m)];
+            p.position.y += 0.02 * step as f32;
+            sim.world.drag(&sim.s, thing, p, sim.head.0);
+        }
+        let lifted = sim.place(k(m)).position.y - was[&k(m)].position.y;
+        assert!((lifted - 0.2).abs() < 1e-3, "{away}: lifted {lifted}");
+        sim.world.let_go(thing, &sim.s, sim.now);
+        if away {
+            sim.stream(103, (1920, 1080));
+        }
+        sim.settled();
+        let to_first = |places: &HashMap<DisplayKey, Placement>, n: u32| {
+            let first = places[&k(101)];
+            first.rotation.inverse() * (places[&k(n)].position - first.position)
+        };
+        let now = sim.places();
+        for n in [102, 103] {
+            let (then, now) = (to_first(&was, n), to_first(&now, n));
+            assert!(
+                then.distance(now) < 1e-3,
+                "{away}: {n} stood {then:?}, now {now:?}"
+            );
+        }
+        none_cut(&sim, &sizes);
+    }
+}
+
 /// A monitor taken out of the middle of a row with "One monitor" comes out cleanly:
 /// the rest of the row stays exactly where it is, with the magnet on or off, none cuts
 /// into another, and put back where it was it sticks there again as it did, at its
