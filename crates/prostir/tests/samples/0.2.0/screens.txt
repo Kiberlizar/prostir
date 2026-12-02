@@ -1,0 +1,13 @@
+version 4
+next 133
+physical 100 edid "BOE 0x0a1c 0" connector eDP-1 builtin shown seen 1795000000
+physical 117 connector HDMI-A-1
+physical 118 edid "DEL 0xa0b9 4C5H2" connector DP-2 shown seen 1794000000
+row
+screen 0 2560x1440 at -1300 200
+screen 1 1440x2560@1.25 at 720 -40 auto primary
+row
+screen 2 1920x1080@1.5 at next -40 auto
+place 100 at 40
+row
+place 118

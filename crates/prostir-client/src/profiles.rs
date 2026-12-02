@@ -8,13 +8,15 @@
 
 #![forbid(unsafe_code)]
 
+use std::collections::BTreeMap;
+
 use glam::Vec3;
 use prostir_layout::space::Frame;
 use prostir_proto::state::{MAX_DISPLAY_NAME, Mode};
 
 use crate::ids::{DisplayKey, PcId};
 use crate::layout::{self, Arrangement, Key, Placement};
-use crate::persist::{self, LoadError, Skipped};
+use crate::persist::{self, File, LoadError, Skipped};
 
 /// Profiles kept at most: more than a menu can list without getting in the way.
 pub const MAX_PROFILES: usize = 20;
@@ -121,6 +123,17 @@ pub struct Profile {
     /// neighbours while they are moved about (see `prostir_layout::rows`). Only with
     /// places.
     pub rows: Vec<Vec<usize>>,
+    /// The lines of its section this version does not know (a newer version's), as
+    /// they were read: written back after the others. The profile saved over from
+    /// the current setup has none (a new snapshot, the old lines may be out of
+    /// date), one renamed or moved in the list takes them along, one deleted takes
+    /// them with it.
+    pub extra: Vec<String>,
+    /// What follows the words this version reads on a line of its section (a field a
+    /// newer version added to the end of a place, a frame, a shown display), by the
+    /// start of the line (`place 1`, `shown-place KEY`, `shown KEY`, `frame`): put
+    /// back on that line when it is written. Goes the way `extra` does.
+    pub tails: BTreeMap<String, String>,
 }
 
 /// The frame a profile's places are in: the eye at the origin, straight ahead -Z,
@@ -214,6 +227,8 @@ impl Profile {
                 .map(|_| ProfileFrame { tilt, radius }),
             places: places.unwrap_or_default(),
             rows,
+            extra: Vec::new(),
+            tails: BTreeMap::new(),
         }
     }
 
@@ -247,10 +262,12 @@ impl Profile {
         }
         for k in &self.shown {
             let _ = writeln!(out, "shown {k}");
+            self.tail_of(out, || format!("shown {k}"));
         }
         for (i, p) in self.places.iter().enumerate() {
             let _ = write!(out, "place {i}");
             layout::write_place(out, p, None);
+            self.tail_of(out, || format!("place {i}"));
         }
         // Lines of their own, by the display's key as `shown` has it: a version before
         // these passes them over, and one with them reads a profile without them. Only
@@ -259,10 +276,12 @@ impl Profile {
             for (k, p) in &self.shown_places {
                 let _ = write!(out, "shown-place {k}");
                 layout::write_place(out, p, None);
+                self.tail_of(out, || format!("shown-place {k}"));
             }
         }
         if let Some(f) = self.frame.filter(|_| !self.places.is_empty()) {
             let _ = writeln!(out, "frame {} {}", f.tilt, f.radius);
+            self.tail_of(out, || "frame".to_owned());
         }
         if !self.rows.is_empty() {
             out.push_str("rows ");
@@ -275,6 +294,24 @@ impl Profile {
                     let _ = write!(out, "{space}{i}");
                 }
             }
+            out.push('\n');
+        }
+        for line in &self.extra {
+            out.push_str(line);
+            out.push('\n');
+        }
+    }
+
+    /// What followed the line that starts with `start()` when it was read, put back on
+    /// it: it is the last line of `out`.
+    fn tail_of(&self, out: &mut String, start: impl FnOnce() -> String) {
+        if self.tails.is_empty() {
+            return;
+        }
+        if let Some(tail) = self.tails.get(&start()) {
+            out.pop();
+            out.push(' ');
+            out.push_str(tail);
             out.push('\n');
         }
     }
@@ -296,7 +333,7 @@ pub fn forget_pc(profiles: &mut Slots, pc: PcId) -> bool {
 /// How a line of a profile's section was taken.
 enum Took {
     Yes,
-    /// Not a line this version knows: passed over.
+    /// Not a line this version knows: kept in the profile.
     Unknown,
     /// A line it knows, with a value it cannot read (or a second one): the profile is
     /// not read.
@@ -314,6 +351,13 @@ struct Draft {
     frame: Option<ProfileFrame>,
     rows: Option<Vec<Vec<usize>>>,
     auto: Option<Vec<usize>>,
+    /// The lines it does not know, as they were.
+    extra: Vec<String>,
+    /// What follows the words it reads on a line, by the start of the line.
+    tails: BTreeMap<String, String>,
+    /// The section as it was read (its `[n]` line and the lines after it, without the
+    /// empty ones), for one that is kept whole (see [`parse`]).
+    raw: Vec<String>,
     /// A line it knows was not read: the profile is not read.
     bad: bool,
 }
@@ -335,27 +379,52 @@ impl Draft {
                     self.monitors.is_some()
                 }
             }
-            "shown" => DisplayKey::parse(rest)
-                .filter(|k| !self.shown.contains(k))
-                .map(|k| self.shown.push(k))
-                .is_some(),
-            "shown-place" => rest
-                .split_once(' ')
-                .and_then(|(k, p)| Some((DisplayKey::parse(k)?, layout::parse_place(p, false)?.0)))
-                .filter(|(k, _)| !self.shown_places.iter().any(|s| s.0 == *k))
-                .map(|place| self.shown_places.push(place))
-                .is_some(),
-            "place" => rest
-                .split_once(' ')
-                .and_then(|(i, p)| {
-                    Some((i.parse::<usize>().ok()?, layout::parse_place(p, false)?.0))
-                })
-                .filter(|(i, _)| !self.places.iter().any(|p| p.0 == *i))
-                .map(|place| self.places.push(place))
-                .is_some(),
+            "shown" => {
+                let (key, tail) = rest.split_once(' ').unwrap_or((rest, ""));
+                match DisplayKey::parse(key).filter(|k| !self.shown.contains(k)) {
+                    Some(key) => {
+                        self.shown.push(key);
+                        self.keep_tail(format!("shown {key}"), tail);
+                        true
+                    }
+                    None => false,
+                }
+            }
+            "shown-place" => {
+                let read = rest.split_once(' ').and_then(|(k, p)| {
+                    let (place, _, tail) = layout::parse_place(p, false)?;
+                    Some((DisplayKey::parse(k)?, place, tail))
+                });
+                match read.filter(|(k, ..)| !self.shown_places.iter().any(|s| s.0 == *k)) {
+                    Some((key, place, tail)) => {
+                        self.shown_places.push((key, place));
+                        self.keep_tail(format!("shown-place {key}"), tail);
+                        true
+                    }
+                    None => false,
+                }
+            }
+            "place" => {
+                let read = rest.split_once(' ').and_then(|(i, p)| {
+                    let (place, _, tail) = layout::parse_place(p, false)?;
+                    Some((i.parse::<usize>().ok()?, place, tail))
+                });
+                match read.filter(|(i, ..)| !self.places.iter().any(|p| p.0 == *i)) {
+                    Some((i, place, tail)) => {
+                        self.places.push((i, place));
+                        self.keep_tail(format!("place {i}"), tail);
+                        true
+                    }
+                    None => false,
+                }
+            }
             "frame" => {
                 self.frame.is_none() && {
-                    self.frame = parse_frame(rest);
+                    let frame = parse_frame(rest);
+                    self.frame = frame.map(|(frame, _)| frame);
+                    if let Some((_, tail)) = frame {
+                        self.keep_tail("frame".to_owned(), tail);
+                    }
                     self.frame.is_some()
                 }
             }
@@ -379,6 +448,14 @@ impl Draft {
         if read { Took::Yes } else { Took::Bad }
     }
 
+    /// What follows the words of the line that starts with `start`, kept to be put
+    /// back on it.
+    fn keep_tail(&mut self, start: String, tail: &str) {
+        if !tail.is_empty() {
+            self.tails.insert(start, tail.to_owned());
+        }
+    }
+
     /// The profile its lines make, if they make one: its monitors (rows of monitors it
     /// has, each once), and a place for each or none. A frame without places, or rows
     /// without them, say nothing and go; so do places of displays that are not shown,
@@ -390,14 +467,16 @@ impl Draft {
         if !self.places.iter().map(|p| p.0).eq(0..n) {
             self.places.clear();
         }
-        let rows = self
+        let mut rows = self
             .rows
             .filter(|_| !self.places.is_empty())
             .unwrap_or_default();
         let mut seen: Vec<usize> = rows.iter().flatten().copied().collect();
         seen.sort_unstable();
+        // Rows that name a monitor twice, or one it does not have, say nothing, as
+        // places and Auto of such do: the profile is read without them.
         if seen.windows(2).any(|w| w[0] == w[1]) || seen.last().is_some_and(|&i| i >= n) {
-            return None;
+            rows.clear();
         }
         // Monitors it does not have, or one twice, say nothing: none in Auto.
         let mut auto = self.auto.unwrap_or_default();
@@ -423,6 +502,8 @@ impl Draft {
             frame: self.frame.filter(|_| !self.places.is_empty()),
             places: self.places.into_iter().map(|p| p.1).collect(),
             rows,
+            extra: self.extra,
+            tails: self.tails,
         })
     }
 }
@@ -456,13 +537,18 @@ fn parse_monitors(text: &str) -> Option<(Vec<Mode>, u8)> {
     Some((monitors, primary?))
 }
 
-/// `tilt radius`: a tilt between straight down and straight up, a circle.
-fn parse_frame(text: &str) -> Option<ProfileFrame> {
-    let (tilt, radius) = text.split_once(' ')?;
-    Some(ProfileFrame {
-        tilt: layout::parse_tilt(tilt)?,
-        radius: layout::parse_radius(radius)?,
-    })
+/// `tilt radius`: a tilt between straight down and straight up, a circle; and what
+/// follows them, if anything.
+fn parse_frame(text: &str) -> Option<(ProfileFrame, &str)> {
+    let (tilt, rest) = text.split_once(' ')?;
+    let (radius, tail) = rest.split_once(' ').unwrap_or((rest, ""));
+    Some((
+        ProfileFrame {
+            tilt: layout::parse_tilt(tilt)?,
+            radius: layout::parse_radius(radius)?,
+        },
+        tail,
+    ))
 }
 
 /// `0 1 2 / 3 4`: rows of places in a profile's monitors.
@@ -527,69 +613,110 @@ pub fn stand(place: Placement, frame: Option<ProfileFrame>, now: (Vec3, f32)) ->
 /// ```
 ///
 /// The numbers of the sections give the order (files of the builds with three
-/// slots may skip a number). A file without the format line is not read at all.
-/// Within, a line this version does not know is passed over; a profile with a line it
-/// knows but cannot read (or a second `[n]` of the same number) is not read, and the
-/// others are; past [`MAX_PROFILES`], the last ones are not read. What was passed over
-/// comes back counted.
+/// slots may skip a number); sections of one number follow each other as they stand,
+/// each a profile (the profiles are numbered anew when written). A file without the
+/// format line is not read at all (a newer format's is left alone, see `persist`).
+/// Within, a line of a profile whose first word this version does not know is kept in
+/// the profile (see [`Profile::extra`]), and so is what follows the words it reads on a
+/// line of fixed length (see [`Profile::tails`]). What is not a profile of this
+/// version's is kept in what comes back, as it was, to be written again: lines before
+/// the first section (after the format line), and whole sections (at the end, each
+/// after an empty line, in their order): those past [`MAX_PROFILES`] (their number
+/// never below `MAX_PROFILES`, so that they stay behind the profiles written before
+/// them), one with a line it knows but cannot read, one whose number is not one. The
+/// profiles read are the others; what was passed over comes back counted (a section
+/// once, at its `[n]` line).
 pub fn parse(text: &str) -> Result<(Slots, Skipped), LoadError> {
-    let mut read = std::collections::BTreeMap::<usize, (usize, Profile)>::new();
+    let mut read = Vec::<Section>::new();
     let mut skipped = Skipped::default();
-    // The section being read: its number and the line it starts on; `None` for lines
-    // that belong to no section that is read.
-    let mut current: Option<(usize, usize, Draft)> = None;
-    let finish = |section: Option<(usize, usize, Draft)>,
-                  read: &mut std::collections::BTreeMap<usize, (usize, Profile)>,
-                  skipped: &mut Skipped| {
-        if let Some((slot, n, draft)) = section {
-            match draft.profile() {
-                Some(profile) => {
-                    read.insert(slot, (n, profile));
-                }
-                None => skipped.line(n),
-            }
-        }
-    };
-    let mut numbers = std::collections::BTreeSet::new();
-    for (n, line) in persist::body(text)? {
+    // Sections kept whole, with the line each starts on.
+    let mut whole: Vec<(usize, Vec<String>)> = Vec::new();
+    // The section being read: its number (none: it is not a profile), the line it
+    // starts on, and its lines.
+    let mut current: Option<(Option<usize>, usize, Draft)> = None;
+    for (n, line) in persist::body(File::Profiles, text)? {
         if line.is_empty() {
             continue;
         }
         if let Some(slot) = line.strip_prefix('[').and_then(|l| l.strip_suffix(']')) {
-            finish(current.take(), &mut read, &mut skipped);
-            let slot = slot.parse::<usize>().ok().filter(|i| numbers.insert(*i));
-            match slot {
-                Some(slot) => current = Some((slot, n, Draft::default())),
-                None => skipped.line(n),
-            }
+            finish(current.take(), &mut read, &mut whole, &mut skipped);
+            let draft = Draft {
+                raw: vec![line.to_string()],
+                ..Draft::default()
+            };
+            current = Some((slot.parse::<usize>().ok(), n, draft));
             continue;
         }
         match &mut current {
-            Some((_, _, draft)) => match draft.line(line) {
-                Took::Yes => {}
-                Took::Unknown => skipped.line(n),
-                Took::Bad => draft.bad = true,
-            },
-            None => skipped.line(n),
+            Some((slot, _, draft)) => {
+                draft.raw.push(line.to_string());
+                // The lines of a section that is no profile are not read.
+                if slot.is_some() {
+                    match draft.line(&line) {
+                        Took::Yes => {}
+                        Took::Unknown => draft.extra.push(line.to_string()),
+                        Took::Bad => draft.bad = true,
+                    }
+                }
+            }
+            None => skipped.kept.head_line(&line),
         }
     }
-    finish(current, &mut read, &mut skipped);
+    finish(current, &mut read, &mut whole, &mut skipped);
+    // By number, and as they stand within one.
+    read.sort_by_key(|(slot, n, ..)| (*slot, *n));
     let mut out = empty();
-    for (n, profile) in read.into_values() {
+    for (slot, n, profile, mut raw) in read {
         if out.len() < MAX_PROFILES {
             out.push(profile);
         } else {
-            skipped.line(n);
+            if slot < MAX_PROFILES
+                && let Some(header) = raw.first_mut()
+            {
+                *header = format!("[{MAX_PROFILES}]");
+            }
+            whole.push((n, raw));
+        }
+    }
+    whole.sort_by_key(|(n, _)| *n);
+    for (_, raw) in &whole {
+        // As `write_text` puts a section: an empty line, then the section.
+        skipped.kept.line("");
+        for line in raw {
+            skipped.kept.line(line);
         }
     }
     Ok((out, skipped))
+}
+
+/// A section read: its number, the line it starts on, the profile, its lines.
+type Section = (usize, usize, Profile, Vec<String>);
+
+/// The end of a section: a profile, or a section to be kept whole (and counted).
+fn finish(
+    section: Option<(Option<usize>, usize, Draft)>,
+    read: &mut Vec<Section>,
+    whole: &mut Vec<(usize, Vec<String>)>,
+    skipped: &mut Skipped,
+) {
+    let Some((slot, n, mut draft)) = section else {
+        return;
+    };
+    let raw = std::mem::take(&mut draft.raw);
+    match slot.and_then(|slot| Some((slot, draft.profile()?))) {
+        Some((slot, profile)) => read.push((slot, n, profile, raw)),
+        None => {
+            skipped.line(n);
+            whole.push((n, raw));
+        }
+    }
 }
 
 /// The text of `profiles.txt` (see [`parse`]), added to `out` (a buffer kept between
 /// saves).
 pub fn write_text(out: &mut String, profiles: &Slots) {
     use std::fmt::Write as _;
-    persist::write_format(out);
+    persist::write_format(File::Profiles, out);
     for (i, p) in profiles.iter().enumerate() {
         let _ = writeln!(out, "\n[{i}]");
         p.write_text(out);
@@ -645,6 +772,8 @@ mod tests {
                 radius: 1.3,
             }),
             rows: vec![vec![0, 1], vec![2]],
+            extra: Vec::new(),
+            tails: BTreeMap::new(),
         }
     }
 
@@ -706,7 +835,7 @@ mod tests {
     }
 
     /// The files of the builds with three slots, numbers skipped, read in their order;
-    /// more than [`MAX_PROFILES`]: the last ones are passed over.
+    /// more than [`MAX_PROFILES`]: the last ones are not profiles here, but kept whole.
     #[test]
     fn slots_become_a_list() {
         let good = "monitors *2560x1440\n";
@@ -723,7 +852,11 @@ mod tests {
         });
         let (profiles, skipped) = parse(&format!("format 2\n{many}")).unwrap();
         assert_eq!(profiles.len(), MAX_PROFILES);
-        assert_eq!(skipped.count, 2);
+        assert_eq!(skipped.count, 0);
+        assert_eq!(
+            skipped.kept.as_str(),
+            format!("\n[20]\n{good}\n[21]\n{good}")
+        );
     }
 
     #[test]
@@ -747,6 +880,8 @@ mod tests {
                 radius: 1.35,
             }),
             rows: Vec::new(),
+            extra: Vec::new(),
+            tails: BTreeMap::new(),
         });
         let back = read(&text_of(&profiles));
         assert_eq!(back[0], profiles[0]);
@@ -924,25 +1059,31 @@ mod tests {
         assert_eq!(p.shown.len(), 3, "still shown");
     }
 
-    /// Files of 0.1 and of the builds before this format are not read at all. Within
-    /// one, a line this version does not know is passed over and the rest read as
-    /// without it; a profile with a line it knows but cannot read is not read, and
-    /// the others are; lines before any slot, a slot twice or out of range are passed
-    /// over too. A file of another system's line ends reads the same.
+    /// Files of 0.1 and of the builds before this format are not read at all, one of
+    /// a newer format is none of this version's to read. Within one, a line this
+    /// version does not know is kept in its profile and the rest read as without it;
+    /// a profile with a line it knows but cannot read is not read, and the others
+    /// are; lines before any slot and a slot that is not a number are no profiles, and
+    /// kept. A file of another system's line ends reads the same.
     #[test]
     fn what_is_not_read() {
         let old = "[0]\nmonitors 2560x1440 *1440x2560\nmirror on\npreset wall\n";
         assert_eq!(parse(old).err(), Some(LoadError::Format));
         assert_eq!(parse("").err(), Some(LoadError::Format));
+        assert_eq!(parse("format 3\n[0]\n").err(), Some(LoadError::Newer(3)));
         let place = "0 0 -1 0 0 0 1 1.2";
         let two = format!("monitors 2560x1440 *2560x1440\nplace 0 {place}\nplace 1 {place}\n");
         let good = format!("{two}frame 0 1.3\n");
         let profile = read(&format!("format 2\n[0]\n{good}"))[0].clone();
-        // Unknown lines: passed over, the profile read as without them.
+        // Unknown lines: kept in the profile, which is read as without them.
         for extra in ["preset wall\n", "mirror on\n", "lens 2\n"] {
             let (slots, skipped) = parse(&format!("format 2\n[0]\n{good}{extra}")).unwrap();
-            assert_eq!(slots.first(), Some(&profile), "{extra:?}");
-            assert_eq!((skipped.count, skipped.first), (1, Some(7)), "{extra:?}");
+            let kept = Profile {
+                extra: vec![extra.trim_end().to_owned()],
+                ..profile.clone()
+            };
+            assert_eq!(slots.first(), Some(&kept), "{extra:?}");
+            assert!(skipped.is_empty(), "{extra:?}");
         }
         let crlf = format!("format 2\n[0]\n{good}").replace('\n', "\r\n");
         assert_eq!(read(crlf.trim_end()).first(), Some(&profile));
@@ -952,6 +1093,12 @@ mod tests {
         ));
         let one = &one[0];
         assert!(one.places.is_empty() && one.frame.is_none());
+        // Rows of a monitor it does not have, or one that names a monitor twice, say
+        // nothing: the profile is read.
+        for rows in ["rows 0 2\n", "rows 0 / 0 1\n"] {
+            let (slots, _) = parse(&format!("format 2\n[0]\n{good}{rows}")).unwrap();
+            assert_eq!(slots.first(), Some(&profile), "{rows}");
+        }
         // A value it cannot read: that profile only.
         let many = ["1920x1080"; 11].join(" ");
         for bad in [
@@ -963,8 +1110,6 @@ mod tests {
             "monitors *2560x1440\nshown 3\n".to_owned(),
             format!("monitors 2560x1440 *2560x1440\nplace 0 {place}\nplace 0 {place}\n"),
             format!("monitors *2560x1440\nplace x {place}\n"),
-            format!("{good}rows 0 2\n"),
-            format!("{good}rows 0 / 0 1\n"),
             format!("{good}rows 0 x\n"),
             format!("{good}frame 0 1.3\n"),
             format!("{two}frame 2 1.3\n"),
@@ -980,14 +1125,169 @@ mod tests {
             );
             assert_eq!(skipped.first, Some(2), "{bad:?}");
         }
-        // Lines before any section, a section twice or not a number: passed over.
+        // Lines before any section and a section that is not a number are no
+        // profiles, and kept as they were; a section of a number twice is a profile.
         let (slots, skipped) = parse(&format!(
             "format 2\n{good}[0]\n{good}[0]\n{good}[x]\n{good}"
         ))
         .unwrap();
-        assert_eq!(slots, [profile]);
-        assert_eq!(skipped.first, Some(2));
-        assert!(skipped.count >= 3);
+        assert_eq!(slots, [profile.clone(), profile]);
+        assert_eq!((skipped.count, skipped.first), (1, Some(16)));
+        assert_eq!(skipped.kept.head_str(), good);
+        assert_eq!(skipped.kept.as_str(), format!("\n[x]\n{good}"));
+    }
+
+    /// Sections of one number are all profiles, in the order they stand, and the file
+    /// is the same from the first write on: the profiles are numbered anew, so a kept
+    /// section never takes the number of one that is gone (`[0]` `[5]` `[5]` `[5]` was
+    /// 2, 3, then 4 profiles over restarts). Sections kept whole stay so; those past the
+    /// limit stay behind, whatever their number.
+    #[test]
+    fn sections_of_one_number_are_all_profiles() {
+        let section = |name: &str| format!("\n[5]\nname {name}\nmonitors *2560x1440\n");
+        let text = format!(
+            "format 2\n\n[0]\nname a\nmonitors *2560x1440\n{}{}{}",
+            section("b"),
+            section("c"),
+            section("d")
+        );
+        let names = |slots: &Slots| -> Vec<String> {
+            slots.iter().map(|p| p.name.clone().unwrap()).collect()
+        };
+        let mut text = text;
+        let mut first = None;
+        for restart in 0..4 {
+            let (slots, skipped) = parse(&text).unwrap();
+            assert_eq!(names(&slots), ["a", "b", "c", "d"], "restart {restart}");
+            assert!(skipped.is_empty() && skipped.kept.is_empty());
+            let again = text_of(&slots);
+            assert_eq!(
+                *first.get_or_insert_with(|| again.clone()),
+                again,
+                "restart {restart}"
+            );
+            text = again;
+        }
+        // The same number past the limit: the profiles first, in order; the others
+        // kept whole, behind them, with a number from the limit up.
+        let many = (0..MAX_PROFILES + 2).fold(String::from("format 2\n"), |all, i| {
+            all + &format!("\n[0]\nname n{i}\nmonitors *2560x1440\n")
+        });
+        let mut text = many;
+        for restart in 0..3 {
+            let (slots, skipped) = parse(&text).unwrap();
+            assert_eq!(slots.len(), MAX_PROFILES, "restart {restart}");
+            for (i, p) in slots.iter().enumerate() {
+                assert_eq!(p.name.as_deref(), Some(format!("n{i}").as_str()));
+            }
+            let kept = format!(
+                "\n[{MAX_PROFILES}]\nname n{}\nmonitors *2560x1440\n\n[{MAX_PROFILES}]\nname n{}\nmonitors *2560x1440\n",
+                MAX_PROFILES,
+                MAX_PROFILES + 1
+            );
+            assert_eq!(skipped.kept.as_str(), kept, "restart {restart}");
+            let mut written = text_of(&slots);
+            let mut k = skipped.kept;
+            k.apply(&mut written);
+            text = written;
+        }
+    }
+
+    /// What is no profile of this version's is kept as it was, and comes back when the
+    /// file is written: lines before the first section (right after the format line),
+    /// and sections whole at the end (each after an empty line, in their order) that are
+    /// of a number that is not one, or with a line it knows but cannot read. Written and
+    /// read again, it is the same, and a profile next to them is read as without them.
+    #[test]
+    fn what_is_no_profile_is_kept_whole() {
+        let good = "monitors *2560x1440\n";
+        let bad = "monitors *2560x1440\nmonitors *1x1\nlens 2\n";
+        let text = format!(
+            "format 2\nfirst 1\nsecond 2\n[0]\n{good}\n[x]\nlens 3\n{good}\n[1]\n{bad}\
+             \n[2]\n{good}bend 4\n"
+        );
+        let (slots, skipped) = parse(&text).unwrap();
+        assert_eq!(slots.len(), 2);
+        assert_eq!(slots[1].extra, ["bend 4"]);
+        // The two sections, once each, at their `[n]` lines.
+        assert_eq!((skipped.count, skipped.first), (2, Some(7)));
+        assert_eq!(skipped.kept.head_str(), "first 1\nsecond 2\n");
+        let whole = format!("\n[x]\nlens 3\n{good}\n[1]\n{bad}");
+        assert_eq!(skipped.kept.as_str(), whole);
+        let mut written = text_of(&slots);
+        let mut kept = skipped.kept;
+        kept.apply(&mut written);
+        assert_eq!(
+            written,
+            format!("format 2\nfirst 1\nsecond 2\n\n[0]\n{good}\n[1]\n{good}bend 4\n{whole}")
+        );
+        // Again: the same profiles, the same lines kept, the same text.
+        let (again, skipped) = parse(&written).unwrap();
+        assert_eq!(again, slots);
+        assert_eq!(skipped.kept.head_str(), "first 1\nsecond 2\n");
+        assert_eq!(skipped.kept.as_str(), whole);
+        let mut twice = text_of(&again);
+        let mut kept = skipped.kept;
+        kept.apply(&mut twice);
+        assert_eq!(twice, written);
+    }
+
+    /// What a newer version put after the words of a line of fixed length (`place`,
+    /// `shown-place`, `shown`, `frame`) is kept with the profile and put back on that
+    /// line, whatever the profile is called; a profile saved anew from the setup has
+    /// none. The profile is read whole, nothing is passed over.
+    #[test]
+    fn a_field_added_to_a_line_stays_on_it() {
+        let text = "format 2\n\n[0]\nname Work\nmonitors *2560x1440 1440x2560\n\
+                    shown 0123456789abcdef:100 hidden\n\
+                    place 0 -1 0 -0.9 0 0 0 1 0.77 roll 0.1\n\
+                    place 1 1 0 -0.9 0 0 0 1 0.43 a b c\n\
+                    shown-place 0123456789abcdef:100 0 -0.8 -1 0 0 0 1 0.6 note\n\
+                    frame 0 1.3 soft edge\n\
+                    rows 0 1\nbend 4\n";
+        let (mut slots, skipped) = parse(text).unwrap();
+        assert!(skipped.is_empty() && skipped.kept.is_empty());
+        let p = &slots[0];
+        assert_eq!(p.tails.len(), 5);
+        assert_eq!(p.tails["place 0"], "roll 0.1");
+        assert_eq!(p.tails["frame"], "soft edge");
+        assert_eq!(
+            (p.places.len(), p.shown.len(), p.shown_places.len()),
+            (2, 1, 1)
+        );
+        assert_eq!(text_of(&slots), text);
+        // Named anew, it is still there; a second profile has none of it.
+        slots[0].name = Some("Home".into());
+        assert_eq!(text_of(&slots), text.replace("name Work", "name Home"));
+        // A place that is not one (a width of nothing) is still no place: the profile
+        // is not read, and is kept whole, with what follows its words.
+        let bad = text.replace("0.77 roll 0.1", "0 roll 0.1");
+        let (read, skipped) = parse(&bad).unwrap();
+        assert!(read.is_empty());
+        assert_eq!((skipped.count, skipped.first), (1, Some(3)));
+        assert!(
+            skipped
+                .kept
+                .as_str()
+                .contains("place 0 -1 0 -0.9 0 0 0 1 0 roll 0.1\n")
+        );
+        // Nothing of it with the current setup saved over it.
+        let live = Arrangement {
+            placements: std::iter::once((7, place(0.0))).collect(),
+            sizes: std::collections::HashMap::new(),
+            center: Some((Vec3::ZERO, 0.0)),
+            radius: Some(1.3),
+            tilt: 0.0,
+        };
+        let saved = Profile::of(
+            &[(7_u32, Mode::new(2560, 1440))],
+            Some(7),
+            Vec::new(),
+            &live,
+            None,
+            &[],
+        );
+        assert!(saved.tails.is_empty() && saved.extra.is_empty());
     }
 
     /// A PC forgotten leaves the profiles that showed its displays, and only its own.

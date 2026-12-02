@@ -1,0 +1,16 @@
+format 2
+
+[0]
+name Робота
+monitors 2560x1440 *2560x1440@150 1440x2560
+auto 0 2
+shown 0123456789abcdef:100
+place 0 -1.1 0 -0.9 0 0.28 0 0.96 0.77
+place 1 0 0 -1.2 0 0 0 1 0.77
+place 2 1 0 -0.95 0 -0.28 0 0.96 0.43
+shown-place 0123456789abcdef:100 0 -0.8 -1 0 0 0 1 0.6
+frame 0 1.3
+rows 0 1 2
+
+[1]
+monitors *3840x2160

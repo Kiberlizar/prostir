@@ -6,7 +6,7 @@ use glam::{Quat, Vec3};
 
 use super::{Key, Placement};
 use crate::ids::{DisplayKey, PcId};
-use crate::persist::{self, LoadError, Skipped};
+use crate::persist::{self, File, LoadError, Skipped};
 
 /// The desk arrangement: where the user put the monitors and the PCs' own displays.
 /// Read from `layout.txt` once at the start and held in memory from then on (the file
@@ -73,13 +73,18 @@ impl Desk {
     ///
     /// A `rows` line is the rows one PC's desktop was last laid out by, top to bottom
     /// (`/` between them), each left to right. `by-hand` says a hand put the PC's own
-    /// displays where they stand, and each `allowed` line (one of them, a monitor, how
-    /// deep from the eye and leaning) a pair that may stay seen into each other so.
+    /// displays where they stand, and `allowed` the pairs (one of them, a monitor, how
+    /// deep from the eye and leaning; `/` between them) that may stay seen into each
+    /// other so.
     ///
-    /// A file without the format line is not read at all. Within, a line this
-    /// version does not know, or one whose value it cannot read, is passed over (and
-    /// counted in what comes back): a display without its line is placed afresh, the
-    /// center and the circle without theirs are the usual ones.
+    /// A file without the format line is not read at all (a newer format's is left
+    /// alone, see `persist`). Within, a line whose first word this version does not
+    /// know is kept (in what comes back) to be written after the file's own lines; so
+    /// is what follows the words it reads on a line of fixed length (the size of a
+    /// place, `center`, `radius`, `tilt`, `cinema`), to be put back on that line; one
+    /// whose value it cannot read is passed over (and counted): a display without its
+    /// line is placed afresh, the center and the circle without theirs are the usual
+    /// ones.
     pub fn parse(text: &str) -> Result<(Self, Skipped), LoadError> {
         let mut saved = Arrangement::default();
         let mut cinema = None;
@@ -87,70 +92,99 @@ impl Desk {
         let mut tilt_read = false;
         let (mut pc_by_hand, mut pc_allowed) = (false, Vec::new());
         let mut skipped = Skipped::default();
-        for (n, line) in persist::body(text)? {
+        // The first word of each line with more on it than is read, and that more.
+        let mut pending: Vec<(String, String)> = Vec::new();
+        for (n, line) in persist::body(File::Desk, text)? {
             if line.is_empty() {
                 continue;
             }
-            let (word, rest) = line.split_once(' ').unwrap_or((line, ""));
-            let read = match word {
+            let (word, rest) = line.split_once(' ').unwrap_or((&line, ""));
+            // The line as this version writes it starts with `head`; what a newer
+            // version added to its end is `Some(tail)`. None: the line is not read.
+            let mut head = word.to_owned();
+            let read: Option<&str> = match word {
                 "center" => {
-                    saved.center.is_none() && {
-                        saved.center = parse_center(rest);
+                    let (own, tail) = split_after(rest, 4);
+                    let read = saved.center.is_none() && {
+                        saved.center = parse_center(own);
                         saved.center.is_some()
-                    }
+                    };
+                    read.then_some(tail)
                 }
                 "radius" => {
-                    saved.radius.is_none() && {
-                        saved.radius = parse_radius(rest);
+                    let (own, tail) = split_after(rest, 1);
+                    let read = saved.radius.is_none() && {
+                        saved.radius = parse_radius(own);
                         saved.radius.is_some()
-                    }
+                    };
+                    read.then_some(tail)
                 }
                 "tilt" => {
-                    !tilt_read && {
+                    let (own, tail) = split_after(rest, 1);
+                    let read = !tilt_read && {
                         tilt_read = true;
-                        parse_tilt(rest).map(|t| saved.tilt = t).is_some()
-                    }
+                        parse_tilt(own).map(|t| saved.tilt = t).is_some()
+                    };
+                    read.then_some(tail)
                 }
                 "cinema" => {
-                    cinema.is_none() && {
-                        cinema = DisplayKey::parse(rest);
+                    let (own, tail) = split_after(rest, 1);
+                    let read = cinema.is_none() && {
+                        cinema = DisplayKey::parse(own);
                         cinema.is_some()
-                    }
+                    };
+                    read.then_some(tail)
                 }
                 "by-hand" => {
                     pc_by_hand = true;
-                    rest.is_empty()
+                    Some(rest)
                 }
-                "allowed" => parse_allowed(rest).map(|a| pc_allowed.push(a)).is_some(),
+                "allowed" => pc_allowed
+                    .is_empty()
+                    .then(|| parse_allowed(rest))
+                    .flatten()
+                    .map(|a| pc_allowed = a)
+                    .map(|()| ""),
                 "rows" => parse_rows(rest)
                     .filter(|(pc, _)| !rows.contains_key(pc))
                     .map(|(pc, r)| rows.insert(pc, r))
-                    .is_some(),
+                    .map(|_| ""),
+                // Not a display either: a line of a newer version.
+                _ if DisplayKey::parse(word).is_none() => {
+                    skipped.kept.line(&line);
+                    continue;
+                }
                 _ => DisplayKey::parse(word)
                     .filter(|key| !saved.placements.contains_key(key))
                     .zip(parse_place(rest, true))
-                    .map(|(key, (p, size))| {
+                    .map(|(key, (p, size, tail))| {
                         saved.placements.insert(key, p);
                         if let Some(size) = size {
                             saved.sizes.insert(key, size);
                         }
-                    })
-                    .is_some(),
+                        head = key.to_string();
+                        tail
+                    }),
             };
-            if !read {
-                skipped.line(n);
+            match read {
+                Some("") => {}
+                Some(tail) => pending.push((head, tail.to_owned())),
+                None => skipped.line(n),
             }
         }
-        Ok((
-            Self {
-                saved,
-                cinema,
-                rows,
-                pc_by_hand,
-                pc_allowed,
-            },
-            skipped,
-        ))
+        let desk = Self {
+            saved,
+            cinema,
+            rows,
+            pc_by_hand,
+            pc_allowed,
+        };
+        if !pending.is_empty() {
+            let mut written = String::new();
+            desk.write_text(&mut written);
+            skipped.kept.line_tails(&pending, &written);
+        }
+        Ok((desk, skipped))
     }
 
     /// Whether a hand put the PC's own displays where they stand, and the pairs that
@@ -277,7 +311,7 @@ impl Desk {
     pub fn write_text(&self, out: &mut String) {
         use std::fmt::Write as _;
         let saved = &self.saved;
-        persist::write_format(out);
+        persist::write_format(File::Desk, out);
         if let Some((eye, yaw)) = saved.center {
             let _ = writeln!(out, "center {} {} {} {yaw}", eye.x, eye.y, eye.z);
         }
@@ -305,8 +339,16 @@ impl Desk {
         if self.pc_by_hand {
             out.push_str("by-hand\n");
         }
-        for (a, b, eye, lean) in &self.pc_allowed {
-            let _ = writeln!(out, "allowed {a} {b} {eye} {lean}");
+        if !self.pc_allowed.is_empty() {
+            out.push_str("allowed");
+            for (i, (a, b, eye, lean)) in self.pc_allowed.iter().enumerate() {
+                let _ = write!(
+                    out,
+                    "{} {a} {b} {eye} {lean}",
+                    if i > 0 { " /" } else { "" }
+                );
+            }
+            out.push('\n');
         }
         for key in ascending(&saved.placements) {
             if let Some(p) = saved.placements.get(&key) {
@@ -317,16 +359,20 @@ impl Desk {
     }
 }
 
-/// `k k eye lean`: a pair of the PC's own displays and a monitor that may stay seen
-/// into each other so deep (see [`Desk::parse`]).
-fn parse_allowed(text: &str) -> Option<(DisplayKey, DisplayKey, f64, f64)> {
-    let mut words = text.split(' ');
-    let a = DisplayKey::parse(words.next()?)?;
-    let b = DisplayKey::parse(words.next()?)?;
-    let eye: f64 = words.next()?.parse().ok()?;
-    let lean: f64 = words.next()?.parse().ok()?;
-    let fine = |d: f64| d.is_finite() && (0.0..=2.0).contains(&d);
-    (words.next().is_none() && fine(eye) && fine(lean)).then_some((a, b, eye, lean))
+/// `k k eye lean / k k eye lean`: the pairs of the PC's own displays and monitors that
+/// may stay seen into each other so deep (see [`Desk::parse`]).
+fn parse_allowed(text: &str) -> Option<Vec<(DisplayKey, DisplayKey, f64, f64)>> {
+    text.split(" / ")
+        .map(|pair| {
+            let mut words = pair.split(' ');
+            let a = DisplayKey::parse(words.next()?)?;
+            let b = DisplayKey::parse(words.next()?)?;
+            let eye: f64 = words.next()?.parse().ok()?;
+            let lean: f64 = words.next()?.parse().ok()?;
+            let fine = |d: f64| d.is_finite() && (0.0..=2.0).contains(&d);
+            (words.next().is_none() && fine(eye) && fine(lean)).then_some((a, b, eye, lean))
+        })
+        .collect()
 }
 
 /// `k k / k`: the rows of one PC's desktop (see [`Desk::parse`]), each display once,
@@ -350,7 +396,8 @@ fn parse_rows(text: &str) -> Option<(PcId, Vec<Vec<DisplayKey>>)> {
 }
 
 /// Where the keyboard window lies, as `keyboard.txt` keeps it (none: placed in front
-/// of the user when it shows):
+/// of the user when it shows); a line that is not the keyboard's is a newer version's
+/// and is kept (in what comes back), and so is what follows the width on the keyboard's:
 ///
 /// ```text
 /// format 2
@@ -358,19 +405,32 @@ fn parse_rows(text: &str) -> Option<(PcId, Vec<Vec<DisplayKey>>)> {
 /// ```
 pub fn parse_keyboard(text: &str) -> Result<(Option<Placement>, Skipped), LoadError> {
     let mut place = None;
+    let mut pending = Vec::new();
     let mut skipped = Skipped::default();
-    for (n, line) in persist::body(text)? {
+    for (n, line) in persist::body(File::Keyboard, text)? {
         if line.is_empty() {
             continue;
         }
-        let p = line
-            .strip_prefix("keyboard ")
-            .and_then(|rest| parse_place(rest, false))
-            .filter(|_| place.is_none());
+        let (word, rest) = line.split_once(' ').unwrap_or((&line, ""));
+        if word != "keyboard" {
+            skipped.kept.line(&line);
+            continue;
+        }
+        let p = parse_place(rest, false).filter(|_| place.is_none());
         match p {
-            Some((p, _)) => place = Some(p),
+            Some((p, _, tail)) => {
+                place = Some(p);
+                if !tail.is_empty() {
+                    pending.push(("keyboard".to_owned(), tail.to_owned()));
+                }
+            }
             None => skipped.line(n),
         }
+    }
+    if let Some(place) = place.filter(|_| !pending.is_empty()) {
+        let mut written = String::new();
+        write_keyboard(&mut written, &place);
+        skipped.kept.line_tails(&pending, &written);
     }
     Ok((place, skipped))
 }
@@ -378,7 +438,7 @@ pub fn parse_keyboard(text: &str) -> Result<(Option<Placement>, Skipped), LoadEr
 /// The text of `keyboard.txt` for the window at `place` (see [`parse_keyboard`]),
 /// added to `out`.
 pub fn write_keyboard(out: &mut String, place: &Placement) {
-    persist::write_format(out);
+    persist::write_format(File::Keyboard, out);
     out.push_str("keyboard");
     write_place(out, place, None);
 }
@@ -416,31 +476,54 @@ pub(crate) fn write_place(out: &mut String, p: &Placement, size: Option<PixelSiz
 
 /// `x y z qx qy qz qw width`, then (when `sized`) the stream size it was placed for
 /// if there is one (`2560x1440`), as [`write_place`] writes them: a position and a
-/// turn that are numbers, a width above nothing.
-pub(crate) fn parse_place(text: &str, sized: bool) -> Option<(Placement, Option<PixelSize>)> {
-    let mut words = text.split(' ');
-    let n = numbers::<8>(&mut words)?;
-    let size = match words.next() {
-        None => None,
-        Some(w) if sized => {
-            let (w, h) = w.split_once('x')?;
-            let size: PixelSize = (w.parse().ok()?, h.parse().ok()?);
-            if size.0 == 0 || size.1 == 0 {
-                return None;
-            }
-            Some(size)
+/// turn that are numbers, a width above nothing; and what follows (the words a newer
+/// version added at the end of the line, as they were, or none). A size that is
+/// written as one (`digits x digits`) but is nothing, or too big, is no place.
+pub(crate) fn parse_place(text: &str, sized: bool) -> Option<(Placement, Option<PixelSize>, &str)> {
+    let (own, rest) = split_after(text, 8);
+    let n = numbers::<8>(&mut own.split(' '))?;
+    let (size, tail) = if sized {
+        let (first, after) = rest.split_once(' ').unwrap_or((rest, ""));
+        match size_word(first) {
+            Some(size) => (Some(size?), after),
+            None => (None, rest),
         }
-        Some(_) => return None,
+    } else {
+        (None, rest)
     };
-    if words.next().is_some() {
-        return None;
-    }
     let p = Placement {
         position: Vec3::new(n[0], n[1], n[2]),
         rotation: Quat::from_xyzw(n[3], n[4], n[5], n[6]).normalize(),
         width: n[7],
     };
-    placed_well(&p).then_some((p, size))
+    placed_well(&p).then_some((p, size, tail))
+}
+
+/// `2560x1440`: `None` for a word that is not written as a size, `Some(None)` for one
+/// that is but is nothing or too big.
+fn size_word(word: &str) -> Option<Option<PixelSize>> {
+    let (w, h) = word.split_once('x')?;
+    let digits = |d: &str| !d.is_empty() && d.bytes().all(|b| b.is_ascii_digit());
+    if !(digits(w) && digits(h)) {
+        return None;
+    }
+    let size = w.parse().ok().zip(h.parse().ok());
+    Some(size.filter(|s: &PixelSize| s.0 > 0 && s.1 > 0))
+}
+
+/// `text` after its first `n` words: those words, and what follows them (none: an
+/// empty string).
+fn split_after(text: &str, n: usize) -> (&str, &str) {
+    let mut seen = 0;
+    for (i, c) in text.char_indices() {
+        if c == ' ' {
+            seen += 1;
+            if seen == n {
+                return (&text[..i], &text[i + 1..]);
+            }
+        }
+    }
+    (text, "")
 }
 
 /// A place the files can keep: a position and a turn that are numbers, a width above

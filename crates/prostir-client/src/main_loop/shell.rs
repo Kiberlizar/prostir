@@ -220,7 +220,9 @@ impl Shell<'_> {
         }
         while let Some(event) = self.saver.try_recv() {
             match event {
-                PersistEvent::Failed { .. } => self.handle(now, Event::Persist(event)),
+                PersistEvent::Failed { .. } | PersistEvent::Left { .. } => {
+                    self.handle(now, Event::Persist(event));
+                }
             }
         }
     }
