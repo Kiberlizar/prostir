@@ -2877,6 +2877,55 @@ fn each_way_of_dragging_moves_what_it_says() {
     }
 }
 
+/// 2026-12-02, review: with "Row" the anchor took the one of the PC's own displays glued
+/// to its row and left the others. Whichever monitor is taken, the PC's own displays go
+/// along all together or not at all, and lifted they stay as they stood to each other.
+#[test]
+fn a_row_carries_all_the_pcs_displays_or_none() {
+    let pcs = [101, 102, 103];
+    let mut along = 0;
+    for m in 1..=3 {
+        let (mut sim, sizes) = with_three_pc_displays();
+        sim.s.drag = Drag::Row;
+        sim.s.magnet = true;
+        let was = sim.places();
+        let thing = Thing::Display(k(m));
+        sim.world.hold(thing, &sim.s).expect("taken");
+        let group = sim
+            .world
+            .groups
+            .iter()
+            .flatten()
+            .copied()
+            .collect::<Vec<_>>();
+        let taken = pcs.iter().filter(|n| group.contains(&k(**n))).count();
+        assert!(taken == 0 || taken == 3, "{m}: {group:?}");
+        along += usize::from(taken == 3);
+        for step in 1..=10 {
+            let mut p = was[&k(m)];
+            p.position.y += 0.02 * step as f32;
+            sim.world.drag(&sim.s, thing, p, sim.head.0);
+        }
+        sim.world.let_go(thing, &sim.s, sim.now);
+        sim.settled();
+        // Each as it stood to 101, in 101's own frame.
+        let to_first = |places: &HashMap<DisplayKey, Placement>, n: u32| {
+            let first = places[&k(101)];
+            first.rotation.inverse() * (places[&k(n)].position - first.position)
+        };
+        let now = sim.places();
+        for n in pcs {
+            let (then, now) = (to_first(&was, n), to_first(&now, n));
+            assert!(
+                then.distance(now) < 1e-3,
+                "{m}: {n} stood {then:?}, now {now:?}"
+            );
+        }
+        none_cut(&sim, &sizes);
+    }
+    assert!(along > 0, "the row glued to them carries them");
+}
+
 /// A monitor taken out of the middle of a row with "One monitor" comes out cleanly:
 /// the rest of the row stays exactly where it is, with the magnet on or off, none cuts
 /// into another, and put back where it was it sticks there again as it did, at its

@@ -2623,6 +2623,21 @@ impl World {
             });
             if s.drag == Drag::Row && self.anchor_of(&group) == Some(id) {
                 group.retain(|f| *f != id);
+                // The PC's own displays go as one piece: one of them glued to the row
+                // takes the others along, glued to it or not.
+                let own = self.physical();
+                if group.iter().any(|f| own.iter().any(|p| p.0 == *f)) {
+                    for &(p, _) in own {
+                        if p != id
+                            && !group.contains(&p)
+                            && Some(p) != held
+                            && !self.groups[other].contains(&p)
+                            && self.streams.contains_key(&p)
+                        {
+                            group.push(p);
+                        }
+                    }
+                }
             } else {
                 group.clear();
             }
