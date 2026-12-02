@@ -26,7 +26,7 @@ use std::ops::Bound;
 use std::time::{Duration, Instant};
 
 use glam::{Quat, Vec2, Vec3};
-use log::{info, warn};
+use log::info;
 use prostir_proto::state::{DisplayId, DisplayKind, DisplayState, Displays, Mode, ReqId, Row};
 
 use crate::clarity::{self, Dev, Quality};
@@ -317,14 +317,6 @@ pub struct World {
     switch: Option<ProfileSwitch>,
     /// The PC its request went to: its answers are known by that PC and the number.
     switch_pc: Option<PcId>,
-    /// The PC's own displays that a profile switch set or left in place and that were
-    /// not checked against the monitors yet, since they did not stream when it was
-    /// made (see `clear_physical`).
-    after_switch: Vec<DisplayKey>,
-    /// How far (as a movement) the PC's own displays were put down after a switch so far:
-    /// a display of the group that is shown only later goes down as far (see
-    /// `clear_physical`), while `after_switch` has any.
-    switch_drop: Vec3,
 
     // The person's things.
     menu: Placement,
@@ -521,8 +513,6 @@ impl World {
             adding: None,
             switch: None,
             switch_pc: None,
-            after_switch: Vec::new(),
-            switch_drop: Vec3::ZERO,
             menu: Placement {
                 position: Vec3::new(0.0, -0.12, -0.7),
                 rotation: Quat::IDENTITY,
@@ -715,7 +705,6 @@ impl World {
         // Its streams went with the connection (the app drops their decoders).
         self.streams.retain(|k, _| k.pc != pc);
         self.switch = None;
-        self.after_switch.retain(|k| k.pc != pc);
         self.relist();
     }
 
@@ -866,17 +855,6 @@ impl World {
             // A monitor the arrangement has no place for: next to the others, which
             // stay. One it knows stays where it is.
             _ if !self.placements.contains_key(&id) => self.place_missing(s, head.1, now),
-            // A display of the PC that a profile put in its place before its stream
-            // came: where the profile's monitors stand now it is checked, as the others
-            // of its switch were.
-            Kind::Physical if self.after_switch.contains(&id) => {
-                // It goes down with the group it belongs to, as far as that went.
-                let drop = self.switch_drop;
-                if let Some(p) = self.placements.get_mut(&id) {
-                    p.position += drop;
-                }
-                self.clear_physical(&[]);
-            }
             // It stood where a monitor resized meanwhile, or moved out of that one's way,
             // is now: out of the way, or with no room there as a new one.
             _ => {
@@ -1684,9 +1662,6 @@ impl World {
         let saved = self.desk.arrangement().clone();
         self.adopt_desk(saved);
         self.place_missing(s, gaze, now);
-        // A profile switched to in cinema put the monitors in the desk arrangement
-        // while the PC's own displays were not checked against them.
-        self.clear_physical(&[]);
     }
 
     /// Cinema shows its one screen, the desk arrangement waiting under it.
@@ -1725,7 +1700,6 @@ impl World {
         let of_pc = |k: &DisplayKey| k.pc == pc;
         self.placements.retain(|k, _| !of_pc(k));
         self.placed_for.retain(|k, _| !of_pc(k));
-        self.after_switch.retain(|k| !of_pc(k));
         self.pcs.remove(&pc);
         if self.last == Some(pc) {
             self.last = None;
@@ -1819,115 +1793,6 @@ impl World {
             .collect()
     }
 
-    /// After a profile switch the PC's own displays are checked against the monitors,
-    /// all that this PC lists as its own (see `World::clear_physical`).
-    fn check_after_switch(&mut self, pc: Option<PcId>) {
-        self.switch_drop = Vec3::ZERO;
-        self.after_switch.retain(|k| Some(k.pc) != pc);
-        let listed = &self.listed;
-        self.after_switch.extend(
-            listed
-                .iter()
-                .filter(|(k, l)| Some(k.pc) == pc && l.kind == Kind::Physical)
-                .map(|(k, _)| *k),
-        );
-        self.after_switch.sort_unstable();
-    }
-
-    /// The PC's own displays that a profile switch set or left (see `after_switch`) and
-    /// that stream, checked against the monitors: where one of them stands in a monitor
-    /// or in front of one, seen from the eye (the monitors went where the profile saved
-    /// them and an older profile has no place for the display, or its picture is
-    /// another shape now), the group of them goes straight down, as one piece, to the
-    /// first place where none is (see `layout::first_clear_along_up`), as a new group is
-    /// put where monitors stand (see `World::place_new_physical`). Never through a
-    /// monitor, and nowhere lower than a monitor may stand (the floor where it is known,
-    /// else the lowest a hand may put one, see `layout::within`): where there is no
-    /// clear place above that, the group stays as it is. How far it went is kept for a
-    /// display of the group that shows later (`switch_drop`). Nothing else moves.
-    /// `made`: the monitors the switch made, with their sizes in pixels, which the list
-    /// and the streams may not say yet; the PC's other monitors are then the ones it
-    /// replaced. Not in cinema, where the desk is not what stands.
-    fn clear_physical(&mut self, made: &[(DisplayKey, PixelSize)]) {
-        if self.cinema {
-            return;
-        }
-        let due = self
-            .after_switch
-            .iter()
-            .any(|id| self.streams.contains_key(id));
-        if !due {
-            return;
-        }
-        let streams = &self.streams;
-        self.after_switch.retain(|id| !streams.contains_key(id));
-        let group = self.placed_group();
-        let replaced = made.first().map(|m| m.0.pc);
-        let monitors: Vec<(Placement, f32)> = self
-            .standing()
-            .filter(|(k, ..)| {
-                self.listed.get(k).is_some_and(|l| l.kind == Kind::Monitor)
-                    && Some(k.pc) != replaced
-            })
-            .chain(made.iter().map(|&(k, (w, h))| (k, w, h)))
-            .filter_map(|(k, w, h)| {
-                let q = self.placements.get(&k).filter(|_| !group.contains(&k))?;
-                Some((*q, q.width * h as f32 / w.max(1) as f32))
-            })
-            .collect();
-        let frame = layout::frame(self.center, self.tilt);
-        let eye = self.center.0;
-        // Each with the bounds it stands within (loosened as far as it stands outside
-        // them), so the group goes no lower than a monitor may.
-        let members: Vec<(Placement, f32, f32, layout::Bounds)> = group
-            .iter()
-            .filter_map(|id| {
-                let p = *self.placements.get(id)?;
-                let aspect = self.aspect_of(*id);
-                Some((
-                    p,
-                    p.width * aspect,
-                    aspect,
-                    self.bounds.loosened_for(&p, aspect, eye),
-                ))
-            })
-            .collect();
-        let standing: Vec<(Placement, f32)> = members.iter().map(|m| (m.0, m.1)).collect();
-        let allowed = |t: f32| {
-            members.iter().all(|(p, _, aspect, bounds)| {
-                layout::within(
-                    &layout::lifted(*p, &frame, -t),
-                    *aspect,
-                    eye,
-                    self.floor,
-                    bounds,
-                )
-            })
-        };
-        let down = layout::first_clear_along_up(&standing, &monitors, &frame, -1.0, allowed);
-        match (down, standing.first()) {
-            (Some(down), Some(first)) if down > 0.0 => {
-                let moved = layout::lifted(first.0, &frame, -down).position - first.0.position;
-                for id in &group {
-                    if let Some(p) = self.placements.get_mut(id) {
-                        p.position += moved;
-                    }
-                }
-                self.switch_drop += moved;
-                self.save_layout();
-            }
-            (None, _) => {
-                warn!(
-                    "the PC's own displays stand in a monitor, and no place below is clear: left"
-                );
-            }
-            _ => {}
-        }
-        if self.after_switch.is_empty() {
-            self.switch_drop = Vec3::ZERO;
-        }
-    }
-
     /// A profile is being switched to.
     pub fn switching(&self) -> bool {
         self.switch.is_some()
@@ -1953,13 +1818,6 @@ impl World {
         };
         let (frame, rows) = (switch.frame, switch.rows.clone());
         let shown = std::mem::take(&mut switch.shown_places);
-        // The monitors made, with the sizes the profile has for them (the PC makes them
-        // so): before any list or stream says.
-        let sizes: Vec<(DisplayKey, PixelSize)> = ids
-            .iter()
-            .copied()
-            .zip(switch.sizes.iter().copied())
-            .collect();
         let radius = frame.map_or(layout::RADIUS, |f| f.radius);
         match switch.made(ids, now) {
             Made::Places(made) if self.cinema => {
@@ -1974,7 +1832,6 @@ impl World {
                 for (id, p) in self.displays_standing(pc, &shown, frame, at) {
                     desk.placements.insert(id, p);
                 }
-                self.check_after_switch(pc);
                 let tilt = frame.map_or(desk.tilt, |f| f.tilt);
                 self.desk
                     .keep(desk.placements, &desk.sizes, (at, radius, tilt), false);
@@ -2006,11 +1863,6 @@ impl World {
                 self.rows_from(rows);
                 self.save_layout();
                 self.place_missing(s, gaze, now);
-                // Where the monitors went in the profile, the PC's own displays that
-                // stayed (an older profile, or another shape of picture) must not stand
-                // in them.
-                self.check_after_switch(pc);
-                self.clear_physical(&sizes);
             }
             Made::Wait => self.profile_streams(s, now),
         }

@@ -51,7 +51,6 @@ impl Model {
                         frame: p.frame,
                         rows: p.rows,
                         shown_places,
-                        sizes: p.monitors.iter().map(|m| (m.w, m.h)).collect(),
                         ..ProfileSwitch::new(req, p.places)
                     };
                     (pc, switch)
