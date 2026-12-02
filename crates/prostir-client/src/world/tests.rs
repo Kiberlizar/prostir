@@ -3063,3 +3063,35 @@ fn one_monitor_leaves_the_pcs_displays_where_they_are() {
     }
     none_cut(&sim, &sizes);
 }
+
+/// 2026-12-02, review: monitor 3 carried by hand round the eye into monitor 1, the
+/// magnet on, and let go: the two were left cut into each other (the magnet had
+/// nowhere for it). With "One monitor" or "Row", however far into it, it is pushed
+/// clear once it is let go, and the others stay where they are.
+#[test]
+fn carried_into_a_neighbour_and_let_go_it_cuts_into_nothing() {
+    for drag in [Drag::One, Drag::Row] {
+        for into in [0.1, 0.2, 0.3, 0.4] {
+            let (mut sim, sizes) = with_three_pc_displays();
+            sim.s.drag = drag;
+            sim.s.magnet = true;
+            let (eye, was) = (sim.head.0, sim.places());
+            let thing = Thing::Display(k(3));
+            sim.world.hold(thing, &sim.s).expect("taken");
+            for step in 1..=10 {
+                let to = turned(&was[&k(3)], eye, into * step as f32 / 10.0);
+                sim.world.drag(&sim.s, thing, to, eye);
+            }
+            sim.world.let_go(thing, &sim.s, sim.now);
+            sim.settled();
+            none_cut(&sim, &sizes);
+            // The others where they were.
+            for n in [1, 2, 101, 102, 103] {
+                assert!(
+                    near(&sim.place(k(n)), &was[&k(n)]),
+                    "{drag:?} {into}: {n} moved"
+                );
+            }
+        }
+    }
+}

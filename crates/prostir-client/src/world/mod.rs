@@ -3466,6 +3466,15 @@ impl World {
                     }
                     stuck = true;
                 }
+                if let Some(i) = slot
+                    && !resized
+                    && self.groups[i].is_empty()
+                    && !self.carries_all(s, id)
+                    && !self.in_resize()
+                    && let Some((taken, _)) = self.taken[i]
+                {
+                    moved |= self.clear_dropped(s, id, &taken);
+                }
                 if let Some(i) = slot {
                     self.groups[i].clear();
                     self.taken[i] = None;
@@ -3487,6 +3496,64 @@ impl World {
             self.taken[i] = None;
         }
         stuck
+    }
+
+    /// Monitor `id`, let go by a hand (taken at `taken`) where it cuts into another it
+    /// did not cut into there, the magnet having nowhere for it: monitors never cut
+    /// into each other. It is pushed just clear of what it is in, the others staying
+    /// where they are; where it has no room so, the others make room for it, as for one
+    /// resized. Whether anything moved.
+    fn clear_dropped(&mut self, s: &Settings, id: DisplayKey, taken: &Placement) -> bool {
+        use prostir_layout::space::cuts;
+        let Some(p) = self.placements.get(&id).copied() else {
+            return false;
+        };
+        let h = p.width * self.aspect_of(id);
+        let th = taken.width * self.aspect_of(id);
+        let into = self.sizes.iter().any(|&(other, w, oh)| {
+            let Some(q) = self.placements.get(&other).filter(|_| other != id) else {
+                return false;
+            };
+            let qh = q.width * oh as f32 / w.max(1) as f32;
+            cuts(&p, h, q, qh) && !cuts(taken, th, q, qh)
+        });
+        if !into {
+            return false;
+        }
+        self.apart.end();
+        self.look_round(s, None);
+        self.apart.allow(4 * STEP_WORK);
+        let mut apart = std::mem::take(&mut self.apart);
+        let eye = self.center.0;
+        let clear = apart.step(
+            Rule::NoneCut,
+            |k, home| {
+                if k == id {
+                    Role::Free
+                } else {
+                    Role::Goes(*home)
+                }
+            },
+            |home, p, aspect| {
+                let bounds = self.bounds.loosened_for(home, aspect, eye);
+                layout::within(p, aspect, eye, self.floor, &bounds)
+            },
+            Begin::Home,
+        );
+        if clear {
+            for (k, _, _, p) in apart.all() {
+                if let Some(at) = self.placements.get_mut(&k) {
+                    *at = p;
+                }
+            }
+        }
+        self.apart = apart;
+        if !clear {
+            self.apart.allow(4 * STEP_WORK);
+            self.step(id, None, p, Rule::NoneCut);
+        }
+        self.apart.end();
+        true
     }
 
     /// Every monitor the hands hold is let go (see [`World::let_go`]): the hands then
