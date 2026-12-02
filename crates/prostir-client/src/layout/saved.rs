@@ -6,7 +6,7 @@ use glam::{Quat, Vec3};
 
 use super::{Key, Placement};
 use crate::ids::{DisplayKey, PcId};
-use crate::persist::{self, LoadError, Skipped};
+use crate::persist::{self, File, LoadError, Skipped};
 
 /// The desk arrangement: where the user put the monitors and the PCs' own displays.
 /// Read from `layout.txt` once at the start and held in memory from then on (the file
@@ -70,21 +70,23 @@ impl Desk {
     /// A `rows` line is the rows one PC's desktop was last laid out by, top to bottom
     /// (`/` between them), each left to right.
     ///
-    /// A file without the format line is not read at all. Within, a line this
-    /// version does not know, or one whose value it cannot read, is passed over (and
-    /// counted in what comes back): a display without its line is placed afresh, the
-    /// center and the circle without theirs are the usual ones.
+    /// A file without the format line is not read at all (a newer format's is left
+    /// alone, see `persist`). Within, a line whose first word this version does not
+    /// know is kept (in what comes back) to be written after the file's own lines; one
+    /// whose value it cannot read is passed over (and counted): a display without its
+    /// line is placed afresh, the center and the circle without theirs are the usual
+    /// ones.
     pub fn parse(text: &str) -> Result<(Self, Skipped), LoadError> {
         let mut saved = Arrangement::default();
         let mut cinema = None;
         let mut rows = BTreeMap::new();
         let mut tilt_read = false;
         let mut skipped = Skipped::default();
-        for (n, line) in persist::body(text)? {
+        for (n, line) in persist::body(File::Desk, text)? {
             if line.is_empty() {
                 continue;
             }
-            let (word, rest) = line.split_once(' ').unwrap_or((line, ""));
+            let (word, rest) = line.split_once(' ').unwrap_or((&line, ""));
             let read = match word {
                 "center" => {
                     saved.center.is_none() && {
@@ -114,6 +116,11 @@ impl Desk {
                     .filter(|(pc, _)| !rows.contains_key(pc))
                     .map(|(pc, r)| rows.insert(pc, r))
                     .is_some(),
+                // Not a display either: a line of a newer version.
+                _ if DisplayKey::parse(word).is_none() => {
+                    skipped.kept.line(&line);
+                    continue;
+                }
                 _ => DisplayKey::parse(word)
                     .filter(|key| !saved.placements.contains_key(key))
                     .zip(parse_place(rest, true))
@@ -297,7 +304,8 @@ fn parse_rows(text: &str) -> Option<(PcId, Vec<Vec<DisplayKey>>)> {
 }
 
 /// Where the keyboard window lies, as `keyboard.txt` keeps it (none: placed in front
-/// of the user when it shows):
+/// of the user when it shows); a line that is not the keyboard's is a newer version's
+/// and is kept (in what comes back):
 ///
 /// ```text
 /// format 2
@@ -306,14 +314,16 @@ fn parse_rows(text: &str) -> Option<(PcId, Vec<Vec<DisplayKey>>)> {
 pub fn parse_keyboard(text: &str) -> Result<(Option<Placement>, Skipped), LoadError> {
     let mut place = None;
     let mut skipped = Skipped::default();
-    for (n, line) in persist::body(text)? {
+    for (n, line) in persist::body(File::Keyboard, text)? {
         if line.is_empty() {
             continue;
         }
-        let p = line
-            .strip_prefix("keyboard ")
-            .and_then(|rest| parse_place(rest, false))
-            .filter(|_| place.is_none());
+        let (word, rest) = line.split_once(' ').unwrap_or((&line, ""));
+        if word != "keyboard" {
+            skipped.kept.line(&line);
+            continue;
+        }
+        let p = parse_place(rest, false).filter(|_| place.is_none());
         match p {
             Some((p, _)) => place = Some(p),
             None => skipped.line(n),

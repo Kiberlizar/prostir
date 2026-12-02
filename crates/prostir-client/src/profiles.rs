@@ -14,7 +14,7 @@ use prostir_proto::state::{MAX_DISPLAY_NAME, Mode};
 
 use crate::ids::{DisplayKey, PcId};
 use crate::layout::{self, Arrangement, Key, Placement};
-use crate::persist::{self, LoadError, Skipped};
+use crate::persist::{self, File, LoadError, Skipped};
 
 /// Profiles kept at most: more than a menu can list without getting in the way.
 pub const MAX_PROFILES: usize = 20;
@@ -121,6 +121,12 @@ pub struct Profile {
     /// neighbours while they are moved about (see `prostir_layout::rows`). Only with
     /// places.
     pub rows: Vec<Vec<usize>>,
+    /// The lines of its section this version does not know (a newer version's), as
+    /// they were read: written back after the others. The profile saved over from
+    /// the current setup has none (a new snapshot, the old lines may be out of
+    /// date), one renamed or moved in the list takes them along, one deleted takes
+    /// them with it.
+    pub extra: Vec<String>,
 }
 
 /// The frame a profile's places are in: the eye at the origin, straight ahead -Z,
@@ -214,6 +220,7 @@ impl Profile {
                 .map(|_| ProfileFrame { tilt, radius }),
             places: places.unwrap_or_default(),
             rows,
+            extra: Vec::new(),
         }
     }
 
@@ -277,6 +284,10 @@ impl Profile {
             }
             out.push('\n');
         }
+        for line in &self.extra {
+            out.push_str(line);
+            out.push('\n');
+        }
     }
 }
 
@@ -296,7 +307,7 @@ pub fn forget_pc(profiles: &mut Slots, pc: PcId) -> bool {
 /// How a line of a profile's section was taken.
 enum Took {
     Yes,
-    /// Not a line this version knows: passed over.
+    /// Not a line this version knows: kept in the profile.
     Unknown,
     /// A line it knows, with a value it cannot read (or a second one): the profile is
     /// not read.
@@ -314,6 +325,11 @@ struct Draft {
     frame: Option<ProfileFrame>,
     rows: Option<Vec<Vec<usize>>>,
     auto: Option<Vec<usize>>,
+    /// The lines it does not know, as they were.
+    extra: Vec<String>,
+    /// The section as it was read (its `[n]` line and the lines after it, without the
+    /// empty ones), for one that is kept whole (see [`parse`]).
+    raw: Vec<String>,
     /// A line it knows was not read: the profile is not read.
     bad: bool,
 }
@@ -390,14 +406,19 @@ impl Draft {
         if !self.places.iter().map(|p| p.0).eq(0..n) {
             self.places.clear();
         }
-        let rows = self
+        let mut rows = self
             .rows
             .filter(|_| !self.places.is_empty())
             .unwrap_or_default();
         let mut seen: Vec<usize> = rows.iter().flatten().copied().collect();
         seen.sort_unstable();
-        if seen.windows(2).any(|w| w[0] == w[1]) || seen.last().is_some_and(|&i| i >= n) {
+        if seen.windows(2).any(|w| w[0] == w[1]) {
             return None;
+        }
+        // Rows of monitors it does not have say nothing, as places and Auto of them
+        // do.
+        if seen.last().is_some_and(|&i| i >= n) {
+            rows.clear();
         }
         // Monitors it does not have, or one twice, say nothing: none in Auto.
         let mut auto = self.auto.unwrap_or_default();
@@ -423,6 +444,7 @@ impl Draft {
             frame: self.frame.filter(|_| !self.places.is_empty()),
             places: self.places.into_iter().map(|p| p.1).collect(),
             rows,
+            extra: self.extra,
         })
     }
 }
@@ -527,31 +549,36 @@ pub fn stand(place: Placement, frame: Option<ProfileFrame>, now: (Vec3, f32)) ->
 /// ```
 ///
 /// The numbers of the sections give the order (files of the builds with three
-/// slots may skip a number). A file without the format line is not read at all.
-/// Within, a line this version does not know is passed over; a profile with a line it
-/// knows but cannot read (or a second `[n]` of the same number) is not read, and the
-/// others are; past [`MAX_PROFILES`], the last ones are not read. What was passed over
-/// comes back counted.
+/// slots may skip a number). A file without the format line is not read at all (a
+/// newer format's is left alone, see `persist`). Within, a line of a profile whose
+/// first word this version does not know is kept in the profile (see
+/// [`Profile::extra`]); a profile with a line it knows but cannot read (or a second
+/// `[n]` of the same number) is not read, and the others are, what was passed over
+/// coming back counted. Past [`MAX_PROFILES`] the last sections are not profiles of
+/// this version's, but are kept whole, as they were, in what comes back (they go
+/// after the others when the file is written).
 pub fn parse(text: &str) -> Result<(Slots, Skipped), LoadError> {
-    let mut read = std::collections::BTreeMap::<usize, (usize, Profile)>::new();
+    type Section = (usize, Profile, Vec<String>);
+    let mut read = std::collections::BTreeMap::<usize, Section>::new();
     let mut skipped = Skipped::default();
     // The section being read: its number and the line it starts on; `None` for lines
     // that belong to no section that is read.
     let mut current: Option<(usize, usize, Draft)> = None;
     let finish = |section: Option<(usize, usize, Draft)>,
-                  read: &mut std::collections::BTreeMap<usize, (usize, Profile)>,
+                  read: &mut std::collections::BTreeMap<usize, Section>,
                   skipped: &mut Skipped| {
-        if let Some((slot, n, draft)) = section {
+        if let Some((slot, n, mut draft)) = section {
+            let raw = std::mem::take(&mut draft.raw);
             match draft.profile() {
                 Some(profile) => {
-                    read.insert(slot, (n, profile));
+                    read.insert(slot, (n, profile, raw));
                 }
                 None => skipped.line(n),
             }
         }
     };
     let mut numbers = std::collections::BTreeSet::new();
-    for (n, line) in persist::body(text)? {
+    for (n, line) in persist::body(File::Profiles, text)? {
         if line.is_empty() {
             continue;
         }
@@ -559,27 +586,40 @@ pub fn parse(text: &str) -> Result<(Slots, Skipped), LoadError> {
             finish(current.take(), &mut read, &mut skipped);
             let slot = slot.parse::<usize>().ok().filter(|i| numbers.insert(*i));
             match slot {
-                Some(slot) => current = Some((slot, n, Draft::default())),
+                Some(slot) => {
+                    let draft = Draft {
+                        raw: vec![line.to_string()],
+                        ..Draft::default()
+                    };
+                    current = Some((slot, n, draft));
+                }
                 None => skipped.line(n),
             }
             continue;
         }
         match &mut current {
-            Some((_, _, draft)) => match draft.line(line) {
-                Took::Yes => {}
-                Took::Unknown => skipped.line(n),
-                Took::Bad => draft.bad = true,
-            },
+            Some((_, _, draft)) => {
+                draft.raw.push(line.to_string());
+                match draft.line(&line) {
+                    Took::Yes => {}
+                    Took::Unknown => draft.extra.push(line.to_string()),
+                    Took::Bad => draft.bad = true,
+                }
+            }
             None => skipped.line(n),
         }
     }
     finish(current, &mut read, &mut skipped);
     let mut out = empty();
-    for (n, profile) in read.into_values() {
+    for (_, profile, raw) in read.into_values() {
         if out.len() < MAX_PROFILES {
             out.push(profile);
         } else {
-            skipped.line(n);
+            // As `write_text` puts a section: an empty line, then the section.
+            skipped.kept.line("");
+            for line in &raw {
+                skipped.kept.line(line);
+            }
         }
     }
     Ok((out, skipped))
@@ -645,6 +685,7 @@ mod tests {
                 radius: 1.3,
             }),
             rows: vec![vec![0, 1], vec![2]],
+            extra: Vec::new(),
         }
     }
 
@@ -706,7 +747,7 @@ mod tests {
     }
 
     /// The files of the builds with three slots, numbers skipped, read in their order;
-    /// more than [`MAX_PROFILES`]: the last ones are passed over.
+    /// more than [`MAX_PROFILES`]: the last ones are not profiles here, but kept whole.
     #[test]
     fn slots_become_a_list() {
         let good = "monitors *2560x1440\n";
@@ -723,7 +764,11 @@ mod tests {
         });
         let (profiles, skipped) = parse(&format!("format 2\n{many}")).unwrap();
         assert_eq!(profiles.len(), MAX_PROFILES);
-        assert_eq!(skipped.count, 2);
+        assert_eq!(skipped.count, 0);
+        assert_eq!(
+            skipped.kept.as_str(),
+            format!("\n[20]\n{good}\n[21]\n{good}")
+        );
     }
 
     #[test]
@@ -747,6 +792,7 @@ mod tests {
                 radius: 1.35,
             }),
             rows: Vec::new(),
+            extra: Vec::new(),
         });
         let back = read(&text_of(&profiles));
         assert_eq!(back[0], profiles[0]);
@@ -924,25 +970,31 @@ mod tests {
         assert_eq!(p.shown.len(), 3, "still shown");
     }
 
-    /// Files of 0.1 and of the builds before this format are not read at all. Within
-    /// one, a line this version does not know is passed over and the rest read as
-    /// without it; a profile with a line it knows but cannot read is not read, and
-    /// the others are; lines before any slot, a slot twice or out of range are passed
-    /// over too. A file of another system's line ends reads the same.
+    /// Files of 0.1 and of the builds before this format are not read at all, one of
+    /// a newer format is none of this version's to read. Within one, a line this
+    /// version does not know is kept in its profile and the rest read as without it;
+    /// a profile with a line it knows but cannot read is not read, and the others
+    /// are; lines before any slot, a slot twice or out of range are passed over. A
+    /// file of another system's line ends reads the same.
     #[test]
     fn what_is_not_read() {
         let old = "[0]\nmonitors 2560x1440 *1440x2560\nmirror on\npreset wall\n";
         assert_eq!(parse(old).err(), Some(LoadError::Format));
         assert_eq!(parse("").err(), Some(LoadError::Format));
+        assert_eq!(parse("format 3\n[0]\n").err(), Some(LoadError::Newer(3)));
         let place = "0 0 -1 0 0 0 1 1.2";
         let two = format!("monitors 2560x1440 *2560x1440\nplace 0 {place}\nplace 1 {place}\n");
         let good = format!("{two}frame 0 1.3\n");
         let profile = read(&format!("format 2\n[0]\n{good}"))[0].clone();
-        // Unknown lines: passed over, the profile read as without them.
+        // Unknown lines: kept in the profile, which is read as without them.
         for extra in ["preset wall\n", "mirror on\n", "lens 2\n"] {
             let (slots, skipped) = parse(&format!("format 2\n[0]\n{good}{extra}")).unwrap();
-            assert_eq!(slots.first(), Some(&profile), "{extra:?}");
-            assert_eq!((skipped.count, skipped.first), (1, Some(7)), "{extra:?}");
+            let kept = Profile {
+                extra: vec![extra.trim_end().to_owned()],
+                ..profile.clone()
+            };
+            assert_eq!(slots.first(), Some(&kept), "{extra:?}");
+            assert!(skipped.is_empty(), "{extra:?}");
         }
         let crlf = format!("format 2\n[0]\n{good}").replace('\n', "\r\n");
         assert_eq!(read(crlf.trim_end()).first(), Some(&profile));
@@ -952,6 +1004,9 @@ mod tests {
         ));
         let one = &one[0];
         assert!(one.places.is_empty() && one.frame.is_none());
+        // Rows of a monitor it does not have say nothing, the profile is read.
+        let (slots, _) = parse(&format!("format 2\n[0]\n{good}rows 0 2\n")).unwrap();
+        assert_eq!(slots.first(), Some(&profile));
         // A value it cannot read: that profile only.
         let many = ["1920x1080"; 11].join(" ");
         for bad in [
@@ -963,7 +1018,6 @@ mod tests {
             "monitors *2560x1440\nshown 3\n".to_owned(),
             format!("monitors 2560x1440 *2560x1440\nplace 0 {place}\nplace 0 {place}\n"),
             format!("monitors *2560x1440\nplace x {place}\n"),
-            format!("{good}rows 0 2\n"),
             format!("{good}rows 0 / 0 1\n"),
             format!("{good}rows 0 x\n"),
             format!("{good}frame 0 1.3\n"),

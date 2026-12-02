@@ -4,6 +4,46 @@
 
 pub use crate::background::Sky;
 use crate::lang::{Lang, Language};
+use crate::persist::Kept;
+
+/// The keys of `settings.txt` this version reads, whatever the value: any other key is
+/// a newer version's, and its line is kept (see [`Settings::read`]).
+const KEYS: [&str; 29] = [
+    "preset",
+    "curve",
+    "focus",
+    "cinema",
+    "intro",
+    "keyboard-window",
+    "mic",
+    "tab",
+    "follow",
+    "magnet",
+    "drag",
+    "move-all",
+    "locked",
+    "sound-from-screen",
+    "clock",
+    "date",
+    "menu-button",
+    "brightness",
+    "gaze-mouse",
+    "large-menu",
+    "left-handed",
+    "battery-saver",
+    "notifications",
+    "no-limits",
+    "rest-every",
+    "language",
+    "pc-language",
+    "hands",
+    "background",
+];
+
+/// Keys of earlier versions that were taken away on purpose: read as no key at all and
+/// not written again, where an unknown key is kept. `cinema-screen`: the screen cinema
+/// shows is `layout.txt`'s now.
+const RETIRED_KEYS: [&str; 1] = ["cinema-screen"];
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Preset {
@@ -219,6 +259,14 @@ impl Default for Settings {
 impl Settings {
     /// Reads `key value` lines; unknown keys are ignored and missing ones default.
     pub fn parse(text: &str) -> Self {
+        Self::read(text).0
+    }
+
+    /// [`Settings::parse`], and the lines whose key this version does not know (a newer
+    /// version's), kept as they were to be written after its own, except those of
+    /// keys taken away on purpose.
+    pub fn read(text: &str) -> (Self, Kept) {
+        let mut kept = Kept::default();
         let mut s = Self::default();
         // How a hand moves monitors: `drag` says it; a file from before it (and one
         // from a newer version whose word is not known here) has `move-all`, which is
@@ -299,11 +347,19 @@ impl Settings {
                         _ => Background::Black,
                     }
                 }
-                _ => {}
+                _ => {
+                    let key = line.split_once(' ').map_or(line, |(key, _)| key);
+                    if !line.trim().is_empty()
+                        && !KEYS.contains(&key)
+                        && !RETIRED_KEYS.contains(&key)
+                    {
+                        kept.line(line);
+                    }
+                }
             }
         }
         s.drag = drag.unwrap_or(if move_all { Drag::All } else { Drag::One });
-        s
+        (s, kept)
     }
 
     /// The text of `settings.txt`.
@@ -434,6 +490,51 @@ mod tests {
         let older = format!("cinema-screen 2\n{}", s.to_text());
         assert_eq!(Settings::parse(&older), s);
         assert!(!s.to_text().contains("cinema-screen"));
+    }
+
+    /// Keys of a newer version are kept as lines, in their order, to be written after
+    /// this version's own (see `persist`); a key of this version's, with or without a
+    /// value, is not, nor is one taken away on purpose, which is passed over for good.
+    /// What is read is what `parse` reads.
+    #[test]
+    fn keys_of_a_newer_version_are_kept() {
+        let text = "mic off\nlens 2\ncinema-screen 3\nfuture-key a b\n\nbrightness 70\nmic\n\
+                    cinema-screen\ntab\n";
+        let (s, kept) = Settings::read(text);
+        assert!(!s.mic && s.brightness == 70);
+        assert_eq!(kept.as_str(), "lens 2\nfuture-key a b\n");
+        assert_eq!(Settings::parse(text), s);
+        // Written back, once, after the rest, and read again as it was.
+        let mut out = s.to_text();
+        kept.append_to(&mut out);
+        assert!(
+            out.ends_with("no-limits off\nlens 2\nfuture-key a b\n"),
+            "{out}"
+        );
+        let (again, kept_again) = Settings::read(&out);
+        assert_eq!((again, kept_again.as_str()), (s, kept.as_str()));
+        assert!(Settings::read("").1.is_empty());
+    }
+
+    /// The keys this version writes are the ones it knows (so that none of its own is
+    /// ever kept as a newer version's), and none taken away on purpose is among them.
+    #[test]
+    fn the_keys_written_are_the_keys_known() {
+        let text = Settings::default().to_text();
+        let mut written: Vec<&str> = text.lines().filter_map(|l| l.split(' ').next()).collect();
+        let mut known = KEYS.to_vec();
+        written.sort_unstable();
+        known.sort_unstable();
+        assert_eq!(written, known);
+        for key in RETIRED_KEYS {
+            assert!(!KEYS.contains(&key), "{key}");
+        }
+        // Every one reads, and none is kept, whatever its value or none.
+        for key in KEYS {
+            for line in [format!("{key} x\n"), format!("{key}\n")] {
+                assert!(Settings::read(&line).1.is_empty(), "{line:?}");
+            }
+        }
     }
 
     /// How a hand moves monitors: one monitor unless chosen otherwise; each way is kept

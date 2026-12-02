@@ -120,6 +120,7 @@ mod tests {
             places: Vec::new(),
             frame: None,
             rows: Vec::new(),
+            extra: Vec::new(),
         };
         let mut work = p.clone();
         work.name = Some("Робота".into());

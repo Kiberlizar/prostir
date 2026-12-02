@@ -13,7 +13,7 @@ use super::saved::ascending;
 use super::stick::corners;
 use super::*;
 use crate::ids::{DisplayKey, PcId};
-use crate::persist::{self, LoadError};
+use crate::persist::LoadError;
 use crate::settings::Preset;
 
 /// [`super::arrange`] with at most one display of the PC itself (the laptop's
@@ -1490,10 +1490,21 @@ fn keyboard_roundtrip() {
     assert!(back.position.distance(place.position) < 1e-6);
     assert!(back.rotation.angle_between(place.rotation) < 1e-4);
     assert!((back.width - place.width).abs() < 1e-6);
-    assert_eq!(text.lines().next(), Some(persist::FORMAT));
+    assert_eq!(text.lines().next(), Some("format 2"));
     assert!(matches!(parse_keyboard(""), Err(LoadError::Format)));
+    // A line that is not the keyboard's is a newer version's: kept, not passed over.
     let (none, skipped) = parse_keyboard("format 2\ngarbage\n").unwrap();
-    assert!(none.is_none() && skipped.first == Some(2));
+    assert!(none.is_none() && skipped.is_empty() && skipped.kept.as_str() == "garbage\n");
+    // The keyboard's own line with nothing, or too little, in it: passed over.
+    for bad in [
+        "keyboard\n",
+        "keyboard 0 0 -1 0 0 0 1\n",
+        "keyboard 0 0 -1 0 0 0 1 0\n",
+    ] {
+        let (none, skipped) = parse_keyboard(&format!("format 2\n{bad}")).unwrap();
+        assert!(none.is_none() && skipped.first == Some(2), "{bad:?}");
+        assert!(skipped.kept.is_empty(), "{bad:?}");
+    }
     let (none, skipped) = parse_keyboard("format 2\n").unwrap();
     assert!(none.is_none() && skipped.is_empty());
     // Twice: the first.
@@ -1560,8 +1571,6 @@ fn desk_format_2() {
     let first = format!("0123456789abcdef:3 {place}\n");
     for bad in [
         "0123456789abcdef:3 0 0 -1 0 0 0 1 9\n".to_owned(),
-        format!("3 {place}\n"),
-        "lens 2\n".to_owned(),
         "center 0 1.6 0 0\n".to_owned(),
         "center 0 1.6 0\n".to_owned(),
         "radius 0\n".to_owned(),
@@ -1580,6 +1589,7 @@ fn desk_format_2() {
         let text = format!("format 2\ncenter 0 1.6 0 0.25\n{first}{bad}");
         let (desk, skipped) = Desk::parse(&text).unwrap();
         assert_eq!((skipped.count, skipped.first), (1, Some(4)), "{bad:?}");
+        assert!(skipped.kept.is_empty(), "{bad:?}");
         let saved = desk.arrangement();
         assert_eq!(saved.placements.len(), 1, "{bad:?}");
         assert!(
@@ -1591,6 +1601,15 @@ fn desk_format_2() {
             Some((Vec3::new(0.0, 1.6, 0.0), 0.25)),
             "{bad:?}"
         );
+    }
+    // A line whose first word is no word of this version's and no display is a newer
+    // version's: not passed over, kept as it is (a number without its PC is none).
+    for unknown in ["lens 2\n".to_owned(), format!("3 {place}\n")] {
+        let text = format!("format 2\ncenter 0 1.6 0 0.25\n{first}{unknown}");
+        let (desk, skipped) = Desk::parse(&text).unwrap();
+        assert!(skipped.is_empty(), "{unknown:?}");
+        assert_eq!(skipped.kept.as_str(), unknown);
+        assert_eq!(desk.arrangement().placements.len(), 1);
     }
     // Nothing kept yet: only the format line.
     let mut empty = String::new();
