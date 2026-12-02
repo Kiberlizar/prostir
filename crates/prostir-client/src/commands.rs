@@ -1,7 +1,8 @@
 //! What the headset does for a command from the PC (its tray, later `prostir ctl` and
 //! hotkeys): the menu's own actions, so a command does nothing the menu could not. The
 //! headset's microphone switch is not among them: only the user changes it, in the
-//! headset (kind 9, which once set it, is retired and answered `UNSUPPORTED`).
+//! headset (the command that once set it is retired: a PC that sends one is answered
+//! `UNSUPPORTED`).
 
 #![forbid(unsafe_code)]
 

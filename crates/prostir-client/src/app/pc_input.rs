@@ -1,10 +1,11 @@
 //! What a hand does on a PC's monitor (`interaction::PcInput`) as messages to that PC
 //! (plans/step-8-interaction.md, sections 3 and 4, step 8.4b): the mouse goes where
-//! the PC lets the headset move it (feature 1, `MouseTo`, its pointer drawn there at
-//! once); its buttons, the wheel and the fingers go only to a PC that names feature 15
-//! and gives this headset the input right, else they are written to the log as
-//! before. What stays pressed is said again while it does ([`HELD_EVERY`]), since the
-//! PC lets go of what a headset holds after 2 s without a word.
+//! the PC lets the headset move it (`caps::pc::MOVE_MOUSE`, `MouseTo`, its pointer drawn
+//! there at once); its buttons, the wheel and the fingers go only to a PC that names
+//! `caps::pc::INPUT` and gives this headset the input right, else they are written to
+//! the log as before. What stays pressed is said again while it does
+//! ([`HELD_EVERY`]), since the PC lets go of what a headset holds after 2 s without a
+//! word.
 //!
 //! Nothing here takes memory, and nothing the menu shows changes (no `rev`).
 
@@ -196,7 +197,7 @@ impl Held {
 }
 
 /// PC `pc` takes the headset's mouse buttons, wheel and fingers: in a session, it
-/// names feature 15 and gives this headset the input right.
+/// names `caps::pc::INPUT` and gives this headset the input right.
 fn takes_input(session: &Session, pc: PcId) -> bool {
     session.pc(pc).is_some_and(|p| {
         p.state
@@ -212,7 +213,7 @@ impl Model {
         takes_input(&self.session, pc)
     }
 
-    /// A press on a monitor of PC `pc`, which takes input from the desktop (feature 1)
+    /// A press on a monitor of PC `pc`, which takes input from the desktop (`caps::pc::MOVE_MOUSE`)
     /// but does not give this headset the right to it: the user is told once where it
     /// is turned on (until the PC gives the right, then takes it again).
     fn say_input_off(&mut self, pc: PcId) {

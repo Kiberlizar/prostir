@@ -546,7 +546,7 @@ struct RouterInner {
     /// The pointer goes to the headsets apart from the pictures: every one of them
     /// draws it (see [`cursor::apart_for`]).
     cursor_apart: bool,
-    /// The desktop tells the pointer apart from the pictures (PC feature 16): without
+    /// The desktop tells the pointer apart from the pictures (`caps::pc::CURSOR`): without
     /// it, nothing of the pointer goes to any headset.
     cursor_source: bool,
     /// Where the headsets look, for how many frames each stream gets.
@@ -1024,7 +1024,7 @@ impl Router {
         self.inner.lock().unwrap().pointer.clear();
     }
 
-    /// Whether the desktop tells the pointer apart from the pictures (PC feature 16):
+    /// Whether the desktop tells the pointer apart from the pictures (`caps::pc::CURSOR`):
     /// only then does it go apart, with the headsets that all draw it.
     pub fn set_cursor_source(&self, tells: bool) {
         let mut inner = self.inner.lock().unwrap();

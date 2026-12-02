@@ -802,7 +802,7 @@ impl Model {
         self.key(self.pc().focus.as_ref()?.display?)
     }
 
-    /// The PC makes monitors at another scale (its capability 10).
+    /// The PC makes monitors at another scale (`caps::pc::SCALE`).
     pub fn can_scale(&self) -> bool {
         self.pc()
             .caps

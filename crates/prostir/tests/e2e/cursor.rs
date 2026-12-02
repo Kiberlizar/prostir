@@ -73,7 +73,7 @@ fn wait_at(headset: &mut FakeHeadset, at: CursorAt, what: &str) {
         .unwrap_or_else(|e| panic!("{e:#}: {:?}", headset.view().cursor_at));
 }
 
-/// A headset that draws the pointer: the PC names feature 16, leaves the pointer out of
+/// A headset that draws the pointer: the PC names `caps::pc::CURSOR`, leaves the pointer out of
 /// the pictures, and sends its look once, then where it is: across the picture of the
 /// display it is on, on none of them, hidden. A second headset that does not draw it
 /// brings it back into the pictures (the first hears it is nowhere, then nothing more);

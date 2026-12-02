@@ -80,7 +80,7 @@ pub(crate) fn in_order(pc: &mut Pc, lines: &[&str]) {
     }
 }
 
-/// A headset with the right: the PC names features 1 and 15; a click lands on the
+/// A headset with the right: the PC names `MOVE_MOUSE` and `INPUT`; a click lands on the
 /// pixel `MouseTo` would put the mouse on, the wheel turns in 1/120 of a notch, and a
 /// finger is a touch on the desktop. A button held when the headset leaves is let go.
 #[test]
@@ -177,7 +177,7 @@ fn a_desktop_without_touch_gets_the_mouse() {
     pc.quit();
 }
 
-/// A headset without the input right: the PC names no feature 15, and what it sends
+/// A headset without the input right: the PC names no `INPUT`, and what it sends
 /// reaches nothing (the devices are not even opened).
 #[test]
 fn a_headset_without_the_right_moves_nothing() {
@@ -340,7 +340,7 @@ fn a_burst_of_moves_scrolls_a_short_way() {
     pc.quit();
 }
 
-/// Whether the fake headset may click now: the PC names feature 15 and gives it the
+/// Whether the fake headset may click now: the PC names `INPUT` and gives it the
 /// input right.
 fn may_click(v: &View) -> bool {
     v.pc.caps.as_ref().is_some_and(|c| c.has(caps::pc::INPUT))
@@ -349,7 +349,7 @@ fn may_click(v: &View) -> bool {
 
 /// A headset paired anew has no input right: its clicks reach nothing, and the PC
 /// asks the person once, in a notification with Allow and Not now and in the tray.
-/// Allowed, the right is in `settings.txt` and the headset has it at once (feature 15
+/// Allowed, the right is in `settings.txt` and the headset has it at once (`INPUT`
 /// named during the session): then its click lands.
 #[test]
 fn a_fresh_pairing_clicks_only_once_allowed() {
@@ -419,7 +419,7 @@ fn a_fresh_pairing_clicks_only_once_allowed() {
 
 /// Not now: the right stays off and nothing asks again while Prostir runs. The
 /// person allows it later with `prostir ctl input on`, and the headset has it at
-/// once; taken back, what it holds is let go and feature 15 is gone.
+/// once; taken back, what it holds is let go and `INPUT` is gone.
 #[test]
 fn not_now_is_not_asked_again() {
     let options = Options {

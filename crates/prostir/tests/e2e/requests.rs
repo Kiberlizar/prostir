@@ -546,7 +546,7 @@ fn a_picture_of_a_still_monitor_comes_from_its_stream() {
     }
 }
 
-/// Auto (feature 17): monitors kept by an earlier version are not in it; turned on,
+/// Auto (`caps::pc::SCALE_IN_PLACE`): monitors kept by an earlier version are not in it; turned on,
 /// the main headset's choice is taken in place (a scale the desktop does not give that
 /// size becomes the nearest it gives); one chosen by hand takes the monitor out of it,
 /// after which the headset's choice changes nothing; a display of the PC cannot be in

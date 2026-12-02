@@ -1070,7 +1070,7 @@ fn a_panel_keeps_the_pointer_and_a_scaled_picture_scales_it() {
     assert_eq!(sizes, [(1, 1)]);
 }
 
-/// A headset that says where it looks (feature 6).
+/// A headset that says where it looks (`caps::headset::GAZE`).
 fn gazing() -> state::HeadsetCaps {
     state::HeadsetCaps {
         features: vec![state::caps::headset::GAZE],

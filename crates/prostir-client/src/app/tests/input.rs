@@ -8,8 +8,8 @@ use super::*;
 use crate::interaction::{MouseButton, PcInput, Scene, TouchPhase};
 
 impl Sim {
-    /// The PC moves the mouse (feature 1) and takes the headset's buttons, wheel and
-    /// fingers (feature 15), this headset with every right.
+    /// The PC moves the mouse (`MOVE_MOUSE`) and takes the headset's buttons, wheel and
+    /// fingers (`INPUT`), this headset with every right.
     fn takes_input(&mut self) {
         self.host_can(vec![caps::pc::MOVE_MOUSE, caps::pc::INPUT]);
         self.access(state::Access::MAIN);
@@ -37,7 +37,7 @@ fn input_sent(fx: &[Effect]) -> Vec<ClientMsg> {
         .collect()
 }
 
-/// What a hand does on a monitor reaches a PC that names feature 15 and gives the
+/// What a hand does on a monitor reaches a PC that names `INPUT` and gives the
 /// headset the input right, as the wire says it: a click at its pixel (the pointer
 /// drawn there at once), a scroll up as the wheel turned up (`dy` below 0), a finger by
 /// its slot. What stays pressed is said again every half second, and nothing once let
@@ -167,7 +167,7 @@ fn a_hands_input_reaches_a_pc_that_takes_it() {
     assert_eq!(sim.m.rev(), rev, "the menu shows nothing of it");
 }
 
-/// A PC that moves the mouse but takes no buttons (no feature 15), or a headset
+/// A PC that moves the mouse but takes no buttons (no `INPUT`), or a headset
 /// without the input right: the ray still moves the mouse, nothing else goes (as
 /// before 8.4b). A press held when the right goes is not said again.
 #[test]
@@ -209,8 +209,8 @@ fn without_feature_15_or_the_right_only_the_mouse_moves() {
         u: 6553,
         v: 13107,
     }];
-    assert_eq!(all(&mut sim), only_the_mouse, "no feature 15");
-    // Feature 15, but a guest without the input right.
+    assert_eq!(all(&mut sim), only_the_mouse, "no `INPUT` feature");
+    // `INPUT`, but a guest without the input right.
     sim.host_can(vec![caps::pc::MOVE_MOUSE, caps::pc::INPUT]);
     sim.access(state::Access {
         role: state::role::GUEST,

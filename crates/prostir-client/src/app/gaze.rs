@@ -1,5 +1,5 @@
 //! Telling the PC which of its monitors the user looks at (step 7.12, decision 23): the
-//! `Gaze` message, sent only to a PC that said it takes it (host feature 14), only when
+//! `Gaze` message, sent only to a PC that said it takes it (`caps::pc::GAZE`), only when
 //! the monitor looked at changes, and never faster than [`EVERY`]. The PC uses it for
 //! which monitor gets the most bits. It works from the same ray that finds the monitor
 //! for the mouse that follows the gaze, so a frame computes it once and allocates
@@ -101,7 +101,7 @@ impl Told {
 }
 
 impl Model {
-    /// PC `pc` is in a session and said it takes the gaze (host feature 14).
+    /// PC `pc` is in a session and said it takes the gaze (`caps::pc::GAZE`).
     fn takes_gaze(&self, pc: PcId) -> bool {
         self.session
             .pc(pc)

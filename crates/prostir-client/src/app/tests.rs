@@ -1087,7 +1087,7 @@ impl Sim {
     }
 
     /// The PC's limits, with `physical_max` of its own displays and three scales; it
-    /// makes monitors at another scale where `scale` (its capability 10).
+    /// makes monitors at another scale where `scale` (`caps::pc::SCALE`).
     fn limits(&mut self, physical_max: u8, scale: bool) {
         let part = state::Limits {
             virtual_max: 6,
@@ -2012,7 +2012,7 @@ fn gazes(fx: &[Effect]) -> Vec<(Option<DisplayId>, u16, u16)> {
         .collect()
 }
 
-/// A PC that takes the gaze (feature 14) hears which monitor is looked at, once for each
+/// A PC that takes the gaze (`GAZE`) hears which monitor is looked at, once for each
 /// time it changes (not every frame), and that none is looked at any more; the menu
 /// shows none of it.
 #[test]
@@ -2047,7 +2047,7 @@ fn the_pc_that_takes_the_gaze_hears_the_monitor_looked_at() {
     assert_eq!(sim.m.rev(), rev, "the menu shows none of it");
 }
 
-/// A PC that did not name feature 14 never hears `Gaze`, whatever is looked at; one that
+/// A PC that did not name `GAZE` never hears `Gaze`, whatever is looked at; one that
 /// names it later hears where the gaze is then.
 #[test]
 fn a_pc_that_does_not_take_the_gaze_hears_none() {
@@ -2574,7 +2574,7 @@ impl crate::layers::Ready for WithKeys {
     }
 }
 
-/// The PC's mouse pointer (PC feature 16): a look and where it is make a layer right
+/// The PC's mouse pointer (`caps::pc::CURSOR`): a look and where it is make a layer right
 /// over its monitor, the size it has in the picture, its point where the PC says; the
 /// menu hears none of it. Hidden, off the displays, or in a look that never came, none
 /// is drawn; its looks go with the session.
