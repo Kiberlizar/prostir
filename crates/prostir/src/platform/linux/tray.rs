@@ -391,8 +391,9 @@ impl ksni::Tray for Tray {
             CheckmarkItem {
                 label: t("pc-tray-start-with-the-system").into(),
                 checked: autostart::enabled(),
-                // Hyprland (without uwsm) ignores XDG autostart: its own config starts it.
-                visible: !crate::platform::linux::hyprland::running(),
+                // Hyprland (without uwsm) and Sway ignore XDG autostart: their own config
+                // starts Prostir (on Sway the socket too, where systemd has the session).
+                visible: autostart::available(),
                 // The control loop sets it and keeps the choice (never turned on again).
                 activate: Box::new(|tray: &mut Self| {
                     tray.commands

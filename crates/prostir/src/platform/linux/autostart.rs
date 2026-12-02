@@ -2,7 +2,10 @@
 //! runs and the package installed the units (nothing runs until a headset comes), else
 //! an XDG autostart entry (`prostir serve`: the small sockets' watcher). Hyprland
 //! starts Prostir from its own config (`exec-once = prostir serve`, which XDG autostart
-//! does not reach without uwsm), so it is not set from here there.
+//! does not reach without uwsm), so it is not set from here there. Sway runs no XDG
+//! autostart either: there the socket works when the session's variables reach the
+//! user's systemd (the `50-systemd-user.conf` distributions ship), and otherwise Sway's
+//! own config starts Prostir (`exec prostir serve`).
 //!
 //! It is on by default: the first start of Prostir for a user turns it on
 //! ([`first_start`]), and the control loop keeps that it did (`autostart on` in
@@ -18,6 +21,7 @@
 
 use std::path::{Path, PathBuf};
 use std::process::Command;
+use std::sync::OnceLock;
 use std::time::Duration;
 
 use log::{info, warn};
@@ -35,17 +39,72 @@ enum Way {
     Socket,
     /// An XDG autostart entry.
     Entry,
-    /// Not from here (Hyprland's own config).
+    /// Not from here (Hyprland's or Sway's own config).
     None,
 }
 
+/// The desktop, as far as autostart goes.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum Session {
+    /// One that runs XDG autostart (KDE Plasma, GNOME).
+    Xdg,
+    Hyprland,
+    /// Sway; whether the user's systemd has this Sway's session (a Prostir its socket
+    /// starts finds this Sway).
+    Sway {
+        imported: bool,
+    },
+}
+
 /// The way for a PC where the user's systemd runs (`systemd`) with the units
-/// installed (`units`), on Hyprland or not.
-fn pick(systemd: bool, units: bool, hyprland: bool) -> Way {
-    match (systemd && units, hyprland) {
-        (_, true) => Way::None,
-        (true, false) => Way::Socket,
-        (false, false) => Way::Entry,
+/// installed (`units`), on `session`.
+fn pick(systemd: bool, units: bool, session: Session) -> Way {
+    match (systemd && units, session) {
+        (_, Session::Hyprland) => Way::None,
+        (true, Session::Sway { imported: true }) => Way::Socket,
+        (_, Session::Sway { .. }) => Way::None,
+        (true, Session::Xdg) => Way::Socket,
+        (false, Session::Xdg) => Way::Entry,
+    }
+}
+
+/// Whether the user's systemd has this Sway's session: asked once
+/// (`systemctl --user show-environment`), as the tray asks on every update.
+fn systemd_has_this_sway() -> bool {
+    static FOUND: OnceLock<bool> = OnceLock::new();
+    *FOUND.get_or_init(|| {
+        let shown = run(
+            Command::new("systemctl").args(["--user", "show-environment"]),
+            Duration::from_secs(5),
+        );
+        let shown = shown
+            .map(|out| String::from_utf8_lossy(&out.stdout).into_owned())
+            .unwrap_or_default();
+        has_this_sway(
+            &shown,
+            super::sway::socket().as_deref(),
+            std::env::var("WAYLAND_DISPLAY").ok().as_deref(),
+        )
+    })
+}
+
+/// Whether the user's systemd environment `shown` is that of the Sway at `socket` on
+/// Wayland display `display`: its `SWAYSOCK`; or, without one, a session that says it
+/// is Sway on that display (a Prostir it starts finds Sway's socket by itself).
+fn has_this_sway(shown: &str, socket: Option<&Path>, display: Option<&str>) -> bool {
+    let var = |k: &str| {
+        shown
+            .lines()
+            .find_map(|l| l.strip_prefix(k)?.strip_prefix('='))
+    };
+    match var("SWAYSOCK") {
+        Some(sock) => socket.is_some_and(|ours| Path::new(sock) == ours),
+        None => {
+            var("XDG_CURRENT_DESKTOP")
+                .is_some_and(|d| d.split(':').any(|n| n.eq_ignore_ascii_case("sway")))
+                && display.is_some()
+                && var("WAYLAND_DISPLAY") == display
+        }
     }
 }
 
@@ -59,7 +118,7 @@ struct Places {
     global: PathBuf,
     /// The user's systemd runs.
     systemd: bool,
-    hyprland: bool,
+    session: Session,
     /// The program that tells it (`systemctl`).
     systemctl: PathBuf,
     /// The program the XDG entry starts.
@@ -74,7 +133,15 @@ impl Places {
             global: "/etc/systemd/user".into(),
             systemd: std::env::var_os("XDG_RUNTIME_DIR")
                 .is_some_and(|d| Path::new(&d).join("systemd/private").exists()),
-            hyprland: super::hyprland::running(),
+            session: if super::hyprland::running() {
+                Session::Hyprland
+            } else if super::sway::present() {
+                Session::Sway {
+                    imported: systemd_has_this_sway(),
+                }
+            } else {
+                Session::Xdg
+            },
             systemctl: "systemctl".into(),
             // A wrapper (Nix) names the program to start; else this very file (not
             // "... (deleted)" once an update replaced it).
@@ -87,7 +154,7 @@ impl Places {
         pick(
             self.systemd,
             self.unit_dirs.iter().any(|d| d.join(SOCKET).is_file()),
-            self.hyprland,
+            self.session,
         )
     }
 
@@ -158,6 +225,22 @@ impl Places {
             Way::Entry if on => self.write_entry(),
             Way::Entry => self.remove_entry(),
             Way::None => {}
+        }
+    }
+
+    /// Where the desktop's own config starts Prostir: the notification that says how
+    /// (its title and text).
+    fn config_line(&self) -> Option<(&'static str, &'static str)> {
+        match (self.way(), self.session) {
+            (Way::None, Session::Hyprland) => Some((
+                "pc-autostart-starting-with-hyprland",
+                "pc-autostart-for-prostir-to-wait-for-the",
+            )),
+            (Way::None, Session::Sway { .. }) => Some((
+                "pc-autostart-starting-with-sway",
+                "pc-autostart-add-to-the-sway-config",
+            )),
+            _ => None,
         }
     }
 
@@ -260,7 +343,8 @@ fn unit_dirs() -> Vec<PathBuf> {
 }
 
 /// Whether this PC can start Prostir with the session from here (Hyprland without
-/// uwsm ignores XDG autostart: its own config starts it).
+/// uwsm and Sway ignore XDG autostart: their own config starts it, or on Sway the
+/// socket when systemd has the session).
 pub fn available() -> bool {
     Places::here().available()
 }
@@ -276,17 +360,14 @@ pub fn set(on: bool) {
 }
 
 /// The first start of Prostir for this user (no choice kept yet): starting with the
-/// session goes on. On Hyprland, where its own config starts Prostir, a notification
-/// says how, once.
+/// session goes on. On Hyprland and Sway, where their own config starts Prostir, a
+/// notification says how, once.
 pub fn first_start() {
     let places = Places::here();
     if places.first_start() {
         info!("starting with the session: on (the first start; the tray turns it off)");
-    } else if places.hyprland {
-        crate::platform::dialogs::notify(
-            t("pc-autostart-starting-with-hyprland"),
-            t("pc-autostart-for-prostir-to-wait-for-the"),
-        );
+    } else if let Some((title, body)) = places.config_line() {
+        crate::platform::dialogs::notify(t(title), t(body));
     }
 }
 
@@ -335,6 +416,7 @@ const SESSION_VARS: &[&str] = &[
     "XDG_CURRENT_DESKTOP",
     "XDG_SESSION_TYPE",
     "HYPRLAND_INSTANCE_SIGNATURE",
+    "SWAYSOCK",
     "DBUS_SESSION_BUS_ADDRESS",
 ];
 
@@ -420,11 +502,15 @@ mod tests {
     /// here on Hyprland (it keeps `exec-once`).
     #[test]
     fn the_way_to_start_with_the_session() {
-        assert_eq!(pick(true, true, false), Way::Socket);
-        assert_eq!(pick(true, false, false), Way::Entry, "no units installed");
-        assert_eq!(pick(false, true, false), Way::Entry, "no systemd");
-        assert_eq!(pick(true, true, true), Way::None);
-        assert_eq!(pick(false, false, true), Way::None);
+        assert_eq!(pick(true, true, Session::Xdg), Way::Socket);
+        assert_eq!(
+            pick(true, false, Session::Xdg),
+            Way::Entry,
+            "no units installed"
+        );
+        assert_eq!(pick(false, true, Session::Xdg), Way::Entry, "no systemd");
+        assert_eq!(pick(true, true, Session::Hyprland), Way::None);
+        assert_eq!(pick(false, false, Session::Hyprland), Way::None);
     }
 
     /// A program's path goes into the entry as one argument, whatever it holds.
@@ -459,7 +545,7 @@ mod tests {
             unit_dirs: vec![unit_dir],
             global: dir.join("etc"),
             systemd,
-            hyprland: false,
+            session: Session::Xdg,
             systemctl,
             exe: "/opt/my apps/prostir".into(),
         };
@@ -565,14 +651,79 @@ mod tests {
         assert!(!p.entry().unwrap().exists());
         assert!(!p.enabled());
         let hyprland = Places {
-            hyprland: true,
+            session: Session::Hyprland,
             ..places("hyprland", true, true).0
         };
         assert!(!hyprland.first_start());
         assert!(!hyprland.available());
+        assert_eq!(
+            hyprland.config_line(),
+            Some((
+                "pc-autostart-starting-with-hyprland",
+                "pc-autostart-for-prostir-to-wait-for-the"
+            ))
+        );
         std::fs::remove_dir_all(&dir).unwrap();
         let _ = std::fs::remove_dir_all(
             std::env::temp_dir().join(format!("prostir-auto-hyprland-{}", std::process::id())),
         );
+    }
+
+    /// Sway: the socket where systemd has the session's variables (a Prostir it starts
+    /// finds the desktop), else nothing from here and a word about Sway's config.
+    #[test]
+    fn on_sway_the_socket_only_where_systemd_has_the_session() {
+        let sway = |imported| Session::Sway { imported };
+        assert_eq!(pick(true, true, sway(true)), Way::Socket);
+        assert_eq!(pick(true, true, sway(false)), Way::None);
+        assert_eq!(pick(false, true, sway(true)), Way::None);
+        assert_eq!(pick(true, false, sway(true)), Way::None);
+        assert_eq!(pick(false, false, Session::Xdg), Way::Entry);
+        let (p, dir) = places("sway", true, true);
+        let without = Places {
+            session: sway(false),
+            ..p
+        };
+        assert!(!without.available());
+        assert!(!without.first_start());
+        assert_eq!(
+            without.config_line(),
+            Some((
+                "pc-autostart-starting-with-sway",
+                "pc-autostart-add-to-the-sway-config"
+            ))
+        );
+        assert!(!dir.join("asked").exists(), "systemctl left alone");
+        let with = Places {
+            session: sway(true),
+            ..without
+        };
+        assert_eq!(with.config_line(), None);
+        assert!(with.first_start());
+        let asked = std::fs::read_to_string(dir.join("asked")).unwrap();
+        assert_eq!(asked, "--user enable prostir.socket\n");
+        std::fs::remove_dir_all(&dir).unwrap();
+    }
+
+    /// systemd has this Sway's session: its socket, or (without one) a Sway session
+    /// on this display; another Sway's socket, or a stale one, is not.
+    #[test]
+    fn systemd_has_this_sway_or_not() {
+        let ours = Some(Path::new("/run/user/1000/sway-ipc.1000.42.sock"));
+        let shown = "HOME=/home/a\nSWAYSOCK=/run/user/1000/sway-ipc.1000.42.sock\n\
+                     WAYLAND_DISPLAY=wayland-1\n";
+        assert!(has_this_sway(shown, ours, Some("wayland-1")));
+        let stale = shown.replace(".42.", ".41.");
+        assert!(!has_this_sway(&stale, ours, Some("wayland-1")));
+        assert!(!has_this_sway(shown, None, Some("wayland-1")));
+        let no_sock = "XDG_CURRENT_DESKTOP=sway\nWAYLAND_DISPLAY=wayland-1\n";
+        assert!(has_this_sway(no_sock, ours, Some("wayland-1")));
+        assert!(!has_this_sway(no_sock, ours, Some("wayland-2")));
+        assert!(!has_this_sway(
+            "WAYLAND_DISPLAY=wayland-1\n",
+            ours,
+            Some("wayland-1")
+        ));
+        assert!(!has_this_sway("", ours, None));
     }
 }

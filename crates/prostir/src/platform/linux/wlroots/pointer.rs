@@ -1,8 +1,8 @@
 //! The pointer apart from the frames on wlroots desktops (Sway 1.11 and newer, and so
 //! Wayfire and labwc on wlroots 0.19; Hyprland once it gives the pointer's pictures,
-//! see `mod.rs`): a pointer cursor session of `ext-image-copy-capture-v1` per output,
-//! told to the core as [`CursorEvent`]s (`CursorSource`), while the frames are captured
-//! without the pointer (`screencopy.rs`, `overlay_cursor` 0).
+//! see `hyprland/mod.rs`): a pointer cursor session of `ext-image-copy-capture-v1` per
+//! output, told to the core as [`CursorEvent`]s (`CursorSource`), while the frames are
+//! captured without the pointer (`screencopy.rs`, `overlay_cursor` 0).
 //!
 //! A session says when the pointer's picture touches the output (`enter`, `leave`),
 //! where its hotspot is (`position`, also off the output's picture) and the hotspot in
@@ -124,17 +124,6 @@ impl Units {
         hotspot: 1.0,
         image: 1.0,
     };
-
-    /// Hyprland's, for an output at `scale` while the highest scale of its outputs is
-    /// `highest` (its own pointers are drawn at it).
-    pub fn hyprland(scale: f64, highest: f64) -> Self {
-        let scale = if scale > 0.0 { scale } else { 1.0 };
-        Self {
-            place: scale,
-            hotspot: scale,
-            image: scale / highest.max(scale),
-        }
-    }
 }
 
 /// Wakes a thread that polls it (an eventfd).

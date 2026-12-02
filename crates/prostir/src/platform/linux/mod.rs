@@ -1,4 +1,4 @@
-//! Linux: KDE Plasma or Hyprland, picked at run time.
+//! Linux: KDE Plasma, Hyprland or Sway, picked at run time.
 
 pub mod audio;
 pub mod autostart;
@@ -10,9 +10,11 @@ mod kde;
 pub mod notifications;
 mod screenshot;
 pub mod sound_source;
+mod sway;
 mod system;
 pub mod tray;
 mod usb;
+mod wlroots;
 
 pub use desktop::connect;
 pub use screenshot::{has_picture, screenshot_dir, screenshot_path};

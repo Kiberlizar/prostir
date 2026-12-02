@@ -1,7 +1,7 @@
 #!/usr/bin/env bash
 # Inside an env-matrix container: a compositor with no screen, whether it offers
 # pointer sessions (ext-image-copy-capture), and, with the unit tests of the PC app
-# mounted at /t/prostir-test, the pointer session of `hyprland/pointer.rs` against it
+# mounted at /t/prostir-test, the pointer session of `wlroots/pointer.rs` against it
 # while a pointer moves (what it tells, and whether the frames would leave it out).
 #   cursor.sh hyprland|sway
 set -u
@@ -62,6 +62,6 @@ if [ -x /t/prostir-test ]; then
         done
     ) &
     PROSTIR_POINTER_OUTPUTS="$out" timeout 30 /t/prostir-test --ignored --nocapture --exact \
-        platform::linux::hyprland::pointer::tests::pointer_session_live 2>&1 | grep -v "^running\|^$" | head -60
+        platform::linux::wlroots::pointer::tests::pointer_session_live 2>&1 | grep -v "^running\|^$" | head -60
 fi
 tail -5 "$T/comp.log"

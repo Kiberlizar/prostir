@@ -7,7 +7,7 @@ use std::path::PathBuf;
 use anyhow::{Context, Result};
 
 use crate::platform::audio;
-use crate::platform::linux::hyprland;
+use crate::platform::linux::{hyprland, sway};
 
 /// Whether the laptop lid is open (true on machines without a lid).
 pub fn lid_open() -> bool {
@@ -59,10 +59,11 @@ pub fn single_instance(role: &str) -> Result<crate::platform::Lock> {
 /// Called while no other thread reads the environment (the light phase, before the
 /// full program starts any).
 pub fn import_session_environment() {
-    const NEEDED: [&str; 5] = [
+    const NEEDED: [&str; 6] = [
         "WAYLAND_DISPLAY",
         "XDG_CURRENT_DESKTOP",
         "HYPRLAND_INSTANCE_SIGNATURE",
+        "SWAYSOCK",
         "DISPLAY",
         "XDG_SESSION_TYPE",
     ];
@@ -90,9 +91,9 @@ pub fn import_session_environment() {
     if std::env::var_os("WAYLAND_DISPLAY").is_none() {
         log::warn!(
             "no desktop for Prostir: the user's systemd has no WAYLAND_DISPLAY. A desktop \
-             that does not pass it (Hyprland) needs this in its config: \
-             dbus-update-activation-environment --systemd WAYLAND_DISPLAY XDG_CURRENT_DESKTOP \
-             HYPRLAND_INSTANCE_SIGNATURE"
+             that does not pass it (Hyprland, Sway without its systemd include) needs this \
+             in its config: dbus-update-activation-environment --systemd WAYLAND_DISPLAY \
+             XDG_CURRENT_DESKTOP HYPRLAND_INSTANCE_SIGNATURE SWAYSOCK"
         );
     }
 }
@@ -115,11 +116,13 @@ pub fn watcher() -> Option<u32> {
     crate::platform::lock::holder(&runtime_dir().join("prostir.lock"), "watcher")
 }
 
-/// Removes what a run that crashed left behind: Hyprland's monitors (without the
-/// headset nobody sees their windows) and the sound devices.
+/// Removes what a run that crashed left behind: Hyprland's and Sway's monitors
+/// (without the headset nobody sees their windows) and the sound devices.
 pub fn clean_up_after_crash() {
     if hyprland::running() {
         hyprland::remove_leftovers();
+    } else if sway::present() {
+        sway::remove_leftovers();
     }
     audio::restore_after_crash();
 }

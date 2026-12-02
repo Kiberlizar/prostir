@@ -10,7 +10,7 @@ use log::warn;
 use serde_json::Value;
 
 use super::request;
-use crate::platform::linux::screenshot;
+use crate::platform::linux::wlroots;
 use crate::platform::{ActiveWindow, AppWindow, OutputKey, Pointer, WindowList, Windows};
 
 /// Hyprland's windows and mouse, for the core.
@@ -60,11 +60,7 @@ impl Windows for HyprWindows {
     }
 
     fn screenshot(&mut self, output: Option<&OutputKey>) -> Result<PathBuf> {
-        let mut cmd = std::process::Command::new("grim");
-        if let Some(o) = output {
-            cmd.args(["-o", o.as_str()]);
-        }
-        screenshot::take("grim", cmd)
+        wlroots::screenshot(output)
     }
 
     fn list(&self) -> Arc<dyn WindowList> {

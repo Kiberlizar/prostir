@@ -145,6 +145,15 @@ pc-kde-version = (KWin { $version })
 pc-kde-sandboxed = KWin { $version } не дає Prostir доступу до екрана, бо програма працює в пісочниці (Flatpak чи Snap). Запустіть Prostir із пакета чи зі збірки, поза пісочницею.
 pc-kde-not-offered = KWin не пропонує Prostir свій інтерфейс захоплення екрана. Якщо Plasma щойно оновлювалась, вийдіть і ввійдіть знову.
 
+## src/platform/linux/sway/mod.rs
+
+pc-sway-no-screencopy = Sway не дає Prostir захоплювати свої виходи (wlr-screencopy), тож показати не можна ні віртуальні монітори, ні дисплеї цього ПК.
+
+## src/platform/linux/desktop.rs
+
+# $desktop: the name of the desktop, like Wayfire
+pc-desktop-not-supported-yet = Prostir ще не підтримує { $desktop }. Він працює в KDE Plasma, Hyprland і Sway.
+
 ## src/platform/linux/dialogs.rs
 
 pc-dialogs-a-headset-wants-to-connect-type =
@@ -156,6 +165,8 @@ pc-dialogs-code-from-the-headset = { "Код із шолома: " }
 
 pc-autostart-starting-with-hyprland = Запуск разом із Hyprland
 pc-autostart-for-prostir-to-wait-for-the = Щоб Prostir чекав на шолом після входу, додайте в конфіг Hyprland рядок: exec-once = prostir serve
+pc-autostart-starting-with-sway = Запуск разом зі Sway
+pc-autostart-add-to-the-sway-config = Щоб Prostir чекав на шолом після входу, додайте в конфіг Sway рядок: exec prostir serve
 
 ## src/platform/local_api.rs
 

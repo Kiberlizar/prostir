@@ -26,8 +26,13 @@ and refuses screencasts), so give it one: `ENVMATRIX_RENDER_NODE=1` passes the h
 software on it (the host GPU does no drawing). Other knobs: `ENVMATRIX_SRC` (build another
 source tree, mounted at `/src`), `ENVMATRIX_TARGET` (another target directory name for a
 build). Compositors: `kwin`, `kwin-nested` (KWin inside a KWin, for versions whose `--virtual`
-cannot make outputs on request), `hyprland`, `mutter`, `sway`; Mutter and Sway are only
-recorded (Prostir has no backend for them).
+cannot make outputs on request), `hyprland`, `mutter`, `sway`; Mutter is only recorded
+(Prostir has no backend for it). Only Debian 13 has Sway in its image (1.10.1);
+`scripts/check-sway.sh` installs it into another image (Arch by default, it needs the
+network) and runs the check there with binaries built on the host. On Sway the check also
+reloads Sway's config mid-stream (the monitor keeps its place and scale), kills Prostir
+and starts it again (its outputs go, another program's stays), and ends Sway with a
+headset connected (Prostir tells it and quits).
 
 A check writes `report.txt` (key=value lines: versions, registry, `RESULT=pass|fail`)
 and the logs of every process into `~/.cache/prostir-build/envmatrix-out/NAME-COMPOSITOR-MODE/`.
@@ -53,3 +58,10 @@ frames); Sway 1.11 (Fedora 43) and 1.12 (Arch) have them, and the sessions tell 
 look (24x24 and 10x16) and every move, over the edge of two outputs in order (on the
 next one, then off the last). Hyprland 0.57.2 does not start in a container (no KMS
 device), so it is not checked here.
+
+2026-12-02: `scripts/check-sway.sh` passes on Sway 1.12 (Arch): the monitor is made
+(`create_output`, `HEADLESS-2`), frames arrive, a reload keeps it, a crashed run's
+output goes at the next start, Prostir quits with Sway (Sway ended before it sent its
+`shutdown` event: Prostir saw its events stop and its socket gone). Replies of Sway
+1.10.1, 1.11 and 1.12 to the requests Prostir makes are in
+`crates/prostir/src/platform/linux/sway/fixtures/`.
