@@ -1047,6 +1047,13 @@ impl Trial {
         Some(format!("curve {curve:?}"))
     }
 
+    /// The floor found 1 to 1.7 m under the eyes, or not known.
+    fn floor(&mut self, rng: &mut Lcg) -> Option<String> {
+        let floor = (rng.f() < 0.7).then(|| -1.0 - 0.7 * rng.f());
+        self.sim.world.set_floor(floor);
+        Some(format!("floor {floor:?}"))
+    }
+
     /// The eyes the PC's displays are looked at from: the one the arrangement is laid
     /// out around, and as the head leans from it 10 cm each way.
     fn eyes(&self) -> [Vec3; 7] {
@@ -1137,6 +1144,8 @@ enum Step {
     Cinema,
     /// Another curve.
     Curve,
+    /// The floor found somewhere, or not known.
+    Floor,
 }
 
 /// `cases` random desks of two to four monitors (the same every run), each through six
@@ -1202,6 +1211,7 @@ fn holds_through_on(ppd: Option<f32>, sizes: &'static [(u32, u32)], steps: &[Ste
                 Step::Toggle => desk.toggle(&mut rng),
                 Step::Cinema => desk.cinema_and_back(&mut rng),
                 Step::Curve => desk.curve(&mut rng),
+                Step::Floor => desk.floor(&mut rng),
             };
             let Some(step) = step else { continue };
             desk.sim.after(1000);
@@ -2115,6 +2125,7 @@ fn pcs_seen_whole(steps: &[Step], cases: usize) -> SeenWhole {
                 Step::Toggle => desk.toggle(&mut rng),
                 Step::Cinema => desk.cinema_and_back(&mut rng),
                 Step::Curve => desk.curve(&mut rng),
+                Step::Floor => desk.floor(&mut rng),
                 Step::Add => desk.add(&mut rng, false),
                 Step::Swap => desk.swap(&mut rng),
                 Step::Refit => desk.refit(&mut rng),
@@ -2167,10 +2178,10 @@ fn pcs_seen_whole(steps: &[Step], cases: usize) -> SeenWhole {
 /// than 3 % from an eye leaning 10 cm away (plans/pc-display-placement.md).
 #[test]
 fn the_pcs_displays_are_seen_whole_on_many_desks() {
-    use Step::{Add, Carry, Cinema, Curve, LineUp, Overhead, Refit, Swap, Toggle, Wall};
+    use Step::{Add, Carry, Cinema, Curve, Floor, LineUp, Overhead, Refit, Swap, Toggle, Wall};
     let seen = pcs_seen_whole(
         &[
-            Toggle, Cinema, Curve, Add, Swap, Refit, LineUp, Carry, Wall, Overhead,
+            Toggle, Cinema, Curve, Floor, Add, Swap, Refit, LineUp, Carry, Wall, Overhead,
         ],
         200,
     );
