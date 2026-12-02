@@ -105,6 +105,11 @@ pub struct Profile {
     pub primary: u8,
     /// The displays of the PCs themselves that were shown (a laptop's panel, say).
     pub shown: Vec<DisplayKey>,
+    /// Where each of `shown` stood, in the same frame as `places` (a display of the PC is
+    /// the same display between runs, see `DisplayKey`): those that had a place, in the
+    /// order of `shown`, and only with `places`, which they share the frame with. Saved
+    /// before these were kept: none, and a switch leaves those displays where they are.
+    pub shown_places: Vec<(DisplayKey, Placement)>,
     /// Where each monitor stood, by its place in `monitors`: all of them or none (saved
     /// before every monitor had a place: the preset lays them out). With a `frame`,
     /// in the profile's own frame; without one, in the room.
@@ -130,16 +135,18 @@ pub struct ProfileFrame {
 
 impl Profile {
     /// The setup as it stands: `monitors` (number, size and scale) left to right, the
-    /// `primary` one, the PC's own displays `shown`, the arrangement `live` with the
-    /// `rows` the PC has (by number), seen from its center tilted up as it is. In
-    /// cinema `desk` is the desk arrangement kept in memory before the cinema view
-    /// replaced it, and that is what is saved. Only what the file can say is kept: as
-    /// many monitors as any PC makes, places that are places (else none), a center that
-    /// is one (else the places as they are in the room).
+    /// `primary` one, the PC's own displays `shown` (each with where it stands in the
+    /// room, if it stands anywhere), the arrangement `live` with the `rows` the PC has
+    /// (by number), seen from its center tilted up as it is. In cinema `desk` is the
+    /// desk arrangement kept in memory before the cinema view replaced it, and that is
+    /// what is saved (so `shown` says where those stand in it). Only what the file can
+    /// say is kept: as many monitors as any PC makes, places that are places (else
+    /// none), a center that is one (else the places as they are in the room), the
+    /// displays' places only with the monitors', whose frame they share.
     pub fn of<K: Key>(
         monitors: &[(K, Mode)],
         primary: Option<K>,
-        shown: Vec<DisplayKey>,
+        shown: Vec<(DisplayKey, Option<Placement>)>,
         live: &Arrangement<K>,
         desk: Option<&Arrangement<K>>,
         rows: &[Vec<K>],
@@ -172,6 +179,19 @@ impl Profile {
             .radius
             .filter(|r| r.is_finite() && *r > 0.1)
             .unwrap_or(layout::RADIUS);
+        // The PC's own displays stand in the same frame as the monitors: one snapshot,
+        // so what stood clear of each other still does when it is put back.
+        let shown_places = match places {
+            Some(_) => shown
+                .iter()
+                .filter_map(|&(k, p)| {
+                    let p = p?;
+                    let p = frame.map_or(p, |f| f.unplace(p));
+                    layout::placed_well(&p).then_some((k, p))
+                })
+                .collect(),
+            None => Vec::new(),
+        };
         Self {
             name: None,
             auto: Vec::new(),
@@ -187,7 +207,8 @@ impl Profile {
                     scale: m.1.scale.max(1),
                 })
                 .collect(),
-            shown,
+            shown: shown.into_iter().map(|s| s.0).collect(),
+            shown_places,
             frame: center
                 .filter(|_| places.is_some())
                 .map(|_| ProfileFrame { tilt, radius }),
@@ -231,6 +252,15 @@ impl Profile {
             let _ = write!(out, "place {i}");
             layout::write_place(out, p, None);
         }
+        // Lines of their own, by the display's key as `shown` has it: a version before
+        // these passes them over, and one with them reads a profile without them. Only
+        // with the monitors' places, whose `frame` they are in.
+        if !self.places.is_empty() {
+            for (k, p) in &self.shown_places {
+                let _ = write!(out, "shown-place {k}");
+                layout::write_place(out, p, None);
+            }
+        }
         if let Some(f) = self.frame.filter(|_| !self.places.is_empty()) {
             let _ = writeln!(out, "frame {} {}", f.tilt, f.radius);
         }
@@ -255,9 +285,10 @@ impl Profile {
 pub fn forget_pc(profiles: &mut Slots, pc: PcId) -> bool {
     let mut changed = false;
     for p in profiles.iter_mut() {
-        let before = p.shown.len();
+        let before = (p.shown.len(), p.shown_places.len());
         p.shown.retain(|k| k.pc != pc);
-        changed |= p.shown.len() != before;
+        p.shown_places.retain(|(k, _)| k.pc != pc);
+        changed |= (p.shown.len(), p.shown_places.len()) != before;
     }
     changed
 }
@@ -278,6 +309,7 @@ struct Draft {
     name: Option<String>,
     monitors: Option<(Vec<Mode>, u8)>,
     shown: Vec<DisplayKey>,
+    shown_places: Vec<(DisplayKey, Placement)>,
     places: Vec<(usize, Placement)>,
     frame: Option<ProfileFrame>,
     rows: Option<Vec<Vec<usize>>>,
@@ -306,6 +338,12 @@ impl Draft {
             "shown" => DisplayKey::parse(rest)
                 .filter(|k| !self.shown.contains(k))
                 .map(|k| self.shown.push(k))
+                .is_some(),
+            "shown-place" => rest
+                .split_once(' ')
+                .and_then(|(k, p)| Some((DisplayKey::parse(k)?, layout::parse_place(p, false)?.0)))
+                .filter(|(k, _)| !self.shown_places.iter().any(|s| s.0 == *k))
+                .map(|place| self.shown_places.push(place))
                 .is_some(),
             "place" => rest
                 .split_once(' ')
@@ -343,7 +381,8 @@ impl Draft {
 
     /// The profile its lines make, if they make one: its monitors (rows of monitors it
     /// has, each once), and a place for each or none. A frame without places, or rows
-    /// without them, say nothing and go.
+    /// without them, say nothing and go; so do places of displays that are not shown,
+    /// and those without the monitors' places (they have no frame then).
     fn profile(mut self) -> Option<Profile> {
         let (monitors, primary) = self.monitors.filter(|_| !self.bad)?;
         let n = monitors.len();
@@ -367,12 +406,20 @@ impl Draft {
         if auto.last().is_some_and(|&i| i >= n) {
             auto.clear();
         }
+        // In the order of `shown`, each shown display once.
+        let shown_places = self
+            .shown
+            .iter()
+            .filter(|_| !self.places.is_empty())
+            .filter_map(|k| self.shown_places.iter().find(|s| s.0 == *k).copied())
+            .collect();
         Some(Profile {
             name: self.name,
             auto,
             monitors,
             primary,
             shown: self.shown,
+            shown_places,
             frame: self.frame.filter(|_| !self.places.is_empty()),
             places: self.places.into_iter().map(|p| p.1).collect(),
             rows,
@@ -442,14 +489,9 @@ pub fn standing<K: Key>(
     rows: &[Vec<usize>],
     now: (Vec3, f32),
 ) -> (Vec<(K, Placement)>, Vec<Vec<K>>) {
-    let around = frame.map(|f| Frame::tilted(now.0, now.1, f.tilt));
     let placed = made
         .iter()
-        .map(|(id, p)| {
-            let mut p = around.map_or(*p, |f| f.place(*p));
-            p.rotation = p.rotation.normalize();
-            (*id, p)
-        })
+        .map(|(id, p)| (*id, stand(*p, frame, now)))
         .collect();
     let rows = rows
         .iter()
@@ -457,6 +499,14 @@ pub fn standing<K: Key>(
         .filter(|r: &Vec<K>| !r.is_empty())
         .collect();
     (placed, rows)
+}
+
+/// A place of a profile, as it stands around the user's center `now` (see [`standing`]):
+/// the same for a monitor and for one of the PC's own displays, which share a frame.
+pub fn stand(place: Placement, frame: Option<ProfileFrame>, now: (Vec3, f32)) -> Placement {
+    let mut p = frame.map_or(place, |f| Frame::tilted(now.0, now.1, f.tilt).place(place));
+    p.rotation = p.rotation.normalize();
+    p
 }
 
 /// The profiles `profiles.txt` holds, in order:
@@ -471,6 +521,7 @@ pub fn standing<K: Key>(
 /// place 0 -1.1 0 -0.9 0 0.38 0 0.92 0.77
 /// place 1 0 0 -1.2 0 0 0 1 0.77
 /// place 2 1 0 -0.95 0 -0.36 0 0.93 0.43
+/// shown-place 0123456789abcdef:100 0 -0.8 -1 0 0 0 1 0.6
 /// frame 0 1.3
 /// rows 0 1 2
 /// ```
@@ -587,6 +638,7 @@ mod tests {
             ],
             primary: 1,
             shown: vec![laptop],
+            shown_places: vec![(laptop, place(0.25))],
             places: vec![place(-1.0), place(0.0), place(1.0)],
             frame: Some(ProfileFrame {
                 tilt: 0.0,
@@ -633,6 +685,7 @@ mod tests {
                 "format 2\n\n[0]\nname Робота вдома\nmonitors 2560x1440 *2560x1440@150 1440x2560\n\
                  shown abababababababab:100\n\
                  place 0 {place}\nplace 1 0 0.5 -1.25 0 0 0 1 1.2\nplace 2 1 0.5 -1.25 0 0 0 1 1.2\n\
+                 shown-place abababababababab:100 0.25 0.5 -1.25 0 0 0 1 1.2\n\
                  frame 0 1.3\nrows 0 1 / 2\n"
             )
         );
@@ -683,6 +736,7 @@ mod tests {
             monitors: vec![Mode::new(1920, 1080)],
             primary: 0,
             shown: Vec::new(),
+            shown_places: Vec::new(),
             places: vec![Placement {
                 position: Vec3::new(0.0, 0.5, -1.0),
                 rotation: Quat::from_rotation_y(0.25),
@@ -700,9 +754,11 @@ mod tests {
         assert_eq!(a.name, b.name);
         assert!(a.places[0].rotation.angle_between(b.places[0].rotation) < 1e-4);
         assert_eq!(a.frame, b.frame);
-        // A profile saved before its monitors had places: none, no frame, no rows.
+        // A profile saved before its monitors had places: none, no frame, no rows, and
+        // none for its displays, which share the frame.
         let mut unplaced = sample();
         unplaced.places.clear();
+        unplaced.shown_places.clear();
         unplaced.rows.clear();
         unplaced.frame = None;
         let text = text_of(&vec![unplaced.clone()]);
@@ -713,6 +769,159 @@ mod tests {
         in_room.frame = None;
         let text = text_of(&vec![sample(), in_room.clone()]);
         assert_eq!(read(&text)[1], in_room);
+    }
+
+    /// The places of the PC's own displays shown go on lines of their own, by the key
+    /// `shown` has, and read back; a profile saved before them has none, so a switch
+    /// leaves those displays where they are; a version before them passes the lines
+    /// over (each starts with a word no earlier line has), and a profile whose
+    /// displays have no places is written as it was.
+    #[test]
+    fn the_places_of_shown_displays_read_back() {
+        let p = sample();
+        let text = text_of(&vec![p.clone()]);
+        assert!(
+            text.contains("\nshown-place abababababababab:100 0.25 0.5 -1.25 0 0 0 1 1.2\n"),
+            "{text}"
+        );
+        assert_eq!(read(&text), vec![p.clone()]);
+        // What an older version knows: none of the new lines starts with its words.
+        let known = [
+            "name", "monitors", "auto", "shown", "place", "frame", "rows",
+        ];
+        for line in text.lines().filter(|l| l.starts_with("shown-")) {
+            assert!(!known.contains(&line.split(' ').next().unwrap()), "{line}");
+        }
+        // The same profile without the lines (an older file): no places for them.
+        let old: String = text
+            .lines()
+            .filter(|l| !l.starts_with("shown-place"))
+            .fold(String::new(), |all, l| all + l + "\n");
+        let back = read(&old);
+        assert_eq!(back[0].shown, p.shown);
+        assert!(back[0].shown_places.is_empty());
+        assert_eq!(back[0].places, p.places);
+        // And written back as that profile is, there are none either.
+        assert!(!text_of(&back).contains("shown-place"));
+        // A display with no place saved: the others keep theirs, in the order of
+        // `shown`.
+        let (a, b) = (
+            DisplayKey::new(PcId([1; 8]), DisplayId(5)),
+            DisplayKey::new(PcId([1; 8]), DisplayId(6)),
+        );
+        let two = Profile {
+            shown: vec![b, a, p.shown[0]],
+            shown_places: vec![(b, place(-0.5)), (p.shown[0], place(0.5))],
+            ..p.clone()
+        };
+        assert_eq!(read(&text_of(&vec![two.clone()])), vec![two]);
+        // A place of a display that is not shown, or without the monitors' places
+        // (which have the frame), says nothing and goes; one that cannot be read, or
+        // one display twice, is not a profile.
+        let elsewhere = text.replace(
+            "shown-place abababababababab:100",
+            "shown-place 0000000000000001:7",
+        );
+        assert!(read(&elsewhere)[0].shown_places.is_empty());
+        let without: String = text
+            .lines()
+            .filter(|l| {
+                !l.starts_with("place ") && !l.starts_with("frame") && !l.starts_with("rows")
+            })
+            .fold(String::new(), |all, l| all + l + "\n");
+        let back = read(&without);
+        assert!(back[0].places.is_empty() && back[0].shown_places.is_empty());
+        let line = "shown-place abababababababab:100 0.25 0.5 -1.25 0 0 0 1 1.2\n";
+        for bad in [
+            format!("{text}{line}"),
+            text.replace("0.25 0.5 -1.25 0 0 0 1 1.2", "x 0.5 -1.25 0 0 0 1 1.2"),
+            text.replace("0.25 0.5 -1.25 0 0 0 1 1.2", "0.25 0.5 -1.25 0 0 0 1 0"),
+            text.replace("shown-place abababababababab:100", "shown-place abab:100"),
+        ] {
+            let (slots, skipped) = parse(&bad).unwrap();
+            assert!(slots.is_empty() && !skipped.is_empty(), "{bad}");
+        }
+    }
+
+    /// A profile of a PC that was forgotten loses the places of its displays too.
+    #[test]
+    fn a_forgotten_pc_takes_the_places_of_its_displays() {
+        let mut profiles = vec![sample()];
+        assert!(forget_pc(&mut profiles, PcId([0xab; 8])));
+        assert!(profiles[0].shown.is_empty() && profiles[0].shown_places.is_empty());
+        // A profile whose place for a display went alone (none of `shown`) counts too.
+        let mut profiles = vec![sample()];
+        profiles[0].shown.clear();
+        assert!(forget_pc(&mut profiles, PcId([0xab; 8])));
+        assert!(profiles[0].shown_places.is_empty());
+    }
+
+    /// Saved with the monitors, a display of the PC stands in the same frame: as seen
+    /// from the center it was saved around, it comes back around wherever the user is
+    /// then, like the monitors; in cinema it is the desk's place that is saved; a
+    /// display with no place, or a place that is not one, has none saved; and with
+    /// no places for the monitors there are none for the displays (no frame).
+    #[test]
+    fn a_shown_display_is_saved_in_the_monitors_frame() {
+        let saved_at = (Vec3::new(0.2, 1.2, -0.1), 0.4);
+        let later = (Vec3::new(-0.5, 1.0, 0.3), -1.1);
+        let monitors = [(7_u32, Mode::new(2560, 1440))];
+        let key = |n: u32| DisplayKey::new(PcId([9; 8]), DisplayId(n));
+        let mirror = Placement {
+            position: Vec3::new(0.1, -0.2, -1.0),
+            ..place(0.0)
+        };
+        let live = Arrangement {
+            placements: [(7, place(0.0))].into_iter().collect(),
+            sizes: std::collections::HashMap::new(),
+            center: Some(saved_at),
+            radius: Some(1.4),
+            tilt: 0.0,
+        };
+        let shown = vec![
+            (key(1), Some(mirror)),
+            (key(2), None),
+            (
+                key(3),
+                Some(Placement {
+                    width: f32::NAN,
+                    ..mirror
+                }),
+            ),
+        ];
+        let p = Profile::of(&monitors, Some(7), shown.clone(), &live, None, &[]);
+        assert_eq!(p.shown, [key(1), key(2), key(3)]);
+        assert_eq!(p.shown_places.len(), 1);
+        assert_eq!(p.shown_places[0].0, key(1));
+        // Back as it was where the profile was saved, and as seen from the eye
+        // wherever the user is now, with the monitor.
+        let at = |q: &Placement, around: (Vec3, f32)| {
+            Frame::upright(around.0, around.1).unplace(*q).position
+        };
+        let back = stand(p.shown_places[0].1, p.frame, saved_at);
+        assert!(back.position.distance(mirror.position) < 1e-5);
+        let moved = stand(p.shown_places[0].1, p.frame, later);
+        assert!(at(&moved, later).distance(at(&mirror, saved_at)) < 1e-5);
+        let monitor = stand(p.places[0], p.frame, later);
+        assert!(
+            at(&monitor, later).distance(at(&place(0.0), saved_at)) < 1e-5,
+            "the monitor moves the same way"
+        );
+        // In cinema: the desk's place, not the cinema view's.
+        let view = Arrangement {
+            placements: std::iter::once((7, place(0.3))).collect(),
+            ..live.clone()
+        };
+        let p = Profile::of(&monitors, None, shown.clone(), &view, Some(&live), &[]);
+        assert_eq!(p.shown_places.len(), 1);
+        // No place for the monitor: none for the display, no frame.
+        let nowhere = Arrangement {
+            placements: std::collections::HashMap::new(),
+            ..live
+        };
+        let p = Profile::of(&monitors, None, shown, &nowhere, None, &[]);
+        assert!(p.places.is_empty() && p.shown_places.is_empty() && p.frame.is_none());
+        assert_eq!(p.shown.len(), 3, "still shown");
     }
 
     /// Files of 0.1 and of the builds before this format are not read at all. Within

@@ -144,6 +144,14 @@ pub struct ProfileSwitch {
     /// the profile keeps them (see `profiles::Profile`).
     pub frame: Option<crate::profiles::ProfileFrame>,
     pub rows: Vec<Vec<usize>>,
+    /// Where the PC's own displays shown stood, in the same frame (none for a profile
+    /// saved before they were kept): each takes its place when the monitors do, or,
+    /// shown only later, when its stream starts.
+    pub shown_places: Vec<(DisplayKey, Placement)>,
+    /// The sizes in pixels of its monitors, in their order (those the PC makes, so
+    /// they are known before any list or stream says): what the PC's own displays are
+    /// kept clear of. None where a profile is made without.
+    pub sizes: Vec<(u32, u32)>,
     pub ids: Option<Vec<DisplayKey>>,
     /// Until when it waits for its monitors to stream, once the PC made them.
     pub until: Option<Instant>,
@@ -166,6 +174,8 @@ impl ProfileSwitch {
             places,
             frame: None,
             rows: Vec::new(),
+            shown_places: Vec::new(),
+            sizes: Vec::new(),
             ids: None,
             until: None,
         }

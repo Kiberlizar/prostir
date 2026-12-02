@@ -114,6 +114,11 @@
   build has its monitors where they were in the room, as before, and its rows start
   afresh instead of following the profile before: save it again once it stands as you
   like.
+- A profile also keeps where the PC's own displays it shows (the mirror of a monitor
+  or the laptop's panel) stood, so switching to it brings them back with the monitors
+  instead of leaving them behind. A display the PC no longer has is skipped, and one
+  shown only later takes its place when it appears. A profile saved before leaves them
+  where they are, moved down only where the monitors now stand in them.
 - The PC desktop matches the headset in every direction: the mouse, and a window you
   drag across, go from one monitor to the next where the two meet in the headset,
   sideways and up or down. A monitor you hung higher on purpose is just as much higher

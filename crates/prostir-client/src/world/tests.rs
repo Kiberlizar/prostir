@@ -2484,3 +2484,398 @@ fn carried_in_front_of_another_it_stops_at_the_bound() {
     let d = sim.place(k(2)).position.distance(head);
     assert!((d - 0.35).abs() < 2e-3, "stopped at the bound: {d}");
 }
+
+// ---- Profiles and the PC's own displays ----
+
+/// `d` as the PC lists it while it is not shown.
+fn hidden(d: Display) -> Display {
+    match d.kind {
+        DisplayKind::Physical {
+            builtin, connector, ..
+        } => Display {
+            kind: DisplayKind::Physical {
+                builtin,
+                connector,
+                shown: false,
+            },
+            ..d
+        },
+        _ => d,
+    }
+}
+
+/// The three displays of the PC of `with_three_pc_displays` (101 to 103) and their
+/// sizes in pixels.
+fn pc_displays() -> [(u32, (u32, u32), [i32; 4]); 3] {
+    [
+        (101, (1920, 1080), [0, 0, 1920, 1080]),
+        (102, (2560, 1440), [1920, 0, 2560, 1440]),
+        (103, (1920, 1080), [4480, 360, 1920, 1080]),
+    ]
+}
+
+/// The PC made the profile's monitors again, 11 to 13, as it does for every switch; its
+/// own displays are listed as `shown` says (and stream when they are).
+fn made_again(sim: &mut Sim, shown: bool) -> Sized {
+    let mut displays: Vec<Display> = (11..=13).map(|n| monitor(n, QHD)).collect();
+    let mut sizes: Sized = (11..=13).map(|n| (n, QHD)).collect();
+    for (n, size, desk) in pc_displays() {
+        let d = pc_display(n, size, desk);
+        displays.push(if shown { d } else { hidden(d) });
+        sizes.push((n, size));
+    }
+    sim.list(displays);
+    sizes
+}
+
+/// What a switch makes of the PC's own displays: a profile saved with three monitors
+/// and the PC's three displays (the mirror) moved to a place of their own, then the
+/// arrangement laid out afresh by the preset; switched to, the mirror stands where it
+/// was saved, in the same snapshot as the monitors, with none cutting another.
+/// Without those places in the profile (saved before them) the mirror stays where it
+/// is, which does not cut the monitors here.
+#[test]
+fn a_profile_puts_the_mirror_where_it_was_saved() {
+    let (mut sim, _) = with_three_pc_displays();
+    // The mirror moved to the right by hand, as a group; nothing else.
+    for (n, ..) in pc_displays() {
+        let mut p = sim.place(k(n));
+        p.position += Vec3::new(0.35, 0.0, 0.0);
+        sim.world.placements.insert(k(n), p);
+    }
+    sim.world.save_layout();
+    sim.settled();
+    let shown: Vec<DisplayKey> = pc_displays().iter().map(|d| k(d.0)).collect();
+    let saved = sim.world.profile(shown, |_| 100);
+    assert_eq!(saved.shown_places.len(), 3, "a place for each");
+    let at_save = sim.places();
+    // Another arrangement: the preset lays all of it out again, the mirror under the
+    // primary monitor, not where it was saved.
+    sim.world.arrange_all(&sim.s, sim.now);
+    sim.settled();
+    assert!(
+        !near(&sim.place(k(102)), &at_save[&k(102)]),
+        "the preset puts it elsewhere"
+    );
+    // The profile's monitors go left to right, as the PC has them.
+    let order: Vec<DisplayKey> = sim.world.monitors().iter().map(|m| m.0).collect();
+
+    sim.world.switch_to(Some((
+        PC,
+        ProfileSwitch {
+            frame: saved.frame,
+            rows: saved.rows.clone(),
+            shown_places: saved.shown_places.clone(),
+            ..ProfileSwitch::new(ReqId(3), saved.places.clone())
+        },
+    )));
+    let sizes = made_again(&mut sim, true);
+    sim.world
+        .profile_made(vec![k(11), k(12), k(13)], &sim.s, sim.head.1, sim.now);
+    assert!(!sim.world.switching());
+    for (new, old) in [11, 12, 13].into_iter().zip(&order) {
+        assert!(
+            near(&sim.place(k(new)), &at_save[old]),
+            "monitor {new} where {old} was: {:?} {:?}",
+            sim.place(k(new)),
+            at_save[old]
+        );
+    }
+    for (n, ..) in pc_displays() {
+        assert!(
+            near(&sim.place(k(n)), &at_save[&k(n)]),
+            "mirror {n} where it was saved"
+        );
+    }
+    // Streams of the new monitors come; nothing moves, nothing cuts.
+    for &(n, size) in &sizes[..3] {
+        sim.stream(n, size);
+    }
+    sim.settled();
+    for (n, ..) in pc_displays() {
+        assert!(near(&sim.place(k(n)), &at_save[&k(n)]), "and stays");
+    }
+    none_cut(&sim, &sizes);
+
+    // An older profile (no places for its displays): the mirror stays where it is,
+    // here under the monitors, where they do not stand in it.
+    let before = sim.place(k(102));
+    sim.world.switch_to(Some((
+        PC,
+        ProfileSwitch {
+            frame: saved.frame,
+            rows: saved.rows.clone(),
+            ..ProfileSwitch::new(ReqId(4), saved.places.clone())
+        },
+    )));
+    sim.world
+        .profile_made(vec![k(11), k(12), k(13)], &sim.s, sim.head.1, sim.now);
+    sim.settled();
+    assert!(near(&sim.place(k(102)), &before), "left where it was");
+    none_cut(&sim, &sizes);
+}
+
+/// An older profile has no place for the mirror, and the monitors it puts back stand
+/// where the mirror stands: the mirror is put apart by the rule the group has (under
+/// the primary monitor, further down where a monitor stands), never through one, and
+/// the monitors are where the profile has them.
+#[test]
+fn an_older_profile_does_not_leave_the_mirror_in_a_monitor() {
+    let (mut sim, _) = with_three_pc_displays();
+    let shown: Vec<DisplayKey> = pc_displays().iter().map(|d| k(d.0)).collect();
+    let mut saved = sim.world.profile(shown, |_| 100);
+    saved.shown_places.clear();
+    // The whole row was saved lower than it stands now: where the mirror stands.
+    for p in &mut saved.places {
+        p.position.y -= 0.6;
+    }
+    let height = |p: &Placement, (w, h): (u32, u32)| p.width * h as f32 / w as f32;
+    let in_the_mirror = pc_displays().iter().any(|&(n, size, _)| {
+        let mirror = sim.place(k(n));
+        saved
+            .places
+            .iter()
+            .any(|p| layout::cuts(p, height(p, QHD), &mirror, height(&mirror, size)))
+    });
+    assert!(in_the_mirror, "the profile's monitors stand in the mirror");
+    sim.world.switch_to(Some((
+        PC,
+        ProfileSwitch {
+            frame: None,
+            rows: Vec::new(),
+            sizes: vec![QHD; 3],
+            ..ProfileSwitch::new(ReqId(3), saved.places.clone())
+        },
+    )));
+    // The PC's answer comes before its list of the new monitors, and before their
+    // streams: the profile's own sizes say how high they are.
+    sim.world
+        .profile_made(vec![k(11), k(12), k(13)], &sim.s, sim.head.1, sim.now);
+    let sizes = made_again(&mut sim, true);
+    for &(n, size) in &sizes[..3] {
+        sim.stream(n, size);
+    }
+    sim.settled();
+    for (new, place) in [11, 12, 13].into_iter().zip(&saved.places) {
+        assert!(
+            near(&sim.place(k(new)), place),
+            "monitor {new} is where the profile has it"
+        );
+    }
+    none_cut(&sim, &sizes);
+}
+
+/// A display of the PC the profile shows that is not shown now has its place waiting:
+/// it takes it when its stream starts, not another one. Where the monitors stand by
+/// then it must not stand in one either.
+#[test]
+fn a_display_shown_only_later_takes_its_place_when_it_appears() {
+    let (mut sim, _) = with_three_pc_displays();
+    let shown: Vec<DisplayKey> = pc_displays().iter().map(|d| k(d.0)).collect();
+    let saved = sim.world.profile(shown, |_| 100);
+    let at_save = sim.places();
+    // Now only 101 is shown; the others are put aside (the PC stops their streams).
+    sim.world.arrange_all(&sim.s, sim.now);
+    sim.settled();
+    sim.world.switch_to(Some((
+        PC,
+        ProfileSwitch {
+            frame: saved.frame,
+            rows: saved.rows.clone(),
+            shown_places: saved.shown_places.clone(),
+            ..ProfileSwitch::new(ReqId(3), saved.places.clone())
+        },
+    )));
+    let mut displays: Vec<Display> = (11..=13).map(|n| monitor(n, QHD)).collect();
+    for (n, size, desk) in pc_displays() {
+        let d = pc_display(n, size, desk);
+        displays.push(if n == 101 { d } else { hidden(d) });
+    }
+    sim.list(displays);
+    sim.stream(11, QHD);
+    sim.stream(12, QHD);
+    sim.stream(13, QHD);
+    sim.world.stream_ended(k(102));
+    sim.world.stream_ended(k(103));
+    sim.world
+        .profile_made(vec![k(11), k(12), k(13)], &sim.s, sim.head.1, sim.now);
+    sim.settled();
+    // The display that streams has its place; the others wait with theirs.
+    for n in [101, 102, 103] {
+        assert!(
+            near(&sim.place(k(n)), &at_save[&k(n)]),
+            "{n} at its saved place"
+        );
+    }
+    // The PC shows them; their streams start.
+    let mut displays: Vec<Display> = (11..=13).map(|n| monitor(n, QHD)).collect();
+    displays.extend(
+        pc_displays()
+            .into_iter()
+            .map(|(n, size, desk)| pc_display(n, size, desk)),
+    );
+    sim.list(displays);
+    sim.stream(102, (2560, 1440));
+    sim.stream(103, (1920, 1080));
+    sim.settled();
+    for n in [101, 102, 103] {
+        assert!(near(&sim.place(k(n)), &at_save[&k(n)]), "{n} where saved");
+    }
+    let sizes: Sized = vec![
+        (11, QHD),
+        (12, QHD),
+        (13, QHD),
+        (101, (1920, 1080)),
+        (102, (2560, 1440)),
+        (103, (1920, 1080)),
+    ];
+    none_cut(&sim, &sizes);
+    assert!(sim.world.after_switch.is_empty(), "all of them checked");
+}
+
+/// A display of the profile that the PC does not have now (unplugged for good, or
+/// forgotten by it) is skipped: no place is made for it, the others take theirs, and
+/// the profile keeps the place it has for it.
+#[test]
+fn a_display_the_pc_no_longer_has_is_skipped() {
+    let (mut sim, _) = with_three_pc_displays();
+    let mut shown: Vec<DisplayKey> = pc_displays().iter().map(|d| k(d.0)).collect();
+    let saved_all = sim.world.profile(shown.clone(), |_| 100);
+    let at_save = sim.places();
+    // A fourth display of the profile that the PC never lists again.
+    let gone = k(150);
+    shown.push(gone);
+    let mut profile = saved_all.clone();
+    profile.shown.push(gone);
+    profile
+        .shown_places
+        .push((gone, saved_all.shown_places[0].1));
+    sim.world.arrange_all(&sim.s, sim.now);
+    sim.settled();
+    sim.world.switch_to(Some((
+        PC,
+        ProfileSwitch {
+            frame: profile.frame,
+            rows: profile.rows.clone(),
+            shown_places: profile.shown_places.clone(),
+            ..ProfileSwitch::new(ReqId(3), profile.places.clone())
+        },
+    )));
+    made_again(&mut sim, true);
+    sim.world
+        .profile_made(vec![k(11), k(12), k(13)], &sim.s, sim.head.1, sim.now);
+    assert!(sim.world.placement(gone).is_none(), "skipped");
+    for n in [101, 102, 103] {
+        assert!(near(&sim.place(k(n)), &at_save[&k(n)]), "{n} where saved");
+    }
+    assert_eq!(profile.shown_places.len(), 4, "the profile keeps its place");
+    // Another PC's display of the same number is not this PC's either.
+    let theirs = DisplayKey::new(OTHER_PC, DisplayId(101));
+    sim.world.switch_to(Some((
+        PC,
+        ProfileSwitch {
+            shown_places: vec![(theirs, saved_all.shown_places[0].1)],
+            ..ProfileSwitch::new(ReqId(4), profile.places.clone())
+        },
+    )));
+    sim.world
+        .profile_made(vec![k(11), k(12), k(13)], &sim.s, sim.head.1, sim.now);
+    assert!(sim.world.placement(theirs).is_none());
+}
+
+/// A place the profile kept for the mirror that is in a monitor now (its picture is
+/// another shape than when it was saved, so it is higher) is put apart: the mirror
+/// goes straight down as one piece, as far as it takes, and nothing else moves.
+#[test]
+fn a_saved_place_that_stands_in_a_monitor_is_put_apart() {
+    let (mut sim, _) = with_three_pc_displays();
+    let shown: Vec<DisplayKey> = pc_displays().iter().map(|d| k(d.0)).collect();
+    let mut saved = sim.world.profile(shown, |_| 100);
+    // 103 was saved right under the middle monitor, so tall a picture would reach it.
+    let middle = saved.places[1];
+    let mut low = saved.shown_places[2].1;
+    low.position = middle.position - Vec3::new(0.0, 0.1, 0.0);
+    low.rotation = middle.rotation;
+    saved.shown_places[2].1 = low;
+    let kept: Vec<Placement> = saved.shown_places.iter().map(|p| p.1).collect();
+    sim.world.switch_to(Some((
+        PC,
+        ProfileSwitch {
+            frame: saved.frame,
+            rows: saved.rows.clone(),
+            shown_places: saved.shown_places.clone(),
+            ..ProfileSwitch::new(ReqId(3), saved.places.clone())
+        },
+    )));
+    let sizes = made_again(&mut sim, true);
+    sim.world
+        .profile_made(vec![k(11), k(12), k(13)], &sim.s, sim.head.1, sim.now);
+    for &(n, size) in &sizes[..3] {
+        sim.stream(n, size);
+    }
+    sim.settled();
+    none_cut(&sim, &sizes);
+    // As one piece, straight down.
+    let down = kept[2].position.y - sim.place(k(103)).position.y;
+    assert!(down > 0.0, "it moved: {down}");
+    for (n, was) in [101, 102, 103].into_iter().zip(&kept) {
+        let now = sim.place(k(n));
+        assert!(
+            now.position
+                .distance(was.position - Vec3::new(0.0, down, 0.0))
+                < 1e-4
+                && now.rotation.dot(was.rotation).abs() > 1.0 - 1e-6,
+            "{n} moved with the others"
+        );
+    }
+    for (n, place) in [11, 12, 13].into_iter().zip(&saved.places) {
+        assert!(near(&sim.place(k(n)), place), "monitor {n} stays");
+    }
+}
+
+/// A profile switched to in cinema keeps the mirror's place for the desk, and it
+/// shows once cinema ends, with the monitors.
+#[test]
+fn the_mirror_is_kept_for_the_desk_when_a_profile_is_switched_to_in_cinema() {
+    let (mut sim, _) = with_three_pc_displays();
+    let shown: Vec<DisplayKey> = pc_displays().iter().map(|d| k(d.0)).collect();
+    for (n, ..) in pc_displays() {
+        let mut p = sim.place(k(n));
+        p.position += Vec3::new(0.35, 0.0, 0.0);
+        sim.world.placements.insert(k(n), p);
+    }
+    sim.world.save_layout();
+    sim.settled();
+    let saved = sim.world.profile(shown, |_| 100);
+    let at_save = sim.places();
+    sim.world.arrange_all(&sim.s, sim.now);
+    sim.settled();
+
+    cinema(&mut sim, true);
+    sim.world.switch_to(Some((
+        PC,
+        ProfileSwitch {
+            frame: saved.frame,
+            rows: saved.rows.clone(),
+            shown_places: saved.shown_places.clone(),
+            ..ProfileSwitch::new(ReqId(3), saved.places.clone())
+        },
+    )));
+    let sizes = made_again(&mut sim, true);
+    sim.world
+        .profile_made(vec![k(11), k(12), k(13)], &sim.s, sim.head.1, sim.now);
+    for &(n, size) in &sizes[..3] {
+        sim.stream(n, size);
+    }
+    sim.settled();
+    let desk = &sim.world.desk().arrangement().placements;
+    for (n, ..) in pc_displays() {
+        assert!(near(&desk[&k(n)], &at_save[&k(n)]), "{n} kept for the desk");
+    }
+    cinema(&mut sim, false);
+    sim.settled();
+    for (n, ..) in pc_displays() {
+        assert!(near(&sim.place(k(n)), &at_save[&k(n)]), "{n} shown there");
+    }
+    none_cut(&sim, &sizes);
+}

@@ -115,6 +115,7 @@ mod tests {
             monitors: vec![prostir_proto::state::Mode::new(1920, 1080)],
             primary: 0,
             shown: Vec::new(),
+            shown_places: Vec::new(),
             places: Vec::new(),
             frame: None,
             rows: Vec::new(),
