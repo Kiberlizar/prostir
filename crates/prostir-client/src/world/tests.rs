@@ -3825,3 +3825,42 @@ fn a_display_shown_later_goes_down_with_its_group() {
     sizes.extend(pcs_sized());
     seen_whole(&sim, &sizes);
 }
+
+/// The PC's displays a hand put over the monitors stay there after a restart: the
+/// file keeps that a hand put them, and how deep they may be seen into the monitors.
+#[test]
+fn a_group_put_by_hand_stays_after_a_restart() {
+    let (mut sim, sizes) = with_three_pc_displays();
+    // Moved by hand up and nearer, seen over the monitors (cutting into none).
+    for n in [101, 102, 103] {
+        let mut p = sim.place(k(n));
+        p.position += Vec3::new(0.0, 0.12, 0.25);
+        sim.world.placements.insert(k(n), p);
+    }
+    none_cut(&sim, &sizes);
+    put_by_hand(&mut sim);
+    assert!(!sim.world.pc_base.is_empty(), "seen over a monitor");
+    sim.world.save_layout();
+    sim.settled();
+    let mut text = String::new();
+    sim.world.desk().write_text(&mut text);
+    let mut again = Sim::new(Some(&text));
+    again.connect(PC);
+    let mut displays = three();
+    displays.extend(
+        pc_displays()
+            .iter()
+            .map(|&(n, size, desk)| pc_display(n, size, desk)),
+    );
+    again.list(displays);
+    for &(n, size) in &sizes {
+        again.stream(n, size);
+    }
+    again.settled();
+    for n in [101, 102, 103] {
+        assert!(
+            near(&again.place(k(n)), &sim.place(k(n))),
+            "{n} where the hand put it"
+        );
+    }
+}

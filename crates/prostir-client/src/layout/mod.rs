@@ -37,7 +37,9 @@ pub use arrange::{
     refit, seam_gaps, spread, tilt,
 };
 pub use cinema::{cinema, cinema_choice};
-pub use clear::{CLEAR_WORK, Clear, Cleared, Face, Turn, clear_group, eyes, seen_depths, turned};
+pub use clear::{
+    Allowed, CLEAR_WORK, Clear, Cleared, Face, Limits, Turn, clear_group, eyes, seen_depths, turned,
+};
 pub use desktop::{Desktop, DesktopMemo};
 pub use draw::{DRAW_HOLD, draw_order};
 pub use grab::Grab;
@@ -45,6 +47,8 @@ pub use hit::{
     Against, Cylinder, Hit, Ray, against, hit, hit_surface, image_frame, image_point, image_uv,
     image_width,
 };
+#[cfg(test)]
+pub use limit::nearest;
 pub use limit::{Bounds, Keep, limit, within};
 pub use prostir_layout::space::cuts;
 pub use saved::{Arrangement, Desk, PixelSize, parse_keyboard, write_keyboard};

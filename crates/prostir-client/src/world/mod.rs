@@ -379,7 +379,10 @@ pub struct World {
     pc_clear_due: bool,
     /// The pairs (one of the PC's own displays, a monitor) that may stay seen into each
     /// other this deep (radians): the group put so by hand, or with no room for it.
-    pc_base: Vec<(DisplayKey, DisplayKey, f64)>,
+    pc_base: Vec<layout::Allowed<DisplayKey>>,
+    /// Where the search may take the PC's displays (the rule; others only measured by
+    /// the tests).
+    pc_limits: layout::Limits,
     /// A hand put the group where it stands: one of it shown later stays where the
     /// group puts it, and the group with it.
     pc_by_hand: bool,
@@ -561,6 +564,7 @@ impl World {
             floor: None,
             pc_clear_due: false,
             pc_base: Vec::new(),
+            pc_limits: layout::Limits::default(),
             pc_by_hand: false,
             stick: layout::StickScratch::default(),
             gone: Vec::new(),
@@ -571,6 +575,9 @@ impl World {
             let saved = world.desk.arrangement().clone();
             world.adopt_desk(saved);
         }
+        let (by_hand, allowed) = world.desk.pc_allowed();
+        world.pc_by_hand = by_hand;
+        world.pc_base = allowed.to_vec();
         world
     }
 
@@ -1222,6 +1229,11 @@ impl World {
             self.pc_clear_due = false;
             self.clear_pc_group(s);
         }
+        // A group a hand put, and what is allowed where there was no room, stay so
+        // after a restart.
+        if !self.cinema && self.desk.keep_pc_allowed(self.pc_by_hand, &self.pc_base) {
+            self.saves.mark(File::Desk);
+        }
         if !self.carried() && !self.switching() {
             self.send_layout(now);
         }
@@ -1304,7 +1316,10 @@ impl World {
         let laid = self.physical_laid(s);
         self.placements.extend(laid);
         self.drop_waiting_places();
+        // Laid out anew: what was allowed where it stood is not.
         self.pc_clear_due = true;
+        self.pc_base.clear();
+        self.pc_by_hand = false;
     }
 
     /// Those of the PC's own displays shown whose streams do not show yet have no place:
@@ -1411,6 +1426,7 @@ impl World {
             frame: layout::frame(self.center, self.tilt),
             floor: self.floor,
             bounds: self.bounds,
+            limits: self.pc_limits,
         };
         let mut work = 0;
         let cleared = layout::clear_group(&clear, &mut work);
@@ -1470,7 +1486,7 @@ impl World {
     /// The pairs of the PC's own displays and monitors seen into each other as they
     /// stand: a group a hand put so may stay so (no deeper), until it is moved again or
     /// the arrangement is made anew.
-    fn pc_depths_now(&self, s: &Settings) -> Vec<(DisplayKey, DisplayKey, f64)> {
+    fn pc_depths_now(&self, s: &Settings) -> Vec<layout::Allowed<DisplayKey>> {
         let group = self.group_places(s);
         let others = self.pc_obstacles();
         layout::seen_depths(&layout::Clear {
@@ -1480,6 +1496,7 @@ impl World {
             frame: layout::frame(self.center, self.tilt),
             floor: self.floor,
             bounds: self.bounds,
+            limits: self.pc_limits,
         })
     }
 

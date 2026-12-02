@@ -44,12 +44,13 @@ pub const GAP: f64 = 0.01;
 /// for the monitors still to hide none of the group (sitting, a lean of 10 cm).
 pub const LEAN: f32 = 0.10;
 
-/// The most looks of a display of the group against a monitor one search takes (a few
-/// milliseconds on the headset); past it the search takes what it found.
-pub const CLEAR_WORK: usize = 40_000;
+/// The most looks of a display of the group against a monitor, from one eye, one
+/// search takes, each counted (about 0.6 µs each on the PC: the worst search some 8 ms
+/// on the headset); past it the search takes what it found.
+pub const CLEAR_WORK: usize = 12_000;
 
-/// The sizes the group is tried at, as large as it is first.
-const SCALES: [f32; 5] = [1.0, 0.9, 0.8, 0.7, 0.6];
+/// How much smaller the group is made at each try, down to [`Limits::smallest`].
+const SCALE_STEP: f32 = 0.1;
 
 /// The step the group is turned by while it looks for room: a degree, a centimetre
 /// and a half a metre away, less than any monitor is high, so none is passed over.
@@ -70,7 +71,49 @@ const OVER: f64 = 0.05;
 const CUT: f64 = 2.0;
 
 /// A place found further out: how far turned, how, and what it is seen into there.
-type Found<K> = (f32, Turn, Vec<(K, K, f64)>);
+type Found<K> = (f32, Turn, Vec<Allowed<K>>);
+
+/// A pair (one of the group, a monitor) and how deep they may be seen into each other
+/// (radians): from the eye, and from the head leaning, the most.
+pub type Allowed<K> = (K, K, f64, f64);
+
+/// Where the search may take the group (plans/pc-display-placement.md, section 5):
+/// [`Limits::default`] is the rule; the others are only measured (the harness of
+/// random desks), for the owner to choose.
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub struct Limits {
+    /// The lowest the group's middle goes below eye level (radians).
+    pub low: f32,
+    /// Where the floor is not known, how far under the eye its lower edge goes.
+    pub floor_guess: f32,
+    /// The smallest it is made, of its size.
+    pub smallest: f32,
+    /// Up out of the way of any monitor, not only of those under it.
+    pub any_up: bool,
+    /// Round the eye to the left or right, beside the row.
+    pub sideways: bool,
+}
+
+impl Default for Limits {
+    fn default() -> Self {
+        Self {
+            low: LOW,
+            floor_guess: FLOOR_GUESS,
+            smallest: 0.6,
+            any_up: false,
+            sideways: false,
+        }
+    }
+}
+
+/// Which way the group is turned round the eye.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum Way {
+    Down,
+    Up,
+    Left,
+    Right,
+}
 
 /// A display: its number, where it stands, how high it is.
 pub type Face<K> = (K, Placement, f32);
@@ -106,9 +149,8 @@ pub enum Cleared<K> {
     /// Move so: clear of every monitor.
     Moved(Turn),
     /// No room: move so (none: stay), the least bad place; the pairs seen into each
-    /// other there and how deep (radians, from the eye or leaning, the most), which
-    /// they may stay from now on but get no deeper.
-    Least(Option<Turn>, Vec<(K, K, f64)>),
+    /// other there and how deep, which they may stay from now on but get no deeper.
+    Least(Option<Turn>, Vec<Allowed<K>>),
 }
 
 /// What the group is cleared of, and within what.
@@ -119,14 +161,15 @@ pub struct Clear<'a, K> {
     pub group: &'a [Face<K>],
     /// The monitors (window panels, menus and the keyboard are not).
     pub others: &'a [Face<K>],
-    /// Pairs (of the group, a monitor) that may be seen this deep into each other
-    /// (radians): put so by hand, or as the least bad place.
-    pub base: &'a [(K, K, f64)],
+    /// Pairs (of the group, a monitor) that may be seen this deep into each other: put
+    /// so by hand, or as the least bad place.
+    pub base: &'a [Allowed<K>],
     /// The arrangement's frame: its eye is where the group is looked at from.
     pub frame: Frame,
     /// The floor's height, where known.
     pub floor: Option<f32>,
     pub bounds: Bounds,
+    pub limits: Limits,
 }
 
 /// The eyes the group is looked at from: the frame's, and leaning [`LEAN`] from it
@@ -155,7 +198,7 @@ struct Judged<K> {
     /// eye; a cut, more than any.
     worst: f64,
     /// The pairs seen into each other, and how deep at most.
-    depths: Vec<(K, K, f64)>,
+    depths: Vec<Allowed<K>>,
     /// The monitors seen over it from the eye deeper than they may.
     over: Vec<usize>,
 }
@@ -169,7 +212,7 @@ struct Search<'a, K> {
     axis: Vec3,
     top: Vec3,
     bottom: Vec3,
-    /// The middle of the group's box, in the frame.
+    /// The middle of the group's box.
     middle: Vec3,
     /// How many looks one judgement takes at most.
     per: usize,
@@ -187,12 +230,12 @@ pub fn clear_group<K: Key>(c: &Clear<'_, K>, work: &mut usize) -> Cleared<K> {
 /// The pairs (of the group, a monitor) seen into each other where the group stands, and
 /// how deep at most from the eye or leaning (see [`Cleared::Least`]): where a hand put
 /// the group, they may stay so, no deeper.
-pub fn seen_depths<K: Key>(c: &Clear<'_, K>) -> Vec<(K, K, f64)> {
+pub fn seen_depths<K: Key>(c: &Clear<'_, K>) -> Vec<Allowed<K>> {
     let Some(search) = Search::new(c) else {
         return Vec::new();
     };
     let mut work = 0;
-    let none = search.turn(true, 0.0, 1.0);
+    let none = search.turn(Way::Down, 0.0, 1.0);
     let base = Clear { base: &[], ..*c };
     Search { c: &base, ..search }
         .judge(&none, true, &mut work)
@@ -220,8 +263,9 @@ impl<'a, K: Key> Search<'a, K> {
         }
         let x = (lo.x + hi.x) / 2.0;
         let on = |y: f32| at.position + at.rotation * Vec3::new(x, y, 0.0);
-        let middle = c.frame.to_local(on((lo.y + hi.y) / 2.0));
-        let ahead = Vec3::new(middle.x, 0.0, middle.z).normalize_or(Vec3::NEG_Z);
+        let middle = on((lo.y + hi.y) / 2.0);
+        let local = c.frame.to_local(middle);
+        let ahead = Vec3::new(local.x, 0.0, local.z).normalize_or(Vec3::NEG_Z);
         Some(Self {
             c,
             eyes,
@@ -237,25 +281,40 @@ impl<'a, K: Key> Search<'a, K> {
 }
 
 impl<K: Key> Search<'_, K> {
-    fn turn(&self, down: bool, angle: f32, scale: f32) -> Turn {
+    fn turn(&self, way: Way, angle: f32, scale: f32) -> Turn {
+        let up = self.c.frame.turn * Vec3::Y;
+        let (axis, angle, hinge) = match way {
+            Way::Down => (self.axis, -angle, self.top),
+            Way::Up => (self.axis, angle, self.bottom),
+            Way::Left => (up, angle, self.middle),
+            Way::Right => (up, -angle, self.middle),
+        };
         Turn {
             eye: self.c.frame.eye,
-            axis: self.axis,
-            angle: if down { -angle } else { angle },
-            hinge: if down { self.top } else { self.bottom },
+            axis,
+            angle,
+            hinge,
             scale,
         }
     }
 
+    /// How high the middle of the group moved by `t` is seen (radians, in the frame).
+    fn middle_up(&self, t: &Turn) -> f64 {
+        let scaled = t.hinge + (self.middle - t.hinge) * t.scale;
+        let at = t.eye + Quat::from_axis_angle(t.axis, t.angle) * (scaled - t.eye);
+        elevation(self.c.frame.to_local(at).as_dvec3())
+    }
+
     fn run(&self, work: &mut usize) -> Cleared<K> {
-        let now = self.judge(&self.turn(true, 0.0, 1.0), true, work);
+        let limits = self.c.limits;
+        let now = self.judge(&self.turn(Way::Down, 0.0, 1.0), true, work);
         if now.keep {
             return Cleared::Stays;
         }
         // Up only for a group over the monitors seen over it: under them it would go
         // through them, a jump nobody expects.
         let middle = |p: &Placement| elevation(self.c.frame.to_local(p.position).as_dvec3());
-        let group_up = elevation(self.middle.as_dvec3());
+        let group_up = self.middle_up(&self.turn(Way::Down, 0.0, 1.0));
         let over = !now.over.is_empty()
             && now.over.iter().all(|&i| {
                 self.c
@@ -265,7 +324,8 @@ impl<K: Key> Search<'_, K> {
             });
         // The places tried at the group's size, for the least bad one.
         let mut tried: Vec<(Turn, Judged<K>)> = Vec::new();
-        'sizes: for scale in SCALES {
+        let mut scale = 1.0f32;
+        'sizes: while scale >= limits.smallest - 1e-4 {
             let narrowest = self
                 .c
                 .group
@@ -275,24 +335,30 @@ impl<K: Key> Search<'_, K> {
             if narrowest * scale < self.c.bounds.width_min_m - 1e-6 {
                 break;
             }
+            let whole = scale == 1.0;
             let mut found: Option<Turn> = None;
-            for down in [true, false] {
-                if !down && (scale != 1.0 || !over) {
+            for way in [Way::Down, Way::Up, Way::Left, Way::Right] {
+                let may = match way {
+                    Way::Down => true,
+                    Way::Up => whole && (over || limits.any_up),
+                    Way::Left | Way::Right => whole && limits.sideways,
+                };
+                if !may {
                     continue;
                 }
                 let mut was = 0.0;
                 for i in 1..=90 {
                     let angle = i as f32 * STEP;
-                    let t = self.turn(down, angle, scale);
+                    let t = self.turn(way, angle, scale);
                     if !self.low(&t) {
                         break;
                     }
                     if *work + self.per > CLEAR_WORK {
                         break 'sizes;
                     }
-                    let j = self.judge(&t, scale == 1.0, work);
+                    let j = self.judge(&t, whole, work);
                     let place = j.place;
-                    if scale == 1.0 {
+                    if whole {
                         tried.push((t, j));
                     }
                     if place {
@@ -302,14 +368,14 @@ impl<K: Key> Search<'_, K> {
                                 break;
                             }
                             let mid = (lo + hi) / 2.0;
-                            if self.judge(&self.turn(down, mid, scale), false, work).place {
+                            if self.judge(&self.turn(way, mid, scale), false, work).place {
                                 hi = mid;
                             } else {
                                 lo = mid;
                             }
                         }
                         if found.is_none_or(|f| hi < f.angle.abs()) {
-                            found = Some(self.turn(down, hi, scale));
+                            found = Some(self.turn(way, hi, scale));
                         }
                         break;
                     }
@@ -319,6 +385,7 @@ impl<K: Key> Search<'_, K> {
             if let Some(t) = found {
                 return Cleared::Moved(t);
             }
+            scale -= SCALE_STEP;
         }
         let least = tried.into_iter().min_by(|a, b| {
             a.1.worst
@@ -334,24 +401,25 @@ impl<K: Key> Search<'_, K> {
         }
         // Monitors never cut into each other: where every place within those bounds
         // cuts, further down, as low as a hand may put a monitor (70° below eye level,
-        // or the floor where it is known), the least turn to a place clear as seen, or
-        // else to one that cuts into none; only where there is none, up as high as the
-        // view goes.
+        // or over the floor where it is known), the least turn to a place clear as
+        // seen, or else to one that cuts into none; only where there is none, up as
+        // high as the view goes. The one way past 45° and the 1 m guess (for the
+        // owner's OK, plans/pc-display-placement.md).
         let mut clear: Option<Found<K>> = None;
         let mut uncut: Option<Found<K>> = None;
-        // Last, where even that cuts, wherever it cuts into none (as far as a quarter
-        // of a turn each way), out of the bounds too.
+        // Last, where even that cuts, the nearest place that cuts into none past those
+        // bounds (a quarter of a turn each way at most), but never under the floor.
         let mut out: Option<Found<K>> = None;
-        for down in [true, false] {
+        for way in [Way::Down, Way::Up] {
             // Lower first: up only where down finds nothing within the bounds.
-            if !down && (clear.is_some() || uncut.is_some()) {
+            if way == Way::Up && (clear.is_some() || uncut.is_some()) {
                 break;
             }
             let mut bounded = true;
             for i in 1..=90 {
                 let angle = i as f32 * STEP;
-                let t = self.turn(down, angle, 1.0);
-                if *work + self.per > CLEAR_WORK {
+                let t = self.turn(way, angle, 1.0);
+                if *work + self.per > CLEAR_WORK || !self.over_floor(&t) {
                     break;
                 }
                 bounded &= self.may_stand(&t) && self.in_view(&t);
@@ -387,13 +455,25 @@ impl<K: Key> Search<'_, K> {
         }
     }
 
-    /// Whether the middle of every display of the group moved by `t` is seen no higher
-    /// than the view's cone.
-    fn in_view(&self, t: &Turn) -> bool {
+    /// Whether the lower edge of every display of the group moved by `t` is over the
+    /// floor where it is known.
+    fn over_floor(&self, t: &Turn) -> bool {
         let c = self.c;
-        c.group
-            .iter()
-            .all(|g| elevation(c.frame.to_local(turned(&g.1, t).position).as_dvec3()) <= VIEW_CONE)
+        let Some(floor) = c.floor else {
+            return true;
+        };
+        c.group.iter().all(|g| {
+            let p = turned(&g.1, t);
+            p.corners(g.2 * t.scale)
+                .iter()
+                .all(|v| v.y >= floor + c.bounds.floor_gap_m - 1e-4)
+        })
+    }
+
+    /// Whether the middle of the group moved by `t` is seen no higher than the view's
+    /// cone.
+    fn in_view(&self, t: &Turn) -> bool {
+        self.middle_up(t) <= VIEW_CONE
     }
 
     /// Whether every display of the group moved by `t` stands where a hand may put a
@@ -413,26 +493,28 @@ impl<K: Key> Search<'_, K> {
         })
     }
 
-    /// Whether every display of the group moved by `t` stands within the bounds: its
-    /// middle no lower than [`LOW`] and no higher than the view's cone, its lower edge
-    /// over the floor (or no lower than [`FLOOR_GUESS`] under the eye), and where a
-    /// monitor may stand (as loosened for where it stands now).
+    /// Whether the group moved by `t` stands within the bounds: its middle no lower
+    /// than [`Limits::low`] and no higher than the view's cone, the lower edge of each
+    /// display over the floor (or no lower than [`Limits::floor_guess`] under the eye),
+    /// and each where a monitor may stand (as loosened for where it stands now).
     fn low(&self, t: &Turn) -> bool {
         let c = self.c;
         let eye = c.frame.eye;
         let floor = c
             .floor
-            .map_or(eye.y - FLOOR_GUESS, |y| y + c.bounds.floor_gap_m);
-        c.group.iter().all(|g| {
-            let p = turned(&g.1, t);
-            let up = elevation(c.frame.to_local(p.position).as_dvec3());
-            let lowest = p
-                .corners(g.2 * t.scale)
-                .iter()
-                .map(|v| v.y)
-                .fold(f32::MAX, f32::min);
-            up >= -f64::from(LOW) && up <= VIEW_CONE && lowest >= floor - 1e-4
-        }) && self.may_stand(t)
+            .map_or(eye.y - c.limits.floor_guess, |y| y + c.bounds.floor_gap_m);
+        let up = self.middle_up(t);
+        up >= -f64::from(c.limits.low)
+            && up <= VIEW_CONE
+            && c.group.iter().all(|g| {
+                let lowest = turned(&g.1, t)
+                    .corners(g.2 * t.scale)
+                    .iter()
+                    .map(|v| v.y)
+                    .fold(f32::MAX, f32::min);
+                lowest >= floor - 1e-4
+            })
+            && self.may_stand(t)
     }
 
     /// How the group stands moved by `t`. Unless `full`, only until it is plain it
@@ -451,34 +533,38 @@ impl<K: Key> Search<'_, K> {
             let h = g.2 * t.scale;
             let looks = self.eyes.map(|e| Look::new(&p, h, e));
             for (i, o) in c.others.iter().enumerate() {
-                let base = c
+                let (base_eye, base_lean) = c
                     .base
                     .iter()
                     .find(|b| b.0 == g.0 && b.1 == o.0)
-                    .map_or(0.0, |b| b.2);
+                    .map_or((0.0, 0.0), |b| (b.2, b.3));
                 let seen = &self.seen[i];
                 let cut = cuts(&p, h, &o.1, o.2);
                 // Hung from it: no lean shows more of one than the eye does.
                 let edge = !looks[0].apart_by(&seen[0], APART) && at_edge((&p, h), (&o.1, o.2));
-                let mut most = f64::MIN;
+                let (mut from_eye, mut most) = (f64::MIN, f64::MIN);
                 for (e, look) in looks.iter().enumerate() {
                     if e > 0 && edge {
                         break;
                     }
+                    *work += 1;
                     let d = if look.apart_by(&seen[e], APART) {
                         -APART / 2.0
                     } else {
-                        *work += 1;
                         look.depth(&seen[e])
                     };
+                    if e == 0 {
+                        from_eye = d;
+                    }
                     most = most.max(d);
+                    let base = if e == 0 { base_eye } else { base_lean };
                     if d > base + SEEN_SLACK {
                         j.keep = false;
                         if e == 0 {
                             j.over.push(i);
                         }
                     }
-                    if e == 0 && base <= 0.0 && !edge && d > -GAP {
+                    if e == 0 && base_eye <= 0.0 && base_lean <= 0.0 && !edge && d > -GAP {
                         j.place = false;
                     }
                     j.worst = j.worst.max(d - base);
@@ -489,7 +575,8 @@ impl<K: Key> Search<'_, K> {
                 }
                 j.place &= j.keep;
                 if most > 0.0 {
-                    j.depths.push((g.0, o.0, most));
+                    let lean = if edge { from_eye } else { most };
+                    j.depths.push((g.0, o.0, from_eye.max(0.0), lean.max(0.0)));
                 }
                 if !full && !j.place {
                     return j;

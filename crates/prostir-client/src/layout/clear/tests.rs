@@ -53,6 +53,7 @@ fn clear<'a>(
         frame: frame(),
         floor,
         bounds: Bounds::default(),
+        limits: Limits::default(),
     }
 }
 
@@ -232,7 +233,7 @@ fn a_group_over_the_monitors_goes_up() {
 fn a_group_allowed_its_depth_stays() {
     let group = [display(101, Vec3::new(0.0, -0.2, -0.8), 0.4, 0.225)];
     let others = [ahead()];
-    let base: Vec<(u32, u32, f64)> = vec![(101, 1, 0.2)];
+    let base: Vec<Allowed<u32>> = vec![(101, 1, 0.2, 0.2)];
     let c = Clear {
         base: &base,
         ..clear(&group, &others, None)
@@ -294,4 +295,24 @@ fn the_search_does_no_more_work_than_allowed() {
     let mut work = 0;
     let _ = clear_group(&clear(&group, &others, None), &mut work);
     assert!(work <= CLEAR_WORK, "{work}");
+}
+
+#[test]
+fn what_a_lean_allows_is_not_allowed_from_the_eye() {
+    // Seen into the monitor from the eye; allowed a little from the eye, much leaning.
+    let group = [display(101, Vec3::new(0.0, -0.2, -0.8), 0.4, 0.225)];
+    let others = [ahead()];
+    let d = deepest(&group, &others, Vec3::ZERO);
+    assert!(d > 0.02, "{d}");
+    let base: Vec<Allowed<u32>> = vec![(101, 1, d / 2.0, 0.5)];
+    let c = Clear {
+        base: &base,
+        ..clear(&group, &others, None)
+    };
+    let mut work = 0;
+    assert_ne!(
+        clear_group(&c, &mut work),
+        Cleared::Stays,
+        "deeper from the eye"
+    );
 }
