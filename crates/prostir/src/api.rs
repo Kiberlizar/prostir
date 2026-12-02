@@ -82,6 +82,8 @@ pub fn of_code(code: ErrorCode) -> ApiError {
         ErrorCode::DESKTOP => ApiError::Desktop,
         ErrorCode::ENCODER => ApiError::Encoder,
         ErrorCode::CAPTURE => ApiError::Capture,
+        ErrorCode::LOCKED => ApiError::Locked,
+        ErrorCode::SECURE_DESKTOP => ApiError::SecureDesktop,
         ErrorCode::SOUND => ApiError::Sound,
         ErrorCode::NOT_ON_DISPLAYS => ApiError::NotOnDisplays,
         ErrorCode::NO_SUCH_PROFILE => ApiError::NoSuchProfile,
@@ -186,9 +188,16 @@ mod tests {
             CtlReply::failed(ApiError::NoSuchProfile, "Work")
         );
         assert_eq!(of_code(ErrorCode::from_code(250)), ApiError::Other);
-        for n in [1, 2, 3, 4, 100, 101, 102, 103, 104, 105, 200, 300, 400, 500] {
+        // Every code the protocol knows but `OTHER` has a name of its own.
+        let known: Vec<u16> = (1..1000)
+            .filter(|n| ErrorCode::from_code(*n) != ErrorCode::OTHER)
+            .collect();
+        assert!(known.len() >= 16, "{known:?}");
+        for n in known {
             assert_ne!(of_code(ErrorCode::from_code(n)), ApiError::Other, "{n}");
         }
+        assert_eq!(of_code(ErrorCode::LOCKED), ApiError::Locked);
+        assert_eq!(of_code(ErrorCode::SECURE_DESKTOP), ApiError::SecureDesktop);
         assert_eq!(
             CtlReply::Added(3).answer(9).to_json(),
             r#"{"id":3,"revision":9}"#

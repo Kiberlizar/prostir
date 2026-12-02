@@ -33,7 +33,7 @@ macro_rules! lenient {
     };
 }
 
-lenient!(ApiError: Unsupported, NotAllowed, UnknownDisplay, Limit, BadSize, LastDisplay, NoWindow, Desktop, Encoder, Capture, Sound, NotOnDisplays, NoSuchProfile, BadArgument, NotConnected, TimedOut, Disconnected);
+lenient!(ApiError: Unsupported, NotAllowed, UnknownDisplay, Limit, BadSize, LastDisplay, NoWindow, Desktop, Encoder, Capture, Locked, SecureDesktop, Sound, NotOnDisplays, NoSuchProfile, BadArgument, NotConnected, TimedOut, Disconnected);
 lenient!(Via: Wifi, Usb);
 lenient!(Reason: Quit, TakenOff, Silence, Forgotten);
 lenient!(Phase: Idle, Live, Lingering);
@@ -352,6 +352,10 @@ pub enum ApiError {
     Desktop,
     Encoder,
     Capture,
+    /// The PC's screen is locked.
+    Locked,
+    /// The PC shows a prompt on a secure desktop (a UAC prompt), which is not streamed.
+    SecureDesktop,
     Sound,
     NotOnDisplays,
     NoSuchProfile,
@@ -369,7 +373,7 @@ pub enum ApiError {
 
 impl ApiError {
     /// Every one of them.
-    pub const ALL: [Self; 18] = [
+    pub const ALL: [Self; 20] = [
         Self::Unsupported,
         Self::NotAllowed,
         Self::UnknownDisplay,
@@ -380,6 +384,8 @@ impl ApiError {
         Self::Desktop,
         Self::Encoder,
         Self::Capture,
+        Self::Locked,
+        Self::SecureDesktop,
         Self::Sound,
         Self::NotOnDisplays,
         Self::NoSuchProfile,
@@ -403,6 +409,8 @@ impl ApiError {
             Self::Desktop => "Desktop",
             Self::Encoder => "Encoder",
             Self::Capture => "Capture",
+            Self::Locked => "Locked",
+            Self::SecureDesktop => "SecureDesktop",
             Self::Sound => "Sound",
             Self::NotOnDisplays => "NotOnDisplays",
             Self::NoSuchProfile => "NoSuchProfile",

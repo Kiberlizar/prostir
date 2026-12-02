@@ -143,6 +143,8 @@ The D-Bus error name is `io.github.prostir_app.Prostir1.Error.` and one of:
 | `Desktop` | the desktop did not do it |
 | `Encoder` | the encoder did not start |
 | `Capture` | the picture could not be taken |
+| `Locked` | the PC's screen is locked |
+| `SecureDesktop` | the PC shows a prompt on a secure desktop (a UAC prompt), which is not streamed |
 | `Sound` | the sound could not be switched |
 | `NotOnDisplays` | the mouse is on none of the displays |
 | `NoSuchProfile` | the headset has no such profile |
@@ -152,7 +154,7 @@ The D-Bus error name is `io.github.prostir_app.Prostir1.Error.` and one of:
 | `Disconnected` | the headset left before it answered |
 | `Other` | anything else, also "Prostir is quitting" for a request that comes while it quits; a client reads a name it does not know as this |
 
-The first fourteen are the headset protocol's error codes (`PROTOCOL.md`), by name.
+The first sixteen are the headset protocol's error codes (`PROTOCOL.md`), by name.
 
 ## Requests
 
