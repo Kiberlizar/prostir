@@ -605,7 +605,7 @@ fn session(conn: &mut Conn, wire: &mut Wire, language: Option<Lang>) -> io::Resu
     if conn.ended.paired
         && let Some(info) = state.info.as_ref().filter(|i| !i.name.is_empty())
     {
-        shared.note(Inbox::Trusted {
+        shared.note(Inbox::Named {
             key: wire.peer.key,
             name: info.name.clone(),
         });

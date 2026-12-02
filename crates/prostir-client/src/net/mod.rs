@@ -455,6 +455,12 @@ enum Inbox {
         key: [u8; 32],
         name: String,
     },
+    /// The PC of `key`, just paired with, gave its own name in its session: it is kept
+    /// by that name, if it is still kept at all (a Forget may have come meanwhile).
+    Named {
+        key: [u8; 32],
+        name: String,
+    },
     /// A connection's threads: kept to be waited for when the app closes.
     Thread(JoinHandle<()>),
     /// The connection of step `step` is over.
@@ -697,13 +703,20 @@ fn run(config: &Config, shared: &Arc<Shared>, inbox: &Receiver<Inbox>) {
                 shared.trusted_now(&trusted);
                 shared.tell(NetEvent::Paired(paired(&trusted)));
             }
+            // Only a rename: never bringing back a PC forgotten since it was paired.
+            Inbox::Named { key, name } if trusted.contains(&key) => {
+                if let Err(e) = trusted.add(key, &name) {
+                    warn!("cannot keep the PC's name: {e}");
+                }
+                shared.tell(NetEvent::Paired(paired(&trusted)));
+            }
             Inbox::Thread(t) => threads.push(t),
             Inbox::Gone { step } => conns.retain(|c| c.step != step),
             Inbox::Secret { key, secret } if trusted.contains(&key) => {
                 lock(&known).set_secret(key, secret);
             }
             Inbox::Seen { key, addr } if trusted.contains(&key) => lock(&known).seen(key, addr),
-            Inbox::Secret { .. } | Inbox::Seen { .. } => {}
+            Inbox::Secret { .. } | Inbox::Seen { .. } | Inbox::Named { .. } => {}
             #[cfg(test)]
             Inbox::Hold(until) => {
                 let _ = until.recv();

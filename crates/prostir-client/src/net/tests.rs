@@ -484,6 +484,39 @@ fn forgetting_a_dial_the_network_thread_has_not_heard_of_leaves_it() {
     let _ = std::fs::remove_dir_all(&dir);
 }
 
+/// A just paired PC's own name, from its first session, queued behind a Forget of that
+/// PC: the PC stays forgotten (the name renames a PC kept, it never brings one back).
+#[test]
+fn a_name_after_a_forget_does_not_bring_the_pc_back() {
+    let dir = temp_dir("forget-named");
+    let (pc, mut net, rx, _) = start(&dir, false, false);
+    let id = PcId::of(&pc.key());
+    wait(&rx, |e| matches!(e, NetEvent::Paired(_)).then_some(()));
+    let go = net.hold();
+    net.send(NetCmd::Forget(id));
+    // As `link::session` says it once the snapshot of a PC just paired with came.
+    net.shared.note(Inbox::Named {
+        key: pc.key(),
+        name: "Fake".into(),
+    });
+    // Answered with the list once everything before it was done.
+    net.send(NetCmd::Forget(PcId::of(&[42; 32])));
+    drop(go);
+    let mut last = Vec::new();
+    for _ in 0..2 {
+        last = wait(&rx, |e| match e {
+            NetEvent::Paired(list) => Some(list),
+            _ => None,
+        });
+    }
+    assert!(last.iter().all(|p| p.pc != id), "the PC is back: {last:?}");
+    let kept = std::fs::read_to_string(dir.join("headset/paired_hosts")).unwrap();
+    assert!(kept.trim().is_empty(), "{kept:?}");
+    assert!(net.stop(Duration::from_secs(2)));
+    pc.stop();
+    let _ = std::fs::remove_dir_all(&dir);
+}
+
 /// Forgetting a PC whose file cannot be written changes nothing: it is still trusted
 /// (the list says so), and its session goes on.
 #[test]
