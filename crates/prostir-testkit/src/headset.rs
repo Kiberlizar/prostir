@@ -401,7 +401,7 @@ impl View {
             HostMsg::Problem { detail, .. } => self.errors.push(detail),
             HostMsg::Command { asked, .. } => self.commands.push(asked),
             HostMsg::VolumeAsk { asked } => self.volume_asks.push(asked),
-            HostMsg::Audio { pcm } => {
+            HostMsg::Audio { pcm, .. } => {
                 self.audio_bytes += pcm.len() as u64;
                 self.sound_between_fragments += u32::from(arrived.between_fragments);
                 if let Some(made) = pcm.first_chunk::<8>() {
@@ -561,6 +561,9 @@ struct Shared {
     silent: AtomicBool,
     /// Answer the PC's commands with this failure.
     refuse: Mutex<Option<prostir_proto::state::ErrorCode>>,
+    /// Bytes after the fields of its replies to commands (see
+    /// [`FakeHeadset::reply_with_tail`]).
+    reply_tail: Mutex<Vec<u8>>,
     /// The headset's volume, which the PC asks to change, and its steps.
     volume: Mutex<Option<(HeadsetVolume, Steps)>>,
     /// The profiles it has, which the PC renames.
@@ -720,13 +723,25 @@ impl FakeHeadset {
         pairing: Option<&mut dyn FnMut() -> String>,
     ) -> Result<Self, ConnectError> {
         let app = prostir_proto::app_version(env!("CARGO_PKG_VERSION"));
-        Self::open(addr, keys, pairing, None, &app, &Self::state())
+        Self::open(addr, keys, pairing, None, &app, &Self::state(), &[])
+    }
+
+    /// As [`FakeHeadset::connect`] for a trusted headset whose `Prefs` part in `Open`
+    /// has `tail` after its fields, as a newer headset's would (see `prostir_proto`,
+    /// "The tail").
+    pub fn connect_with_tail(
+        addr: SocketAddr,
+        keys: &mut Keys,
+        tail: &[u8],
+    ) -> Result<Self, ConnectError> {
+        let app = prostir_proto::app_version(env!("CARGO_PKG_VERSION"));
+        Self::open(addr, keys, None, None, &app, &Self::state(), tail)
     }
 
     /// As [`FakeHeadset::connect`] for a trusted headset whose app says it is `app` in
     /// its hello (another build, say).
     pub fn connect_as(addr: SocketAddr, keys: &mut Keys, app: &str) -> Result<Self, ConnectError> {
-        Self::open(addr, keys, None, None, app, &Self::state())
+        Self::open(addr, keys, None, None, app, &Self::state(), &[])
     }
 
     /// As [`FakeHeadset::connect`] for a trusted headset that says `state` about
@@ -737,7 +752,7 @@ impl FakeHeadset {
         state: &HeadsetState,
     ) -> Result<Self, ConnectError> {
         let app = prostir_proto::app_version(env!("CARGO_PKG_VERSION"));
-        Self::open(addr, keys, None, None, &app, state)
+        Self::open(addr, keys, None, None, &app, state, &[])
     }
 
     /// As [`FakeHeadset::connect`] for a trusted headset that reads at most
@@ -748,7 +763,15 @@ impl FakeHeadset {
         bytes_per_sec: u64,
     ) -> Result<Self, ConnectError> {
         let app = prostir_proto::app_version(env!("CARGO_PKG_VERSION"));
-        Self::open(addr, keys, None, Some(bytes_per_sec), &app, &Self::state())
+        Self::open(
+            addr,
+            keys,
+            None,
+            Some(bytes_per_sec),
+            &app,
+            &Self::state(),
+            &[],
+        )
     }
 
     fn open(
@@ -758,7 +781,15 @@ impl FakeHeadset {
         read_rate: Option<u64>,
         app: &str,
         state: &HeadsetState,
+        prefs_tail: &[u8],
     ) -> Result<Self, ConnectError> {
+        let mut opening = state.open().map_err(|e| anyhow!("{e}"))?;
+        if let ClientMsg::Open { parts } = &mut opening {
+            let prefs = prefs_tag();
+            for part in parts.iter_mut().filter(|p| p.tag == prefs) {
+                part.body.extend_from_slice(prefs_tail);
+            }
+        }
         let stream = TcpStream::connect_timeout(&addr, Duration::from_secs(5))?;
         stream.set_read_timeout(Some(REPLY))?;
         let options: Arc<dyn SocketOptions> = match read_rate {
@@ -777,7 +808,8 @@ impl FakeHeadset {
             tx: &mut *sender,
             packets: &mut packets,
         };
-        let (version, language, pc) = open(&mut ends, keys, &peer, addr, &mut pairing, app, state)?;
+        let (version, language, pc) =
+            open(&mut ends, keys, &peer, addr, &mut pairing, app, &opening)?;
         receiver.set_idle_limit(Some(SILENCE));
         let writer = Arc::new(Mutex::new(sender));
         let shared = Arc::new(Shared::default());
@@ -850,6 +882,14 @@ impl FakeHeadset {
     /// Sends `msg` to the PC.
     pub fn send(&mut self, msg: &ClientMsg) -> Result<()> {
         send(&mut **self.writer.lock().unwrap(), msg.clone())?;
+        Ok(())
+    }
+
+    /// Sends `msg` with `tail` after its fields, as a newer headset would send a
+    /// message with fields this build does not know (see `prostir_proto`, "The tail"),
+    /// in the lane `msg` goes in.
+    pub fn send_with_tail(&mut self, msg: &ClientMsg, tail: &[u8]) -> Result<()> {
+        send_with_tail(&mut **self.writer.lock().unwrap(), msg, tail)?;
         Ok(())
     }
 
@@ -1000,9 +1040,15 @@ impl FakeHeadset {
             kind: UpKind::Mic,
             format: UpFormat::Pcm16 { rate, channels: 1 },
         })?;
-        for _ in 0..slices {
+        for seq in 0..slices as u32 {
             let data = vec![0; (rate / 100 * 2) as usize];
-            self.send(&ClientMsg::Up { up: 0, data })?;
+            let at = u64::from(seq) * u64::from(rate / 100);
+            self.send(&ClientMsg::Up {
+                up: 0,
+                seq,
+                at,
+                data,
+            })?;
         }
         self.send(&ClientMsg::UpEnd { up: 0 })
     }
@@ -1011,6 +1057,12 @@ impl FakeHeadset {
     /// say).
     pub fn refuse_commands(&self, code: prostir_proto::state::ErrorCode) {
         *self.shared.refuse.lock().unwrap() = Some(code);
+    }
+
+    /// Answers the PC's commands with `tail` after the reply's fields from now on, as a
+    /// newer headset would (see `prostir_proto`, "The tail").
+    pub fn reply_with_tail(&self, tail: &[u8]) {
+        tail.clone_into(&mut self.shared.reply_tail.lock().unwrap());
     }
 
     /// Leaves the PC's commands unanswered from now on, as a headset that hangs would.
@@ -1064,11 +1116,26 @@ impl Drop for FakeHeadset {
 /// Sends `msg` whole: up streams in the sound lane, everything else in the control
 /// one.
 fn send(tx: &mut dyn RecordSender, msg: ClientMsg) -> std::io::Result<()> {
-    let lane = match msg {
+    let lane = lane_of(&msg);
+    packet::send_whole(tx, lane, msg.encode()?, FRAGMENT)
+}
+
+/// Sends `msg` whole with `tail` after its fields, in the lane it goes in.
+fn send_with_tail(tx: &mut dyn RecordSender, msg: &ClientMsg, tail: &[u8]) -> std::io::Result<()> {
+    let mut bytes = Vec::new();
+    msg.write(&mut bytes)?;
+    bytes.extend_from_slice(tail);
+    let longer = packet::Encoded::new(bytes[0], &[], bytes.split_off(5))?;
+    packet::send_whole(tx, lane_of(msg), longer, FRAGMENT)
+}
+
+/// The lane `msg` goes in: up streams in the sound lane, everything else in the
+/// control one.
+fn lane_of(msg: &ClientMsg) -> u8 {
+    match msg {
         ClientMsg::UpStart { .. } | ClientMsg::Up { .. } | ClientMsg::UpEnd { .. } => lane::SOUND,
         _ => lane::CONTROL,
-    };
-    packet::send_whole(tx, lane, msg.encode()?, FRAGMENT)
+    }
 }
 
 /// The two halves of a connection before the session, and the PC's packets put
@@ -1089,8 +1156,20 @@ impl Ends<'_> {
     }
 }
 
-/// Says hello, pairs if asked to and possible, and opens the session with `state`: the
-/// PC's protocol version, language and state (its snapshot, which must come first).
+/// The tag of the `Prefs` part, as the protocol gives it.
+fn prefs_tag() -> u8 {
+    ClientMsg::Prefs {
+        part: Prefs::default(),
+    }
+    .to_part()
+    .and_then(Result::ok)
+    .map(|part| part.tag)
+    .expect("Prefs is a part of the headset's state")
+}
+
+/// Says hello, pairs if asked to and possible, and opens the session with `open` (the
+/// headset's state): the PC's protocol version, language and state (its snapshot,
+/// which must come first).
 fn open(
     ends: &mut Ends<'_>,
     keys: &mut Keys,
@@ -1098,7 +1177,7 @@ fn open(
     addr: SocketAddr,
     pairing: &mut Option<&mut dyn FnMut() -> String>,
     app: &str,
-    state: &HeadsetState,
+    open: &ClientMsg,
 ) -> Result<(u32, String, PcState), ConnectError> {
     // Versions first, before pairing.
     handshake::send_hello(ends.tx, app)?;
@@ -1114,7 +1193,6 @@ fn open(
         pair(ends, &keys.identity, peer, &code())?;
         keys.trusted.add(peer.key, &addr.to_string())?;
     }
-    let open = state.open().map_err(|e| anyhow!("{e}"))?;
     ends.send(open.clone())?;
     // The PC is trusted from here: its snapshot may be as big as it needs.
     ends.packets.set_limits(HostMsg::limits(true));
@@ -1301,7 +1379,8 @@ fn spawn_reader(
                             _ => outcome,
                         };
                         let reply = ClientMsg::Reply { req: *req, outcome };
-                        let _ = send(&mut **writer.lock().unwrap(), reply);
+                        let tail = shared.reply_tail.lock().unwrap().clone();
+                        let _ = send_with_tail(&mut **writer.lock().unwrap(), &reply, &tail);
                     }
                     _ => {}
                 }

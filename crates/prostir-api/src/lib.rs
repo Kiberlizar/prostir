@@ -33,14 +33,14 @@ macro_rules! lenient {
     };
 }
 
-lenient!(ApiError: Unsupported, NotAllowed, UnknownDisplay, Limit, BadSize, LastDisplay, NoWindow, Desktop, Encoder, Capture, Sound, NotOnDisplays, NoSuchProfile, BadArgument, NotConnected, TimedOut, Disconnected);
+lenient!(ApiError: Unsupported, NotAllowed, UnknownDisplay, Limit, BadSize, LastDisplay, NoWindow, Desktop, Encoder, Capture, Locked, SecureDesktop, Sound, NotOnDisplays, NoSuchProfile, BadArgument, NotConnected, TimedOut, Disconnected);
 lenient!(Via: Wifi, Usb);
 lenient!(Reason: Quit, TakenOff, Silence, Forgotten);
 lenient!(Phase: Idle, Live, Lingering);
 lenient!(ThemeMode: System, Light, Dark);
 lenient!(Role: Main, Guest);
 lenient!(DisplayKind: Virtual, Physical, Window);
-lenient!(DisplayState: Starting, Running, Failed, Absent, Kept);
+lenient!(DisplayState: Starting, Running, Failed, Absent, Kept, Paused);
 lenient!(Codec: H264, H265, Av1);
 lenient!(MicState: Off, Ready, Failed);
 lenient!(Counting: Unasked, Yes, No);
@@ -352,6 +352,10 @@ pub enum ApiError {
     Desktop,
     Encoder,
     Capture,
+    /// The PC's screen is locked.
+    Locked,
+    /// The PC shows a prompt on a secure desktop (a UAC prompt), which is not streamed.
+    SecureDesktop,
     Sound,
     NotOnDisplays,
     NoSuchProfile,
@@ -369,7 +373,7 @@ pub enum ApiError {
 
 impl ApiError {
     /// Every one of them.
-    pub const ALL: [Self; 18] = [
+    pub const ALL: [Self; 20] = [
         Self::Unsupported,
         Self::NotAllowed,
         Self::UnknownDisplay,
@@ -380,6 +384,8 @@ impl ApiError {
         Self::Desktop,
         Self::Encoder,
         Self::Capture,
+        Self::Locked,
+        Self::SecureDesktop,
         Self::Sound,
         Self::NotOnDisplays,
         Self::NoSuchProfile,
@@ -403,6 +409,8 @@ impl ApiError {
             Self::Desktop => "Desktop",
             Self::Encoder => "Encoder",
             Self::Capture => "Capture",
+            Self::Locked => "Locked",
+            Self::SecureDesktop => "SecureDesktop",
             Self::Sound => "Sound",
             Self::NotOnDisplays => "NotOnDisplays",
             Self::NoSuchProfile => "NoSuchProfile",
@@ -744,7 +752,7 @@ pub struct Headset {
     pub last_seen: Option<u64>,
     /// Its role by its line in `settings.txt` (a headset without one is `main`).
     pub role: Role,
-    /// Its rights: `input`, `mic`, `camera`, `clipboard`, `changes`, `private`. A
+    /// Its rights: `input`, `mic`, `clipboard`, `changes`, `private`. A
     /// headset without a line in `settings.txt` has every one but `input` and
     /// `clipboard`.
     pub rights: Vec<String>,
@@ -822,6 +830,9 @@ pub enum DisplayState {
     /// A monitor of the set kept for the next headset, while there are no monitors on
     /// the desktop (no headset, or it was taken off).
     Kept,
+    /// There, but sending no pictures for a while (the PC's lock screen, a UAC
+    /// prompt); see `failure` for why. It comes back by itself.
+    Paused,
     Other,
 }
 

@@ -119,6 +119,9 @@ pub struct Screen {
     pub running_since: Option<Instant>,
     /// A display of the PC streams (it is shown and connected).
     pub streaming: bool,
+    /// Its output sends no pictures for a while (the lock screen, a UAC prompt), and
+    /// why: shown as paused while it runs.
+    pub paused: Option<prostir_proto::state::ErrorCode>,
 }
 
 impl Screen {
@@ -136,6 +139,7 @@ impl Screen {
             retry_at: None,
             running_since: None,
             streaming: false,
+            paused: None,
         }
     }
 

@@ -12,9 +12,16 @@
 //! * An enum is a `u8` tag written next to each variant, then that variant's fields.
 //!   Variants may be reordered without changing a byte.
 //!
-//! Decoding is strict: bytes left over, a `bool` or `Option` byte other than 0 or 1,
-//! a tag no variant has, a string that is not UTF-8 and a string or list over its
-//! limit are all errors. Encoding fails only for a string or list over its limit.
+//! Decoding a value is strict: a `bool` or `Option` byte other than 0 or 1, a tag no
+//! variant has, a string that is not UTF-8, a string or list over its limit and bytes
+//! that end inside a value are all errors, and so are bytes left over after a value
+//! read with [`decode`]. Encoding fails only for a string or list over its limit.
+//!
+//! A message is the one place where bytes may follow the last field: its *tail*, which
+//! a newer peer's fields fill and which the reader skips (see the crate root). A field
+//! added at the end of a message after 0.2.0 is marked `#[wire(late)]`: where the
+//! payload ends right before it, it and every late field after it read as their
+//! default.
 
 use std::fmt;
 
@@ -115,6 +122,11 @@ impl<'a> Reader<'a> {
 /// A value with a fixed way to be written and read. Writing fails only for a string
 /// or list over its limit inside the value.
 pub trait Wire: Sized {
+    /// Whether a late field may be missing at the end of the value's bytes (its own,
+    /// or its last field's): such a value may only end a message, never stand inside a
+    /// list, an `Option`, a pair or before another field, which does not compile.
+    const HAS_LATE: bool = false;
+
     fn put(&self, out: &mut Vec<u8>) -> Result<(), WireError>;
     fn get(r: &mut Reader<'_>) -> Result<Self, WireError>;
 }
@@ -142,7 +154,8 @@ pub fn encode<T: Wire>(value: &T) -> Result<Vec<u8>, WireError> {
     Ok(out)
 }
 
-/// The value that `bytes` hold, all of them.
+/// The value that `bytes` hold, all of them: bytes left over are an error. (A message
+/// is read with its tail allowed: see the crate root.)
 pub fn decode<T: Wire>(bytes: &[u8]) -> Result<T, WireError> {
     let mut r = Reader::new(bytes);
     let value = T::get(&mut r)?;
@@ -182,6 +195,9 @@ impl Wire for bool {
 
 impl<T: Wire> Wire for Option<T> {
     fn put(&self, out: &mut Vec<u8>) -> Result<(), WireError> {
+        const {
+            assert!(!T::HAS_LATE, "a value with late fields inside an Option");
+        }
         match self {
             None => {
                 out.push(0);
@@ -194,6 +210,9 @@ impl<T: Wire> Wire for Option<T> {
         }
     }
     fn get(r: &mut Reader<'_>) -> Result<Self, WireError> {
+        const {
+            assert!(!T::HAS_LATE, "a value with late fields inside an Option");
+        }
         match u8::get(r)? {
             0 => Ok(None),
             1 => Ok(Some(T::get(r)?)),
@@ -217,10 +236,22 @@ impl<const N: usize> Wire for [u8; N] {
 
 impl<A: Wire, B: Wire> Wire for (A, B) {
     fn put(&self, out: &mut Vec<u8>) -> Result<(), WireError> {
+        const {
+            assert!(
+                !A::HAS_LATE && !B::HAS_LATE,
+                "a value with late fields in a pair"
+            );
+        }
         self.0.put(out)?;
         self.1.put(out)
     }
     fn get(r: &mut Reader<'_>) -> Result<Self, WireError> {
+        const {
+            assert!(
+                !A::HAS_LATE && !B::HAS_LATE,
+                "a value with late fields in a pair"
+            );
+        }
         Ok((A::get(r)?, B::get(r)?))
     }
 }
@@ -256,10 +287,16 @@ impl Limited for String {
 
 impl<T: Wire> Limited for Vec<T> {
     fn put(&self, out: &mut Vec<u8>, max: usize) -> Result<(), WireError> {
+        const {
+            assert!(!T::HAS_LATE, "a value with late fields in a list");
+        }
         put_count(out, self.len(), max)?;
         self.iter().try_for_each(|item| item.put(out))
     }
     fn get(r: &mut Reader<'_>, max: usize) -> Result<Self, WireError> {
+        const {
+            assert!(!T::HAS_LATE, "a value with late fields in a list");
+        }
         let len = get_count(r, max)?;
         // Every item takes at least a byte: a count the bytes cannot back allocates
         // no more than what is there.
@@ -305,10 +342,90 @@ pub const fn assert_distinct(tags: &[u8]) {
     }
 }
 
-/// Writes one field: plain, with a limit (`max = N`) or to the end (`rest`).
+/// Fails to compile when a field that is not late follows a late one: a late field
+/// may be missing only together with every field after it.
+#[doc(hidden)]
+pub const fn assert_late_last(late: &[bool]) {
+    let mut i = 1;
+    while i < late.len() {
+        assert!(
+            late[i] || !late[i - 1],
+            "a late field is followed by one that is not"
+        );
+        i += 1;
+    }
+}
+
+/// Fails to compile when a field whose value has late fields (see [`Wire::HAS_LATE`])
+/// is not the last: what follows it would be read in its place where it ends early.
+#[doc(hidden)]
+pub const fn assert_nested_last(nested: &[bool]) {
+    let mut i = 0;
+    while i + 1 < nested.len() {
+        assert!(!nested[i], "a value with late fields before another field");
+        i += 1;
+    }
+}
+
+/// Whether fields with these marks (`late`: late themselves; `nested`: their value has
+/// late fields) make a value whose bytes may end early: one is late, or the last one's
+/// value has late fields.
+#[doc(hidden)]
+pub const fn has_late(late: &[bool], nested: &[bool]) -> bool {
+    let mut i = 0;
+    while i < late.len() {
+        if late[i] {
+            return true;
+        }
+        i += 1;
+    }
+    match nested.last() {
+        Some(last) => *last,
+        None => false,
+    }
+}
+
+/// Whether a field's value has late fields of its own (a list's items are checked by
+/// the list, a string or the rest of a message have none).
+macro_rules! nested_late {
+    ($ty:ty;) => {
+        <$ty as $crate::wire::Wire>::HAS_LATE
+    };
+    ($ty:ty; late) => {
+        <$ty as $crate::wire::Wire>::HAS_LATE
+    };
+    ($ty:ty; late = $default:expr) => {
+        <$ty as $crate::wire::Wire>::HAS_LATE
+    };
+    ($ty:ty; $($other:tt)*) => {
+        false
+    };
+}
+
+/// Whether a field's `#[wire(...)]` makes it late.
+macro_rules! is_late {
+    (late $($rest:tt)*) => {
+        true
+    };
+    ($($other:tt)*) => {
+        false
+    };
+}
+
+/// Writes one field: plain, with a limit (`max = N`) or to the end (`rest`). A late
+/// field is written as any other.
 macro_rules! put_field {
     ($out:expr, $value:expr, $ty:ty;) => {
         <$ty as $crate::wire::Wire>::put($value, $out)
+    };
+    ($out:expr, $value:expr, $ty:ty; late) => {
+        <$ty as $crate::wire::Wire>::put($value, $out)
+    };
+    ($out:expr, $value:expr, $ty:ty; late = $default:expr) => {
+        <$ty as $crate::wire::Wire>::put($value, $out)
+    };
+    ($out:expr, $value:expr, $ty:ty; late, max = $max:expr) => {
+        <$ty as $crate::wire::Limited>::put($value, $out, $max)
     };
     ($out:expr, $value:expr, $ty:ty; max = $max:expr) => {
         <$ty as $crate::wire::Limited>::put($value, $out, $max)
@@ -322,10 +439,33 @@ macro_rules! put_field {
     }};
 }
 
-/// Reads one field, as [`put_field!`] writes it.
+/// Reads one field, as [`put_field!`] writes it. A late field the payload ends right
+/// before is its default (`late`: the type's, `late = D`: `D`); one cut off inside is
+/// an error, as any field.
 macro_rules! get_field {
     ($r:expr, $ty:ty;) => {
         <$ty as $crate::wire::Wire>::get($r)?
+    };
+    ($r:expr, $ty:ty; late) => {
+        if $r.remaining() == 0 {
+            <$ty as Default>::default()
+        } else {
+            <$ty as $crate::wire::Wire>::get($r)?
+        }
+    };
+    ($r:expr, $ty:ty; late = $default:expr) => {
+        if $r.remaining() == 0 {
+            $default
+        } else {
+            <$ty as $crate::wire::Wire>::get($r)?
+        }
+    };
+    ($r:expr, $ty:ty; late, max = $max:expr) => {
+        if $r.remaining() == 0 {
+            <$ty as Default>::default()
+        } else {
+            <$ty as $crate::wire::Limited>::get($r, $max)?
+        }
     };
     ($r:expr, $ty:ty; max = $max:expr) => {
         <$ty as $crate::wire::Limited>::get($r, $max)?
@@ -341,7 +481,11 @@ macro_rules! get_field {
 /// A struct whose bytes are its fields in declaration order. A string or list field
 /// takes `#[wire(max = N)]` after its doc comment; a field marked `#[wire(skip)]` is
 /// not in the bytes at all (it is read as its default), for what travels in a message
-/// of its own.
+/// of its own. A field added after 0.2.0 at the end of a message's fields is
+/// `#[wire(late)]` (its default when missing is the type's), `#[wire(late = D)]` or
+/// `#[wire(late, max = N)]`; only late fields may follow a late field. Late fields
+/// belong at the end of what a message carries: in a struct inside a list they would
+/// read their default only at the end of the whole payload.
 ///
 /// ```ignore
 /// wire_struct! {
@@ -370,7 +514,19 @@ macro_rules! wire_struct {
             $( $(#[doc = $doc])* $fvis $field: $ty, )*
         }
 
+        const _: () = $crate::wire::assert_late_last(
+            &[$( $crate::wire::is_late!($($($mode)*)?) ),*],
+        );
+        const _: () = $crate::wire::assert_nested_last(
+            &[$( $crate::wire::nested_late!($ty; $($($mode)*)?) ),*],
+        );
+
         impl $crate::wire::Wire for $name {
+            const HAS_LATE: bool = $crate::wire::has_late(
+                &[$( $crate::wire::is_late!($($($mode)*)?) ),*],
+                &[$( $crate::wire::nested_late!($ty; $($($mode)*)?) ),*],
+            );
+
             fn put(&self, out: &mut Vec<u8>) -> Result<(), $crate::wire::WireError> {
                 let Self { $($field),* } = self;
                 $( $crate::wire::put_field!(out, $field, $ty; $($($mode)*)?)?; )*
@@ -431,8 +587,28 @@ macro_rules! wire_enum {
         }
 
         const _: () = $crate::wire::assert_distinct($name::TAGS);
+        const _: () = {
+            $($(
+                $crate::wire::assert_late_last(
+                    &[$( $crate::wire::is_late!($($($mode)*)?) ),*],
+                );
+                $crate::wire::assert_nested_last(
+                    &[$( $crate::wire::nested_late!($ty; $($($mode)*)?) ),*],
+                );
+            )?)*
+        };
 
         impl $name {
+            /// Whether a variant's bytes may end early (see `Wire::HAS_LATE`): a message
+            /// enum's are the message's, which may.
+            #[allow(dead_code)]
+            pub(crate) const HAS_LATE_FIELDS: bool = false $($(
+                || $crate::wire::has_late(
+                    &[$( $crate::wire::is_late!($($($mode)*)?) ),*],
+                    &[$( $crate::wire::nested_late!($ty; $($($mode)*)?) ),*],
+                )
+            )?)*;
+
             /// The tag of every variant.
             pub(crate) const TAGS: &'static [u8] = &[$($tag),*];
 
@@ -480,6 +656,8 @@ macro_rules! wire_enum {
         $crate::wire::wire_enum!(@define $(#[$meta])* $vis enum $name { $($body)* });
 
         impl $crate::wire::Wire for $name {
+            const HAS_LATE: bool = Self::HAS_LATE_FIELDS;
+
             fn put(&self, out: &mut Vec<u8>) -> Result<(), $crate::wire::WireError> {
                 out.push(self.wire_tag());
                 self.put_fields(out)
@@ -498,7 +676,7 @@ macro_rules! wire_enum {
     };
 }
 
-pub(crate) use {get_field, put_field, wire_enum, wire_struct};
+pub(crate) use {get_field, is_late, nested_late, put_field, wire_enum, wire_struct};
 
 #[cfg(test)]
 mod tests {
@@ -638,6 +816,153 @@ mod tests {
                 max: 65_535
             })
         );
+    }
+
+    wire_struct! {
+        /// A message's fields as a first version has them.
+        #[derive(Debug, Clone, PartialEq)]
+        struct V1 {
+            a: u16,
+        }
+    }
+
+    wire_struct! {
+        /// The same with fields added later at the end.
+        #[derive(Debug, Clone, PartialEq)]
+        struct V2 {
+            a: u16,
+            /// Missing: 7.
+            #[wire(late = 7)]
+            b: u32,
+            #[wire(late, max = 4)]
+            c: String,
+        }
+    }
+
+    /// The fields read from `bytes` the way a message's are, and how many bytes were
+    /// left for its tail.
+    fn read_message<T: Wire>(bytes: &[u8]) -> Result<(T, usize), WireError> {
+        let mut r = Reader::new(bytes);
+        let value = T::get(&mut r)?;
+        Ok((value, r.remaining()))
+    }
+
+    /// A late field: a newer reader takes an older writer's bytes with the field's
+    /// default, an older reader leaves the newer one's late fields in the tail, and a
+    /// payload that ends inside a late field is cut short.
+    #[test]
+    fn late_fields_may_be_missing() {
+        let v1 = encode(&V1 { a: 3 }).unwrap();
+        assert_eq!(
+            read_message::<V2>(&v1),
+            Ok((
+                V2 {
+                    a: 3,
+                    b: 7,
+                    c: String::new()
+                },
+                0
+            ))
+        );
+        let full = V2 {
+            a: 3,
+            b: 9,
+            c: "ok".into(),
+        };
+        let v2 = encode(&full).unwrap();
+        assert_eq!(v2.len(), 2 + 4 + 2 + 2, "written as any field");
+        assert_eq!(read_message::<V1>(&v2), Ok((V1 { a: 3 }, 8)));
+        assert_eq!(read_message::<V2>(&v2), Ok((full, 0)));
+        // Only the first late field there: the one after it is its default.
+        assert_eq!(
+            read_message::<V2>(&v2[..6]),
+            Ok((
+                V2 {
+                    a: 3,
+                    b: 9,
+                    c: String::new()
+                },
+                0
+            ))
+        );
+        for cut in [3, 5, 7, 9] {
+            assert_eq!(
+                read_message::<V2>(&v2[..cut]),
+                Err(WireError::Truncated),
+                "{cut} bytes"
+            );
+        }
+        // A value read alone stays strict.
+        assert_eq!(decode::<V1>(&v2), Err(WireError::Trailing(8)));
+    }
+
+    wire_struct! {
+        /// A message's fields ending in a value with late fields: it may end early too.
+        #[derive(Debug, Clone, PartialEq)]
+        struct Holds {
+            id: u8,
+            last: V2,
+        }
+    }
+
+    wire_enum! {
+        message
+        /// Kinds of a request, one with a field added later.
+        #[derive(Debug, Clone, PartialEq)]
+        enum Kind {
+            1 => Plain { a: u8 },
+            2 => Grown {
+                a: u8,
+                /// Missing: 5.
+                #[wire(late = 5)]
+                b: u16,
+            },
+        }
+    }
+
+    /// Which values may end early is known to the compiler: only those may end a
+    /// message (a list, an `Option` or a pair of them, or one before another field,
+    /// does not compile).
+    const _: () = assert!(
+        !V1::HAS_LATE
+            && V2::HAS_LATE
+            && Holds::HAS_LATE
+            && !Sample::HAS_LATE
+            && !Shape::HAS_LATE
+            && Kind::HAS_LATE_FIELDS
+    );
+
+    /// A late field of a kind (a request's, a command's): its bytes from an older
+    /// writer read with the default, a newer writer's whole, and both written back as
+    /// this version writes them.
+    #[test]
+    fn a_kinds_late_field_round_trips() {
+        let get = |tag, bytes: &[u8]| {
+            let mut r = Reader::new(bytes);
+            let kind = Kind::get_fields(tag, &mut r).map(Option::unwrap);
+            (kind, r.remaining())
+        };
+        assert_eq!(get(2, &[7]), (Ok(Kind::Grown { a: 7, b: 5 }), 0));
+        let grown = Kind::Grown { a: 7, b: 300 };
+        let mut bytes = Vec::new();
+        grown.put_fields(&mut bytes).unwrap();
+        assert_eq!((grown.wire_tag(), bytes.as_slice()), (2, &[7, 44, 1][..]));
+        assert_eq!(get(2, &bytes), (Ok(grown), 0));
+        assert_eq!(
+            get(1, &bytes),
+            (Ok(Kind::Plain { a: 7 }), 2),
+            "older: a tail"
+        );
+        assert_eq!(get(2, &bytes[..2]).0, Err(WireError::Truncated));
+        let held = Holds {
+            id: 1,
+            last: V2 {
+                a: 2,
+                b: 7,
+                c: String::new(),
+            },
+        };
+        assert_eq!(read_message::<Holds>(&[1, 2, 0]), Ok((held, 0)));
     }
 
     #[test]

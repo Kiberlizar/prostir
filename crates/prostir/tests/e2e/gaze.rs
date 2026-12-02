@@ -1,4 +1,4 @@
-//! The headset's `Gaze` (step 7.12): the PC names feature 14 (it takes the gaze), what
+//! The headset's `Gaze` (step 7.12): the PC names `caps::pc::GAZE` (it takes the gaze), what
 //! the headset says of the monitor it looks at reaches the PC's log, and the monitor
 //! looked at gets every frame while the others get fewer.
 

@@ -460,6 +460,8 @@
   after a minute.
 - The PC's sound no longer stays silent for the rest of a session when the headset's
   sound output does not open for a moment: it is tried again until it plays.
+- The logs say how much sound the network lost: the PC's for the headset microphone,
+  the headset's for the PC's sound, apart from the silence the PC does not send.
 - One volume for the headset and the PC, where the headset lets apps set its volume: the
   headset's volume buttons move the PC's volume for the headset, and the PC's
   volume slider, volume keys or the settings window's slider move the headset's volume.

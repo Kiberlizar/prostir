@@ -267,6 +267,12 @@ pub enum Done {
     Lost {
         id: ScreenId,
     },
+    /// The output of screen `id` sends no pictures for a while, for this reason
+    /// (`Some`: the lock screen, a UAC prompt), or sends them again (`None`).
+    Paused {
+        id: ScreenId,
+        pause: Option<(ErrorCode, String)>,
+    },
     /// The window of panel `id` closed or left it: the panel is gone.
     PanelGone {
         id: ScreenId,

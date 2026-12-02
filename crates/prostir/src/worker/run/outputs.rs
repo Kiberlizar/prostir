@@ -35,7 +35,12 @@ impl Worker {
         );
         self.shared.router.remove_stream(id);
         self.begin(format!("removing the output of {}", slot.name));
+        // Its pause ends with it: made again, the screen must not show it paused.
+        let was_paused = slot.paused;
         drop(slot);
+        if was_paused {
+            self.done(Done::Paused { id, pause: None });
+        }
         self.layout_due = true;
     }
 
@@ -219,6 +224,40 @@ impl Worker {
         } else {
             // Not made again: no headset waits for the stream it had.
             self.shared.router.remove_stream(id);
+        }
+    }
+
+    /// Tells the control loop of each output that pauses (the lock screen, a UAC
+    /// prompt) or comes back from a pause: nothing is started over for it.
+    pub(super) fn check_paused(&mut self) {
+        let mut told = Vec::new();
+        for (id, slot) in &mut self.slots {
+            let Some(output) = &slot.output else {
+                continue;
+            };
+            match output.health() {
+                OutputHealth::Paused { error, why } if !slot.paused => {
+                    info!("{} is paused: {why}", slot.name);
+                    slot.paused = true;
+                    told.push(Done::Paused {
+                        id: *id,
+                        pause: Some((error, why)),
+                    });
+                }
+                OutputHealth::Paused { .. } => {}
+                _ if slot.paused => {
+                    info!("{} sends pictures again", slot.name);
+                    slot.paused = false;
+                    told.push(Done::Paused {
+                        id: *id,
+                        pause: None,
+                    });
+                }
+                _ => {}
+            }
+        }
+        for done in told {
+            self.done(done);
         }
     }
 

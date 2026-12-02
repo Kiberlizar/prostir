@@ -3,15 +3,21 @@
 //! A request or command is an envelope: the asking side's [`ReqId`], a `u8` kind, then
 //! the kind's fields. A kind the reader does not know reads as [`Asked::Unknown`] with
 //! its fields skipped, and is answered with [`ErrorCode::UNSUPPORTED`], so "exactly
-//! one reply" holds between any two versions. A new field in a kind makes a new kind,
-//! never a longer old one; a new [`Outcome`] comes only with a new kind.
+//! one reply" holds between any two versions.
+//!
+//! The envelope runs to the end of its message, so the bytes after a known kind's
+//! fields are the message's tail (see the crate root): a later version may add a field
+//! at the end of a kind that an older reader can do without (doing what it did before
+//! the field). A field without which an older reader would do the wrong thing (and
+//! still say `Done`) makes a new kind instead. A new [`Outcome`], or a new meaning of
+//! a field, comes only with a new kind or a capability.
 
 use crate::Codec;
 use crate::state::{DisplayId, ErrorCode, MAX_DETAIL, MAX_DISPLAY_NAME, MAX_DISPLAYS, Mode};
 use crate::wire::{Reader, Wire, WireError, wire_enum};
 
-/// Longest path in [`Outcome::Saved`], in bytes.
-pub const MAX_PATH: usize = 1024;
+/// Longest path in [`Outcome::Saved`], in bytes: a path on Linux.
+pub const MAX_PATH: usize = 4096;
 
 wire_enum! {
     /// Which display becomes the primary one after [`Request::SetDisplays`].
@@ -47,35 +53,35 @@ wire_enum! {
         5 => ShowPhysical { id: DisplayId, shown: bool },
         /// How the PC encodes; none leaves that setting as it is. What came of it shows
         /// in `Encoding`.
-        6 => SetEncoding {
+        9 => SetEncoding {
             bitrate: Option<u16>,
             codec: Option<Codec>,
             software: Option<bool>,
             sharp: Option<bool>,
         },
         /// The PC's sound in the headset, or on the PC.
-        7 => SetSound { to_headset: bool },
+        40 => SetSound { to_headset: bool },
         /// The PC's active window on a panel of its own: [`Outcome::Added`].
-        9 => DetachWindow,
+        80 => DetachWindow,
         /// The PC's active window onto display `id`.
-        10 => WindowHere { id: DisplayId },
+        81 => WindowHere { id: DisplayId },
         /// A picture of display `id` saved on the PC: [`Outcome::Saved`].
-        11 => Screenshot { id: DisplayId },
+        10 => Screenshot { id: DisplayId },
         /// Where the mouse is: [`Outcome::Pointer`].
-        12 => FindMouse,
+        20 => FindMouse,
         /// Another scale for monitor `id`, percent (one of `Limits.scales`): set in
-        /// place where the PC names feature 17, else made anew at it under the same
+        /// place where the PC names feature 22, else made anew at it under the same
         /// number, `Starting` until it runs again (from 0.2.0 step 7.10; an older PC
         /// answers `UNSUPPORTED`). It takes the monitor out of "Auto".
-        13 => SetScale { id: DisplayId, scale: u16 },
+        6 => SetScale { id: DisplayId, scale: u16 },
         /// The scale the main headset chose for monitor `id` in "Auto", percent (one
         /// of `Limits.scales`): set in place, the output and its windows as they are.
         /// Done without a change for a monitor not in Auto; `BAD_ARGUMENT` for a
-        /// display of the PC or a window panel (from 0.2.0, to a PC with feature 17;
+        /// display of the PC or a window panel (from 0.2.0, to a PC with feature 22;
         /// an older PC answers `UNSUPPORTED`).
-        14 => AutoScale { id: DisplayId, scale: u16 },
-        /// "Auto" on or off for monitor `id` (from 0.2.0, to a PC with feature 17).
-        15 => SetScaleAuto { id: DisplayId, on: bool },
+        7 => AutoScale { id: DisplayId, scale: u16 },
+        /// "Auto" on or off for monitor `id` (from 0.2.0, to a PC with feature 22).
+        8 => SetScaleAuto { id: DisplayId, on: bool },
     }
 }
 
@@ -86,34 +92,33 @@ wire_enum! {
     #[derive(Debug, Clone, PartialEq, Eq)]
     pub enum Command {
         /// Bring everything in front.
-        1 => Recenter,
+        50 => Recenter,
         /// Switch to a profile: its name, or its number from 1 as the headset's menu
         /// lists them; answered once it is in place.
-        2 => Profile {
+        51 => Profile {
             #[wire(max = MAX_DISPLAY_NAME)]
             name: String,
         },
-        3 => Cinema { on: bool },
+        53 => Cinema { on: bool },
         /// "Focus" (changes `Prefs`).
-        4 => FocusMode { on: bool },
+        1 => FocusMode { on: bool },
         /// A preset arrangement (a number the headset knows, else `BAD_ARGUMENT`).
-        6 => Preset { preset: u8 },
+        54 => Preset { preset: u8 },
         /// "Line up".
-        7 => LineUp,
+        55 => LineUp,
         /// Show where the mouse is.
-        8 => ShowMouse,
-        // Kind 9 is retired (see `RETIRED_COMMAND_KINDS`).
+        20 => ShowMouse,
         /// Follow the head.
-        10 => Follow { on: bool },
+        56 => Follow { on: bool },
         /// "Reset the arrangement".
-        11 => ResetArrangement,
+        57 => ResetArrangement,
         /// "No limits" (changes `Prefs`).
-        12 => NoLimits { on: bool },
+        2 => NoLimits { on: bool },
         /// Gives profile `profile` (its name, or its number from 1) the name `name`; an
         /// empty name gives it back the menu's own ("Profile 2"). The headset's
         /// `Profiles` part shows it before the reply (from 0.2.0 step 7.10; an older
         /// headset answers `UNSUPPORTED`).
-        13 => RenameProfile {
+        52 => RenameProfile {
             #[wire(max = MAX_DISPLAY_NAME)]
             profile: String,
             #[wire(max = MAX_DISPLAY_NAME)]
@@ -121,7 +126,7 @@ wire_enum! {
         },
         /// "Locked" on or off: the monitors stay where they are, and taking one moves
         /// nothing (from 0.2.0 step 8; an older headset answers `UNSUPPORTED`).
-        16 => Lock { on: bool },
+        58 => Lock { on: bool },
     }
 }
 
@@ -163,13 +168,18 @@ impl Outcome {
     }
 }
 
-/// Kinds of requests no longer used, never to be used again: `8` was planned as "No
-/// limits", which the headset owns.
-pub const RETIRED_REQUEST_KINDS: &[u8] = &[8];
-/// Kinds of commands no longer used, never to be used again: `9` set the headset's
-/// microphone switch, which only the user changes, in the headset. A headset reads it
-/// as a kind it does not know and answers `UNSUPPORTED`.
-pub const RETIRED_COMMAND_KINDS: &[u8] = &[9];
+/// The areas kinds of requests and commands are given out in (see `PROTOCOL.md`,
+/// "Numbers"): a new kind takes the next free number of its area.
+pub mod area {
+    use std::ops::RangeInclusive;
+    pub const DISPLAYS: RangeInclusive<u8> = 1..=19;
+    pub const INPUT: RangeInclusive<u8> = 20..=39;
+    pub const SOUND: RangeInclusive<u8> = 40..=49;
+    pub const LAYOUT: RangeInclusive<u8> = 50..=79;
+    pub const WINDOWS: RangeInclusive<u8> = 80..=99;
+    pub const MULTI_PC: RangeInclusive<u8> = 100..=129;
+    pub const DIAGNOSTICS: RangeInclusive<u8> = 130..=149;
+}
 
 /// A request or command as read: a kind this build knows, or another one, whose
 /// fields were skipped. It runs to the end of its message.
@@ -252,37 +262,45 @@ mod tests {
             decode::<Asked<Request>>(&unknown).unwrap(),
             Asked::Unknown { kind: 200 }
         );
-        // A known kind stays strict.
+        // A known kind read as a value alone stays strict: in a message, the bytes
+        // after it are the message's tail (see `tests.rs`).
         let mut longer = bytes;
         longer.push(0);
         assert!(decode::<Asked<Request>>(&longer).is_err());
+        let mut r = Reader::new(&longer);
+        assert_eq!(Asked::<Request>::get(&mut r).unwrap(), asked);
+        assert_eq!(r.remaining(), 1, "left for the tail");
     }
 
-    /// Retired kinds are never given out again, and read as unknown, so an older
-    /// sender of one gets `UNSUPPORTED`.
+    /// Every kind lies in its area, and a kind nobody has reads as unknown, so its
+    /// sender gets `UNSUPPORTED`.
     #[test]
-    fn retired_kinds_stay_unused() {
-        for kind in RETIRED_REQUEST_KINDS {
-            assert!(
-                !Request::TAGS.contains(kind),
-                "request kind {kind} is retired"
-            );
-            assert_eq!(
-                decode::<Asked<Request>>(&[*kind]).unwrap(),
-                Asked::Unknown { kind: *kind }
-            );
+    fn kinds_lie_in_their_areas() {
+        let areas = [
+            area::DISPLAYS,
+            area::INPUT,
+            area::SOUND,
+            area::LAYOUT,
+            area::WINDOWS,
+            area::MULTI_PC,
+            area::DIAGNOSTICS,
+        ];
+        for kind in Request::TAGS.iter().chain(Command::TAGS) {
+            assert!(areas.iter().any(|a| a.contains(kind)), "kind {kind}");
         }
-        for kind in RETIRED_COMMAND_KINDS {
-            assert!(
-                !Command::TAGS.contains(kind),
-                "command kind {kind} is retired"
-            );
-            // The microphone switch, as an older PC sends it.
-            assert_eq!(
-                decode::<Asked<Command>>(&[*kind, 1]).unwrap(),
-                Asked::Unknown { kind: *kind }
-            );
+        for (kind, area) in [
+            (Request::FindMouse.kind(), area::INPUT),
+            (Request::SetSound { to_headset: true }.kind(), area::SOUND),
+            (Request::DetachWindow.kind(), area::WINDOWS),
+            (Command::Recenter.kind(), area::LAYOUT),
+            (Command::ShowMouse.kind(), area::INPUT),
+        ] {
+            assert!(area.contains(&kind), "kind {kind}");
         }
+        assert_eq!(
+            decode::<Asked<Command>>(&[149, 1]).unwrap(),
+            Asked::Unknown { kind: 149 }
+        );
     }
 
     #[test]

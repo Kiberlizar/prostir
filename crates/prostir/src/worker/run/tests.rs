@@ -25,6 +25,8 @@ struct Stub {
     refuse: Arc<AtomicBool>,
     /// A layout with new scales fails while set.
     refuse_scales: Arc<AtomicBool>,
+    /// Every output it made says it is paused while set (the lock screen).
+    paused: Arc<AtomicBool>,
 }
 
 type DeskScale = Arc<Mutex<Option<u16>>>;
@@ -34,6 +36,7 @@ struct StubOutput {
     calls: Calls,
     outputs: Arc<Mutex<Outputs>>,
     scale: DeskScale,
+    paused: Arc<AtomicBool>,
 }
 
 impl Drop for StubOutput {
@@ -60,7 +63,14 @@ impl Output for StubOutput {
             .push(format!("scale taken {percent}"));
     }
     fn health(&self) -> OutputHealth {
-        OutputHealth::Live
+        if self.paused.load(Ordering::Relaxed) {
+            OutputHealth::Paused {
+                error: ErrorCode::LOCKED,
+                why: "the stub desktop is locked".into(),
+            }
+        } else {
+            OutputHealth::Live
+        }
     }
     fn source(&self) -> FrameSource {
         FrameSource {
@@ -116,6 +126,7 @@ impl Desktop for Stub {
             calls: self.calls.clone(),
             outputs: self.outputs.clone(),
             scale: self.scale.clone(),
+            paused: self.paused.clone(),
         }))
     }
     fn show(&mut self, key: &OutputKey) -> Result<Box<dyn Output>> {
@@ -226,6 +237,7 @@ fn the_newest_wanted_state_wins_and_the_desktop_is_placed_once() {
         scale: Arc::default(),
         refuse: Arc::default(),
         refuse_scales: Arc::default(),
+        paused: Arc::default(),
     };
     let (events, received) = crate::events::channel();
     let inbox: Arc<Inbox<Wanted, Job>> = Arc::default();
@@ -370,6 +382,7 @@ fn a_monitor_that_cannot_be_made_again_ends_its_stream() {
         scale: DeskScale::default(),
         refuse: refuse.clone(),
         refuse_scales: Arc::default(),
+        paused: Arc::default(),
     };
     let (events, _received) = crate::events::channel();
     let router = Arc::new(Router::new());
@@ -440,6 +453,9 @@ struct Harness {
     calls: Calls,
     scale: DeskScale,
     refuse_scales: Arc<AtomicBool>,
+    paused: Arc<AtomicBool>,
+    /// What the worker told of pauses, in order: the screen, and whether it paused.
+    pauses: Mutex<Vec<(ScreenId, bool)>>,
     inbox: Arc<Inbox<Wanted, Job>>,
     received: std::sync::mpsc::Receiver<Event>,
     thread: std::thread::JoinHandle<()>,
@@ -455,6 +471,7 @@ impl Harness {
         let calls = Calls::default();
         let scale = DeskScale::default();
         let refuse_scales = Arc::new(AtomicBool::new(false));
+        let paused = Arc::new(AtomicBool::new(false));
         let stub = Stub {
             caps: DesktopCaps {
                 name: "stub",
@@ -474,6 +491,7 @@ impl Harness {
             scale: scale.clone(),
             refuse: Arc::default(),
             refuse_scales: refuse_scales.clone(),
+            paused: paused.clone(),
         };
         let (events, received) = crate::events::channel();
         let inbox: Arc<Inbox<Wanted, Job>> = Arc::default();
@@ -490,6 +508,8 @@ impl Harness {
             calls,
             scale,
             refuse_scales,
+            paused,
+            pauses: Mutex::default(),
             inbox,
             received,
             thread,
@@ -515,6 +535,9 @@ impl Harness {
         loop {
             match self.received.recv_timeout(Duration::from_secs(5)).unwrap() {
                 Event::Desk(_, Done::Job { job, result }) => jobs.push((job, result.is_ok())),
+                Event::Desk(_, Done::Paused { id, pause }) => {
+                    self.pauses.lock().unwrap().push((id, pause.is_some()));
+                }
                 Event::Desk(_, Done::Settled(n)) if n >= upto => return jobs,
                 _ => {}
             }
@@ -553,6 +576,28 @@ fn a_number_is_made_again_only_after_its_output_is_gone() {
     let remove = calls.iter().position(|c| c == "remove Prostir-2").unwrap();
     let again = calls.iter().rposition(|c| c == "make Prostir-2").unwrap();
     assert!(remove < again, "{calls:?}");
+}
+
+/// An output removed while paused ends its pause: the control loop is told, so the
+/// monitor made again in its place is not listed paused for ever.
+#[test]
+fn a_paused_output_removed_is_told_not_paused() {
+    let harness = Harness::start();
+    harness.settle(wanted(&[(1, 1, 640), (2, 2, 800)]));
+    harness.paused.store(true, Ordering::Relaxed);
+    harness.tick();
+    let both = [(ScreenId::saved(1), true), (ScreenId::saved(2), true)];
+    let mut told = harness.pauses.lock().unwrap().clone();
+    told.sort_unstable();
+    assert_eq!(told, both);
+    harness.pauses.lock().unwrap().clear();
+    harness.settle(wanted(&[(1, 1, 640)]));
+    assert_eq!(
+        *harness.pauses.lock().unwrap(),
+        [(ScreenId::saved(2), false)],
+        "the removed one is not paused any more"
+    );
+    harness.end();
 }
 
 /// A window panel asked for is tried once, however long the state asks for it, and

@@ -1188,6 +1188,13 @@ fn api_display(d: &wire::Display, output: String) -> api::Display {
         wire::DisplayState::Starting => (api::DisplayState::Starting, None),
         wire::DisplayState::Running => (api::DisplayState::Running, None),
         wire::DisplayState::Absent => (api::DisplayState::Absent, None),
+        wire::DisplayState::Paused { error } => (
+            api::DisplayState::Paused,
+            Some(api::Problem {
+                code: api::of_code(*error),
+                text: String::new(),
+            }),
+        ),
         wire::DisplayState::Failed { error, detail } => (
             api::DisplayState::Failed,
             Some(api::Problem {

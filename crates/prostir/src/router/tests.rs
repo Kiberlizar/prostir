@@ -317,7 +317,7 @@ fn a_headset_taken_off_gets_nothing_and_a_fresh_picture_after() {
     assert!(router.set_worn(2, false).is_empty());
     let _ = (sent(&on), sent(&off));
     frame(&router, s, true);
-    router.send_audio(vec![1, 2]);
+    router.send_audio(vec![1, 2, 3, 4]);
     assert_eq!(sent(&on).len(), 2, "a frame and sound");
     assert!(sent(&off).is_empty());
     assert_eq!(router.set_worn(2, true), [s], "a fresh picture");
@@ -797,6 +797,77 @@ fn silence_stops_after_200_ms_and_sound_comes_at_once() {
     assert_eq!(audio(&outbox), 1, "silence after sound goes on for a while");
 }
 
+/// Each slice says its number and its first sample's, counted for each headset from
+/// its session's start: on through silence held back (a jump in `at` with `seq` in a
+/// row), the silence that primes the player at the place of the slices held back
+/// last, a slice longer than 100 ms in pieces, half a sample left out.
+#[test]
+fn sound_slices_say_their_number_and_time() {
+    let router = Router::new();
+    let first = attach(&router, 1, headset());
+    let audio = |outbox: &Outbox| -> Vec<(u32, u64, usize)> {
+        sent(outbox)
+            .into_iter()
+            .filter_map(|m| match m {
+                HostMsg::Audio { seq, at, pcm } => Some((seq, at, pcm.len())),
+                _ => None,
+            })
+            .collect()
+    };
+    let mut sound = vec![0u8; 1920];
+    sound[0] = 1;
+    router.send_audio(sound.clone());
+    assert_eq!(audio(&first), [(0, 0, 1920)]);
+    // A second headset comes: its clock starts there.
+    let second = attach(&router, 2, headset());
+    router.send_audio(sound.clone());
+    assert_eq!(audio(&first), [(1, 480, 1920)]);
+    assert_eq!(audio(&second), [(0, 0, 1920)]);
+    // 30 slices of silence: 20 go, 10 are held back.
+    for _ in 0..30 {
+        router.send_audio(vec![0; 1920]);
+        let _ = (sent(&first), sent(&second));
+    }
+    router.send_audio(sound.clone());
+    // Two of the held slices prime the player, at their own places, then the sound.
+    assert_eq!(
+        audio(&first),
+        [
+            (22, 30 * 480, 1920),
+            (23, 31 * 480, 1920),
+            (24, 32 * 480, 1920)
+        ]
+    );
+    assert_eq!(
+        audio(&second),
+        [
+            (21, 29 * 480, 1920),
+            (22, 30 * 480, 1920),
+            (23, 31 * 480, 1920)
+        ]
+    );
+    // 150 ms at once, and a half sample: two pieces of whole samples.
+    router.send_audio(vec![1u8; 14_400 * 2 + 3]);
+    assert_eq!(
+        audio(&first),
+        [(25, 33 * 480, MAX_SOUND_PIECE), (26, 33 * 480 + 4800, 9600)]
+    );
+    // Half a sample alone is nothing.
+    router.send_audio(vec![1, 2, 3]);
+    assert!(audio(&first).is_empty());
+    // One slice held back: one slice primes, at its place, never a time twice.
+    let at = 33 * 480 + 4800 + 2400;
+    for _ in 0..21 {
+        router.send_audio(vec![0; 1920]);
+        let _ = (sent(&first), sent(&second));
+    }
+    router.send_audio(sound);
+    assert_eq!(
+        audio(&first),
+        [(47, at + 20 * 480, 1920), (48, at + 21 * 480, 1920)]
+    );
+}
+
 /// A headset that draws the pointer itself.
 fn drawing() -> state::HeadsetCaps {
     state::HeadsetCaps {
@@ -999,7 +1070,7 @@ fn a_panel_keeps_the_pointer_and_a_scaled_picture_scales_it() {
     assert_eq!(sizes, [(1, 1)]);
 }
 
-/// A headset that says where it looks (feature 6).
+/// A headset that says where it looks (`caps::headset::GAZE`).
 fn gazing() -> state::HeadsetCaps {
     state::HeadsetCaps {
         features: vec![state::caps::headset::GAZE],

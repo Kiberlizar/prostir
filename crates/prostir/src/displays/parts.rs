@@ -230,6 +230,13 @@ impl Displays {
                     streams += usize::from(streams_here);
                     state
                 };
+                // Its output sends no pictures for a while: paused, its stream kept.
+                let state = match (state, s.paused) {
+                    (DisplayState::Running | DisplayState::Starting, Some(error)) => {
+                        DisplayState::Paused { error }
+                    }
+                    (state, _) => state,
+                };
                 Display {
                     id: s.id.wire(),
                     kind,

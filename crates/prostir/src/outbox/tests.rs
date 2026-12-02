@@ -72,7 +72,11 @@ fn send(o: &Outbox, lanes: &mut Lanes, out: &mut Capture, n: usize) {
 fn control_and_sound_go_before_video() {
     let o = Outbox::default();
     assert!(o.video(d(0), true, frame(0, true, 10)));
-    o.audio(HostMsg::Audio { pcm: vec![1] });
+    o.audio(HostMsg::Audio {
+        seq: 0,
+        at: 0,
+        pcm: vec![1; 4],
+    });
     let focus = HostMsg::Focus {
         part: prostir_proto::state::Focus {
             display: Some(d(0)),
@@ -81,7 +85,15 @@ fn control_and_sound_go_before_video() {
     o.control(focus.clone());
     assert_eq!(
         o.sent(),
-        [focus, HostMsg::Audio { pcm: vec![1] }, frame(0, true, 10)]
+        [
+            focus,
+            HostMsg::Audio {
+                seq: 0,
+                at: 0,
+                pcm: vec![1; 4]
+            },
+            frame(0, true, 10)
+        ]
     );
 }
 
@@ -93,7 +105,11 @@ fn sound_goes_between_the_packets_of_a_keyframe() {
     let (mut lanes, mut out) = (Lanes::default(), Capture::default());
     assert!(o.video(d(3), true, frame(3, true, 10 * FRAGMENT)));
     send(&o, &mut lanes, &mut out, 2);
-    o.audio(HostMsg::Audio { pcm: vec![7; 1920] });
+    o.audio(HostMsg::Audio {
+        seq: 0,
+        at: 0,
+        pcm: vec![7; 1920],
+    });
     send(&o, &mut lanes, &mut out, 2);
     o.control(HostMsg::PairingRequired);
     send(&o, &mut lanes, &mut out, 100);
@@ -261,11 +277,22 @@ fn a_summary_names_rates_and_drops() {
 fn sound_keeps_the_newest_slices() {
     let o = Outbox::default();
     for i in 0..(MAX_AUDIO as u8 + 3) {
-        o.audio(HostMsg::Audio { pcm: vec![i] });
+        o.audio(HostMsg::Audio {
+            seq: 0,
+            at: 0,
+            pcm: vec![i; 4],
+        });
     }
     let sent = o.sent();
     assert_eq!(sent.len(), MAX_AUDIO);
-    assert_eq!(sent[0], HostMsg::Audio { pcm: vec![3] });
+    assert_eq!(
+        sent[0],
+        HostMsg::Audio {
+            seq: 0,
+            at: 0,
+            pcm: vec![3; 4]
+        }
+    );
     let stats = o.take_stats();
     assert_eq!(stats.audio_dropped, 3);
     assert_eq!(stats.audio_wait.count(), MAX_AUDIO as u32);
@@ -312,7 +339,11 @@ fn a_goodbye_is_the_last_thing_sent() {
     let (mut lanes, mut out) = (Lanes::default(), Capture::default());
     assert!(o.video(d(1), true, frame(1, true, 3 * FRAGMENT)));
     send(&o, &mut lanes, &mut out, 1);
-    o.audio(HostMsg::Audio { pcm: vec![1] });
+    o.audio(HostMsg::Audio {
+        seq: 0,
+        at: 0,
+        pcm: vec![1; 4],
+    });
     o.control(HostMsg::PairingRequired);
     o.say_goodbye(PcGoodbye::TakenOff);
     assert!(
@@ -323,7 +354,12 @@ fn a_goodbye_is_the_last_thing_sent() {
     send(&o, &mut lanes, &mut out, 100);
     assert_eq!(
         out.messages(),
-        [HostMsg::PairingRequired, HostMsg::Goodbye { reason: 2 }]
+        [
+            HostMsg::PairingRequired,
+            HostMsg::Goodbye {
+                reason: PcGoodbye::TakenOff.code()
+            }
+        ]
     );
     assert!(o.said_goodbye());
     assert_eq!(o.next(&mut lanes), None, "done, without waiting");
@@ -427,7 +463,11 @@ fn cursor_shape(shape: u32) -> HostMsg {
 fn the_pointer_keeps_only_the_newest_after_its_look() {
     let o = Outbox::default();
     assert!(o.video(d(0), true, frame(0, true, 10)));
-    o.audio(HostMsg::Audio { pcm: vec![1] });
+    o.audio(HostMsg::Audio {
+        seq: 0,
+        at: 0,
+        pcm: vec![1; 4],
+    });
     o.cursor(cursor_at(1, 7));
     assert!(o.control(cursor_shape(8)));
     o.cursor(cursor_at(2, 8));

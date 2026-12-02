@@ -3,6 +3,13 @@
 //! for the control loop (which may be in a long pass, while the pipe to the PC's
 //! microphone holds only about 40 ms). The control loop only reads which streams there
 //! are, and says whether this session's microphone is the PC's.
+//!
+//! Each piece says its number and its first frame's (`Up.seq`, `Up.at`): a gap in
+//! `seq` is pieces lost on the way, a jump in `at` time the headset sent nothing. Both
+//! are counted for the log, and nothing is put in their place: the PC's end of the
+//! microphone is a live sink, where the time of a gap has already passed (it ran dry
+//! then), so silence pushed now would only delay or crowd out the sound after it. The
+//! buffer that keeps the headset's time with `at` comes with step 10.
 
 use std::collections::BTreeMap;
 use std::sync::Mutex;
@@ -10,14 +17,64 @@ use std::sync::atomic::{AtomicBool, Ordering};
 
 use log::{info, warn};
 use prostir_proto::state::{UpFormat, UpKind};
+use prostir_proto::stats::not_behind;
 
 use crate::displays::MicTap;
+
+/// An up stream as the PC follows it.
+#[derive(Debug)]
+struct Stream {
+    kind: UpKind,
+    channels: u8,
+    /// The number and first frame the next piece should have; none before the first.
+    next: Option<(u32, u64)>,
+    /// Pieces lost on the way (gaps in their numbers).
+    lost: u64,
+    /// Frames missing between pieces (lost, or not sent).
+    missing: u64,
+}
+
+impl Stream {
+    fn new(kind: UpKind, channels: u8) -> Self {
+        Self {
+            kind,
+            channels,
+            next: None,
+            lost: 0,
+            missing: 0,
+        }
+    }
+
+    /// Piece `seq`, whose first frame is `at`, of `frames` frames: how many frames are
+    /// missing before it (counted, not filled).
+    fn place(&mut self, seq: u32, at: u64, frames: u64) -> u64 {
+        let missing = match self.next {
+            None => 0,
+            Some((next_seq, next_at)) if not_behind(seq, next_seq) && at >= next_at => {
+                self.lost += u64::from(seq.wrapping_sub(next_seq));
+                at - next_at
+            }
+            // Back in time, or a number again: counted on from here.
+            Some((next_seq, next_at)) => {
+                info!(
+                    "the headset's microphone: piece {seq} at frame {at} where {next_seq} at \
+                     {next_at} was due: in step again from it"
+                );
+                0
+            }
+        };
+        self.missing += missing;
+        self.next = Some((seq.wrapping_add(1), at.saturating_add(frames)));
+        missing
+    }
+}
 
 /// One session's up streams.
 #[derive(Debug, Default)]
 pub struct Ups {
-    /// Started and not ended: by number, what each carries and in how many channels.
-    streams: Mutex<BTreeMap<u8, (UpKind, u8)>>,
+    /// Started and not ended: by number, what each carries and in how many channels,
+    /// and where it is.
+    streams: Mutex<BTreeMap<u8, Stream>>,
     /// The headset has the right to send its microphone (its line in the settings).
     may_mic: bool,
     /// Its microphone is the PC's end of the headset microphone (see `Standing`).
@@ -44,7 +101,7 @@ impl Ups {
             .lock()
             .unwrap()
             .values()
-            .any(|(kind, _)| *kind == UpKind::Mic)
+            .any(|s| s.kind == UpKind::Mic)
     }
 
     /// The headset starts up stream `up` of `kind` in `format`.
@@ -64,8 +121,8 @@ impl Ups {
                 // A new recording replaces the one before, whose end may still be on
                 // its way: that end then ends nothing.
                 let mut streams = self.streams.lock().unwrap();
-                streams.retain(|_, (k, _)| *k != UpKind::Mic);
-                streams.insert(up, (kind, channels));
+                streams.retain(|_, s| s.kind != UpKind::Mic);
+                streams.insert(up, Stream::new(kind, channels));
             }
             _ => warn!("the headset's microphone in {format:?}, which this PC does not take"),
         }
@@ -73,22 +130,53 @@ impl Ups {
 
     /// The headset ended up stream `up`.
     pub fn end(&self, up: u8) {
-        if self.streams.lock().unwrap().remove(&up).is_some() {
-            info!("the headset's microphone stopped (up stream {up})");
+        let ended = self.streams.lock().unwrap().remove(&up);
+        if let Some(s) = ended {
+            let missing_ms = s.missing * 1000 / u64::from(prostir_proto::AUDIO_RATE);
+            info!(
+                "the headset's microphone stopped (up stream {up}); {} pieces lost on the way, \
+                 {missing_ms} ms missing between pieces",
+                s.lost
+            );
         }
     }
 
-    /// A piece of up stream `up`: the microphone of the session that has it goes to
-    /// the PC's end (`tap`), in mono, through `mono` (kept by the reader between
-    /// pieces).
-    pub fn piece(&self, up: u8, data: &[u8], tap: &MicTap, mono: &mut Vec<u8>) {
+    /// Piece `seq` of up stream `up`, whose first frame is `at`: the microphone of the
+    /// session that has it goes to the PC's end (`tap`), in mono, through `mono` (kept
+    /// by the reader between pieces). A gap before it is counted, not filled. A piece
+    /// not of whole frames ends the stream.
+    pub fn piece(
+        &self,
+        up: u8,
+        (seq, at): (u32, u64),
+        data: &[u8],
+        tap: &MicTap,
+        mono: &mut Vec<u8>,
+    ) {
+        let channels = {
+            let mut streams = self.streams.lock().unwrap();
+            let Some(s) = streams.get_mut(&up).filter(|s| s.kind == UpKind::Mic) else {
+                return;
+            };
+            let frame = 2 * usize::from(s.channels);
+            if !data.len().is_multiple_of(frame) {
+                warn!(
+                    "the headset's microphone sent {} bytes, not whole frames of {} channels: \
+                     up stream {up} dropped",
+                    data.len(),
+                    s.channels
+                );
+                streams.remove(&up);
+                return;
+            }
+            // Followed also while it is not the PC's microphone, so a gap is only ever
+            // the headset's.
+            s.place(seq, at, (data.len() / frame) as u64);
+            s.channels
+        };
         if !self.mic.load(Ordering::Relaxed) {
             return;
         }
-        let channels = match self.streams.lock().unwrap().get(&up) {
-            Some((UpKind::Mic, channels)) => *channels,
-            _ => return,
-        };
         if channels == 2 {
             to_mono(data, mono);
             tap.push(mono);
@@ -168,6 +256,56 @@ mod tests {
         ups.end(1);
         assert!(ups.mic_streams(), "the old recording's end ends nothing");
         ups.end(2);
+        assert!(!ups.mic_streams());
+    }
+
+    /// Gaps are counted, never filled: pieces lost (a gap in `seq`, numbers wrapping
+    /// round at 2^32) and time not sent (a jump in `at`); a piece back in time, or a
+    /// number again, is counted on from.
+    #[test]
+    fn gaps_are_counted() {
+        let mut s = Stream::new(UpKind::Mic, 1);
+        assert_eq!(s.place(0, 0, 480), 0, "the first piece");
+        assert_eq!(s.place(1, 480, 480), 0, "in a row");
+        // Pieces 2 and 3 lost.
+        assert_eq!(s.place(4, 4 * 480, 480), 2 * 480);
+        assert_eq!(s.lost, 2);
+        // Nothing sent for 100 ms, no piece lost.
+        assert_eq!(s.place(5, 5 * 480 + 4800, 480), 4800);
+        assert_eq!(s.lost, 2);
+        let at = 6 * 480 + 4800;
+        // Back in time: in step again from it.
+        assert_eq!(s.place(6, at - 960, 480), 0);
+        assert_eq!(s.place(7, at - 480, 480), 0);
+        // A number again.
+        assert_eq!(s.place(7, at, 480), 0);
+        assert_eq!(s.place(8, at + 480, 480), 0);
+        assert_eq!((s.lost, s.missing), (2, 2 * 480 + 4800));
+        // Round the end of the numbers: in a row, then one lost across it.
+        let mut w = Stream::new(UpKind::Mic, 1);
+        w.place(u32::MAX - 1, 0, 480);
+        assert_eq!(w.place(u32::MAX, 480, 480), 0);
+        assert_eq!(w.place(1, 3 * 480, 480), 480);
+        assert_eq!(w.lost, 1);
+    }
+
+    /// A piece that is not of whole frames of its stream's channels ends the stream.
+    #[test]
+    fn a_piece_of_half_a_frame_drops_the_stream() {
+        let ups = Ups::new(true, true);
+        ups.start(
+            3,
+            UpKind::Mic,
+            UpFormat::Pcm16 {
+                rate: prostir_proto::AUDIO_RATE,
+                channels: 2,
+            },
+        );
+        let tap = MicTap::default();
+        let mut mono = Vec::new();
+        ups.piece(3, (0, 0), &[0; 8], &tap, &mut mono);
+        assert!(ups.mic_streams());
+        ups.piece(3, (1, 2), &[0; 6], &tap, &mut mono);
         assert!(!ups.mic_streams());
     }
 }

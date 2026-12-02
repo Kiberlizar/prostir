@@ -28,6 +28,7 @@ mod resize;
 mod saved;
 mod sound;
 mod start;
+mod tails;
 mod window;
 
 use std::collections::BTreeMap;

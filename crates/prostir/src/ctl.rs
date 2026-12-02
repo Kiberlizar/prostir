@@ -658,6 +658,7 @@ fn display_line(d: &api::Display, primary: Option<u32>) -> String {
         DisplayState::Failed => t("pc-ctl-failed"),
         DisplayState::Absent => t("pc-ctl-not-connected"),
         DisplayState::Kept => t("pc-ctl-kept-for-the-headset"),
+        DisplayState::Paused => t("pc-ctl-paused"),
         DisplayState::Other => "",
     };
     let mut line = format!(

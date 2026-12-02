@@ -72,12 +72,17 @@ pub fn build(m: &Model) -> UiState {
         .collect();
     windows.sort_unstable_by_key(|w| w.id);
     let videos = m.videos();
-    let picture = |id| match videos.health(id) {
-        Health::Fine => ui::Picture::Shows,
-        Health::Trouble => ui::Picture::Recovering,
-        Health::Failed(_) => videos.failure(id).map_or(ui::Picture::Shows, |f| {
-            ui::Picture::NotShown(video::shown_text(&f, m.texts()))
-        }),
+    let picture = |id| {
+        if let Some(error) = world.paused(id) {
+            return ui::Picture::Paused(video::paused_text(error, m.texts()));
+        }
+        match videos.health(id) {
+            Health::Fine => ui::Picture::Shows,
+            Health::Trouble => ui::Picture::Recovering,
+            Health::Failed(_) => videos.failure(id).map_or(ui::Picture::Shows, |f| {
+                ui::Picture::NotShown(video::shown_text(&f, m.texts()))
+            }),
+        }
     };
     let monitors: Vec<MonitorEntry> = world
         .monitors()

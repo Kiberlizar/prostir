@@ -1,6 +1,6 @@
 //! What the headset's mouse buttons, wheel and touches are on the wire
 //! ([`crate::ClientMsg::MouseButton`], [`crate::ClientMsg::MouseScroll`],
-//! [`crate::ClientMsg::Touch`]), sent only to a PC that names feature 15
+//! [`crate::ClientMsg::Touch`]), sent only to a PC that names feature 42
 //! ([`crate::state::caps::pc::INPUT`]).
 
 use crate::wire::wire_enum;

@@ -6,7 +6,7 @@
 //! into the headset's line in `settings.txt`; "Not now" leaves it off, and nothing asks
 //! again until Prostir starts again. The settings window, `prostir ctl input` and the
 //! local API give or take the right at any time; the headset is told at once (its
-//! `Access`, and feature 15 named or not).
+//! `Access`, and `caps::pc::INPUT` named or not).
 
 use std::collections::BTreeMap;
 use std::time::Instant;

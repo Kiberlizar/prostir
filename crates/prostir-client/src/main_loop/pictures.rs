@@ -26,6 +26,13 @@ use crate::settings::Background;
 use crate::ui::{self, Action, Panel};
 use crate::view::View;
 use crate::world::ATTACH_PX;
+
+/// What a monitor's words over its picture say: paused by the PC (and why), and how
+/// its stream is.
+pub type Trouble = (
+    Option<prostir_proto::state::ErrorCode>,
+    crate::video::Health,
+);
 use anyhow::Result;
 use log::{info, warn};
 
@@ -184,9 +191,9 @@ pub struct Pictures {
     /// The placeholder of a monitor being added: its layer, made for a size and
     /// language.
     pub placeholder: Option<(ImageLayer, (u32, u32), Texts)>,
-    /// What is wrong with each monitor's picture, in words, for what it is now and the
-    /// language it was drawn in.
-    pub trouble_layers: HashMap<DisplayKey, (crate::video::Health, Texts, ImageLayer)>,
+    /// What is wrong with each monitor's picture, in words, for what it is now (paused
+    /// by the PC, and how its stream is) and the language it was drawn in.
+    pub trouble_layers: HashMap<DisplayKey, (Trouble, Texts, ImageLayer)>,
     /// Each PC's mouse pointer: a picture of the look it shows now (see `cursors`).
     pub pc_cursors: Vec<PcPointer>,
     /// The toast drawn last (see `Toast::n`).
@@ -397,16 +404,19 @@ impl Pictures {
         // What is wrong with a monitor's picture, in words: over it while it recovers,
         // in its place while it cannot be shown. Made again only when that changes.
         let videos = model.videos();
+        let trouble = |id| (world.paused(id), videos.health(id));
         self.trouble_layers
-            .retain(|id, (h, t, _)| videos.health(*id) == *h && t == model.texts());
+            .retain(|id, (h, t, _)| trouble(*id) == *h && t == model.texts());
         for &(id, w, h) in world.monitors() {
-            let health = videos.health(id);
-            if health == crate::video::Health::Fine || self.trouble_layers.contains_key(&id) {
+            let health = trouble(id);
+            if health == (None, crate::video::Health::Fine) || self.trouble_layers.contains_key(&id)
+            {
                 continue;
             }
-            let text = match videos.failure(id) {
-                Some(f) => crate::video::shown_text(&f, model.texts()),
-                None => model.texts().t("headset-video-trouble").to_owned(),
+            let text = match (health.0, videos.failure(id)) {
+                (Some(error), _) => crate::video::paused_text(error, model.texts()),
+                (None, Some(f)) => crate::video::shown_text(&f, model.texts()),
+                (None, None) => model.texts().t("headset-video-trouble").to_owned(),
             };
             let px_h = (PLACEHOLDER_PX * h / w.max(1)).clamp(64, 4 * PLACEHOLDER_PX);
             let mut layer = ImageLayer::new(session, format, PLACEHOLDER_PX, px_h, true)?;

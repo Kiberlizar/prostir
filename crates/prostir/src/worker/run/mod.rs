@@ -216,6 +216,9 @@ struct Slot {
     /// made with; and whether it was seen at that one since it was made.
     scale_seen: Option<u16>,
     seen_own: bool,
+    /// Its output said it is paused (see [`OutputHealth::Paused`]), and the control
+    /// loop was told.
+    paused: bool,
 }
 
 impl Slot {
@@ -235,6 +238,7 @@ impl Slot {
             breaks: None,
             scale_seen: None,
             seen_own: false,
+            paused: false,
         }
     }
 
@@ -709,6 +713,7 @@ impl Worker {
         self.check_sizes();
         self.check_scales();
         self.check_closed();
+        self.check_paused();
         self.retry_unopened();
         self.check_primary();
         self.check_panels();

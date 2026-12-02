@@ -74,6 +74,9 @@ pub enum Picture {
     Recovering,
     /// It cannot be shown, for this reason (in the menu's words).
     NotShown(String),
+    /// The PC paused it for a while (its lock screen, a UAC prompt), for this reason
+    /// (in the menu's words): nothing is wrong, so it is not drawn as a fault.
+    Paused(String),
 }
 
 /// A display of the PC itself, with its switch.
@@ -195,12 +198,12 @@ pub struct UiState {
     pub pc: Option<Encoding>,
     /// The monitors the PC makes for this headset (while connected).
     pub limits: Option<Limits>,
-    /// The PC makes monitors at another scale (its capability 10): the menu offers its
+    /// The PC makes monitors at another scale (`caps::pc::SCALE`): the menu offers its
     /// scales.
     pub can_scale: bool,
     /// The scale a monitor added gets, percent.
     pub add_scale: u16,
-    /// The PC changes scales in place (its capability 17): the menu offers "Auto".
+    /// The PC changes scales in place (`caps::pc::SCALE_IN_PLACE`): the menu offers "Auto".
     pub can_auto: bool,
     /// A monitor added is in Auto (else at `add_scale`).
     pub add_auto: bool,
@@ -3090,6 +3093,7 @@ fn monitor_list(s: &UiState, items: &mut Vec<Item>, lx: f32, lw: f32, mut y: f32
             ),
             Picture::Recovering => (WAIT, l.t("headset-video-trouble").to_owned()),
             Picture::NotShown(why) => (DANGER, why.clone()),
+            Picture::Paused(why) => (MUTED, why.clone()),
         };
         let mut info = text_in(
             primary.left() - lx - 10.0,

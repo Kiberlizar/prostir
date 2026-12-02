@@ -143,6 +143,8 @@ The D-Bus error name is `io.github.prostir_app.Prostir1.Error.` and one of:
 | `Desktop` | the desktop did not do it |
 | `Encoder` | the encoder did not start |
 | `Capture` | the picture could not be taken |
+| `Locked` | the PC's screen is locked |
+| `SecureDesktop` | the PC shows a prompt on a secure desktop (a UAC prompt), which is not streamed |
 | `Sound` | the sound could not be switched |
 | `NotOnDisplays` | the mouse is on none of the displays |
 | `NoSuchProfile` | the headset has no such profile |
@@ -152,7 +154,7 @@ The D-Bus error name is `io.github.prostir_app.Prostir1.Error.` and one of:
 | `Disconnected` | the headset left before it answered |
 | `Other` | anything else, also "Prostir is quitting" for a request that comes while it quits; a client reads a name it does not know as this |
 
-The first fourteen are the headset protocol's error codes (`PROTOCOL.md`), by name.
+The first sixteen are the headset protocol's error codes (`PROTOCOL.md`), by name.
 
 ## Requests
 
@@ -323,7 +325,7 @@ change older clients would misread.
 | `headsets[].model` | what it says it is, while connected |
 | `headsets[].app` | its Prostir app's version as it last connected (`0.2.0`), empty where not known: two apps on one headset (a release and a test build) are two headsets, each with its own key |
 | `headsets[].last_seen` | when it last connected or left, Unix seconds; `null` where not known (it has not connected since the PC began to keep this) |
-| `headsets[].role`, `rights` | from its line in `settings.txt` (without one: `main`, with every right but `input` and `clipboard`); rights: `input`, `mic`, `camera`, `clipboard`, `changes`, `private` |
+| `headsets[].role`, `rights` | from its line in `settings.txt` (without one: `main`, with `mic`, `changes` and `private`); rights: `input`, `mic`, `clipboard`, `changes`, `private` |
 | `headsets[].asks_input` | it tried to use the mouse without the input right, and the PC asks the person whether it may, until `set_input` answers or its session ends |
 | `headsets[].session` | while connected: `via` (`wifi`, `usb`; from 127.0.0.1 counts as USB), `worn`, `battery`, `profiles` (the profiles saved in the headset, in its menu's order: the name each was given, empty for one called by its number; empty where the headset does not say), `profile` (the one in use: its name, else its number; `null`: none, or not said), `mic_allowed` (whether the headset's system lets it record; `null`: not known), `mic_on` (its switch), `main` (the main headset now: its arrangement is the desktop's, commands go to it), `commands` (it takes commands), `no_limits` (where it takes commands) |
 | `connecting` | a headset being connected now, by name (not yet) |
@@ -336,7 +338,7 @@ change older clients would misread.
 | `displays[].desk` | where it is on the desktop, in logical pixels. `null` when it is not there: a monitor kept for the next headset (no monitors on the desktop), one whose output could not be made, a display of the PC that is not connected; and for a monitor just added while the main headset places the monitors (it has sent where they stand this session), until the desktop has it where the headset put it, at most 4 s and no longer once no headset is connected, so a map never shows it at a stand-in place |
 | `displays[].auto_scale` | `true` for a monitor in Auto (see `set_scale_auto`); left out when false |
 | `displays[].placing` | `true` for a monitor just added that the headset is placing (its `desk` is `null` meanwhile, see above); left out when false |
-| `displays[].state` | `starting`, `running`, `failed` (see `failure`; it keeps its place and is tried again), `absent` (a display of the PC that is not connected now: the lid closed, the cable out), `kept` (a monitor of the set kept for the next headset, while no monitors are on the desktop) |
+| `displays[].state` | `starting`, `running`, `failed` (see `failure`; it keeps its place and is tried again), `absent` (a display of the PC that is not connected now: the lid closed, the cable out), `kept` (a monitor of the set kept for the next headset, while no monitors are on the desktop), `paused` (there, but sending no pictures for a while: the PC's lock screen, a UAC prompt; `failure.code` says why where known, and it runs again by itself) |
 | `primary` | the desktop's primary display |
 | `limits` | for the main headset while one is connected, else what any headset gets: `sizes` to offer `[w, h]`, `scales` (percent), `displays_max` (virtual monitors), `physical_max`, `streams_max`, `min` and `max` size |
 | `encoding` | as chosen: `bitrate` (Mbit/s per monitor), `large` (Mbit/s for each monitor of 2560x1440 or more now where another: over USB while the quality is not chosen; `null` otherwise), `sharp`, `sharp_by_size` (`sharp` is not chosen: on for every monitor, except one whose encoder keeps dropping frames with it, see `slowed`), `codec` (`h264`, `h265`, `av1`), `cpu`; `using`: what it encodes with now, while there are monitors; `outputs`: how each display that streams encodes (each has an encoder of its own, picked for where its frames are): `display`, `encoder` (`VA-API`, `NVENC`, `x264`), `codec`, `hardware`, `copies` (its frames go through the CPU on their way to the encoder), `note` (why it is not on the best encoder this PC has for it, for example a session limit reached or an encoder that did not start; `null` when it is), `slowed` (its encoder kept dropping frames for about 10 s with sharper text, so it went to the faster setting; only while `sharp` is not chosen), `stats` (what its encoder made over the last window of the PC's report, about 10 s while a headset is connected; `null` before one ended: `window_ms`, `frames`, `repeats` (frames that only repeat the picture before, a still screen's keepalive), `bytes`, `keyframes`, `keyframe_max` in bytes, `encode_us_avg` and `encode_us_max`, from a frame entering the encoder to leaving it, in microseconds) |

@@ -362,14 +362,30 @@ fn rights_are_kept_by_headset() {
     let unlisted = s.access_of(&[1; 32]);
     assert_eq!(unlisted, settings::UNLISTED);
     assert!(unlisted.is_main());
-    assert!(unlisted.may(perms::MIC | perms::CAMERA | perms::CHANGES | perms::PRIVATE));
+    assert!(unlisted.may(perms::MIC | perms::CHANGES | perms::PRIVATE));
     assert!(!unlisted.may(perms::INPUT) && !unlisted.may(perms::CLIPBOARD));
-    // A line written before (every right named) stays as it is.
+    // Every right is decided for a headset without a line: one added to `perms::ALL`
+    // is not among its rights by itself.
+    assert_eq!(
+        settings::UNLISTED.perms | settings::NOT_UNLISTED,
+        perms::ALL,
+        "decide whether a headset without a line has the new right"
+    );
+    assert_eq!(settings::UNLISTED.perms & settings::NOT_UNLISTED, 0);
+    // A line written before (every right named, the camera's too) is read: the camera
+    // gives nothing, and is not written again.
     let all = format!(
         "access {} main input mic camera clipboard changes private",
         "ab".repeat(32)
     );
-    assert_eq!(parse_settings(&all).0.access_of(&key), Access::MAIN);
+    let (old, old_kept) = parse_settings(&all);
+    assert_eq!(old.access_of(&key), Access::MAIN);
+    assert!(old_kept.unknown.is_empty());
+    let text = settings_text(&old, &old_kept);
+    assert!(
+        text.contains("main input mic clipboard changes private\n") && !text.contains("camera"),
+        "{text}"
+    );
     assert!(
         settings_text(&s, &kept).contains(&format!("access {} guest input mic\n", "ab".repeat(32)))
     );
@@ -658,7 +674,7 @@ fn the_input_right_goes_into_the_headsets_line() {
     assert!(!s.set_input(&key, true));
     let text = settings_text(&s, &Kept::default());
     let line = format!(
-        "access {} main input mic camera changes private\n",
+        "access {} main input mic changes private\n",
         "cd".repeat(32)
     );
     assert!(text.contains(&line), "{text}");

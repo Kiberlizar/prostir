@@ -57,6 +57,10 @@ static SCREENS: LazyLock<Mutex<HashMap<String, Arc<Screen>>>> = LazyLock::new(De
 /// How many of the next starts of each screen's source fail, by output name, as when
 /// KWin's PipeWire node is gone (`fail-source Fake-3 N`, see `desktop.rs`).
 pub static FAIL_STARTS: LazyLock<Mutex<HashMap<String, u32>>> = LazyLock::new(Default::default);
+/// Outputs paused by a test (`pause NAME locked|secure|other`), with why: they say so
+/// until `resume NAME`.
+pub static PAUSED: LazyLock<Mutex<HashMap<String, prostir_proto::state::ErrorCode>>> =
+    LazyLock::new(Default::default);
 
 /// What a fake monitor shows.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]

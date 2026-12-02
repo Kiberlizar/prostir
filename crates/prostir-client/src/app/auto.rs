@@ -13,7 +13,7 @@ use crate::ids::{DisplayKey, PcId};
 use crate::ui;
 
 impl Model {
-    /// The main PC changes a monitor's scale in place (its capability 17): the menu
+    /// The main PC changes a monitor's scale in place (`caps::pc::SCALE_IN_PLACE`): the menu
     /// offers Auto, and the headset chooses for monitors in it.
     pub fn can_auto(&self) -> bool {
         self.pc()

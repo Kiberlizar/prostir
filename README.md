@@ -636,9 +636,10 @@ access 3f9a…(64 hex digits) guest input
 
 `main` or `guest`, then its rights: `input` (clicks, the wheel, touches, the mouse
 following the gaze, moving a window to a monitor), `mic`, `changes` (monitors and the
-PC's settings), `private` (notifications, window titles, screenshots), `camera` and
-`clipboard` (for later). Without a line a headset is `main` with every right but
-`input` and `clipboard`; allowing the mouse and keyboard writes its line. A
+PC's settings), `private` (notifications, window titles, screenshots) and `clipboard`
+(for later). Without a line a headset is `main` with `mic`, `changes` and `private`;
+allowing the mouse and keyboard writes its line. A `camera` in a line written by an
+earlier version is read and gives nothing. A
 guest's arrangement does not move the desktop, and its volume does not change the
 PC's. A line with a word that is none of these (a typo) gives that headset no rights
 at all until it is put right, and the PC's log says so.

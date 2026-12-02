@@ -721,6 +721,7 @@ impl Selftest {
             // Given in its first session: from the next one on, the headset finds it
             // by asking.
             find_secret: [7; 32],
+            tail: Vec::new(),
         });
         match pc {
             Ok(pc) => {

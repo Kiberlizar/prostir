@@ -243,17 +243,19 @@ fn a_quick_off_and_on_keeps_the_new_recording() {
             channels: 1,
         },
     };
-    let piece = |up| ClientMsg::Up {
+    let piece = |up, seq: u32| ClientMsg::Up {
         up,
+        seq,
+        at: u64::from(seq) * 480,
         data: vec![0; 960],
     };
     headset.send(&start(0)).unwrap();
-    headset.send(&piece(0)).unwrap();
+    headset.send(&piece(0, 0)).unwrap();
     headset.send(&start(1)).unwrap();
     headset.send(&ClientMsg::UpEnd { up: 0 }).unwrap();
     // A second of sound in the new recording.
-    for _ in 0..100 {
-        headset.send(&piece(1)).unwrap();
+    for seq in 0..100 {
+        headset.send(&piece(1, seq)).unwrap();
     }
     pc.wait_log(SOON, "fake desktop: the microphone got");
     assert!(
@@ -262,6 +264,49 @@ fn a_quick_off_and_on_keeps_the_new_recording() {
     );
     headset.send(&ClientMsg::UpEnd { up: 1 }).unwrap();
     pc.wait_log(SOON, "the headset's microphone stopped (up stream 1)");
+}
+
+/// Pieces of the microphone lost on the way (a gap in their numbers, with their time
+/// gone by): the PC's microphone gets exactly the pieces that came, nothing put in
+/// their place (the gap's time has passed on a live sink), and the log counts the
+/// pieces lost and the time missing.
+#[test]
+fn microphone_pieces_lost_are_counted() {
+    use prostir_proto::state::UpFormat;
+    let (_dir, mut pc, _keys, mut headset) = session("mic-gap", &Options::default());
+    pc.desktop("record on");
+    headset
+        .wait(SOON, "the microphone wanted", mic_wanted)
+        .unwrap();
+    headset
+        .send(&ClientMsg::UpStart {
+            up: 3,
+            kind: UpKind::Mic,
+            format: UpFormat::Pcm16 {
+                rate: prostir_proto::AUDIO_RATE,
+                channels: 1,
+            },
+        })
+        .unwrap();
+    // 10 ms each, mono: 100 of them are 96000 bytes, after which the fake microphone
+    // says how many bytes it got. Pieces 40 to 44 never come.
+    for seq in (0..105u32).filter(|s| !(40..45).contains(s)) {
+        let piece = ClientMsg::Up {
+            up: 3,
+            seq,
+            at: u64::from(seq) * 480,
+            data: vec![1; 960],
+        };
+        headset.send(&piece).unwrap();
+    }
+    let got = pc.wait_log(SOON, "fake desktop: the microphone got");
+    assert!(got.ends_with("got 96000 bytes"), "{got}");
+    headset.send(&ClientMsg::UpEnd { up: 3 }).unwrap();
+    let ended = pc.wait_log(SOON, "the headset's microphone stopped (up stream 3)");
+    assert!(
+        ended.contains("5 pieces lost on the way, 50 ms missing between pieces"),
+        "{ended}"
+    );
 }
 
 /// How many times the PC's thread that follows the sound system woke since it started.

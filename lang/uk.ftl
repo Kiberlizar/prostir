@@ -65,6 +65,7 @@ pc-ctl-starting = запускається
 pc-ctl-running = працює
 pc-ctl-failed = не вдалося
 pc-ctl-not-connected = не під'єднано
+pc-ctl-paused = на паузі
 pc-ctl-kept-for-the-headset = чекає на шолом
 pc-ctl-shown = , показано
 pc-ctl-hidden = , приховано
@@ -419,6 +420,7 @@ window-state-streaming = Передається
 window-state-starting = Запускається
 window-state-failed = Не додано
 window-state-absent = Не під'єднано
+window-state-paused = На паузі
 window-state-kept = Чекає на шолом
 window-state-shown = Показано в шоломі
 window-state-hidden = Приховано
@@ -997,6 +999,9 @@ headset-layers-hidden = { $count ->
    *[many] Забагато, щоб показати все разом: { $count } найдальших моніторів поки сховано
 }
 headset-video-trouble = Немає картинки, відновлення…
+headset-display-paused = Пауза
+headset-display-paused-locked = Пауза: екран ПК заблоковано
+headset-display-paused-secure = Пауза: ПК питає дозволу на своєму екрані
 headset-video-no-decoder = цей шолом не має декодера { $codec }
 headset-video-bad-size = цей шолом не декодує { $codec } розміру { $size }
 headset-video-no-surface = шолом не зміг показати цю картинку

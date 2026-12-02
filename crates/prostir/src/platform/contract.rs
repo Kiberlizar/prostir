@@ -606,12 +606,16 @@ pub enum OutputHealth {
     /// Streams as made.
     Live,
     /// Exists, but sends no frames for a while, and comes back by itself: nothing to
-    /// start over and nothing to lay out again.
+    /// start over and nothing to lay out again. `error` says why for the headset
+    /// (`LOCKED`, `SECURE_DESKTOP`, else `OTHER`), `why` for the log.
     #[cfg_attr(
-        not(test),
+        not(any(test, feature = "fake-desktop")),
         expect(dead_code, reason = "no Linux desktop pauses an output")
     )]
-    Paused { why: String },
+    Paused {
+        error: prostir_proto::state::ErrorCode,
+        why: String,
+    },
     /// Another program gave it this pixel size, which is not the size it was made with
     /// (on KDE, sharing it in Discord or OBS does that). Starting its encoder over puts
     /// the size back.
@@ -1053,9 +1057,10 @@ mod windows_shape {
 
         // The lock screen or a UAC prompt: no frames for a while, nothing broken.
         let locked = OutputHealth::Paused {
+            error: prostir_proto::state::ErrorCode::LOCKED,
             why: "the lock screen is shown".into(),
         };
-        assert!(matches!(&locked, OutputHealth::Paused { why } if !why.is_empty()));
+        assert!(matches!(&locked, OutputHealth::Paused { why, .. } if !why.is_empty()));
         assert_ne!(locked, OutputHealth::Closed);
     }
 

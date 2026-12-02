@@ -40,7 +40,7 @@ enum Gaze {
 #[derive(Debug)]
 struct Look {
     worn: bool,
-    /// It says where it looks (headset feature 6); one that does not sees everything.
+    /// It says where it looks (`caps::headset::GAZE`); one that does not sees everything.
     tells: bool,
     gaze: Gaze,
     /// "Focus" is on in it.
@@ -332,7 +332,7 @@ mod tests {
         assert_eq!(levels(&p, t0), [Level::Full; 3]);
     }
 
-    /// A headset that does not say where it looks (without feature 6) sees everything.
+    /// A headset that does not say where it looks (without `caps::headset::GAZE`) sees everything.
     #[test]
     fn an_older_headset_sees_everything() {
         let mut p = one();

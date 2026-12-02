@@ -370,10 +370,17 @@ mod tests {
     #[test]
     fn microphone_slices_are_filled_again() {
         let o = Outbox::default();
-        let first = o.up_buffer(960);
+        let mut first = o.up_buffer(960);
         assert!(first.capacity() >= 960);
+        first.resize(960, 0);
         let at = first.as_ptr();
-        o.push(ClientMsg::Up { up: 0, data: first }).unwrap();
+        o.push(ClientMsg::Up {
+            up: 0,
+            seq: 0,
+            at: 0,
+            data: first,
+        })
+        .unwrap();
         o.push(worn(true)).unwrap();
         assert_eq!(sent(&o).len(), 2);
         let again = o.up_buffer(960);
@@ -438,6 +445,8 @@ mod tests {
         let o = Outbox::default();
         o.push(ClientMsg::Up {
             up: 0,
+            seq: 0,
+            at: 0,
             data: vec![1; 960],
         })
         .unwrap();
@@ -456,6 +465,8 @@ mod tests {
                     lane::SOUND,
                     ClientMsg::Up {
                         up: 0,
+                        seq: 0,
+                        at: 0,
                         data: vec![1; 960],
                     }
                 ),
@@ -488,6 +499,8 @@ mod tests {
         for k in 0..MAX_LOSSY + 10 {
             o.push(ClientMsg::Up {
                 up: 0,
+                seq: 0,
+                at: 0,
                 data: vec![k as u8; 2],
             })
             .unwrap();
@@ -556,6 +569,8 @@ mod tests {
         let o = Outbox::default();
         o.push(ClientMsg::Up {
             up: 0,
+            seq: 0,
+            at: 0,
             data: vec![1; 960],
         })
         .unwrap();
@@ -566,7 +581,12 @@ mod tests {
             sent(&o),
             [
                 (lane::CONTROL, worn(false)),
-                (lane::CONTROL, ClientMsg::Goodbye { reason: 2 }),
+                (
+                    lane::CONTROL,
+                    ClientMsg::Goodbye {
+                        reason: HeadsetGoodbye::OtherPc.code()
+                    }
+                ),
             ]
         );
         assert!(o.said_goodbye());
