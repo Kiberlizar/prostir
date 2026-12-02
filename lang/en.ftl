@@ -74,6 +74,7 @@ pc-ctl-starting = starting
 pc-ctl-running = running
 pc-ctl-failed = failed
 pc-ctl-not-connected = not connected
+pc-ctl-paused = paused
 pc-ctl-kept-for-the-headset = kept for the headset
 pc-ctl-shown = , shown
 pc-ctl-hidden = , hidden
@@ -417,6 +418,7 @@ window-state-streaming = Streaming
 window-state-starting = Starting
 window-state-failed = Not added
 window-state-absent = Not connected
+window-state-paused = Paused
 window-state-kept = Waiting for the headset
 window-state-shown = Shown in the headset
 window-state-hidden = Hidden
@@ -1025,6 +1027,9 @@ headset-layers-hidden = { $count ->
 }
 ## A monitor's picture, under its name in the menu
 headset-video-trouble = No picture, recovering…
+headset-display-paused = Paused
+headset-display-paused-locked = Paused: the PC's screen is locked
+headset-display-paused-secure = Paused: the PC asks for permission on its own screen
 # $codec (String): the video's codec, H.264 or H.265
 headset-video-no-decoder = this headset has no { $codec } decoder
 # $codec (String): H.264 or H.265; $size (String): the picture's size, 7680 × 2160

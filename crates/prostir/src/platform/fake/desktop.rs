@@ -30,6 +30,9 @@
 //!   next three of any encoder;
 //! - `fail-source Fake-3 2`: the next two starts of that output's picture source fail
 //!   (it may not be made yet), as when KWin's PipeWire node of an output is gone;
+//! - `pause Fake-1 locked` (or `secure`, or any other word), `resume Fake-1`: that
+//!   output says it is paused for a while (the lock screen, a UAC prompt), and then
+//!   that it is live again, as Windows' outputs do;
 //! - `cursor-shape 32 32 4 2 200`: the mouse pointer looks so (32x32 pixels, pointing
 //!   at 4,2, every pixel of grey 200, opaque); `cursor-move Fake-1 100 50`: it is at
 //!   that pixel of the output's picture; `cursor-hide`: it is hidden (until the next
@@ -587,6 +590,11 @@ impl Output for FakeOutput {
     fn health(&self) -> OutputHealth {
         if (!self.owned && !plugged(&self.name)) || self.screen.is_closed() {
             OutputHealth::Closed
+        } else if let Some(&error) = screen::PAUSED.lock().unwrap().get(&self.name) {
+            OutputHealth::Paused {
+                error,
+                why: format!("a test paused it ({})", error.code()),
+            }
         } else if let Some((w, h)) = self.screen.resized() {
             OutputHealth::Resized { w, h }
         } else {
@@ -746,6 +754,25 @@ fn command(line: &str) -> Result<()> {
     if let ["break-encoder", name, n, "any"] = words[..] {
         super::break_encoders(name, n.parse()?, true);
         info!("fake desktop: the next {n} encoders of {name} break");
+        return Ok(());
+    }
+    if let ["pause", name, why] = words[..] {
+        use prostir_proto::state::ErrorCode;
+        let error = match why {
+            "locked" => ErrorCode::LOCKED,
+            "secure" => ErrorCode::SECURE_DESKTOP,
+            _ => ErrorCode::OTHER,
+        };
+        screen::PAUSED
+            .lock()
+            .unwrap()
+            .insert(name.to_owned(), error);
+        info!("fake desktop: {name} paused ({why})");
+        return Ok(());
+    }
+    if let ["resume", name] = words[..] {
+        screen::PAUSED.lock().unwrap().remove(name);
+        info!("fake desktop: {name} resumed");
         return Ok(());
     }
     if let ["fail-source", name, n] = words[..] {

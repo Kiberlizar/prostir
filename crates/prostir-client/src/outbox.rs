@@ -581,7 +581,12 @@ mod tests {
             sent(&o),
             [
                 (lane::CONTROL, worn(false)),
-                (lane::CONTROL, ClientMsg::Goodbye { reason: 2 }),
+                (
+                    lane::CONTROL,
+                    ClientMsg::Goodbye {
+                        reason: HeadsetGoodbye::OtherPc.code()
+                    }
+                ),
             ]
         );
         assert!(o.said_goodbye());

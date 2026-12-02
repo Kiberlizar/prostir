@@ -754,7 +754,7 @@ fn send(tx: &mut dyn RecordSender, lane: u8, msg: HostMsg) -> std::io::Result<()
 }
 
 /// The tag of the `Displays` part.
-const DISPLAYS_TAG: u8 = 31;
+const DISPLAYS_TAG: u8 = 20;
 
 /// Sends `msg` whole in `lane` with `tail` after its fields.
 fn send_with_tail(

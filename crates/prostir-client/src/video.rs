@@ -23,7 +23,7 @@ use std::collections::BTreeMap;
 use std::time::{Duration, Instant};
 
 use prostir_proto::Codec;
-use prostir_proto::state::Gen;
+use prostir_proto::state::{ErrorCode, Gen};
 
 use crate::ids::{DisplayKey, PcId};
 use crate::lang::Texts;
@@ -272,6 +272,17 @@ pub fn why_text(f: &Failed, texts: &Texts) -> String {
         Why::Stopped => texts.t("headset-video-stopped").to_owned(),
         Why::Undecodable => texts.t("headset-video-undecodable").to_owned(),
     }
+}
+
+/// What the room says on a monitor the PC paused (its lock screen, a UAC prompt): a
+/// neutral line, with the reason where the PC gave one.
+pub fn paused_text(error: ErrorCode, texts: &Texts) -> String {
+    let id = match error {
+        ErrorCode::LOCKED => "headset-display-paused-locked",
+        ErrorCode::SECURE_DESKTOP => "headset-display-paused-secure",
+        _ => "headset-display-paused",
+    };
+    texts.t(id).to_owned()
 }
 
 /// What the menu and the room say of the stream `f`: not shown, and why.

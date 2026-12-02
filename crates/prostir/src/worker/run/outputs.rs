@@ -222,6 +222,40 @@ impl Worker {
         }
     }
 
+    /// Tells the control loop of each output that pauses (the lock screen, a UAC
+    /// prompt) or comes back from a pause: nothing is started over for it.
+    pub(super) fn check_paused(&mut self) {
+        let mut told = Vec::new();
+        for (id, slot) in &mut self.slots {
+            let Some(output) = &slot.output else {
+                continue;
+            };
+            match output.health() {
+                OutputHealth::Paused { error, why } if !slot.paused => {
+                    info!("{} is paused: {why}", slot.name);
+                    slot.paused = true;
+                    told.push(Done::Paused {
+                        id: *id,
+                        pause: Some((error, why)),
+                    });
+                }
+                OutputHealth::Paused { .. } => {}
+                _ if slot.paused => {
+                    info!("{} sends pictures again", slot.name);
+                    slot.paused = false;
+                    told.push(Done::Paused {
+                        id: *id,
+                        pause: None,
+                    });
+                }
+                _ => {}
+            }
+        }
+        for done in told {
+            self.done(done);
+        }
+    }
+
     /// Each screen whose stream broke or whose output the desktop closed is put right
     /// by itself, the others go on: a display of the PC rests and is shown again; a
     /// monitor whose encoder broke keeps its output and its encoder starts again; one

@@ -27,7 +27,9 @@ use std::time::{Duration, Instant};
 
 use glam::{Quat, Vec2, Vec3};
 use log::info;
-use prostir_proto::state::{DisplayId, DisplayKind, DisplayState, Displays, Mode, ReqId, Row};
+use prostir_proto::state::{
+    DisplayId, DisplayKind, DisplayState, Displays, ErrorCode, Mode, ReqId, Row,
+};
 
 use crate::clarity::{self, Dev, Quality};
 use crate::ids::{DisplayKey, PcId, Target, Thing};
@@ -109,6 +111,8 @@ struct Listed {
     size: PixelSize,
     /// It could not start.
     failed: bool,
+    /// It sends no pictures for a while (the PC's lock screen, a UAC prompt), and why.
+    paused: Option<ErrorCode>,
 }
 
 /// Two monitors that may not stay as they are, but one of which could not be moved when
@@ -615,6 +619,12 @@ impl World {
         &self.lineup
     }
 
+    /// Why display `id` sends no pictures for a while, as the PC says (`Paused`): it
+    /// keeps its place and its last picture.
+    pub fn paused(&self, id: DisplayKey) -> Option<ErrorCode> {
+        self.listed.get(&id).and_then(|l| l.paused)
+    }
+
     /// The main PC's own displays shown whose streams show, with their stream sizes
     /// and where each is on its desktop.
     fn physical_sizes(&self) -> Vec<layout::Physical<DisplayKey>> {
@@ -741,8 +751,20 @@ impl World {
                 DisplayKind::Physical { .. } => Kind::Physical,
             };
             let failed = matches!(d.state, DisplayState::Failed { .. });
+            let paused = match d.state {
+                DisplayState::Paused { error } => Some(error),
+                _ => None,
+            };
             let size = (d.mode.w, d.mode.h);
-            self.listed.insert(key(d.id), Listed { kind, size, failed });
+            self.listed.insert(
+                key(d.id),
+                Listed {
+                    kind,
+                    size,
+                    failed,
+                    paused,
+                },
+            );
         }
         let view = self.pcs.entry(pc).or_default();
         view.has_list = true;

@@ -61,7 +61,7 @@ fn starting(d: Display) -> Display {
 fn failed(d: Display) -> Display {
     Display {
         state: DisplayState::Failed {
-            error: prostir_proto::state::ErrorCode::OTHER,
+            error: ErrorCode::OTHER,
             detail: "no".into(),
         },
         ..d
@@ -1746,6 +1746,36 @@ fn a_failed_monitor_never_placed_does_not_hold_the_desktop_up() {
     assert!(sim.world.placement(k(3)).is_none(), "never placed");
     let told = sim.arranged.last().map(|r| row_ids(r));
     assert_eq!(told, Some(vec![vec![2], vec![1]]), "the PC is told");
+}
+
+/// A monitor the PC paused (its lock screen) keeps its place and stream, and says
+/// why until the PC lists it running again.
+#[test]
+fn a_paused_monitor_keeps_its_place_and_says_why() {
+    use prostir_proto::state::ErrorCode;
+    let mut sim = Sim::new(None);
+    sim.connect(PC);
+    sim.list(vec![monitor(1, QHD), monitor(2, QHD)]);
+    sim.stream(1, QHD);
+    sim.stream(2, QHD);
+    sim.settled();
+    let before = sim.place(k(2));
+    let paused = Display {
+        state: DisplayState::Paused {
+            error: ErrorCode::LOCKED,
+        },
+        ..monitor(2, QHD)
+    };
+    assert!(
+        sim.list(vec![monitor(1, QHD), paused]).is_empty(),
+        "none gone"
+    );
+    sim.settled();
+    assert_eq!(sim.world.paused(k(2)), Some(ErrorCode::LOCKED));
+    assert_eq!(sim.world.paused(k(1)), None);
+    assert_eq!(sim.place(k(2)).position, before.position, "in its place");
+    sim.list(vec![monitor(1, QHD), monitor(2, QHD)]);
+    assert_eq!(sim.world.paused(k(2)), None);
 }
 
 /// "Add" pressed twice before the first new monitor's picture comes: each new monitor

@@ -601,6 +601,11 @@ impl Displays {
                     }
                 }
             }
+            Done::Paused { id, pause } => {
+                if let Some(s) = self.screens.get_mut(&id) {
+                    s.paused = pause.map(|(error, _)| error);
+                }
+            }
             Done::PanelGone { id } => {
                 if self.screens.get(&id).is_some_and(Screen::is_window) {
                     self.screens.remove(&id);

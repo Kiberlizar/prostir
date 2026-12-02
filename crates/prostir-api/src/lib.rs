@@ -40,7 +40,7 @@ lenient!(Phase: Idle, Live, Lingering);
 lenient!(ThemeMode: System, Light, Dark);
 lenient!(Role: Main, Guest);
 lenient!(DisplayKind: Virtual, Physical, Window);
-lenient!(DisplayState: Starting, Running, Failed, Absent, Kept);
+lenient!(DisplayState: Starting, Running, Failed, Absent, Kept, Paused);
 lenient!(Codec: H264, H265, Av1);
 lenient!(MicState: Off, Ready, Failed);
 lenient!(Counting: Unasked, Yes, No);
@@ -822,6 +822,9 @@ pub enum DisplayState {
     /// A monitor of the set kept for the next headset, while there are no monitors on
     /// the desktop (no headset, or it was taken off).
     Kept,
+    /// There, but sending no pictures for a while (the PC's lock screen, a UAC
+    /// prompt); see `failure` for why. It comes back by itself.
+    Paused,
     Other,
 }
 

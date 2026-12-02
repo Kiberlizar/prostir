@@ -121,6 +121,12 @@ pub(crate) fn pc_state() -> PcState {
                         },
                     )
                 },
+                Display {
+                    state: DisplayState::Paused {
+                        error: ErrorCode::LOCKED,
+                    },
+                    ..display(4, DisplayKind::Virtual)
+                },
             ],
             primary: Some(DisplayId(3)),
         }),
@@ -594,7 +600,7 @@ fn a_frames_flags_skip_unknown_bits() {
     };
     #[rustfmt::skip]
     let key_bytes = [
-        3, 24, 0, 0, 0,  // tag, length
+        25, 24, 0, 0, 0, // tag, length
         1, 0, 0, 0,      // id
         2, 0, 0, 0,      // generation
         3, 0, 0, 0,      // seq
@@ -748,17 +754,17 @@ fn messages_are_read_strictly() {
     .unwrap();
     payload[16] = 9;
     assert_wire(
-        read_host(&framed(2, &payload)),
+        read_host(&framed(24, &payload)),
         WireError::UnknownTag {
             what: "Codec",
             tag: 9,
         },
     );
     // A boolean that is neither 0 nor 1.
-    assert_wire(read_client(&framed(115, &[2])), WireError::BadBool(2));
+    assert_wire(read_client(&framed(113, &[2])), WireError::BadBool(2));
     // `Option` with a tag other than 0 or 1.
     assert_wire(
-        read_host(&framed(16, &[2, 0])),
+        read_host(&framed(40, &[2, 0])),
         WireError::UnknownTag {
             what: "Option",
             tag: 2,
@@ -766,14 +772,14 @@ fn messages_are_read_strictly() {
     );
     // A text that is not UTF-8.
     assert_wire(
-        read_host(&framed(20, &[2, 0, 0xff, 0xfe])),
+        read_host(&framed(70, &[2, 0, 0xff, 0xfe])),
         WireError::BadUtf8,
     );
     // Frozen text is UTF-8 too.
     assert_wire(read_host(&framed(6, &[0xc3])), WireError::BadUtf8);
     // An arrangement cut off in the middle of an entry: one row, one entry, half its id.
     assert_wire(
-        read_client(&framed(133, &[1, 0, 1, 0, 7, 0])),
+        read_client(&framed(160, &[1, 0, 1, 0, 7, 0])),
         WireError::Truncated,
     );
     // A known kind of request cut off in its fields: `SetScale` without its scale.
@@ -788,7 +794,7 @@ fn messages_are_read_strictly() {
     .put_fields(&mut payload)
     .unwrap();
     payload.truncate(payload.len() - 1);
-    assert_wire(read_client(&framed(131, &payload)), WireError::Truncated);
+    assert_wire(read_client(&framed(106, &payload)), WireError::Truncated);
 }
 
 /// `bytes` (a whole message: tag, length, payload) with `tail` added after its fields,
@@ -808,7 +814,7 @@ fn tail(n: usize) -> Vec<u8> {
 
 /// Tags whose last field runs to the end of the payload: the frozen messages and the
 /// media. They have no tail: bytes added are more of their data.
-const HOST_TO_THE_END: [u8; 6] = [1, 6, 17, tag::FRAME, tag::AUDIO, 42];
+const HOST_TO_THE_END: [u8; 6] = [1, 6, 17, tag::FRAME, tag::AUDIO, 41];
 const CLIENT_TO_THE_END: [u8; 2] = [tag::HELLO, tag::UP];
 
 /// Every message but the frozen and the media ones, with bytes after its fields (a
@@ -835,10 +841,10 @@ fn messages_with_a_tail_read_the_same() {
     // As this build's tests read them, they are not exact.
     let ping = HostMsg::Ping { seq: 1 };
     assert_eq!(
-        HostMsg::decode_exact(25, &[1, 0, 0, 0, 9]),
+        HostMsg::decode_exact(3, &[1, 0, 0, 0, 9]),
         Err(WireError::Trailing(1))
     );
-    assert_eq!(HostMsg::decode(25, &[1, 0, 0, 0, 9]), Ok(ping));
+    assert_eq!(HostMsg::decode(3, &[1, 0, 0, 0, 9]), Ok(ping));
 }
 
 /// The frozen and the media messages with bytes added: their data is longer by exactly
@@ -1013,7 +1019,7 @@ fn bytes_inside_a_message_are_not_a_tail() {
         wire::Limited::put(&displays.displays, &mut payload, MAX_DISPLAYS).unwrap();
         payload.push(byte);
         displays.primary.put(&mut payload).unwrap();
-        read_host(&framed(31, &payload))
+        read_host(&framed(20, &payload))
     };
     assert!(inserted(7).is_err());
     // Worse: a 0 reads as no primary display, and the primary one becomes a tail. So
@@ -1034,7 +1040,7 @@ fn a_request_of_an_unknown_kind_keeps_its_number() {
     let mut payload = 77u32.to_le_bytes().to_vec();
     payload.extend_from_slice(&[250, 1, 2, 3, 4]);
     assert_eq!(
-        read_client(&framed(131, &payload)).unwrap(),
+        read_client(&framed(106, &payload)).unwrap(),
         ClientMsg::Request {
             req: ReqId(77),
             asked: Asked::Unknown { kind: 250 },
@@ -1055,11 +1061,11 @@ fn lists_cannot_hold_more_than_there_can_be() {
     let mut payload = Vec::new();
     wire::Limited::put(&many.displays, &mut payload, usize::MAX).unwrap();
     payload.push(0);
-    assert_wire(read_host(&framed(31, &payload)), too_long(max + 1, max));
+    assert_wire(read_host(&framed(20, &payload)), too_long(max + 1, max));
     // 100 empty rows: small on the wire, but not an arrangement.
     let mut payload = vec![100, 0];
     payload.extend(std::iter::repeat_n(0, 200));
-    assert_wire(read_client(&framed(133, &payload)), too_long(100, max));
+    assert_wire(read_client(&framed(160, &payload)), too_long(100, max));
     // Each row within its limit, but 34 displays in all.
     let entry = |id| Placed {
         id: DisplayId(id),
@@ -1071,7 +1077,7 @@ fn lists_cannot_hold_more_than_there_can_be() {
     };
     let mut payload = Vec::new();
     wire::Limited::put(&vec![row(0), row(17)], &mut payload, max).unwrap();
-    assert_wire(read_client(&framed(133, &payload)), too_long(34, max));
+    assert_wire(read_client(&framed(160, &payload)), too_long(34, max));
     // A display in two places.
     let twice = ClientMsg::Arrange {
         rows: vec![
@@ -1088,7 +1094,7 @@ fn lists_cannot_hold_more_than_there_can_be() {
     // A name longer than a name may be.
     let mut payload = vec![1, 65, 0];
     payload.extend(std::iter::repeat_n(b'a', 65));
-    assert_wire(read_client(&framed(109, &payload)), too_long(65, 64));
+    assert_wire(read_client(&framed(108, &payload)), too_long(65, 64));
 }
 
 /// A message over its limits is not sent: an error for this connection, not a crash.
@@ -1144,7 +1150,7 @@ fn a_long_notice_goes_through() {
     let mut payload = Vec::new();
     wire::Limited::put(&"n".repeat(MAX_TEXT + 1), &mut payload, usize::MAX).unwrap();
     assert_wire(
-        read_host(&framed(20, &payload)),
+        read_host(&framed(70, &payload)),
         too_long(MAX_TEXT + 1, MAX_TEXT),
     );
 }
@@ -1318,12 +1324,13 @@ fn goodbye_reasons_round_trip_and_unknown_ones_read_as_other() {
     ] {
         assert_eq!(HeadsetGoodbye::from_code(r.code()), r);
     }
-    let unknown = read_host(&framed(27, &[200])).unwrap();
+    let unknown = read_host(&framed(5, &[200])).unwrap();
     assert_eq!(unknown, HostMsg::Goodbye { reason: 200 });
     assert_eq!(PcGoodbye::from_code(200), PcGoodbye::Other);
     assert_eq!(HeadsetGoodbye::from_code(9), HeadsetGoodbye::Other);
-    assert_eq!((PcGoodbye::Quit.code(), PcGoodbye::Failed.code()), (1, 5));
-    assert_eq!(HeadsetGoodbye::Forgotten.code(), 3);
+    assert_eq!((PcGoodbye::Quit.code(), PcGoodbye::Failed.code()), (1, 20));
+    assert_eq!(PcGoodbye::TakenOff.code(), 10);
+    assert_eq!(HeadsetGoodbye::Forgotten.code(), 2);
 }
 
 #[test]
@@ -1395,44 +1402,92 @@ fn development_revisions() {
     assert!(!same_revision_as(Some(8), "0.2.0"));
 }
 
-/// The tags of earlier development builds never come back, and the tags kept for a
-/// longer number are no message's.
+/// Every tag lies in its area (the headset's the PC's area plus 100), the frozen
+/// handshake keeps the tags protocol 1 has, and the tags kept for a longer number are
+/// no message's; a reader skips those as any tag it does not know.
 #[test]
-fn retired_tags_stay_unused() {
+fn tags_lie_in_their_areas() {
+    let areas = [
+        area::SESSION,
+        area::DISPLAYS,
+        area::INPUT,
+        area::SOUND,
+        area::LAYOUT,
+        area::WINDOWS,
+        area::MULTI_PC,
+        area::DIAGNOSTICS,
+    ];
+    for tag in HostMsg::TAGS {
+        assert!(areas.iter().any(|a| a.contains(tag)), "PC tag {tag}");
+    }
+    for tag in ClientMsg::TAGS {
+        let pc = tag - area::HEADSET;
+        assert!(areas.iter().any(|a| a.contains(&pc)), "headset tag {tag}");
+    }
+    let tag_of = |m: &HostMsg| m.wire_tag();
+    for (msg, area) in [
+        (HostMsg::Ping { seq: 0 }, area::SESSION),
+        (
+            HostMsg::Focus {
+                part: Focus { display: None },
+            },
+            area::INPUT,
+        ),
+        (
+            HostMsg::Notice {
+                text: String::new(),
+            },
+            area::WINDOWS,
+        ),
+        (
+            HostMsg::StreamEnd {
+                id: DisplayId(1),
+                generation: Gen(1),
+            },
+            area::DISPLAYS,
+        ),
+    ] {
+        assert!(area.contains(&tag_of(&msg)), "{msg:?}");
+    }
+    assert!(area::SOUND.contains(&tag::AUDIO));
+    assert!(area::DISPLAYS.contains(&tag::FRAME));
+    // What protocol 1 knows, so any version says which side to update.
+    assert_eq!(tag::HELLO, 101);
+    assert_eq!(
+        (
+            tag_of(&HostMsg::Welcome {
+                version: 2,
+                language: String::new()
+            }),
+            tag_of(&HostMsg::Error {
+                text: String::new()
+            }),
+            tag_of(&HostMsg::Incompatible {
+                protocol: 2,
+                app: String::new()
+            }),
+        ),
+        (1, 6, 17)
+    );
     assert_eq!(
         (RESERVED_HOST_TAGS, RESERVED_CLIENT_TAGS),
         (&[100][..], &[255][..])
     );
     for tag in RESERVED_HOST_TAGS {
         assert!(!HostMsg::TAGS.contains(tag), "PC tag {tag} is reserved");
-        assert!(!RETIRED_HOST_TAGS.contains(tag));
     }
     for tag in RESERVED_CLIENT_TAGS {
         assert!(
             !ClientMsg::TAGS.contains(tag),
             "headset tag {tag} is reserved"
         );
-        assert!(!RETIRED_CLIENT_TAGS.contains(tag));
     }
-    // A reader skips them as any tag it does not know.
     let mut buf = framed(100, &[1, 0, 2]);
     HostMsg::Ping { seq: 1 }.write(&mut buf).unwrap();
     assert_eq!(
         host_read(&mut buf.as_slice()).unwrap(),
         HostMsg::Ping { seq: 1 }
     );
-    for tag in RETIRED_HOST_TAGS {
-        assert!(
-            !HostMsg::TAGS.contains(tag),
-            "PC message tag {tag} is retired"
-        );
-    }
-    for tag in RETIRED_CLIENT_TAGS {
-        assert!(
-            !ClientMsg::TAGS.contains(tag),
-            "headset message tag {tag} is retired"
-        );
-    }
 }
 
 /// A snapshot holds every part, read by the same code as the part on its own: the
@@ -1444,7 +1499,7 @@ fn a_snapshot_is_the_parts_together() {
     let HostMsg::Snapshot { parts } = state.snapshot().unwrap() else {
         panic!("not a snapshot")
     };
-    assert_eq!(parts[0].tag, 31, "the displays first");
+    assert_eq!(parts[0].tag, 20, "the displays first");
     assert_eq!(PcState::from_snapshot(&parts).unwrap(), state);
     let mut one_by_one = PcState::default();
     for msg in state.parts() {
@@ -1487,7 +1542,7 @@ fn a_snapshot_is_the_parts_together() {
         .iter()
         .map(HostMsg::wire_tag)
         .collect();
-    assert_eq!(changed, [31, 16]);
+    assert_eq!(changed, [20, 40]);
     assert!(state.changed(&state).is_empty());
 }
 
@@ -1597,9 +1652,8 @@ fn a_pointer_look_is_checked() {
         v: 2,
         shape: 7,
     };
-    for (tag, msg) in [(42, &largest), (43, &at)] {
+    for (tag, msg) in [(41, &largest), (42, &at)] {
         assert_eq!(msg.wire_tag(), tag);
-        assert!(!RETIRED_HOST_TAGS.contains(&tag));
     }
     let focus = HostMsg::Focus {
         part: Focus { display: None },
@@ -1653,9 +1707,8 @@ fn auto_scale_is_additive() {
         },
     };
     let bytes = host_bytes(&part);
-    assert_eq!(bytes[0], 44);
+    assert_eq!(bytes[0], 23);
     assert_eq!(read_host(&bytes).unwrap(), part);
-    assert!(!RETIRED_HOST_TAGS.contains(&44));
     let mut state = PcState::default();
     assert_eq!(state.apply(part).unwrap(), None);
     assert!(state.scale_auto.as_ref().unwrap().has(DisplayId(9)));
@@ -1666,14 +1719,14 @@ fn auto_scale_is_additive() {
                 id: DisplayId(3),
                 scale: 125,
             },
-            14,
+            7,
         ),
         (
             Request::SetScaleAuto {
                 id: DisplayId(3),
                 on: false,
             },
-            15,
+            8,
         ),
     ] {
         let bytes = encode(&Asked::Known(asked.clone())).unwrap();
@@ -1683,7 +1736,7 @@ fn auto_scale_is_additive() {
             Asked::Known(asked)
         );
     }
-    assert_eq!(state::caps::pc::SCALE_IN_PLACE, Feature(17));
+    assert_eq!(state::caps::pc::SCALE_IN_PLACE, Feature(22));
 }
 
 /// Input from the headset (feature 15) is an addition: new tags from 145, never retired
@@ -1692,7 +1745,7 @@ fn auto_scale_is_additive() {
 #[test]
 fn input_from_the_headset_is_additive() {
     use input::{Button, TouchPhase};
-    assert_eq!(state::caps::pc::INPUT, Feature(15));
+    assert_eq!(state::caps::pc::INPUT, Feature(42));
     let button = ClientMsg::MouseButton {
         id: DisplayId(1),
         u: 2,
@@ -1712,9 +1765,8 @@ fn input_from_the_headset_is_additive() {
         v: 5,
         phase: TouchPhase::Down,
     };
-    for (tag, msg) in [(145, &button), (146, &scroll), (147, &touch)] {
+    for (tag, msg) in [(142, &button), (143, &scroll), (144, &touch)] {
         assert_eq!(msg.wire_tag(), tag);
-        assert!(!RETIRED_CLIENT_TAGS.contains(&tag));
         assert_eq!(read_client(&client_bytes(msg)).unwrap(), *msg);
     }
     let to = ClientMsg::MouseTo {
@@ -1763,9 +1815,9 @@ fn reserved_numbers_stay_unused() {
     use crate::state::{RESERVED_PERMS, RESERVED_UP_FORMATS, RESERVED_UP_KINDS, perms};
     assert_eq!(
         (RESERVED_PC_FEATURES, RESERVED_HEADSET_FEATURES),
-        ([12, 13], [4, 5])
+        ([63, 64], [62, 63])
     );
-    assert_eq!(RESERVED_PERMS, 4);
+    assert_eq!(RESERVED_PERMS, 1 << 17);
     assert_eq!((RESERVED_UP_KINDS, RESERVED_UP_FORMATS), ([1, 2], [1, 2]));
     let pc = [
         caps::pc::MOVE_MOUSE,
@@ -1854,6 +1906,7 @@ fn every_enum_value_has_a_capability_and_a_fallback() {
         ("DisplayState", DisplayState::TAGS, 1, Gate::Always, none),
         ("DisplayState", DisplayState::TAGS, 2, Gate::Always, none),
         ("DisplayState", DisplayState::TAGS, 3, Gate::Headset(h::PHYSICAL), "displays of the PC not listed"),
+        ("DisplayState", DisplayState::TAGS, 4, Gate::Always, none),
         ("MicDevice", MicDevice::TAGS, 0, Gate::Always, none),
         ("MicDevice", MicDevice::TAGS, 1, Gate::Always, none),
         ("MicDevice", MicDevice::TAGS, 2, Gate::Always, none),
@@ -1897,8 +1950,7 @@ fn every_enum_value_has_a_capability_and_a_fallback() {
     // one there is.
     for (name, _, value, gate, fallback) in table {
         let gated = match *gate {
-            Gate::Pc(f) => (1..=17).contains(&f.0),
-            Gate::Headset(f) => (1..=10).contains(&f.0),
+            Gate::Pc(f) | Gate::Headset(f) => (1..=159).contains(&f.0),
             Gate::Both(pc, headset) => pc.0 > 0 && headset.0 > 0,
             Gate::Decoder => true,
             Gate::Always | Gate::Kind => false,
@@ -2199,7 +2251,7 @@ fn the_pixel_budget_is_a_part_of_its_own() {
     let ClientMsg::Open { mut parts } = state.open().unwrap() else {
         panic!("not Open")
     };
-    assert_eq!(parts[1].tag, 144);
+    assert_eq!(parts[1].tag, 122);
     parts.swap(0, 1);
     assert_eq!(HeadsetState::from_open(&parts).unwrap(), state);
     // Without it: the caps as an older headset says them.

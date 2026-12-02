@@ -1156,7 +1156,7 @@ impl Ends<'_> {
 }
 
 /// The tag of the `Prefs` part.
-const PREFS_TAG: u8 = 134;
+const PREFS_TAG: u8 = 112;
 
 /// Says hello, pairs if asked to and possible, and opens the session with `open` (the
 /// headset's state): the PC's protocol version, language and state (its snapshot,

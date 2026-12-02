@@ -568,10 +568,10 @@ fit in 64 KiB), the host once it has sent `Snapshot`.
 ```
 
 - `tag`: which message (see [Message reference](#5-message-reference)). Host→client tags
-  are 1 to 44, client→host tags 101 to 147 (some of them retired). Tag 100 from the
-  host and 255 from the headset are kept for a later way to number messages past what
-  a `u8` holds ("an extension: a `u16` number follows"); no message has them, and a
-  reader skips them as any tag it does not know.
+  are 1 to 99, client→host tags 101 to 254, by area (see [Numbers](#numbers)). Tag 100
+  from the host and 255 from the headset are kept for a later way to number messages
+  past what a `u8` holds ("an extension: a `u16` number follows"); no message has
+  them, and a reader skips them as any tag it does not know.
 - `length`: payload length in bytes, **little-endian**, at most the limit above.
 
 ### Encoding
@@ -749,6 +749,9 @@ their number and time and a length within 100 ms, messages of the headset up to 
 in the session, longer limits of `PcInfo.language` (35), `Profiles.list` (255) and
 `Outcome::Saved.path` (4096), and the camera's and the poses' numbers kept unused.
 
+Revision 9 moves every number into its area (see [Numbers](#numbers)) and adds
+`DisplayState::Paused`.
+
 A first message other than `Hello` can only come from a version 1 client (Prostir
 0.1.x), which may ask to pair before saying hello. The host answers it the same way
 (`Error` saying to update the headset, then `Incompatible`) and closes the connection,
@@ -807,7 +810,7 @@ contents, a keyboard's labels) goes in messages of its own, never in a part.
 
 `HeadsetCaps` is always in `Open`, and `HostCaps` in `Snapshot`. `HeadsetCaps` never
 changes in a session; `HostCaps` may: the host sends it again when a right given or
-taken changes what it names (feature 15, see [Rights](#rights)). `DecoderPixels`, when
+taken changes what it names (feature 42, see [Rights](#rights)). `DecoderPixels`, when
 the headset sends it, is in `Open` only. The host sends `Displays` first and `Focus` and `SoundFrom` last, in one pass,
 so a part that names a display comes after the `Displays` that lists it.
 
@@ -872,25 +875,26 @@ reader does not know are ignored). The rule: **a value of an enum goes on the wi
 when the other side named the capability it needs**; otherwise the sender falls back as
 the table says. A new value later comes with a capability and a fallback of its own.
 
-| Host features | | Headset features | |
+Feature numbers go by area, the same for both sides (see [Numbers](#numbers)).
+
+| Host feature | | Headset feature | |
 |---:|---|---:|---|
-| 1 | moves the mouse | 1 | takes commands |
-| 2 | a screenshot of one display | 2 | one volume with the PC (see [Volume](#volume)) |
-| 3 | window panels | 3 | the microphone as an up stream |
-| 4 | displays of the PC itself | 4 | reserved |
-| 5 | one volume with the headset (see [Volume](#volume)) | 5 | reserved |
-| 6 | notifications | 6 | says where the user looks (see [Gaze](#gaze)) |
-| 7 | which display the sound comes from | 7 | shows displays of the PC itself |
-| 8 | commands | 8 | shows window panels |
-| 9 | "No limits" | 9 | wants a stream's rows bottom first (see [Frames](#frames)) |
-| 10 | monitors with a scale | 10 | draws the PC's mouse pointer itself (see [The mouse pointer](#the-mouse-pointer)) |
-| 11 | the microphone as an up stream | | |
-| 12 | reserved | | |
-| 13 | reserved | | |
-| 14 | takes `Gaze` (see [Gaze](#gaze)) | | |
-| 15 | takes mouse buttons, the wheel and touches (see [Input from the headset](#input-from-the-headset)), named only to a headset with the input right | | |
-| 16 | tells the mouse pointer apart from the pictures (see [The mouse pointer](#the-mouse-pointer)) | | |
-| 17 | changes a monitor's scale in place; "Auto" (see [Scale in place and Auto](#scale-in-place-and-auto)) | | |
+| 1 | commands | 1 | takes commands |
+| 20 | displays of the PC itself | 20 | shows displays of the PC itself |
+| 21 | monitors with a scale | 21 | wants a stream's rows bottom first (see [Frames](#frames)) |
+| 22 | changes a monitor's scale in place; "Auto" (see [Scale in place and Auto](#scale-in-place-and-auto)) | | |
+| 23 | "No limits" | | |
+| 24 | a screenshot of one display | | |
+| 40 | moves the mouse | 40 | says where the user looks (see [Gaze](#gaze)) |
+| 41 | takes `Gaze` (see [Gaze](#gaze)) | 41 | draws the PC's mouse pointer itself (see [The mouse pointer](#the-mouse-pointer)) |
+| 42 | takes mouse buttons, the wheel and touches (see [Input from the headset](#input-from-the-headset)), named only to a headset with the input right | | |
+| 43 | tells the mouse pointer apart from the pictures (see [The mouse pointer](#the-mouse-pointer)) | | |
+| 60 | one volume with the headset (see [Volume](#volume)) | 60 | one volume with the PC (see [Volume](#volume)) |
+| 61 | which display the sound comes from | 61 | the microphone as an up stream |
+| 62 | the microphone as an up stream | 62, 63 | reserved |
+| 63, 64 | reserved | | |
+| 100 | window panels | 100 | shows window panels |
+| 101 | notifications | | |
 
 | Enum | Value | Needs | Without it |
 |---|---|---|---|
@@ -899,20 +903,20 @@ the table says. A new value later comes with a capability and a fallback of its 
 | `DisplayKind` | `Virtual` | nothing | |
 | | `Window` | headset 8 | panels are not in `Displays` and do not stream; `DetachWindow` fails `UNSUPPORTED` |
 | | `Physical` | headset 7 | displays of the PC are not in `Displays` and do not stream; `primary` is none when one of them is primary |
-| `DisplayState` | `Absent` | headset 7 (only displays of the PC are absent) | displays of the PC are not in `Displays` |
-| `UpKind`, `UpFormat` | `Mic` / `Pcm16` | host 11 and headset 3 | no `UpWanted`, no microphone |
-| `Primary` | `Display` | headset 7 (it names a display of the PC) | not sent: no display of the PC is listed |
+| `DisplayState` | `Absent` | headset 20 (only displays of the PC are absent) | displays of the PC are not in `Displays` |
+| `UpKind`, `UpFormat` | `Mic` / `Pcm16` | host 62 and headset 61 | no `UpWanted`, no microphone |
+| `Primary` | `Display` | headset 20 (it names a display of the PC) | not sent: no display of the PC is listed |
 | `Outcome` | all | the request's kind | |
-| `VolumeAsk` | | host 5 and headset 2, and only to the main headset | the PC's volume and the headset's are separate |
+| `VolumeAsk` | | host 60 and headset 60, and only to the main headset | the PC's volume and the headset's are separate |
 | `Gaze` | | host 14 | the headset sends none |
-| `Frame` rows | bottom first | headset 9, on every headset with a session | top first |
+| `Frame` rows | bottom first | headset 21, on every headset with a session | top first |
 | `Frame.flags` | a bit other than bit 0 that changes how a frame decodes | a capability of its own | not set (a reader skips the bits it does not know) |
 | `Command` | | headset 1 | no commands |
-| `MouseButton`, `MouseScroll`, `Touch` (and `Button`, `TouchPhase`) | all | host 15 | the headset sends none of them; `MouseTo` alone moves the mouse (host 1) |
-| `CursorShape`, `CursorAt` | | host 16, and headset 10 named by every headset with a session | the pointer is in the pictures, as in every older build (see [The mouse pointer](#the-mouse-pointer)) |
+| `MouseButton`, `MouseScroll`, `Touch` (and `Button`, `TouchPhase`) | all | host 42 | the headset sends none of them; `MouseTo` alone moves the mouse (host 40) |
+| `CursorShape`, `CursorAt` | | host 43, and headset 41 named by every headset with a session | the pointer is in the pictures, as in every older build (see [The mouse pointer](#the-mouse-pointer)) |
 
 A capability's number never changes its meaning: an extension of a feature is a new
-number. Host features 12 and 13, headset features 4 and 5, right bit 4, and the values
+number. Host features 63 and 64, headset features 62 and 63, right bit 17, and the values
 1 and 2 of `UpKind` and `UpFormat` are reserved (they were the camera and the poses,
 planned without a function): no feature or value takes them, and they come back with
 such a function, behind a capability. The current code checks every value of every
@@ -927,8 +931,9 @@ a `Request` or `Command` of an unknown kind gets `UNSUPPORTED`, an unknown prese
 ### Rights
 
 The host checks the rights of the headset (`Access`, told to it as a part, again
-whenever it changes). The rights (`perms` bits): `1` input, `2` the microphone, `8` the
-clipboard, `16` changes, `32` private; `4` is reserved (it was the camera). Without a
+whenever it changes). The rights (`perms` bits): `1 << 0` changes, `1 << 1` private,
+`1 << 8` input, `1 << 16` the microphone, `1 << 24` the clipboard; `1 << 17` is
+reserved (it was the camera). Without a
 line of its own in the host's `settings.txt` a headset is the main one with the
 microphone, changes and private, not input nor the clipboard (the current host names
 these one by one, so a right added later is off for such a headset until decided
@@ -938,7 +943,7 @@ that needs it, and writes the answer into the headset's line; never from a heads
 line of its own with a word that is no role or right gives it no rights (a guest),
 never every right. A request without its right fails `NOT_ALLOWED`; anything else
 without its right is dropped and logged. A right given or taken during a session
-holds at once: the host sends the new `Access` and `HostCaps` (feature 15 named or
+holds at once: the host sends the new `Access` and `HostCaps` (feature 42 named or
 not), and lets go of what the headset held pressed once it has no input right.
 
 One session at a time is the main one. Of several headsets whose line makes them the
@@ -956,7 +961,7 @@ go to the main headset, else to the first connected.
 | `WindowHere`, `MouseTo`, `MouseButton`, `MouseScroll`, `Touch`, `Prefs.gaze_mouse_ms` | input |
 | `Screenshot`, `Prefs.notifications` | private |
 | `FindMouse`, `RequestKeyframe` | nothing (keyframes at most every 300 ms for a display, from all sessions together) |
-| `Gaze` | nothing, and the headset sends it only to a host that listed feature 14 |
+| `Gaze` | nothing, and the headset sends it only to a host that listed feature 41 |
 | `UpStart` | the microphone |
 | `Arrange`, `Volume` | the main headset: a guest's arrangement does not move the desktop, its volume does not move the PC's |
 | `Presence` | anyone: the host sends no frames and no sound to a headset not worn, pauses the desktop once no headset is worn, and ends the session of one taken off (see [End of session](#end-of-session)) |
@@ -967,8 +972,8 @@ go to the main headset, else to the first connected.
 
 One volume for the PC's slider and the headset's buttons, where both sides name the
 capability (the host names it only to the main headset: a guest's volume is its own).
-The current host names it (feature 5) when it has a sound device to follow it with; the
-current headset names it (feature 2) only where its system lets the app set the media
+The current host names it (feature 60) when it has a sound device to follow it with; the
+current headset names it (feature 60) only where its system lets the app set the media
 volume and the level could be read at the start (some headsets fix it). The headset
 owns the level (its system volume is the sound); `level` is a percent, `0..=100`, and
 `muted` is the mute. Two counters keep the two from fighting: the headset's `seq` counts
@@ -1042,8 +1047,8 @@ headset's own (`seq + 1`). These are implementation-defined.
 
 `Gaze{display, u, v}` tells the host which of its displays the user looks at. It is for
 a host that can use it, for example to give the display looked at the most bits. The
-host says so with feature 14 (`HostCaps`), and the headset sends `Gaze` only to a host
-that did; a host that did not name 14 never gets one. The headset names feature 6 for
+host says so with feature 41 (`HostCaps`), and the headset sends `Gaze` only to a host
+that did; a host that did not name 41 never gets one. The headset names feature 40 for
 what it can say, and the host does not need it. No right is needed.
 
 - `display` is a display of this host's `Displays`, and `u`, `v` are where on its
@@ -1104,18 +1109,21 @@ drops what arrives, until the other side closed the connection or for a short wh
 the connection, which can throw away the goodbye on its way (over `adb reverse` it
 does). A reason a reader does not know reads as `0`.
 
+The host's codes go by area: 1..9 the app or the person, 10..19 the headset, 20..29
+the desktop.
+
 | Code | From the host | From the headset |
 |---:|---|---|
 | `0` | Other | Other |
 | `1` | The PC app is closing (tray, signal, the PC shutting down) | The headset app is closing |
-| `2` | The headset was not worn for a while; it may connect again once it is worn | The user chose another PC |
-| `3` | The PC forgot this headset (the tray's "Forget paired headsets"): pair again | The user forgot this PC in the headset |
-| `4` | A new connection of this headset replaced this one | |
-| `5` | The displays or encoders stopped; an `Error` with a text came first | |
+| `2` | The PC forgot this headset (the tray's "Forget paired headsets"): pair again | The user forgot this PC in the headset |
+| `3` | A new connection of this headset replaced this one | The user chose another PC |
+| `10` | The headset was not worn for a while; it may connect again once it is worn | |
+| `20` | The displays or encoders stopped; an `Error` with a text came first | |
 
 What the current client shows: "The PC app was closed" for `1`, the pairing offer
-for `3` ("The PC no longer knows this headset"), "The PC ended the connection" for
-`0` and unknown codes, and nothing for `2`, `4` and `5` (whose `Error` it showed
+for `2` ("The PC no longer knows this headset"), "The PC ended the connection" for
+`0` and unknown codes, and nothing for `3`, `10` and `20` (whose `Error` it showed
 already). The current host logs the headset's reason; its monitors stay for
 `--linger` as after any session.
 
@@ -1161,14 +1169,38 @@ Without a goodbye, implementation-defined details of the current apps:
   other side must understand for the session to work, or a change to framing, the
   handshake or pairing. Peers whose ranges no longer overlap then get `Incompatible`
   instead of misreading each other.
-- Never reuse a tag number for a different message, and never change the
+- Never reuse a number for something else once a release is out (a tag, a kind, a
+  code, a feature, a right), and never change the
   [frozen messages](#the-version-handshake-frozen) or the
-  [Noise suite](#noise-handshake). Tags of messages of development builds of version 2
-  that are gone (`RETIRED_HOST_TAGS`, `RETIRED_CLIENT_TAGS`), kinds of requests and
-  commands that are gone (`RETIRED_REQUEST_KINDS` 8, `RETIRED_COMMAND_KINDS` 9), and the
-  reserved numbers (tags 100 and 255, the features, the right and the values of
-  [Capabilities](#capabilities)) are never given to anything else once a release is
-  out.
+  [Noise suite](#noise-handshake). The reserved numbers (tags 100 and 255, the features,
+  the right and the values of [Capabilities](#capabilities)) are never given to
+  anything else. A new number is the next free one of its area (see [Numbers](#numbers)).
+
+### Numbers
+
+Every kind of number is given out by area, the same areas everywhere, with room left
+in each (development builds of revision 9 moved every number into these areas; nothing
+of protocol 2 was released before). The four frozen messages keep the tags protocol 1
+has: `Welcome` 1, `Error` 6, `Incompatible` 17, `Hello` 101.
+
+| Area | Host tags | Headset tags | Request and command kinds | Error codes | Features |
+|---|---|---|---|---|---|
+| Session and handshake | 1..19 | 101..119 | | 0..99 (common) | 1..19 |
+| Displays and video | 20..39 | 120..139 | 1..19 | 100..199 | 20..39 |
+| Input and the pointer | 40..49 | 140..149 | 20..39 | 200..299 | 40..59 |
+| Sound and the microphone | 50..59 | 150..159 | 40..49 | 300..399 | 60..79 |
+| The arrangement and its editor | 60..69 | 160..169 | 50..79 | 400..499 | 80..99 |
+| Windows and the desktop | 70..79 | 170..179 | 80..99 | 500..599 | 100..119 |
+| Several PCs and the clipboard | 80..94 | 180..194 | 100..129 | 600..699 | 120..139 |
+| Diagnostics | 95..99 | 195..199 | 130..149 | 700..799 | 140..159 |
+| Free for new areas | | 200..254 | 150..254 | 800.. | 160.. |
+| An extension ("a `u16` number follows") | 100 | 255 | | | |
+
+A headset tag is the host tag of its area plus 100. Rights (`perms`) take a byte of
+bits for each area: bits 0..7 common (changes, private), 8..15 input, 16..23 sound
+(the microphone; 17 reserved), 24..31 several PCs (the clipboard). The `Goodbye`
+reasons of the host go 1..9 the app or the person, 10..19 the headset, 20..29 the
+desktop. Each enum lies in one area, so its values stay dense from 0.
 
 ## 5. Message reference
 
@@ -1182,73 +1214,73 @@ are marked as such (their bytes never change). "Part" marks a part of the state 
 | Tag | Name | Payload | Meaning |
 |---:|---|---|---|
 | 1 | `Welcome` | `version:u32, language:str*` | Frozen. The versions fit. |
+| 2 | `Snapshot` | `parts:list<part>(max 65535)` | The session started: every part of the host's state. |
+| 3 | `Ping` | `seq:u32` | Every second in the session; answer with `Pong` at once. |
+| 4 | `Pong` | `seq:u32` | The answer to the headset's `Ping`. |
+| 5 | `Goodbye` | `reason:u8` | The host ends the session on purpose (see [End of session](#end-of-session)). |
 | 6 | `Error` | `text:str*` | Frozen. Something failed before or instead of the session (pairing, opening it, an incompatible version); shown in the headset menu. |
+| 7 | `Reply` | `req:u32, outcome:Outcome` | The answer to the headset's `Request` `req`, after the parts it changed. |
+| 8 | `Command` | `req:u32, kind:u8, fields` | Something the PC asks the headset to do (see [Commands](#commands)). Only to a headset with feature 1. |
+| 9 | `Problem` | `error:ErrorCode, detail:str(512), display:opt<DisplayId>` | Something went wrong that nobody asked for and that does not last (what lasts is in the state: a display or the microphone `Failed`). |
+| 10 | `PairingRequired` | (empty) | The host does not know this headset: pair first (the answer to `Open`). |
+| 11 | `PairMsg` | `msg:bytes[33]` | The host's SPAKE2 message. |
+| 12 | `PairResult` | `tag:opt<bytes[32]>` | Whether the codes matched: the host's confirmation tag if they did. |
+| 13 | `FindSecret` | `secret:[u8; 32]` | Right after `Snapshot` in every session: the PC's find secret, which the headset makes its discovery tags for this PC with (see [Discovery](#discovery)); kept with the PC's key, replacing the one before. |
+| 14 | `PcInfo` | `name:str(64), app:str(32), language:str(35), os:u8, desktop:str(32)` | Part. The PC's name, app version, interface language, OS (`1` Linux, `2` Windows) and desktop (`KDE Plasma`, `Hyprland`). |
+| 15 | `HostCaps` | `features:list<u16>(max 65535)` | Part, in `Snapshot`, and again when a right given or taken changes it. What the host can do (see [Capabilities](#capabilities)). |
+| 16 | `Access` | `role:u8, perms:u32` | Part. This headset's role (`0` main, `1` guest, anything else a guest) and rights (see [Rights](#rights)). |
 | 17 | `Incompatible` | `protocol:u32, app:str*` | Frozen. The versions do not fit; the host closes after it. |
-| 9 | `PairingRequired` | (empty) | The host does not know this headset: pair first (the answer to `Open`). |
-| 10 | `PairMsg` | `msg:bytes[33]` | The host's SPAKE2 message. |
-| 11 | `PairResult` | `tag:opt<bytes[32]>` | Whether the codes matched: the host's confirmation tag if they did. |
-| 28 | `Snapshot` | `parts:list<part>(max 65535)` | The session started: every part of the host's state. |
-| 31 | `Displays` | `displays:list<Display>(max 32), primary:opt<DisplayId>` | Part. Every display there is (see [Displays](#displays)). |
-| 32 | `Encoding` | `wanted:Wanted, using:opt<(Codec, bool)>, choices:list<(Codec, bool)>(max 64)` | Part. How the host encodes: what is wanted, what it encodes with now (`bool`: on the graphics card), what it could encode with. |
-| 33 | `Sound` | `to_headset:bool, mic:MicDevice` | Part. Whether the PC's sound plays in the headset, and the PC's end of the headset microphone. |
-| 34 | `Limits` | `virtual_max:u8, windows_max:u8, physical_max:u8, streams_max:u8, min:(u32, u32), max:(u32, u32), sizes:list<Mode>(max 64), scales:list<u16>(max 32)` | Part. What the host allows this headset: how many displays of each kind, how many streams, the smallest and largest monitor, the sizes and scales it offers. |
-| 35 | `Access` | `role:u8, perms:u32` | Part. This headset's role (`0` main, `1` guest, anything else a guest) and rights (see [Rights](#rights)). |
-| 36 | `PcInfo` | `name:str(64), app:str(32), language:str(35), os:u8, desktop:str(32)` | Part. The PC's name, app version, interface language, OS (`1` Linux, `2` Windows) and desktop (`KDE Plasma`, `Hyprland`). |
-| 37 | `HostCaps` | `features:list<u16>(max 65535)` | Part, in `Snapshot`, and again when a right given or taken changes it. What the host can do (see [Capabilities](#capabilities)). |
-| 16 | `Focus` | `display:opt<DisplayId>` | Part. The display the mouse is on; none: none of them. |
-| 23 | `SoundFrom` | `display:opt<DisplayId>` | Part, while `Prefs.sound_from_screen` is on. The display whose window plays the sound; none: not known. |
-| 40 | `UpWanted` | `kind:UpKind, on:bool` | Part, one per kind. A program on the PC records from the headset's microphone now: the headset streams it while its own switch is on. |
-| 44 | `ScaleAuto` | `auto:list<DisplayId>(max 32)` | Part, from a host with feature 17 (an older headset skips it). The virtual monitors in "Auto": their scale is the main headset's choice (see [Scale in place and Auto](#scale-in-place-and-auto)). Never a display of the PC or a window panel. |
-| 39 | `VolumeAsk` | `level:u8, muted:bool, seen:u32, ask:u32` | The PC's slider moved: take this level (see [Volume](#volume)). |
-| 29 | `Reply` | `req:u32, outcome:Outcome` | The answer to the headset's `Request` `req`, after the parts it changed. |
-| 30 | `Command` | `req:u32, kind:u8, fields` | Something the PC asks the headset to do (see [Commands](#commands)). Only to a headset with feature 1. |
-| 38 | `Problem` | `error:ErrorCode, detail:str(512), display:opt<DisplayId>` | Something went wrong that nobody asked for and that does not last (what lasts is in the state: a display or the microphone `Failed`). |
-| 2 | `StreamStart` | `id:DisplayId, generation:u32, w:u32, h:u32, codec:Codec` | The stream of display `id` starts, or starts over: a new generation. In the stream's lane. |
-| 3 | `Frame` | `id:DisplayId, generation:u32, seq:u32, flags:u8, pts_us:u64, data:bytes*` | One encoded access unit, number `seq` of its generation from 0; `flags` bit 0: a keyframe (see [Frames](#frames)). In the stream's lane. |
-| 4 | `StreamEnd` | `id:DisplayId, generation:u32` | The stream of this generation stopped. Never "the display is gone": only `Displays` says that. |
-| 12 | `Audio` | `seq:u32, at:u64, pcm:bytes*` | A slice of PC sound, its number and its first sample's (see [Sound](#sound)). Lane 1. |
-| 20 | `Notice` | `text:str(8192)` | A desktop notification of the PC, while `Prefs.notifications` is on and the headset has the private right. |
-| 41 | `FindSecret` | `secret:[u8; 32]` | Right after `Snapshot` in every session: the PC's find secret, which the headset makes its discovery tags for this PC with (see [Discovery](#discovery)); kept with the PC's key, replacing the one before. |
-| 25 | `Ping` | `seq:u32` | Every second in the session; answer with `Pong` at once. |
-| 26 | `Pong` | `seq:u32` | The answer to the headset's `Ping`. |
-| 27 | `Goodbye` | `reason:u8` | The host ends the session on purpose (see [End of session](#end-of-session)). |
-| 42 | `CursorShape` | `shape:u32, w:u16, h:u16, hot_x:u16, hot_y:u16, rgba:bytes*` | A look of the mouse pointer, numbered `shape` (not 0): `w`x`h` pixels (1 to 256 each way) of 8-bit RGBA in sRGB, not premultiplied, top row first; `hot_x`, `hot_y` (on the picture) is where it points. See [The mouse pointer](#the-mouse-pointer). |
-| 43 | `CursorAt` | `display:opt<DisplayId>, u:u16, v:u16, shape:u32` | Where the pointer points: `u`, `v` across the picture of `display` (0 to 65535 from the top left, as in `MouseTo`), looking as `shape`; none: on no display streamed to this headset; `shape` 0: hidden. |
+| 20 | `Displays` | `displays:list<Display>(max 32), primary:opt<DisplayId>` | Part. Every display there is (see [Displays](#displays)). |
+| 21 | `Limits` | `virtual_max:u8, windows_max:u8, physical_max:u8, streams_max:u8, min:(u32, u32), max:(u32, u32), sizes:list<Mode>(max 64), scales:list<u16>(max 32)` | Part. What the host allows this headset: how many displays of each kind, how many streams, the smallest and largest monitor, the sizes and scales it offers. |
+| 22 | `Encoding` | `wanted:Wanted, using:opt<(Codec, bool)>, choices:list<(Codec, bool)>(max 64)` | Part. How the host encodes: what is wanted, what it encodes with now (`bool`: on the graphics card), what it could encode with. |
+| 23 | `ScaleAuto` | `auto:list<DisplayId>(max 32)` | Part, from a host with feature 22 (an older headset skips it). The virtual monitors in "Auto": their scale is the main headset's choice (see [Scale in place and Auto](#scale-in-place-and-auto)). Never a display of the PC or a window panel. |
+| 24 | `StreamStart` | `id:DisplayId, generation:u32, w:u32, h:u32, codec:Codec` | The stream of display `id` starts, or starts over: a new generation. In the stream's lane. |
+| 25 | `Frame` | `id:DisplayId, generation:u32, seq:u32, flags:u8, pts_us:u64, data:bytes*` | One encoded access unit, number `seq` of its generation from 0; `flags` bit 0: a keyframe (see [Frames](#frames)). In the stream's lane. |
+| 26 | `StreamEnd` | `id:DisplayId, generation:u32` | The stream of this generation stopped. Never "the display is gone": only `Displays` says that. |
+| 40 | `Focus` | `display:opt<DisplayId>` | Part. The display the mouse is on; none: none of them. |
+| 41 | `CursorShape` | `shape:u32, w:u16, h:u16, hot_x:u16, hot_y:u16, rgba:bytes*` | A look of the mouse pointer, numbered `shape` (not 0): `w`x`h` pixels (1 to 256 each way) of 8-bit RGBA in sRGB, not premultiplied, top row first; `hot_x`, `hot_y` (on the picture) is where it points. See [The mouse pointer](#the-mouse-pointer). |
+| 42 | `CursorAt` | `display:opt<DisplayId>, u:u16, v:u16, shape:u32` | Where the pointer points: `u`, `v` across the picture of `display` (0 to 65535 from the top left, as in `MouseTo`), looking as `shape`; none: on no display streamed to this headset; `shape` 0: hidden. |
+| 50 | `Audio` | `seq:u32, at:u64, pcm:bytes*` | A slice of PC sound, its number and its first sample's (see [Sound](#sound)). Lane 1. |
+| 51 | `Sound` | `to_headset:bool, mic:MicDevice` | Part. Whether the PC's sound plays in the headset, and the PC's end of the headset microphone. |
+| 52 | `SoundFrom` | `display:opt<DisplayId>` | Part, while `Prefs.sound_from_screen` is on. The display whose window plays the sound; none: not known. |
+| 53 | `VolumeAsk` | `level:u8, muted:bool, seen:u32, ask:u32` | The PC's slider moved: take this level (see [Volume](#volume)). |
+| 54 | `UpWanted` | `kind:UpKind, on:bool` | Part, one per kind. A program on the PC records from the headset's microphone now: the headset streams it while its own switch is on. |
+| 70 | `Notice` | `text:str(8192)` | A desktop notification of the PC, while `Prefs.notifications` is on and the headset has the private right. |
 
 ### Headset → host
 
 | Tag | Name | Payload | Meaning |
 |---:|---|---|---|
 | 101 | `Hello` | `version:u32, min:u32, app:str*` | Frozen. The first message of every connection. |
-| 109 | `PairBegin` | `headset_shows:bool, name:str(64)` | Start pairing; `headset_shows`: the headset displays the code and the PC asks for it, otherwise the other way round. |
-| 110 | `PairMsg` | `msg:bytes[33]` | The headset's SPAKE2 message. |
-| 111 | `PairConfirm` | `tag:bytes[32]` | Proof that the headset derived the same pairing key. |
-| 127 | `Open` | `parts:list<part>(max 65535)` | Start the session, with every part of the headset's state (`HeadsetCaps` always). |
-| 138 | `HeadsetCaps` | `features:list<u16>(max 65535), decoders:list<Decoder>(max 64), streams_max:u8, layers_max:u8, model:str(32)` | Part, in `Open` only. What the headset can do: features, a decoder for each codec with the widest and the tallest picture, streams it decodes at once, compositor layers it shows at once, its model. |
-| 144 | `DecoderPixels` | `budgets:list<PixelBudget>(max 64)` | Part, in `Open` only (from 0.2.0 B6; an older host skips it and goes by the decoders' sides alone). How many pixels a picture may have for each decoder to decode 60 of them a second: a decoder's limit is pixels per frame and per second, not a box. The host sends a picture of `w`x`h` in a codec only when `w <= max_w`, `h <= max_h` and, where the codec has a budget, `w * h <= max_pixels`. |
-| 134 | `Prefs` | `notifications:bool, sound_from_screen:bool, focus_mode:bool, gaze_mouse_ms:opt<u16>, no_limits:bool` | Part. The headset's settings the PC acts on: pass notifications, say where the sound comes from, fewer frames for displays out of focus, the mouse follows the gaze after resting this long, "No limits". |
-| 115 | `Presence` | `worn:bool` | Part. Whether the headset is worn; streaming pauses while it is not. |
-| 119 | `Battery` | `percent:u8, charging:bool` | Part. For the PC's tray. |
-| 135 | `Volume` | `level:u8, muted:bool, seq:u32, ask:u32` | Part. The headset's volume (see [Volume](#volume)). |
-| 136 | `UpState` | `kind:UpKind, switch:bool, permission:u8` | Part, one per kind. The headset's switch for its microphone, and whether the system lets it record: `0` not known, `1` yes, `2` no, `3` the system is asking the user now. |
-| 143 | `Profiles` | `list:list<ProfileName>(max 255), active:opt<u8>` | Part (from 0.2.0 step 7.10; an older host skips it). The profiles saved in the headset, in the order its menu lists them, each `ProfileName` a `name:str(64)`, empty for one the menu calls by its number ("Profile 2"); `active`: the one in use (switched to or saved last, until something is changed by hand), by its place in `list`. Commands name a profile by its name or by its number from 1 in this order. |
-| 139 | `UpStart` | `up:u8, kind:UpKind, format:UpFormat` | Up stream `up` starts. Lane 1. |
-| 140 | `Up` | `up:u8, seq:u32, at:u64, data:bytes*` | A piece of up stream `up`, its number and its first frame's (see [Up streams](#up-streams-the-microphone)). Lane 1. |
-| 141 | `UpEnd` | `up:u8` | Up stream `up` ended. Lane 1. |
-| 133 | `Arrange` | `rows:list<Row>(max 32)` | How the displays stand around the user (see [Layout](#7-layout)). |
-| 137 | `Gaze` | `display:opt<DisplayId>, u:u16, v:u16` | The display the user looks at, and where on it (0 to 65535 from the top left); none (with `u` and `v` 0): none of this host's displays. The headset sends it only to a host that listed feature 14, only when the display looked at has changed and rested a moment (not for a move across one display), and at most four times a second (see [Gaze](#gaze)). The current host gives the display looked at more frames. |
-| 131 | `Request` | `req:u32, kind:u8, fields` | A change of the host's state (see [Requests](#requests)). |
-| 132 | `Reply` | `req:u32, outcome:Outcome` | The answer to the host's `Command` `req`, after the parts it changed. |
-| 124 | `MouseTo` | `id:DisplayId, u:u16, v:u16` | Put the mouse on display `id`, at `u`, `v` across its picture (0 to 65535). |
-| 145 | `MouseButton` | `id:DisplayId, u:u16, v:u16, button:Button, down:bool` | Mouse button `button` down or up, the mouse at `u`, `v` across display `id` first. Only to a host with feature 15 (see [Input from the headset](#input-from-the-headset)). |
-| 146 | `MouseScroll` | `id:DisplayId, dx:i32, dy:i32` | The wheel turned over display `id`, where the mouse is, in 1/120 of a notch: `dy` above 0 scrolls down, `dx` above 0 right. Only to a host with feature 15. |
-| 147 | `Touch` | `id:DisplayId, slot:u8, u:u16, v:u16, phase:TouchPhase` | Finger `slot` (from 0, one number for each finger touching at once) at `u`, `v` across display `id`. Only to a host with feature 15. |
-| 102 | `RequestKeyframe` | `id:DisplayId, generation:u32` | The decoder lost frames of this generation: a keyframe, please. |
-| 103 | `FrameShown` | `id:DisplayId, generation:u32, seq:u32` | The decoder handed frame `seq` of this generation to the compositor. |
-| 128 | `Ping` | `seq:u32` | As the host's. |
-| 129 | `Pong` | `seq:u32` | The answer to the host's `Ping`. |
-| 130 | `Goodbye` | `reason:u8` | The headset ends the session on purpose. |
-| 142 | `Asleep` | | Right after `Presence{worn: false}`: the headset went to sleep, or the system put the app away, so it does not come back by itself soon; the next `Presence{worn: true}` undoes it. Not a part. |
+| 102 | `Open` | `parts:list<part>(max 65535)` | Start the session, with every part of the headset's state (`HeadsetCaps` always). |
+| 103 | `Ping` | `seq:u32` | As the host's. |
+| 104 | `Pong` | `seq:u32` | The answer to the host's `Ping`. |
+| 105 | `Goodbye` | `reason:u8` | The headset ends the session on purpose. |
+| 106 | `Request` | `req:u32, kind:u8, fields` | A change of the host's state (see [Requests](#requests)). |
+| 107 | `Reply` | `req:u32, outcome:Outcome` | The answer to the host's `Command` `req`, after the parts it changed. |
+| 108 | `PairBegin` | `headset_shows:bool, name:str(64)` | Start pairing; `headset_shows`: the headset displays the code and the PC asks for it, otherwise the other way round. |
+| 109 | `PairMsg` | `msg:bytes[33]` | The headset's SPAKE2 message. |
+| 110 | `PairConfirm` | `tag:bytes[32]` | Proof that the headset derived the same pairing key. |
+| 111 | `HeadsetCaps` | `features:list<u16>(max 65535), decoders:list<Decoder>(max 64), streams_max:u8, layers_max:u8, model:str(32)` | Part, in `Open` only. What the headset can do: features, a decoder for each codec with the widest and the tallest picture, streams it decodes at once, compositor layers it shows at once, its model. |
+| 112 | `Prefs` | `notifications:bool, sound_from_screen:bool, focus_mode:bool, gaze_mouse_ms:opt<u16>, no_limits:bool` | Part. The headset's settings the PC acts on: pass notifications, say where the sound comes from, fewer frames for displays out of focus, the mouse follows the gaze after resting this long, "No limits". |
+| 113 | `Presence` | `worn:bool` | Part. Whether the headset is worn; streaming pauses while it is not. |
+| 114 | `Battery` | `percent:u8, charging:bool` | Part. For the PC's tray. |
+| 115 | `Asleep` | | Right after `Presence{worn: false}`: the headset went to sleep, or the system put the app away, so it does not come back by itself soon; the next `Presence{worn: true}` undoes it. Not a part. |
+| 120 | `RequestKeyframe` | `id:DisplayId, generation:u32` | The decoder lost frames of this generation: a keyframe, please. |
+| 121 | `FrameShown` | `id:DisplayId, generation:u32, seq:u32` | The decoder handed frame `seq` of this generation to the compositor. |
+| 122 | `DecoderPixels` | `budgets:list<PixelBudget>(max 64)` | Part, in `Open` only (from 0.2.0 B6; an older host skips it and goes by the decoders' sides alone). How many pixels a picture may have for each decoder to decode 60 of them a second: a decoder's limit is pixels per frame and per second, not a box. The host sends a picture of `w`x`h` in a codec only when `w <= max_w`, `h <= max_h` and, where the codec has a budget, `w * h <= max_pixels`. |
+| 140 | `Gaze` | `display:opt<DisplayId>, u:u16, v:u16` | The display the user looks at, and where on it (0 to 65535 from the top left); none (with `u` and `v` 0): none of this host's displays. The headset sends it only to a host that listed feature 41, only when the display looked at has changed and rested a moment (not for a move across one display), and at most four times a second (see [Gaze](#gaze)). The current host gives the display looked at more frames. |
+| 141 | `MouseTo` | `id:DisplayId, u:u16, v:u16` | Put the mouse on display `id`, at `u`, `v` across its picture (0 to 65535). |
+| 142 | `MouseButton` | `id:DisplayId, u:u16, v:u16, button:Button, down:bool` | Mouse button `button` down or up, the mouse at `u`, `v` across display `id` first. Only to a host with feature 42 (see [Input from the headset](#input-from-the-headset)). |
+| 143 | `MouseScroll` | `id:DisplayId, dx:i32, dy:i32` | The wheel turned over display `id`, where the mouse is, in 1/120 of a notch: `dy` above 0 scrolls down, `dx` above 0 right. Only to a host with feature 42. |
+| 144 | `Touch` | `id:DisplayId, slot:u8, u:u16, v:u16, phase:TouchPhase` | Finger `slot` (from 0, one number for each finger touching at once) at `u`, `v` across display `id`. Only to a host with feature 42. |
+| 150 | `Volume` | `level:u8, muted:bool, seq:u32, ask:u32` | Part. The headset's volume (see [Volume](#volume)). |
+| 151 | `UpState` | `kind:UpKind, switch:bool, permission:u8` | Part, one per kind. The headset's switch for its microphone, and whether the system lets it record: `0` not known, `1` yes, `2` no, `3` the system is asking the user now. |
+| 152 | `UpStart` | `up:u8, kind:UpKind, format:UpFormat` | Up stream `up` starts. Lane 1. |
+| 153 | `Up` | `up:u8, seq:u32, at:u64, data:bytes*` | A piece of up stream `up`, its number and its first frame's (see [Up streams](#up-streams-the-microphone)). Lane 1. |
+| 154 | `UpEnd` | `up:u8` | Up stream `up` ended. Lane 1. |
+| 160 | `Arrange` | `rows:list<Row>(max 32)` | How the displays stand around the user (see [Layout](#7-layout)). |
+| 161 | `Profiles` | `list:list<ProfileName>(max 255), active:opt<u8>` | Part (from 0.2.0 step 7.10; an older host skips it). The profiles saved in the headset, in the order its menu lists them, each `ProfileName` a `name:str(64)`, empty for one the menu calls by its number ("Profile 2"); `active`: the one in use (switched to or saved last, until something is changed by hand), by its place in `list`. Commands name a profile by its name or by its number from 1 in this order. |
 
 ### Types
 
@@ -1261,7 +1293,7 @@ are marked as such (their bytes never change). "Part" marks a part of the state 
 | `DeskRect` | `x:i32, y:i32, w:u32, h:u32` | Where a display is on the PC's desktop, in logical pixels. |
 | `Display` | `id:DisplayId, kind:DisplayKind, name:str(64), mode:Mode, desk:opt<DeskRect>, state:DisplayState` | `desk` none: nowhere on the desktop now. |
 | `DisplayKind` | `0 Virtual`, `1 Window{title:str(128)}`, `2 Physical{builtin:bool, connector:str(32), shown:bool}` | A virtual monitor; a small output for one window, shown as a panel (the title empty without the private right); a display of the PC itself (`builtin`: the laptop's own panel), streamed while `shown`. |
-| `DisplayState` | `0 Starting`, `1 Running`, `2 Failed{error:ErrorCode, detail:str(512)}`, `3 Absent` | `Failed`: it could not start, keeps its place and is tried again. `Absent`: a display of the PC known but not connected now (the lid closed, the cable out); it keeps its number and place. |
+| `DisplayState` | `0 Starting`, `1 Running`, `2 Failed{error:ErrorCode, detail:str(512)}`, `3 Absent`, `4 Paused{error:ErrorCode}` | `Failed`: it could not start, keeps its place and is tried again. `Absent`: a display of the PC known but not connected now (the lid closed, the cable out); it keeps its number and place. `Paused`: there, its stream kept, but no pictures for a while (the PC's lock screen: `LOCKED`; a UAC prompt on a secure desktop: `SECURE_DESKTOP`; else `OTHER`); it comes back to `Running` by itself, with no new `StreamStart`. The current headset shows a line on the monitor saying so (and why), its last picture kept. A desktop that closes its outputs when it locks (GNOME) gives `Failed{LOCKED}` instead. |
 | `Wanted` | `bitrate:u16, codec:opt<Codec>, software:bool, sharp:bool` | Mbit/s for each monitor; the codec chosen (none: one this headset does not decode); on the CPU; the slower preset for clearer small text. |
 | `Codec` | `0 H264`, `1 H265`, `2 Av1` | |
 | `Button` | `0 Left`, `1 Right`, `2 Middle`, `3 Back`, `4 Forward` | A mouse button. |
@@ -1306,24 +1338,23 @@ headset shows the laptop's own panel (`builtin`) by its own words for it.
 | 3 | `SetDisplays` | `modes:list<Mode>(max 32), primary:opt<Primary>, shown_physical:list<DisplayId>(max 32)` | `Ids`, in the order of `modes` | changes | `LIMIT`, `BAD_SIZE`, `UNKNOWN_DISPLAY` |
 | 4 | `SetPrimary` | `id:DisplayId` | `Done` | changes | `UNKNOWN_DISPLAY` |
 | 5 | `ShowPhysical` | `id:DisplayId, shown:bool` | `Done` | changes | `UNKNOWN_DISPLAY`, `LIMIT`, `CAPTURE` |
-| 6 | `SetEncoding` | `bitrate:opt<u16>, codec:opt<Codec>, software:opt<bool>, sharp:opt<bool>` (none: as it is) | `Done` (what came of it is in `Encoding`: a codec another headset with a session does not decode stays chosen, in `wanted`, while the host encodes H.264, in `using`, until every headset decodes it) | changes | `ENCODER`, `BAD_ARGUMENT`, `BAD_SIZE` (a display streaming now would be larger than the headset decodes in the new codec: nothing changes) |
-| 7 | `SetSound` | `to_headset:bool` | `Done` | changes | `SOUND` |
-| 9 | `DetachWindow` | | `Added` | changes, private | `NO_WINDOW`, `LIMIT` |
-| 10 | `WindowHere` | `id:DisplayId` | `Done` | input | `NO_WINDOW`, `UNKNOWN_DISPLAY` |
-| 11 | `Screenshot` | `id:DisplayId` | `Saved` | private | `CAPTURE` |
-| 12 | `FindMouse` | | `Pointer` | none | `NOT_ON_DISPLAYS` |
-| 13 | `SetScale` | `id:DisplayId, scale:u16` | `Done`: a host with feature 17 gives the scale in place (the monitor stays `Running`, its stream and windows as they are); an older one makes the monitor anew at `scale` under the same number (`Starting` in the list that comes with the reply, then `Running`). The monitor leaves "Auto". | changes | `BAD_SIZE` (a scale not in `Limits.scales`, or one the desktop does not give that size), `UNKNOWN_DISPLAY` |
-| 14 | `AutoScale` | `id:DisplayId, scale:u16` | `Done`: the main headset's choice for a monitor in "Auto", given in place; for one not in Auto nothing changes | changes, main headset | `BAD_SIZE`, `BAD_ARGUMENT` (a display of the PC or a window panel), `UNKNOWN_DISPLAY`, `NOT_ALLOWED` |
-| 15 | `SetScaleAuto` | `id:DisplayId, on:bool` | `Done` ("Auto" on or off; `ScaleAuto` comes with the reply) | changes | `BAD_ARGUMENT` (a display of the PC or a window panel), `UNKNOWN_DISPLAY` |
+| 6 | `SetScale` | `id:DisplayId, scale:u16` | `Done`: a host with feature 22 gives the scale in place (the monitor stays `Running`, its stream and windows as they are); an older one makes the monitor anew at `scale` under the same number (`Starting` in the list that comes with the reply, then `Running`). The monitor leaves "Auto". | changes | `BAD_SIZE` (a scale not in `Limits.scales`, or one the desktop does not give that size), `UNKNOWN_DISPLAY` |
+| 7 | `AutoScale` | `id:DisplayId, scale:u16` | `Done`: the main headset's choice for a monitor in "Auto", given in place; for one not in Auto nothing changes | changes, main headset | `BAD_SIZE`, `BAD_ARGUMENT` (a display of the PC or a window panel), `UNKNOWN_DISPLAY`, `NOT_ALLOWED` |
+| 8 | `SetScaleAuto` | `id:DisplayId, on:bool` | `Done` ("Auto" on or off; `ScaleAuto` comes with the reply) | changes | `BAD_ARGUMENT` (a display of the PC or a window panel), `UNKNOWN_DISPLAY` |
+| 9 | `SetEncoding` | `bitrate:opt<u16>, codec:opt<Codec>, software:opt<bool>, sharp:opt<bool>` (none: as it is) | `Done` (what came of it is in `Encoding`: a codec another headset with a session does not decode stays chosen, in `wanted`, while the host encodes H.264, in `using`, until every headset decodes it) | changes | `ENCODER`, `BAD_ARGUMENT`, `BAD_SIZE` (a display streaming now would be larger than the headset decodes in the new codec: nothing changes) |
+| 10 | `Screenshot` | `id:DisplayId` | `Saved` | private | `CAPTURE` |
+| 20 | `FindMouse` | | `Pointer` | none | `NOT_ON_DISPLAYS` |
+| 40 | `SetSound` | `to_headset:bool` | `Done` | changes | `SOUND` |
+| 80 | `DetachWindow` | | `Added` | changes, private | `NO_WINDOW`, `LIMIT` |
+| 81 | `WindowHere` | `id:DisplayId` | `Done` | input | `NO_WINDOW`, `UNKNOWN_DISPLAY` |
 
 `SetDisplays` sets the monitors of a profile, left to right: monitors of a size that
 is there already are kept with their windows; `shown_physical` are the displays of the
 PC to show, the others are hidden. `SetScale` is from 0.2.0 step 7.10: a host before it
 answers it `UNSUPPORTED`, as any kind it does not know; a headset offers it only to a
-host that names capability 10 (monitors with a scale). `AutoScale` and `SetScaleAuto`
-are from 0.2.0 too, sent only to a host that names capability 17; an older host
-answers them `UNSUPPORTED`. Kind 8 is retired
-(`RETIRED_REQUEST_KINDS`) and never used.
+host that names capability 21 (monitors with a scale). `AutoScale` and `SetScaleAuto`
+are from 0.2.0 too, sent only to a host that names capability 22; an older host
+answers them `UNSUPPORTED`.
 
 A display of the host seen for the first time is shown in the headset, while the
 person wants the host's displays there, fewer than the host's `physical_max`
@@ -1334,7 +1365,7 @@ and the person hides those not needed.
 
 ### Scale in place and Auto
 
-A host that names feature 17 changes a virtual monitor's scale in place: its output,
+A host that names feature 22 changes a virtual monitor's scale in place: its output,
 its stream (no new generation) and its windows stay, and the desktop lays the outputs
 out again for the new size in the same step. It keeps for each virtual monitor whether
 it is in "Auto" (`ScaleAuto`): a monitor made from then on is, until a scale is chosen
@@ -1373,22 +1404,21 @@ without it.
 
 | `kind` | Command | Fields | What the headset does |
 |---:|---|---|---|
-| 1 | `Recenter` | | Brings everything in front of the user. |
-| 2 | `Profile` | `name:str(64)` | Switches to a profile: `name` is a number only, its number from 1 as the headset's `Profiles` lists them; else the name it was given, exactly; else the number after the word the headset's menu calls a profile by ("Profile 2") in a language it has (`NO_SUCH_PROFILE`); answers once it is in place. |
-| 3 | `Cinema` | `on:bool` | Cinema mode. |
-| 4 | `FocusMode` | `on:bool` | "Focus" (changes `Prefs`). |
-| 6 | `Preset` | `preset:u8` | A preset arrangement (`BAD_ARGUMENT` for one it does not know). |
-| 7 | `LineUp` | | "Line up". |
-| 8 | `ShowMouse` | | Shows where the mouse is. |
-| 10 | `Follow` | `on:bool` | Follow the head. |
-| 11 | `ResetArrangement` | | The monitors as the chosen preset places them, in front of the user, at their standard size (cinema makes its view anew); answered after they moved. |
-| 12 | `NoLimits` | `on:bool` | "No limits" (changes `Prefs`). |
-| 13 | `RenameProfile` | `profile:str(64), name:str(64)` | Gives profile `profile` (named as for `Profile`) the name `name`, on one line, without spaces around it or characters that turn text around; an empty one gives it back its number (`NO_SUCH_PROFILE`; `BAD_ARGUMENT` for a number only, which names a profile by its place; `NOT_ALLOWED` from a host the headset's menu does not act on). The headset's `Profiles` part shows it before the answer. From 0.2.0 step 7.10; an older headset answers `UNSUPPORTED`. |
-| 16 | `Lock` | `on:bool` | "Locked" on or off: the monitors stay where they are, and no hand or controller moves a monitor (the menu and the keyboard window still move; a monitor in a hand is let go); a layout, "Line up", "Reset" and the PC's commands still move them. Off until turned on, kept by the headset. From 0.2.0 step 8.5; an older headset answers `UNSUPPORTED`. |
+| 1 | `FocusMode` | `on:bool` | "Focus" (changes `Prefs`). |
+| 2 | `NoLimits` | `on:bool` | "No limits" (changes `Prefs`). |
+| 20 | `ShowMouse` | | Shows where the mouse is. |
+| 50 | `Recenter` | | Brings everything in front of the user. |
+| 51 | `Profile` | `name:str(64)` | Switches to a profile: `name` is a number only, its number from 1 as the headset's `Profiles` lists them; else the name it was given, exactly; else the number after the word the headset's menu calls a profile by ("Profile 2") in a language it has (`NO_SUCH_PROFILE`); answers once it is in place. |
+| 52 | `RenameProfile` | `profile:str(64), name:str(64)` | Gives profile `profile` (named as for `Profile`) the name `name`, on one line, without spaces around it or characters that turn text around; an empty one gives it back its number (`NO_SUCH_PROFILE`; `BAD_ARGUMENT` for a number only, which names a profile by its place; `NOT_ALLOWED` from a host the headset's menu does not act on). The headset's `Profiles` part shows it before the answer. From 0.2.0 step 7.10; an older headset answers `UNSUPPORTED`. |
+| 53 | `Cinema` | `on:bool` | Cinema mode. |
+| 54 | `Preset` | `preset:u8` | A preset arrangement (`BAD_ARGUMENT` for one it does not know). |
+| 55 | `LineUp` | | "Line up". |
+| 56 | `Follow` | `on:bool` | Follow the head. |
+| 57 | `ResetArrangement` | | The monitors as the chosen preset places them, in front of the user, at their standard size (cinema makes its view anew); answered after they moved. |
+| 58 | `Lock` | `on:bool` | "Locked" on or off: the monitors stay where they are, and no hand or controller moves a monitor (the menu and the keyboard window still move; a monitor in a hand is let go); a layout, "Line up", "Reset" and the PC's commands still move them. Off until turned on, kept by the headset. From 0.2.0 step 8.5; an older headset answers `UNSUPPORTED`. |
 
-Kind 9 is retired (`RETIRED_COMMAND_KINDS`): it set the headset's microphone switch in
-development builds, and is never used again. The switch is the user's, changed only in
-the headset; a headset answers kind 9 `UNSUPPORTED` like any kind it does not know.
+No command sets the headset's microphone switch: it is the user's, changed only in the
+headset.
 
 ### Error codes
 
@@ -1401,18 +1431,20 @@ version. The headset shows its own text for a code it knows, in its language, wi
 | 0 | `OTHER` | Something else: only the detail says what. |
 | 1 | `UNSUPPORTED` | A request or command this side does not know or cannot do. |
 | 2 | `NOT_ALLOWED` | This headset has no right to it. |
-| 3 | `UNKNOWN_DISPLAY` | No such display (any more). |
-| 4 | `LIMIT` | As many as the host allows. |
-| 5 | `BAD_SIZE` | A size or scale the host does not make, or a picture larger than the headset decodes. |
-| 6 | `LAST_DISPLAY` | The last monitor cannot be removed. |
-| 7 | `NO_WINDOW` | No active window on the PC. |
-| 8 | `DESKTOP` | The desktop did not do it (an output not made, KScreen stuck). |
-| 9 | `ENCODER` | The encoder could not start. |
-| 10 | `CAPTURE` | The picture of a display could not be taken. |
-| 11 | `SOUND` | Sound could not be routed. |
-| 12 | `NOT_ON_DISPLAYS` | The mouse is on none of the displays. |
-| 13 | `NO_SUCH_PROFILE` | No profile saved in that slot. |
-| 14 | `BAD_ARGUMENT` | An argument out of range. |
+| 3 | `BAD_ARGUMENT` | An argument out of range. |
+| 4 | `DESKTOP` | The desktop did not do it (an output not made, KScreen stuck). |
+| 100 | `UNKNOWN_DISPLAY` | No such display (any more). |
+| 101 | `LIMIT` | As many as the host allows. |
+| 102 | `BAD_SIZE` | A size or scale the host does not make, or a picture larger than the headset decodes. |
+| 103 | `LAST_DISPLAY` | The last monitor cannot be removed. |
+| 104 | `ENCODER` | The encoder could not start. |
+| 105 | `CAPTURE` | The picture of a display could not be taken. |
+| 106 | `LOCKED` | The PC's screen is locked. |
+| 107 | `SECURE_DESKTOP` | The PC shows a prompt on a secure desktop (a UAC prompt), which is not streamed. |
+| 200 | `NOT_ON_DISPLAYS` | The mouse is on none of the displays. |
+| 300 | `SOUND` | Sound could not be routed. |
+| 400 | `NO_SUCH_PROFILE` | No profile saved in that slot. |
+| 500 | `NO_WINDOW` | No active window on the PC. |
 
 ## 6. Streams, sound and microphone
 
@@ -1484,7 +1516,7 @@ in either order.
   A bit that changes how a frame is decoded goes only to a headset that names the
   capability for it.
 - No B-frames: decode order is display order.
-- Rows go top first, except to a headset that names capability 9: its compositor shows
+- Rows go top first, except to a headset that names capability 21: its compositor shows
   a stream's rows bottom first (an Android surface without a way to turn a layer
   over, which the current headset finds out from the compositor, not from its model), so
   the host sends the picture upside down, the bottom row first, and it shows the right
@@ -1565,9 +1597,9 @@ is a keyframe**.
 ### The mouse pointer
 
 A host that can tell the mouse pointer apart from the pictures (its desktop says how
-it looks and where it is) names feature 16. The picture of a display is one for every
+it looks and where it is) names feature 43. The picture of a display is one for every
 headset, so the host leaves the pointer out of it only while **every** headset with a
-session names feature 10; otherwise the pointer is drawn into the pictures as in every
+session names feature 41; otherwise the pointer is drawn into the pictures as in every
 older build, and no `CursorShape` or `CursorAt` goes to anyone. A headset without 10
 coming in the middle of a session brings the pointer back into the pictures: the
 others get `CursorAt` with `display` none and `shape` 0 first. Desktops that choose
@@ -1599,7 +1631,7 @@ Which desktops tell the pointer apart is the host's (implementation-defined; the
 current host: KDE Plasma, and Sway 1.11+ and other wlroots compositors that offer
 ext-image-copy-capture cursor sessions. On Hyprland the pointer stays in the pictures for now: its
 pointer sessions do not yet give clear pictures of it, so the host does not name
-feature 16 there).
+feature 43 there).
 
 The headset draws the look over the display at that point, the size it has in the
 picture (`w` pixels of the picture's width), and hides it with the display. It can
@@ -1608,12 +1640,12 @@ draw the pointer where its own `MouseTo` sent it until `CursorAt` catches up
 
 ### Input from the headset
 
-A host that can make input on its desktop names feature 1 (`MouseTo` moves the mouse)
-and, to a headset with the input right, feature 15: then the headset may send mouse
+A host that can make input on its desktop names feature 40 (`MouseTo` moves the mouse)
+and, to a headset with the input right, feature 42: then the headset may send mouse
 buttons (`MouseButton`), the wheel (`MouseScroll`) and fingers on a display (`Touch`),
 in the same lane as `MouseTo` and in the order they happen. Points are pixels of the
 display's picture as in `MouseTo` and `CursorAt`. `MouseTo` needs the input right
-too: a host names feature 1 to every headset, so one without the right may send it,
+too: a host names feature 40 to every headset, so one without the right may send it,
 and the host takes that as asking for the right (see [Rights](#rights)). A headset
 whose `Access` lacks the input right says so to its user where a press on a monitor of
 that host goes nowhere, and where it is given (implementation-defined).
@@ -1647,7 +1679,7 @@ that host goes nowhere, and where it is given (implementation-defined).
   desktop's remote control, the host sends the headsets with the input right a
   `Problem` with `NOT_ALLOWED` and does not ask again until it starts again; where the
   desktop's input does not open, a `Problem` with `DESKTOP` (each once, until input
-  works again). Meanwhile a new session is not offered feature 15, nor feature 1
+  works again). Meanwhile a new session is not offered feature 42, nor feature 40
   after a no.
 
 ### Sound

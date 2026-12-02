@@ -333,3 +333,45 @@ fn a_keyframe_asked_twice_soon_comes_after_the_window() {
     }
     assert_eq!(headset.view().streams[&id].generation, generation);
 }
+
+/// An output the desktop pauses for a while (the lock screen, a UAC prompt) stands in
+/// the list paused, saying why, its stream kept; live again, it runs on in the same
+/// stream, with no new start.
+#[test]
+fn a_paused_output_is_listed_paused_and_comes_back() {
+    use prostir_proto::state::{DisplayState, ErrorCode};
+    let (_dir, mut pc, _keys, mut headset) = session("paused", &Options::default());
+    let paused = |v: &View| {
+        v.pc.displays
+            .iter()
+            .flat_map(|d| &d.displays)
+            .filter(|d| {
+                d.state
+                    == DisplayState::Paused {
+                        error: ErrorCode::LOCKED,
+                    }
+            })
+            .map(|d| d.id)
+            .collect::<Vec<_>>()
+    };
+    let generations = |v: &View| {
+        v.streams
+            .iter()
+            .map(|(id, s)| (*id, s.generation))
+            .collect::<Vec<_>>()
+    };
+    let before = generations(&headset.view());
+    pc.desktop("pause Fake-1 locked");
+    headset
+        .wait(SOON, "one monitor paused", |v| paused(v).len() == 1)
+        .unwrap();
+    pc.wait_log(SOON, " is paused: a test paused it");
+    pc.desktop("resume Fake-1");
+    headset
+        .wait(SOON, "every monitor running again", |v| {
+            paused(v).is_empty() && View::all_monitors_show(v)
+        })
+        .unwrap();
+    pc.wait_log(SOON, " sends pictures again");
+    assert_eq!(generations(&headset.view()), before, "the same streams");
+}

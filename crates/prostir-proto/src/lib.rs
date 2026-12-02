@@ -110,7 +110,7 @@ pub fn compatible(version: u32, min: u32) -> bool {
 /// messages: the revision in their app versions ([`app_version`]) lets the PC turn a
 /// build of another revision away with a clear word instead of a session that fails to
 /// parse. `None` in released builds, where the protocol version alone decides.
-pub const PROTO_REVISION: Option<u32> = Some(8);
+pub const PROTO_REVISION: Option<u32> = Some(9);
 
 /// What a development build says after its revision when its keys change every 64
 /// records (feature `rekey-often`, for the end-to-end tests): `r64`, so that it and
@@ -191,21 +191,22 @@ pub const CURSOR_SIDE_MAX: u16 = 256;
 pub const CURSOR_SHAPES: usize = 64;
 
 /// Why the PC ends a session ([`HostMsg::Goodbye`]). A code a reader does not know
-/// reads as [`PcGoodbye::Other`], so a new reason needs no new protocol version.
+/// reads as [`PcGoodbye::Other`], so a new reason needs no new protocol version. The
+/// codes go by area: 1..9 the app or the person, 10..19 the headset, 20..29 the desktop.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum PcGoodbye {
     Other = 0,
     /// The PC app is closing (from its tray, a signal, the PC shutting down).
     Quit = 1,
+    /// The PC forgot this headset ("Forget paired headsets"): it has to pair again.
+    Forgotten = 2,
+    /// A new connection of this headset took the place of this one.
+    Replaced = 3,
     /// The headset was not worn for a while: the desktop goes back to the laptop. It
     /// connects again once it is worn.
-    TakenOff = 2,
-    /// The PC forgot this headset ("Forget paired headsets"): it has to pair again.
-    Forgotten = 3,
-    /// A new connection of this headset took the place of this one.
-    Replaced = 4,
+    TakenOff = 10,
     /// The monitors or encoders stopped working; an [`HostMsg::Error`] said why.
-    Failed = 5,
+    Failed = 20,
 }
 
 impl PcGoodbye {
@@ -216,10 +217,10 @@ impl PcGoodbye {
     pub fn from_code(code: u8) -> Self {
         match code {
             1 => Self::Quit,
-            2 => Self::TakenOff,
-            3 => Self::Forgotten,
-            4 => Self::Replaced,
-            5 => Self::Failed,
+            2 => Self::Forgotten,
+            3 => Self::Replaced,
+            10 => Self::TakenOff,
+            20 => Self::Failed,
             _ => Self::Other,
         }
     }
@@ -232,10 +233,10 @@ pub enum HeadsetGoodbye {
     Other = 0,
     /// The headset app is closing.
     Quit = 1,
-    /// The user chose another PC.
-    OtherPc = 2,
     /// The user forgot this PC in the headset.
-    Forgotten = 3,
+    Forgotten = 2,
+    /// The user chose another PC.
+    OtherPc = 3,
 }
 
 impl HeadsetGoodbye {
@@ -246,8 +247,8 @@ impl HeadsetGoodbye {
     pub fn from_code(code: u8) -> Self {
         match code {
             1 => Self::Quit,
-            2 => Self::OtherPc,
-            3 => Self::Forgotten,
+            2 => Self::Forgotten,
+            3 => Self::OtherPc,
             _ => Self::Other,
         }
     }
@@ -318,46 +319,46 @@ wire_enum! {
         },
         /// The session started: the answer to [`ClientMsg::Open`] from a headset the
         /// PC trusts, with every part of the PC's state (see [`state::PcState`]).
-        28 => Snapshot {
+        2 => Snapshot {
             #[wire(max = MAX_GROWING)]
             parts: Vec<Part>,
         },
         /// Part: the PC's displays (see [`state::Displays`]).
-        31 => Displays { part: Displays },
+        20 => Displays { part: Displays },
         /// Part: how the PC encodes.
-        32 => Encoding { part: Encoding },
+        22 => Encoding { part: Encoding },
         /// Part: where the PC's sound goes, and its end of the microphone.
-        33 => Sound { part: Sound },
+        51 => Sound { part: Sound },
         /// Part: what the PC allows.
-        34 => Limits { part: state::Limits },
+        21 => Limits { part: state::Limits },
         /// Part: this headset's role and rights.
-        35 => Access { part: Access },
+        16 => Access { part: Access },
         /// Part: about the PC.
-        36 => PcInfo { part: PcInfo },
+        14 => PcInfo { part: PcInfo },
         /// Part: what the PC can do (in `Snapshot` only).
-        37 => HostCaps { part: HostCaps },
+        15 => HostCaps { part: HostCaps },
         /// Part: the monitors whose scale the main headset chooses ("Auto", from 0.2.0
-        /// with feature 17; an older headset skips it).
-        44 => ScaleAuto { part: state::ScaleAuto },
+        /// with feature 22; an older headset skips it).
+        23 => ScaleAuto { part: state::ScaleAuto },
         /// Part: the display the mouse is on.
-        16 => Focus { part: Focus },
+        40 => Focus { part: Focus },
         /// Part: the display the sound comes from, while the headset asks for it.
-        23 => SoundFrom { part: SoundFrom },
+        52 => SoundFrom { part: SoundFrom },
         /// Part, one for each kind: a program on the PC records from the headset's
         /// microphone (or camera) now, so the headset streams it.
-        40 => UpWanted { part: UpWanted },
+        54 => UpWanted { part: UpWanted },
         /// The PC's volume slider or keys moved: the headset takes the level, unless it
         /// changed its own since the PC last saw (see [`volume`]).
-        39 => VolumeAsk { asked: VolumeAsk },
+        53 => VolumeAsk { asked: VolumeAsk },
         /// The answer to [`ClientMsg::Request`] `req`, after the parts it changed.
-        29 => Reply { req: ReqId, outcome: Outcome },
+        7 => Reply { req: ReqId, outcome: Outcome },
         /// Something the PC (its tray, later `prostir ctl` and hotkeys) asks the
         /// headset to do, answered by one [`ClientMsg::Reply`]. Only to a headset that
         /// names the capability.
-        30 => Command { req: ReqId, asked: Asked<Command> },
+        8 => Command { req: ReqId, asked: Asked<Command> },
         /// Something went wrong that nobody asked for and that does not last (what
         /// lasts is in the state: a display `Failed`, the microphone `Failed`).
-        38 => Problem {
+        9 => Problem {
             error: ErrorCode,
             #[wire(max = MAX_DETAIL)]
             detail: String,
@@ -366,7 +367,7 @@ wire_enum! {
         /// The stream of display `id` starts, or starts over (a new generation): its
         /// size in pixels and codec. In the stream's own lane, after `Displays` lists
         /// the display.
-        2 => StreamStart {
+        24 => StreamStart {
             id: DisplayId,
             generation: Gen,
             w: u32,
@@ -377,7 +378,7 @@ wire_enum! {
         /// keyframes), number `seq` of its generation, from 0. On the wire `keyframe`
         /// is a byte of flags ([`FRAME_KEYFRAME`] its bit 0; a reader ignores the
         /// others), read and written by hand.
-        3 => Frame {
+        25 => Frame {
             id: DisplayId,
             generation: Gen,
             seq: u32,
@@ -388,7 +389,7 @@ wire_enum! {
         },
         /// The stream of this generation stopped (never "the display is gone": only
         /// `Displays` says that).
-        4 => StreamEnd { id: DisplayId, generation: Gen },
+        26 => StreamEnd { id: DisplayId, generation: Gen },
         /// Something failed before the session (pairing, opening it); shown in the
         /// headset menu. Frozen (see the crate root): it also tells headsets older than
         /// [`HostMsg::Incompatible`] what to update.
@@ -398,7 +399,7 @@ wire_enum! {
         },
         /// A slice of PC sound (see [`AUDIO_RATE`]): from 4 to [`MAX_SOUND_PIECE`]
         /// bytes, whole samples of both channels.
-        12 => Audio {
+        50 => Audio {
             /// The slice's number: from 0 in the session, one more for each slice the
             /// PC made for this headset, also one its queue dropped (a gap in `seq` is
             /// sound lost on the way).
@@ -422,7 +423,7 @@ wire_enum! {
             app: String,
         },
         /// A desktop notification of the PC, while the headset asks for them.
-        20 => Notice {
+        70 => Notice {
             #[wire(max = MAX_TEXT)]
             text: String,
         },
@@ -430,27 +431,27 @@ wire_enum! {
         /// with (see [`discovery`]): right after the [`HostMsg::Snapshot`] of every
         /// session, so a headset always has the latest (the PC makes a new one when it
         /// forgets a headset). The headset keeps it with the PC's key.
-        41 => FindSecret { secret: discovery::FindSecret },
+        13 => FindSecret { secret: discovery::FindSecret },
         /// The PC does not know this headset yet: pair first (the answer to
         /// [`ClientMsg::Open`]).
-        9 => PairingRequired,
+        10 => PairingRequired,
         /// The PC's SPAKE2 message (see [`secure::Pairing`]).
-        10 => PairMsg { msg: [u8; secure::PAIR_MSG_LEN] },
+        11 => PairMsg { msg: [u8; secure::PAIR_MSG_LEN] },
         /// Sent every second in the session: answer with [`ClientMsg::Pong`] at once.
-        25 => Ping { seq: u32 },
+        3 => Ping { seq: u32 },
         /// The answer to [`ClientMsg::Ping`] with its `seq`.
-        26 => Pong { seq: u32 },
+        4 => Pong { seq: u32 },
         /// The PC closes the session on purpose, for `reason` (a [`PcGoodbye`] code);
         /// the connection closes after it.
-        27 => Goodbye { reason: u8 },
+        5 => Goodbye { reason: u8 },
         /// A look of the mouse pointer, numbered `shape` (never 0): a picture of `w`x`h`
         /// pixels (at most [`CURSOR_SIDE_MAX`] each way), 8-bit RGBA in sRGB, not
         /// premultiplied, top row first, whose point at `hot_x`, `hot_y` is where the
         /// pointer points. Sent before the first [`HostMsg::CursorAt`] naming it, and
         /// again only once the headset may have let it go (see [`CURSOR_SHAPES`]).
         /// The same picture has the same number all session long. Only between a PC and
-        /// a headset that both name the capability (PC 16, headset 10).
-        42 => CursorShape {
+        /// a headset that both name the capability (PC 43, headset 41).
+        41 => CursorShape {
             shape: u32,
             w: u16,
             h: u16,
@@ -465,14 +466,14 @@ wire_enum! {
         /// displays streamed to this headset; `shape` 0: hidden. Only the newest one
         /// waits to be sent (a newer one takes its place), never before the
         /// [`HostMsg::CursorShape`] it names.
-        43 => CursorAt {
+        42 => CursorAt {
             display: Option<DisplayId>,
             u: u16,
             v: u16,
             shape: u32,
         },
         /// Whether the codes matched: the PC's confirmation tag if they did.
-        11 => PairResult { tag: Option<[u8; secure::CONFIRM_LEN]> },
+        12 => PairResult { tag: Option<[u8; secure::CONFIRM_LEN]> },
     }
 }
 
@@ -494,37 +495,37 @@ wire_enum! {
         /// Start the session, once the headset trusts the PC, with every part of the
         /// headset's state (see [`state::HeadsetState`]; `HeadsetCaps` always).
         /// Answered with [`HostMsg::Snapshot`], or [`HostMsg::PairingRequired`].
-        127 => Open {
+        102 => Open {
             #[wire(max = MAX_GROWING)]
             parts: Vec<Part>,
         },
         /// Part: what the headset can do (in `Open` only).
-        138 => HeadsetCaps { part: HeadsetCaps },
+        111 => HeadsetCaps { part: HeadsetCaps },
         /// Part: the headset's settings the PC acts on.
-        134 => Prefs { part: Prefs },
+        112 => Prefs { part: Prefs },
         /// Part: whether the headset is worn; streaming pauses while it is not.
-        115 => Presence { part: Presence },
+        113 => Presence { part: Presence },
         /// Part: the headset's battery, for the PC's tray.
-        119 => Battery { part: Battery },
+        114 => Battery { part: Battery },
         /// Part: the headset's volume (see [`volume`]): on its buttons, and in answer to
         /// [`HostMsg::VolumeAsk`].
-        135 => Volume { part: Volume },
+        150 => Volume { part: Volume },
         /// Part, one for each kind: the headset's switch for its microphone (or camera),
         /// and whether the system lets it record.
-        136 => UpState { part: UpState },
+        151 => UpState { part: UpState },
         /// Part: the profiles saved in the headset, their names and the one in use (from
         /// 0.2.0 step 7.10; an older PC skips it).
-        143 => Profiles { part: Profiles },
+        161 => Profiles { part: Profiles },
         /// Part: the pixel budget of the headset's decoders (in `Open` only, from 0.2.0
         /// B6; an older PC skips it and goes by the decoders' sides alone).
-        144 => DecoderPixels { part: DecoderPixels },
+        122 => DecoderPixels { part: DecoderPixels },
         /// The headset starts an up stream `up` (the microphone) of `kind`, in `format`.
         /// In the sound lane, so it never overtakes the stream's data.
-        139 => UpStart { up: u8, kind: UpKind, format: UpFormat },
+        152 => UpStart { up: u8, kind: UpKind, format: UpFormat },
         /// A piece of up stream `up` (10 ms of the microphone): from 2 to
         /// [`MAX_SOUND_PIECE`] bytes, whole samples (whole frames of its channels the
         /// PC checks by its `UpStart`).
-        140 => Up {
+        153 => Up {
             up: u8,
             /// The piece's number: from 0 after the stream's `UpStart`, one more for each
             /// piece made, also one the headset's queue dropped.
@@ -536,31 +537,31 @@ wire_enum! {
             data: Vec<u8>,
         },
         /// Up stream `up` ended.
-        141 => UpEnd { up: u8 },
+        154 => UpEnd { up: u8 },
         /// How the displays stand around the user, for the desktop's arrangement: rows
         /// from top to bottom (see [`state::Row`]); the PC lays its outputs out to match.
         /// At most [`MAX_DISPLAYS`] displays in all rows together, each once.
-        133 => Arrange {
+        160 => Arrange {
             #[wire(max = MAX_DISPLAYS)]
             rows: Vec<Row>,
         },
         /// The display the user looks at, and where on it (0..=65535 from the top left).
-        137 => Gaze {
+        140 => Gaze {
             display: Option<DisplayId>,
             u: u16,
             v: u16,
         },
         /// A change of the PC's state from the menu, answered by one [`HostMsg::Reply`].
-        131 => Request { req: ReqId, asked: Asked<Request> },
+        106 => Request { req: ReqId, asked: Asked<Request> },
         /// The answer to [`HostMsg::Command`] `req`, after the parts it changed.
-        132 => Reply { req: ReqId, outcome: Outcome },
+        107 => Reply { req: ReqId, outcome: Outcome },
         /// Put the mouse on display `id`, at `u`/`v` across its image (0..=65535).
-        124 => MouseTo { id: DisplayId, u: u16, v: u16 },
+        141 => MouseTo { id: DisplayId, u: u16, v: u16 },
         /// Mouse button `button` pressed (`down`) or let go with the mouse on display
         /// `id` at `u`/`v` (as in [`ClientMsg::MouseTo`]): the PC moves it there first.
-        /// Only to a PC that names feature 15, in the same lane as `MouseTo` (from 0.2.0
+        /// Only to a PC that names feature 42, in the same lane as `MouseTo` (from 0.2.0
         /// step 8; an older PC skips it).
-        145 => MouseButton {
+        142 => MouseButton {
             id: DisplayId,
             u: u16,
             v: u16,
@@ -569,13 +570,13 @@ wire_enum! {
         },
         /// The wheel turned with the mouse on display `id`, in 1/120 of a notch
         /// ([`input::SCROLL_NOTCH`]): `dy` above 0 scrolls down, `dx` above 0 right.
-        /// Only to a PC that names feature 15.
-        146 => MouseScroll { id: DisplayId, dx: i32, dy: i32 },
+        /// Only to a PC that names feature 42.
+        143 => MouseScroll { id: DisplayId, dx: i32, dy: i32 },
         /// Finger `slot` (from 0, one number for each finger touching at once) on display
         /// `id` at `u`/`v` (as in [`ClientMsg::MouseTo`]). Only to a PC that names
-        /// feature 15; where the PC's desktop has no touch, the PC makes mouse actions of
+        /// feature 42; where the PC's desktop has no touch, the PC makes mouse actions of
         /// it.
-        147 => Touch {
+        144 => Touch {
             id: DisplayId,
             slot: u8,
             u: u16,
@@ -583,47 +584,57 @@ wire_enum! {
             phase: TouchPhase,
         },
         /// The decoder lost frames of this generation: a keyframe, please.
-        102 => RequestKeyframe { id: DisplayId, generation: Gen },
+        120 => RequestKeyframe { id: DisplayId, generation: Gen },
         /// The decoder handed frame `seq` of this generation to the compositor.
-        103 => FrameShown { id: DisplayId, generation: Gen, seq: u32 },
+        121 => FrameShown { id: DisplayId, generation: Gen, seq: u32 },
         /// Start pairing. `headset_shows`: the headset displays the code and the PC
         /// asks for it; otherwise the PC displays it and the headset asks.
-        109 => PairBegin {
+        108 => PairBegin {
             headset_shows: bool,
             #[wire(max = MAX_NAME)]
             name: String,
         },
         /// The headset's SPAKE2 message.
-        110 => PairMsg { msg: [u8; secure::PAIR_MSG_LEN] },
+        109 => PairMsg { msg: [u8; secure::PAIR_MSG_LEN] },
         /// Proof that the headset derived the same pairing key.
-        111 => PairConfirm { tag: [u8; secure::CONFIRM_LEN] },
+        110 => PairConfirm { tag: [u8; secure::CONFIRM_LEN] },
         /// Sent every second in the session: answer with [`HostMsg::Pong`] at once.
-        128 => Ping { seq: u32 },
+        103 => Ping { seq: u32 },
         /// The answer to [`HostMsg::Ping`] with its `seq`.
-        129 => Pong { seq: u32 },
+        104 => Pong { seq: u32 },
         /// The headset closes the session on purpose, for `reason` (a
         /// [`HeadsetGoodbye`] code); the connection closes after it.
-        130 => Goodbye { reason: u8 },
+        105 => Goodbye { reason: u8 },
         /// Right after [`Presence`] `worn: false`: the headset went to sleep, or the
         /// system put the app away, so it does not come back by itself soon. The PC
         /// may end the session at once instead of waiting for it; the next `worn: true`
         /// undoes it. An older PC skips it and waits as for any headset taken off.
-        142 => Asleep,
+        115 => Asleep,
     }
 }
 
-/// Tags no message of this build has any more, never to be used again: messages of
-/// earlier development builds of protocol 2 (never released), whose bytes another
-/// development build could still send.
-pub const RETIRED_HOST_TAGS: &[u8] = &[5, 7, 8, 13, 14, 15, 18, 19, 21, 22, 24];
-pub const RETIRED_CLIENT_TAGS: &[u8] = &[
-    104, 105, 106, 107, 108, 112, 113, 114, 116, 117, 118, 120, 121, 122, 123, 125, 126,
-];
-/// Tags kept for a later way to number messages past what a `u8` holds ("an extension:
+////// Tags kept for a later way to number messages past what a `u8` holds ("an extension:
 /// a `u16` number follows"), never to be given to a message: 100 from the PC, 255 from
 /// the headset. A reader skips them as any tag it does not know.
 pub const RESERVED_HOST_TAGS: &[u8] = &[100];
 pub const RESERVED_CLIENT_TAGS: &[u8] = &[255];
+
+/// The areas tags are given out in (see `PROTOCOL.md`, "Numbers"): the PC's from 1 to
+/// 99, the headset's the same area's plus 100. A new message takes the next free tag of
+/// its area.
+pub mod area {
+    use std::ops::RangeInclusive;
+    pub const SESSION: RangeInclusive<u8> = 1..=19;
+    pub const DISPLAYS: RangeInclusive<u8> = 20..=39;
+    pub const INPUT: RangeInclusive<u8> = 40..=49;
+    pub const SOUND: RangeInclusive<u8> = 50..=59;
+    pub const LAYOUT: RangeInclusive<u8> = 60..=69;
+    pub const WINDOWS: RangeInclusive<u8> = 70..=79;
+    pub const MULTI_PC: RangeInclusive<u8> = 80..=94;
+    pub const DIAGNOSTICS: RangeInclusive<u8> = 95..=99;
+    /// The headset's tag of the same area as the PC's `tag`.
+    pub const HEADSET: u8 = 100;
+}
 
 impl ClientMsg {
     /// Request `asked`, numbered `req`.
@@ -649,14 +660,14 @@ impl HostMsg {
 /// declarations): the media messages, read and written by hand, the hello, and the
 /// input's small messages.
 mod tag {
-    pub const FRAME: u8 = 3;
-    pub const AUDIO: u8 = 12;
-    pub const UP: u8 = 140;
+    pub const FRAME: u8 = 25;
+    pub const AUDIO: u8 = 50;
+    pub const UP: u8 = 153;
     pub const HELLO: u8 = 101;
-    pub const MOUSE_TO: u8 = 124;
-    pub const MOUSE_BUTTON: u8 = 145;
-    pub const MOUSE_SCROLL: u8 = 146;
-    pub const TOUCH: u8 = 147;
+    pub const MOUSE_TO: u8 = 141;
+    pub const MOUSE_BUTTON: u8 = 142;
+    pub const MOUSE_SCROLL: u8 = 143;
+    pub const TOUCH: u8 = 144;
 }
 
 /// [`HostMsg::Frame`] before its data: id, generation, seq, flags, pts_us.

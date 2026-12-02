@@ -236,6 +236,7 @@ pub(super) fn overview(ui: &mut Ui, v: &mut View<'_, '_>, s: &State) {
                 (DisplayState::Starting, _) => (p.accent_ink, "window-state-starting"),
                 (DisplayState::Absent, _) => (p.text_muted, "window-state-absent"),
                 (DisplayState::Kept, _) => (p.text_muted, "window-state-kept"),
+                (DisplayState::Paused, _) => (p.text_muted, "window-state-paused"),
                 (_, DisplayKind::Physical) if !d.shown => (p.text_muted, "window-state-hidden"),
                 (_, DisplayKind::Physical) => (p.ok, "window-state-shown"),
                 _ => (p.ok, "window-state-streaming"),

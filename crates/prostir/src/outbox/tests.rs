@@ -354,7 +354,12 @@ fn a_goodbye_is_the_last_thing_sent() {
     send(&o, &mut lanes, &mut out, 100);
     assert_eq!(
         out.messages(),
-        [HostMsg::PairingRequired, HostMsg::Goodbye { reason: 2 }]
+        [
+            HostMsg::PairingRequired,
+            HostMsg::Goodbye {
+                reason: PcGoodbye::TakenOff.code()
+            }
+        ]
     );
     assert!(o.said_goodbye());
     assert_eq!(o.next(&mut lanes), None, "done, without waiting");

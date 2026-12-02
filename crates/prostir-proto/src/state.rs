@@ -126,36 +126,44 @@ impl ErrorCode {
     pub const UNSUPPORTED: Self = Self(1);
     /// This headset has no right to it.
     pub const NOT_ALLOWED: Self = Self(2);
-    /// No such display (any more).
-    pub const UNKNOWN_DISPLAY: Self = Self(3);
-    /// As many as the PC allows.
-    pub const LIMIT: Self = Self(4);
-    /// A size the PC does not make.
-    pub const BAD_SIZE: Self = Self(5);
-    /// The last monitor cannot be removed.
-    pub const LAST_DISPLAY: Self = Self(6);
-    /// No active window on the PC.
-    pub const NO_WINDOW: Self = Self(7);
-    /// The desktop did not do it (an output not made, KScreen stuck).
-    pub const DESKTOP: Self = Self(8);
-    /// The encoder could not start.
-    pub const ENCODER: Self = Self(9);
-    /// The picture of a display could not be taken.
-    pub const CAPTURE: Self = Self(10);
-    /// Sound could not be routed.
-    pub const SOUND: Self = Self(11);
-    /// The mouse is on none of the displays.
-    pub const NOT_ON_DISPLAYS: Self = Self(12);
-    /// The headset has no profile of that name.
-    pub const NO_SUCH_PROFILE: Self = Self(13);
     /// An argument out of range.
-    pub const BAD_ARGUMENT: Self = Self(14);
-    /// The highest code this build knows.
-    const LAST: u16 = 14;
+    pub const BAD_ARGUMENT: Self = Self(3);
+    /// The desktop did not do it (an output not made, KScreen stuck).
+    pub const DESKTOP: Self = Self(4);
+    /// No such display (any more).
+    pub const UNKNOWN_DISPLAY: Self = Self(100);
+    /// As many as the PC allows.
+    pub const LIMIT: Self = Self(101);
+    /// A size the PC does not make.
+    pub const BAD_SIZE: Self = Self(102);
+    /// The last monitor cannot be removed.
+    pub const LAST_DISPLAY: Self = Self(103);
+    /// The encoder could not start.
+    pub const ENCODER: Self = Self(104);
+    /// The picture of a display could not be taken.
+    pub const CAPTURE: Self = Self(105);
+    /// The PC's screen is locked.
+    pub const LOCKED: Self = Self(106);
+    /// The PC shows a prompt on a secure desktop (a UAC prompt) that is not streamed.
+    pub const SECURE_DESKTOP: Self = Self(107);
+    /// The mouse is on none of the displays.
+    pub const NOT_ON_DISPLAYS: Self = Self(200);
+    /// Sound could not be routed.
+    pub const SOUND: Self = Self(300);
+    /// The headset has no profile of that name.
+    pub const NO_SUCH_PROFILE: Self = Self(400);
+    /// No active window on the PC.
+    pub const NO_WINDOW: Self = Self(500);
+    /// Every code this build knows, by area (see `PROTOCOL.md`, "Numbers"): 0..99
+    /// common ones, 100.. displays and video, 200.. input, 300.. sound, 400.. the
+    /// arrangement, 500.. windows, 600.. several PCs, 700.. diagnostics.
+    const KNOWN: [u16; 17] = [
+        0, 1, 2, 3, 4, 100, 101, 102, 103, 104, 105, 106, 107, 200, 300, 400, 500,
+    ];
 
     /// The code `n`, or [`ErrorCode::OTHER`] for one this build does not know.
     pub fn from_code(n: u16) -> Self {
-        if n <= Self::LAST {
+        if Self::KNOWN.contains(&n) {
             Self(n)
         } else {
             Self::OTHER
@@ -188,45 +196,50 @@ impl Wire for ErrorCode {
 /// A value of an enum goes on the wire only when the other side named the capability
 /// it needs (see `PROTOCOL.md`, "Capabilities").
 pub mod caps {
+    //! Numbers go by area, the same for both sides (see `PROTOCOL.md`, "Numbers"):
+    //! 1..19 the session, 20..39 displays and video, 40..59 input, 60..79 sound,
+    //! 80..99 the arrangement, 100..119 windows, 120..139 several PCs, 140..159
+    //! diagnostics.
+
     /// What the PC can do.
     pub mod pc {
         use crate::state::Feature;
-        /// Move the mouse (to where the user looks).
-        pub const MOVE_MOUSE: Feature = Feature(1);
-        /// A screenshot of one display (not only the whole desktop).
-        pub const SCREENSHOT_ONE: Feature = Feature(2);
-        /// Window panels.
-        pub const WINDOWS: Feature = Feature(3);
-        /// Displays of the PC itself.
-        pub const PHYSICAL: Feature = Feature(4);
-        /// One volume for the PC's slider and the headset's buttons.
-        pub const VOLUME: Feature = Feature(5);
-        /// Desktop notifications.
-        pub const NOTIFICATIONS: Feature = Feature(6);
-        /// Which display the sound comes from.
-        pub const SOUND_FROM: Feature = Feature(7);
         /// Commands from the PC.
-        pub const COMMANDS: Feature = Feature(8);
-        /// "No limits".
-        pub const NO_LIMITS: Feature = Feature(9);
+        pub const COMMANDS: Feature = Feature(1);
+        /// Displays of the PC itself.
+        pub const PHYSICAL: Feature = Feature(20);
         /// Monitors with a scale ("larger text").
-        pub const SCALE: Feature = Feature(10);
-        /// The headset microphone as an up stream.
-        pub const MIC: Feature = Feature(11);
-        // 12 and 13 are reserved (see `RESERVED_PC_FEATURES`).
-        /// Uses the gaze for which display gets the most bits.
-        pub const GAZE: Feature = Feature(14);
-        /// Takes mouse buttons, the wheel and touches from the headset
-        /// (`MouseButton`, `MouseScroll`, `Touch`), named only to a headset with the
-        /// right to input.
-        pub const INPUT: Feature = Feature(15);
-        /// Tells the mouse pointer apart from the pictures (`CursorShape`,
-        /// `CursorAt`), where every headset with a session draws it itself.
-        pub const CURSOR: Feature = Feature(16);
+        pub const SCALE: Feature = Feature(21);
         /// Changes a monitor's scale in place, its output and its windows as they are
         /// (not made anew): the headset may choose scales by itself ("Auto", see
         /// [`crate::state::ScaleAuto`]).
-        pub const SCALE_IN_PLACE: Feature = Feature(17);
+        pub const SCALE_IN_PLACE: Feature = Feature(22);
+        /// "No limits".
+        pub const NO_LIMITS: Feature = Feature(23);
+        /// A screenshot of one display (not only the whole desktop).
+        pub const SCREENSHOT_ONE: Feature = Feature(24);
+        /// Move the mouse (to where the user looks).
+        pub const MOVE_MOUSE: Feature = Feature(40);
+        /// Uses the gaze for which display gets the most bits.
+        pub const GAZE: Feature = Feature(41);
+        /// Takes mouse buttons, the wheel and touches from the headset
+        /// (`MouseButton`, `MouseScroll`, `Touch`), named only to a headset with the
+        /// right to input.
+        pub const INPUT: Feature = Feature(42);
+        /// Tells the mouse pointer apart from the pictures (`CursorShape`,
+        /// `CursorAt`), where every headset with a session draws it itself.
+        pub const CURSOR: Feature = Feature(43);
+        /// One volume for the PC's slider and the headset's buttons.
+        pub const VOLUME: Feature = Feature(60);
+        /// Which display the sound comes from.
+        pub const SOUND_FROM: Feature = Feature(61);
+        /// The headset microphone as an up stream.
+        pub const MIC: Feature = Feature(62);
+        // 63 and 64 are reserved (see `RESERVED_PC_FEATURES`).
+        /// Window panels.
+        pub const WINDOWS: Feature = Feature(100);
+        /// Desktop notifications.
+        pub const NOTIFICATIONS: Feature = Feature(101);
     }
 
     /// What the headset can do.
@@ -234,29 +247,29 @@ pub mod caps {
         use crate::state::Feature;
         /// Takes commands from the PC.
         pub const COMMANDS: Feature = Feature(1);
-        /// One volume for the PC's slider and the headset's buttons.
-        pub const VOLUME: Feature = Feature(2);
-        /// Sends its microphone as an up stream.
-        pub const MIC: Feature = Feature(3);
-        // 4 and 5 are reserved (see `RESERVED_HEADSET_FEATURES`).
-        /// Says where the user looks.
-        pub const GAZE: Feature = Feature(6);
         /// Shows displays of the PC itself.
-        pub const PHYSICAL: Feature = Feature(7);
-        /// Shows window panels.
-        pub const WINDOWS: Feature = Feature(8);
+        pub const PHYSICAL: Feature = Feature(20);
         /// Its compositor shows a stream's rows bottom first: the PC sends them so, and
         /// the picture shows the right way up.
-        pub const ROWS_UP: Feature = Feature(9);
+        pub const ROWS_UP: Feature = Feature(21);
+        /// Says where the user looks.
+        pub const GAZE: Feature = Feature(40);
         /// Draws the PC's mouse pointer itself, from `CursorShape` and `CursorAt`.
-        pub const CURSOR: Feature = Feature(10);
+        pub const CURSOR: Feature = Feature(41);
+        /// One volume for the PC's slider and the headset's buttons.
+        pub const VOLUME: Feature = Feature(60);
+        /// Sends its microphone as an up stream.
+        pub const MIC: Feature = Feature(61);
+        // 62 and 63 are reserved (see `RESERVED_HEADSET_FEATURES`).
+        /// Shows window panels.
+        pub const WINDOWS: Feature = Feature(100);
     }
 
     /// Numbers of the PC's features kept for later, never given to another feature:
     /// they were the camera and the poses, planned without a function to use them.
-    pub const RESERVED_PC_FEATURES: [u16; 2] = [12, 13];
+    pub const RESERVED_PC_FEATURES: [u16; 2] = [63, 64];
     /// The headset's, the same.
-    pub const RESERVED_HEADSET_FEATURES: [u16; 2] = [4, 5];
+    pub const RESERVED_HEADSET_FEATURES: [u16; 2] = [62, 63];
 }
 
 wire_struct! {
@@ -334,6 +347,12 @@ wire_enum! {
         /// A display of the PC that is known but not connected now (the lid closed,
         /// the cable out). It keeps its number and its place.
         3 => Absent,
+        /// It is there and keeps its place and its stream, but sends no pictures for a
+        /// while (the PC's lock screen, a UAC prompt on a secure desktop), and comes
+        /// back to `Running` by itself, with no new `StreamStart`. `error` says why
+        /// ([`ErrorCode::LOCKED`], [`ErrorCode::SECURE_DESKTOP`], else
+        /// [`ErrorCode::OTHER`]).
+        4 => Paused { error: ErrorCode },
     }
 }
 
@@ -552,20 +571,23 @@ impl Limits {
 
 /// The rights a headset may have ([`Access::perms`]).
 pub mod perms {
-    /// The mouse and keyboard (the mouse following the gaze, windows moved to a monitor).
-    pub const INPUT: u32 = 1;
-    pub const MIC: u32 = 2;
-    pub const CLIPBOARD: u32 = 8;
+    //! A byte of bits for each area: bits 0..7 common, 8..15 input, 16..23 sound,
+    //! 24..31 several PCs.
+
     /// Changes: monitors, the PC's settings.
-    pub const CHANGES: u32 = 16;
+    pub const CHANGES: u32 = 1;
     /// Private things: notifications, window titles, where screenshots go.
-    pub const PRIVATE: u32 = 32;
+    pub const PRIVATE: u32 = 1 << 1;
+    /// The mouse and keyboard (the mouse following the gaze, windows moved to a monitor).
+    pub const INPUT: u32 = 1 << 8;
+    pub const MIC: u32 = 1 << 16;
+    pub const CLIPBOARD: u32 = 1 << 24;
     /// Every right this build knows.
     pub const ALL: u32 = INPUT | MIC | CLIPBOARD | CHANGES | PRIVATE;
 }
 
-/// Bits of [`perms`] kept for later, never given to another right: 4 was the camera.
-pub const RESERVED_PERMS: u32 = 4;
+/// Bits of [`perms`] kept for later, never given to another right: the camera's.
+pub const RESERVED_PERMS: u32 = 1 << 17;
 
 /// The role of a headset ([`Access::role`]): the main one arranges the desktop;
 /// any other value reads as a guest.
@@ -952,7 +974,7 @@ pub fn check_rows(rows: &[Row]) -> Result<(), WireError> {
 
 wire_struct! {
     /// The monitors whose scale the main headset chooses ("Auto", a part, from 0.2.0
-    /// with feature 17): the PC keeps the flag of each, the headset picks the scale
+    /// with feature 22): the PC keeps the flag of each, the headset picks the scale
     /// from how large it shows the monitor (`Request::AutoScale`). Only virtual
     /// monitors; never a display of the PC itself or a window panel.
     #[derive(Debug, Clone, Default, PartialEq, Eq)]
@@ -1016,13 +1038,13 @@ pub struct PcState {
     pub up_wanted: std::collections::BTreeMap<UpKind, UpWanted>,
     pub focus: Option<Focus>,
     pub sound_from: Option<SoundFrom>,
-    /// The monitors in "Auto" (from 0.2.0 with feature 17; an older PC sends none).
+    /// The monitors in "Auto" (from 0.2.0 with feature 22; an older PC sends none).
     pub scale_auto: Option<ScaleAuto>,
 }
 
 /// Tags of the PC's parts, in the order they go: `Displays` first (other parts name its
 /// displays), `Focus` and `SoundFrom` last.
-const PC_PARTS: &[u8] = &[31, 36, 37, 35, 34, 44, 32, 33, 40, 16, 23];
+const PC_PARTS: &[u8] = &[20, 14, 15, 16, 21, 23, 22, 51, 54, 40, 52];
 
 impl PcState {
     /// Whether messages with `tag` are parts of the PC's state.
@@ -1146,7 +1168,7 @@ pub struct HeadsetState {
 }
 
 /// Tags of the headset's parts, in the order they go.
-const HEADSET_PARTS: &[u8] = &[138, 144, 134, 115, 119, 135, 136, 143];
+const HEADSET_PARTS: &[u8] = &[111, 122, 112, 113, 114, 150, 151, 161];
 
 impl HeadsetState {
     /// Whether messages with `tag` are parts of the headset's state.
@@ -1229,7 +1251,7 @@ impl HeadsetState {
             seen.push((part.tag, kind));
             state.apply(msg);
         }
-        if !seen.iter().any(|(tag, _)| *tag == 138) {
+        if !seen.iter().any(|(tag, _)| *tag == 111) {
             return Err(WireError::Invalid(
                 "Open without the headset's capabilities",
             ));
@@ -1311,12 +1333,14 @@ mod tests {
 
     #[test]
     fn unknown_error_codes_read_as_other() {
-        assert_eq!(decode::<ErrorCode>(&[4, 0]), Ok(ErrorCode::LIMIT));
-        let unknown = decode::<ErrorCode>(&[200, 0]).unwrap();
+        assert_eq!(decode::<ErrorCode>(&[101, 0]), Ok(ErrorCode::LIMIT));
+        let unknown = decode::<ErrorCode>(&[250, 0]).unwrap();
         assert_eq!(unknown.known(), ErrorCode::OTHER);
-        assert_eq!(unknown.code(), 200, "kept for the log");
-        assert_eq!(ErrorCode::from_code(14), ErrorCode::BAD_ARGUMENT);
+        assert_eq!(unknown.code(), 250, "kept for the log");
+        assert_eq!(ErrorCode::from_code(3), ErrorCode::BAD_ARGUMENT);
+        assert_eq!(ErrorCode::from_code(500), ErrorCode::NO_WINDOW);
         assert_eq!(ErrorCode::from_code(15), ErrorCode::OTHER);
+        assert_eq!(ErrorCode::from_code(108), ErrorCode::OTHER);
     }
 
     #[test]
