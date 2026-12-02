@@ -1235,45 +1235,72 @@ mod tests {
         std::fs::write(dir.join(File::Profiles.name()), profiles).unwrap();
         let (mut loaded, mut saver) = start_after(&dir, Duration::ZERO);
         assert!(loaded.untouched.is_empty());
-        // The place of the display moves, the keyboard is put elsewhere.
         let three = DisplayKey::new(
             PcId([0x01, 0x23, 0x45, 0x67, 0x89, 0xab, 0xcd, 0xef]),
             DisplayId(3),
         );
-        let moved = Placement {
-            position: glam::Vec3::new(0.5, 1.6, -1.2),
-            ..loaded.desk.arrangement().placements[&three]
-        };
+        let (place, keyboard_place) = (
+            loaded.desk.arrangement().placements[&three],
+            loaded.keyboard.unwrap(),
+        );
         let sizes = std::collections::HashMap::from([(three, (2560, 1440))]);
         let around = loaded.desk.arrangement().center.unwrap();
-        loaded
-            .desk
-            .keep([(three, moved)], &sizes, (around, 1.3, 0.0), false);
-        let keyboard_at = Placement {
-            position: glam::Vec3::new(0.0, 0.9, -0.4),
-            ..loaded.keyboard.unwrap()
-        };
-        for _ in 0..2 {
+        let mut save_all = |loaded: &mut Loaded, place: Placement, keyboard_at: &Placement| {
+            loaded
+                .desk
+                .keep([(three, place)], &sizes, (around, 1.3, 0.0), false);
             saver.save(File::Desk, |out| loaded.desk.write_text(out));
             saver.save(File::Keyboard, |out| {
-                layout::write_keyboard(out, &keyboard_at);
+                layout::write_keyboard(out, keyboard_at);
             });
             saver.save(File::Profiles, |out| {
                 profiles::write_text(out, &loaded.profiles);
             });
             assert!(saver.flush(Duration::from_secs(10)));
+        };
+        // Written from what was read, again and again: the fields stay.
+        for _ in 0..2 {
+            save_all(&mut loaded, place, &keyboard_place);
         }
-        drop(saver);
         assert_eq!(
             read(&dir, File::Desk),
             "format 2\ncenter 0 1.6 0 0.25 up 1\nradius 1.3\ntilt 0\n\
-             0123456789abcdef:3 0.5 1.6 -1.2 0 0 0 1 0.77 2560x1440 roll 0.2\n"
+             0123456789abcdef:3 -0.6 1.6 -1.2 0 0 0 1 0.77 2560x1440 roll 0.2\n"
+        );
+        assert_eq!(read(&dir, File::Keyboard), keyboard);
+        assert_eq!(read(&dir, File::Profiles), profiles);
+        // The place of the display moves, the keyboard is put elsewhere: the lines are
+        // written from something else, and the fields of the old ones go.
+        let moved = Placement {
+            position: glam::Vec3::new(0.5, 1.6, -1.2),
+            ..place
+        };
+        let keyboard_moved = Placement {
+            position: glam::Vec3::new(0.0, 0.9, -0.4),
+            ..keyboard_place
+        };
+        save_all(&mut loaded, moved, &keyboard_moved);
+        assert_eq!(
+            read(&dir, File::Desk),
+            "format 2\ncenter 0 1.6 0 0.25 up 1\nradius 1.3\ntilt 0\n\
+             0123456789abcdef:3 0.5 1.6 -1.2 0 0 0 1 0.77 2560x1440\n"
         );
         assert_eq!(
             read(&dir, File::Keyboard),
-            "format 2\nkeyboard 0 0.9 -0.4 -0.6 0 0 0.8 0.42 hand left\n"
+            "format 2\nkeyboard 0 0.9 -0.4 -0.6 0 0 0.8 0.42\n"
         );
-        assert_eq!(read(&dir, File::Profiles), profiles);
+        // Put back where they were in the same session: the fields do not come back.
+        save_all(&mut loaded, place, &keyboard_place);
+        assert_eq!(
+            read(&dir, File::Desk),
+            "format 2\ncenter 0 1.6 0 0.25 up 1\nradius 1.3\ntilt 0\n\
+             0123456789abcdef:3 -0.6 1.6 -1.2 0 0 0 1 0.77 2560x1440\n"
+        );
+        assert_eq!(
+            read(&dir, File::Keyboard),
+            "format 2\nkeyboard 0 0.8 -0.4 -0.6 0 0 0.8 0.42\n"
+        );
+        drop(saver);
         let _ = std::fs::remove_dir_all(&dir);
     }
 
@@ -1312,7 +1339,7 @@ mod tests {
     }
 
     /// Lines before the first section of `profiles.txt` and sections that are no
-    /// profile (a number that is not one, a number twice, a line it cannot read) are
+    /// profile (a number that is not one, a line it cannot read) are
     /// written back as they were, whatever happens to the profiles: one deleted, one
     /// added.
     #[test]

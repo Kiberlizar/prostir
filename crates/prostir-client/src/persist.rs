@@ -90,26 +90,27 @@ impl fmt::Display for LoadError {
 /// - lines before the first section of `profiles.txt`, where they were (`head_line`);
 /// - the end of a line of fixed length that has more on it than this version reads (a
 ///   field added to a place), put back on the line the version writes for it
-///   (`line_tail`);
-/// - a value for a known key that it does not know (`preset dome`): the line as it was
-///   stands in place of the one this version writes, until the user changes that key
-///   (`unread`).
+///   (`line_tails`), and a value for a known key that it does not know (`preset
+///   dome`): in both the line as it was stands in place of the one this version
+///   writes, for as long as that line is what this version writes for what it read
+///   (`unread`); once the line is written from something else (a place moved, a key
+///   changed) the old one is let go for good, and does not come back with the
+///   value it had.
 #[derive(Debug, Default, Clone, PartialEq, Eq)]
 pub struct Kept {
     head: String,
     tail: String,
-    /// `(start of the line, what follows its own words)`.
-    line_tails: Vec<(String, String)>,
     unread: Vec<Unread>,
 }
 
-/// A value of a known key this version could not read, and so wrote its usual one in
-/// place of: the line as it was is put back for as long as that key has the usual one.
+/// A line this version read less of than it holds, and wrote in its own way: the line
+/// as it was is put back for as long as the line it writes is the one it wrote for what
+/// it read.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Unread {
-    /// The key.
+    /// The first word of the line: a key, or what names the line.
     pub key: String,
-    /// The line this version writes for the key as it was read (its usual value).
+    /// The line this version writes for what it read.
     pub written: String,
     /// The line as it was.
     pub original: String,
@@ -128,10 +129,16 @@ impl Kept {
         self.head.push('\n');
     }
 
-    /// Keeps `rest`, what follows the words this version reads on the line that starts
-    /// with `start` (a key, or the first words of a line), to be put back on that line.
-    pub fn line_tail(&mut self, start: &str, rest: &str) {
-        self.line_tails.push((start.to_owned(), rest.to_owned()));
+    /// Keeps what followed the words this version reads on lines of fixed length:
+    /// `pending` has, for the first word of each line, the words that followed, and
+    /// `written` is the text this version writes of what it read, where the line is.
+    /// Each is put back on its line for as long as the line is written as it is there.
+    pub fn line_tails(&mut self, pending: &[(String, String)], written: &str) {
+        for (key, rest) in pending {
+            if let Some(line) = written.lines().find(|l| l.split(' ').next() == Some(key)) {
+                self.unread(key, line, &format!("{line} {rest}"));
+            }
+        }
     }
 
     /// Keeps `original`, a line of key `key` whose value this version does not read and
@@ -145,10 +152,7 @@ impl Kept {
     }
 
     pub fn is_empty(&self) -> bool {
-        self.head.is_empty()
-            && self.tail.is_empty()
-            && self.line_tails.is_empty()
-            && self.unread.is_empty()
+        self.head.is_empty() && self.tail.is_empty() && self.unread.is_empty()
     }
 
     /// The lines kept for the end of the file, each ending in `\n`.
@@ -163,23 +167,19 @@ impl Kept {
 
     /// The lines kept, for the log: what is kept for the start and the end.
     pub fn count(&self) -> usize {
-        self.head.lines().count()
-            + self.tail.lines().count()
-            + self.line_tails.len()
-            + self.unread.len()
+        self.head.lines().count() + self.tail.lines().count() + self.unread.len()
     }
 
     /// Puts what is kept into `out`, the text a part wrote of the file: the lines for
-    /// the start after its first line, the rest of a line back on it, the line as it
-    /// was in place of one this version wrote for a value it did not read (while it
-    /// still says that value; one the user changed is let go for good), and the lines
-    /// for the end after it all. A file the part wrote nothing of is none, and stays
+    /// the start after its first line, the line as it was in place of one this version
+    /// wrote for what it read of it (while it is still that; one written from something
+    /// else is let go for good), and the lines for the end after it all. A file the part wrote nothing of is none, and stays
     /// so (the format line is what makes a file one).
     pub fn apply(&mut self, out: &mut String) {
         if out.is_empty() {
             return;
         }
-        if self.head.is_empty() && self.line_tails.is_empty() && self.unread.is_empty() {
+        if self.head.is_empty() && self.unread.is_empty() {
             out.push_str(&self.tail);
             return;
         }
@@ -190,25 +190,17 @@ impl Kept {
                 .map_or((line, ""), |body| (body, "\n"));
             let word = body.split(' ').next().unwrap_or("");
             if let Some(at) = self.unread.iter().position(|u| u.key == word) {
-                // Still the usual value: the line as it was. Another: the user's, and
-                // the old line is not to come back.
-                if self.unread.get(at).is_some_and(|u| u.written == body) {
-                    out.push_str(&self.unread[at].original);
+                // Still what was written for what was read: the line as it was.
+                // Another: written from something else, and the old line is not to
+                // come back.
+                if let Some(u) = self.unread.get(at).filter(|u| u.written == body) {
+                    out.push_str(&u.original);
                 } else {
                     self.unread.remove(at);
                     out.push_str(body);
                 }
             } else {
                 out.push_str(body);
-                if let Some((_, rest)) = self.line_tails.iter().find(|(start, _)| {
-                    body == start
-                        || body
-                            .strip_prefix(start.as_str())
-                            .is_some_and(|r| r.starts_with(' '))
-                }) {
-                    out.push(' ');
-                    out.push_str(rest);
-                }
             }
             out.push_str(end);
             if i == 0 {

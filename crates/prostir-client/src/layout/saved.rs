@@ -84,6 +84,8 @@ impl Desk {
         let mut rows = BTreeMap::new();
         let mut tilt_read = false;
         let mut skipped = Skipped::default();
+        // The first word of each line with more on it than is read, and that more.
+        let mut pending: Vec<(String, String)> = Vec::new();
         for (n, line) in persist::body(File::Desk, text)? {
             if line.is_empty() {
                 continue;
@@ -148,18 +150,21 @@ impl Desk {
             };
             match read {
                 Some("") => {}
-                Some(tail) => skipped.kept.line_tail(&head, tail),
+                Some(tail) => pending.push((head, tail.to_owned())),
                 None => skipped.line(n),
             }
         }
-        Ok((
-            Self {
-                saved,
-                cinema,
-                rows,
-            },
-            skipped,
-        ))
+        let desk = Self {
+            saved,
+            cinema,
+            rows,
+        };
+        if !pending.is_empty() {
+            let mut written = String::new();
+            desk.write_text(&mut written);
+            skipped.kept.line_tails(&pending, &written);
+        }
+        Ok((desk, skipped))
     }
 
     /// The desk arrangement as last kept.
@@ -329,6 +334,7 @@ fn parse_rows(text: &str) -> Option<(PcId, Vec<Vec<DisplayKey>>)> {
 /// ```
 pub fn parse_keyboard(text: &str) -> Result<(Option<Placement>, Skipped), LoadError> {
     let mut place = None;
+    let mut pending = Vec::new();
     let mut skipped = Skipped::default();
     for (n, line) in persist::body(File::Keyboard, text)? {
         if line.is_empty() {
@@ -344,11 +350,16 @@ pub fn parse_keyboard(text: &str) -> Result<(Option<Placement>, Skipped), LoadEr
             Some((p, _, tail)) => {
                 place = Some(p);
                 if !tail.is_empty() {
-                    skipped.kept.line_tail("keyboard", tail);
+                    pending.push(("keyboard".to_owned(), tail.to_owned()));
                 }
             }
             None => skipped.line(n),
         }
+    }
+    if let Some(place) = place.filter(|_| !pending.is_empty()) {
+        let mut written = String::new();
+        write_keyboard(&mut written, &place);
+        skipped.kept.line_tails(&pending, &written);
     }
     Ok((place, skipped))
 }

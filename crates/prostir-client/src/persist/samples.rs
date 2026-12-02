@@ -566,22 +566,15 @@ fn whatever_the_files_hold_is_read_and_settles() {
 }
 
 /// What is written of a file (`once`) is read as itself: written again it is the same
-/// model. Only `profiles.txt` may take one more round: a section that was passed over
-/// for a number a section before it had is a profile once the numbers after the
-/// profiles written are free of it.
+/// model, and the same after that.
 fn settles(file: File, once: &str) -> Result<(), String> {
     let again =
         |text: &str| rewrite(file, text).map_err(|e| format!("not read again ({e}):\n{text}"));
     let twice = again(once)?;
-    if file != File::Profiles && !same_model(&twice, once) {
+    if !same_model(&twice, once) {
         return Err(format!("once:\n{once}\ntwice:\n{twice}"));
     }
-    let thrice = again(&twice)?;
-    if same_model(&thrice, &twice) {
-        Ok(())
-    } else {
-        Err(format!("twice:\n{twice}\nthrice:\n{thrice}"))
-    }
+    Ok(())
 }
 
 /// The text of a file that is not any of the samples' kind, made of pieces only: no
