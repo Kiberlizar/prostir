@@ -471,8 +471,10 @@ After the Noise handshake, everything travels in records:
   of a direction (`n` from 0, its nonce) is encrypted with key `k(floor(n / 2^20))`,
   where `k(0)` is the key the handshake gave that direction and `k(i + 1)` is Noise
   `REKEY(k(i))` (section 4.2 of the Noise specification: the first 32 bytes of
-  encrypting 32 zero bytes under `k(i)` with nonce 2^64-1 and no associated data). So
-  records 0 to 1048575 use `k(0)`, record 1048576 is the first under `k(1)`, and so on.
+  encrypting 32 zero bytes under `k(i)` with nonce 2^64-1 and no associated data; that
+  nonce is encoded as every record's, 32 zero bits and then the 64-bit counter
+  big-endian, here `00000000 ffffffffffffffff`). So records 0 to 1048575 use `k(0)`,
+  record 1048576 is the first under `k(1)`, and so on.
   Each side changes a direction's key right after the record numbered `i * 2^20 - 1` is
   encrypted (sending) or decrypted and authenticated (receiving). The nonce goes on
   counting across the change; it never starts over. Every record counts, empty ones and

@@ -949,9 +949,21 @@ fn development_revisions() {
     assert_eq!(revision_of("0.2.0-dev+p7"), Some(7));
     assert_eq!(revision_of("0.2.0"), None);
     assert_eq!(revision_of("0.2.0-dev+px"), None);
+    assert_eq!(revision_of("0.2.0-dev+p7r64"), Some(7));
     if let Some(n) = PROTO_REVISION {
-        assert_eq!(ours, format!("0.2.0-dev+p{n}"));
-        assert!(!same_revision(&format!("0.2.0-dev+p{}", n + 1)));
+        let often = cfg!(feature = "rekey-often");
+        let mark = if often { "r64" } else { "" };
+        assert_eq!(ours, format!("0.2.0-dev+p{n}{mark}"));
+        assert!(!same_revision(&format!("0.2.0-dev+p{}{mark}", n + 1)));
+        // Keys that change every 64 records (the end-to-end build) and every 2^20 do
+        // not meet: each turns the other away.
+        let other = if often { "" } else { "r64" };
+        assert!(!same_revision(&format!("0.2.0-dev+p{n}{other}")));
+        assert!(!same_revision(&format!("0.2.0-dev+p{n}r65536")));
+        assert!(!peer_is_newer(
+            PROTOCOL_VERSION,
+            &format!("0.2.0-dev+p{n}{other}")
+        ));
         assert!(
             !same_revision("0.2.0"),
             "a released build reads other messages"

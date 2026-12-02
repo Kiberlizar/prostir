@@ -78,32 +78,52 @@ pub fn compatible(version: u32, min: u32) -> bool {
 /// The revision of the messages on a development branch, raised with every change of
 /// them there that an older development build cannot skip (a message it knows read
 /// differently; a new message it skips is not one), and with every change of how
-/// records are encrypted (7: keys change every [`link::tcp::REKEY_EVERY`] records). Two development builds both say [`PROTOCOL_VERSION`] but may read
-/// different messages: the revision in their app versions ([`app_version`]) lets the
-/// PC turn a build of another revision away with a clear word instead of a session
-/// that fails to parse. `None` in released builds, where the protocol version alone
-/// decides.
+/// records are encrypted (7: keys change every [`link::tcp::REKEY_EVERY`] records).
+/// Two development builds both say [`PROTOCOL_VERSION`] but may read different
+/// messages: the revision in their app versions ([`app_version`]) lets the PC turn a
+/// build of another revision away with a clear word instead of a session that fails to
+/// parse. `None` in released builds, where the protocol version alone decides.
 pub const PROTO_REVISION: Option<u32> = Some(7);
 
+/// What a development build says after its revision when its keys change every 64
+/// records (feature `rekey-often`, for the end-to-end tests): `r64`, so that it and
+/// any other build turn each other away at `Hello` instead of failing to decrypt at
+/// the 64th record. Nothing in every other build.
+const REKEY_MARK: &str = if cfg!(feature = "rekey-often") {
+    "r64"
+} else {
+    ""
+};
+
 /// The app version this build says in the handshake: `base` (the crate version), with
-/// `-dev+pN` on a development branch (see [`PROTO_REVISION`]).
+/// `-dev+pN` on a development branch (see [`PROTO_REVISION`]), and `r64` after it in a
+/// build whose keys change often (see `REKEY_MARK`).
 pub fn app_version(base: &str) -> String {
     match PROTO_REVISION {
-        Some(n) => format!("{base}-dev+p{n}"),
+        Some(n) => format!("{base}-dev+p{n}{REKEY_MARK}"),
         None => base.to_owned(),
     }
+}
+
+/// A development build's revision and what follows it (`0.2.0-dev+p7r64` gives 7 and
+/// `r64`); `None` for a released build.
+fn tag_of(app: &str) -> Option<(u32, &str)> {
+    let tag = app.rsplit_once("+p")?.1;
+    let digits = tag.find(|c: char| !c.is_ascii_digit()).unwrap_or(tag.len());
+    Some((tag[..digits].parse().ok()?, &tag[digits..]))
 }
 
 /// The message revision a peer's app version carries (`0.2.0-dev+p5` gives 5); `None`
 /// for a released build.
 pub fn revision_of(app: &str) -> Option<u32> {
-    app.rsplit_once("+p")?.1.parse().ok()
+    tag_of(app).map(|(n, _)| n)
 }
 
 /// Whether a peer that said `app` reads the messages this build sends. A released
-/// build does not look; a development build needs the same revision.
+/// build does not look; a development build needs the same revision, and keys that
+/// change as often as its own.
 pub fn same_revision(app: &str) -> bool {
-    PROTO_REVISION.is_none_or(|ours| revision_of(app) == Some(ours))
+    PROTO_REVISION.is_none_or(|ours| tag_of(app) == Some((ours, REKEY_MARK)))
 }
 
 /// Whether a peer that turned this build away (its protocol and app version) is the

@@ -16,7 +16,10 @@ use crate::{SOON, START, TWO_MONITORS, session, worn};
 
 /// The limit this build was made with: small, or nothing here crosses it.
 fn small_limit() -> u64 {
-    assert_eq!(REKEY_EVERY, 64, "the end-to-end build changes keys often");
+    assert_eq!(
+        REKEY_EVERY, 64,
+        "run with `cargo e2e`: it builds with keys that change often"
+    );
     REKEY_EVERY
 }
 

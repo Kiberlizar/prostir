@@ -10,10 +10,10 @@ rust-version.workspace = true
 description = "Wire protocol between the Prostir host (KDE Plasma 6 or Hyprland) and the Meta Quest 3 or 3S client"
 
 [features]
-# For the end-to-end tests only (prostir's `fake-desktop` turns it on): the keys of the
-# connection change every 64 records instead of every 2^20 (see `link::tcp::REKEY_EVERY`),
-# so a short session crosses the limit many times. Never in releases: such a build cannot
-# talk to any other past its 64th record.
+# For the end-to-end tests only (`cargo e2e` turns it on): the keys of the connection
+# change every 64 records instead of every 2^20 (see `link::tcp::REKEY_EVERY`), so a
+# short session crosses the limit many times. Never in releases: such a build says so in
+# its app version (`+p7r64`), and other development builds turn it away at `Hello`.
 rekey-often = []
 
 [dependencies]
@@ -22,6 +22,11 @@ hmac = "0.12"
 sha2 = "0.10"
 snow = "0.10"
 spake2 = "0.4"
+
+[dev-dependencies]
+# AES-GCM straight, to check the key changes against the Noise specification apart from
+# `snow` (the same crate `snow` uses).
+aes-gcm = { version = "0.10", default-features = false, features = ["aes"] }
 
 [lints]
 workspace = true

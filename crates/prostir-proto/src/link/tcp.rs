@@ -44,6 +44,11 @@ pub const REKEY_EVERY: u64 = if cfg!(feature = "rekey-often") {
 } else {
     1 << 20
 };
+// The protocol's number (PROTOCOL.md), and the one the app version's `r64` names.
+#[cfg(not(feature = "rekey-often"))]
+const _: () = assert!(REKEY_EVERY == 1 << 20);
+#[cfg(feature = "rekey-often")]
+const _: () = assert!(REKEY_EVERY == 64);
 
 /// Socket settings that need system calls this crate does not make (it has no unsafe
 /// code): keepalive, `TCP_USER_TIMEOUT`, `TCP_NOTSENT_LOWAT`, pacing. Each app's
@@ -524,6 +529,62 @@ mod tests {
                 let len = seal.seal(b"next one", &mut record).unwrap();
                 let mut plain = [0u8; 8 + 16];
                 assert!(open.open(&record[..len], &mut plain).is_err());
+            }
+        }
+    }
+
+    /// AES-256-GCM as Noise uses it, without `snow`: the nonce is 32 zero bits, then
+    /// the 64-bit counter big-endian; no associated data. `data` is sealed in place,
+    /// its tag after it.
+    fn aes_gcm(key: &[u8; 32], nonce: u64, data: &mut Vec<u8>) {
+        use aes_gcm::aead::{AeadInPlace, KeyInit};
+        let mut n = [0u8; 12];
+        n[4..].copy_from_slice(&nonce.to_be_bytes());
+        let cipher = aes_gcm::Aes256Gcm::new(key.into());
+        let tag = cipher
+            .encrypt_in_place_detached(&n.into(), &[], data)
+            .unwrap();
+        data.extend_from_slice(&tag);
+    }
+
+    /// Noise's `REKEY(k)` (specification, section 4.2): the first 32 bytes of 32 zero
+    /// bytes encrypted under `k` with nonce 2^64-1.
+    fn next_key(key: &[u8; 32]) -> [u8; 32] {
+        let mut data = vec![0u8; 32];
+        aes_gcm(key, u64::MAX, &mut data);
+        data[..32].try_into().unwrap()
+    }
+
+    /// Records `REKEY_EVERY - 1` and `REKEY_EVERY` as the specification makes them,
+    /// with the key changed apart from `snow`, open at our end and are what our end
+    /// seals, in both directions. Both directions start from one known key (set over
+    /// the handshake's), so the changed key is a known answer too.
+    #[test]
+    fn the_key_change_is_noises_rekey() {
+        let k0 = [7u8; 32];
+        let k1 = next_key(&k0);
+        assert_eq!(
+            crate::secure::to_hex(&k1),
+            "f590782fc76a17d3847d154b6418cbf8a061f73ed7fd25db47b2e9b0cfb4b7c3",
+            "REKEY of 32 bytes of 7 (as OpenSSL computes it too)"
+        );
+        let e = REKEY_EVERY;
+        for from_headset in [true, false] {
+            let (mut seal, mut open) = direction(from_headset, e - 1, e, e);
+            for keys in [&seal.keys, &open.keys] {
+                keys.write().unwrap().rekey_manually(Some(&k0), Some(&k0));
+            }
+            for (n, key) in [(e - 1, &k0), (e, &k1)] {
+                let mut theirs = format!("record {n}").into_bytes();
+                aes_gcm(key, n, &mut theirs);
+                let mut ours = [0u8; 64];
+                let len = seal
+                    .seal(format!("record {n}").as_bytes(), &mut ours)
+                    .unwrap();
+                assert_eq!(ours[..len], theirs, "record {n} sealed");
+                let mut plain = [0u8; 64];
+                let len = open.open(&theirs, &mut plain).unwrap();
+                assert_eq!(plain[..len], *format!("record {n}").as_bytes());
             }
         }
     }
