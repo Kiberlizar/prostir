@@ -613,7 +613,7 @@ wire_enum! {
     }
 }
 
-////// Tags kept for a later way to number messages past what a `u8` holds ("an extension:
+/// Tags kept for a later way to number messages past what a `u8` holds ("an extension:
 /// a `u16` number follows"), never to be given to a message: 100 from the PC, 255 from
 /// the headset. A reader skips them as any tag it does not know.
 pub const RESERVED_HOST_TAGS: &[u8] = &[100];
