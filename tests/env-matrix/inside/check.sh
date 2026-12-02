@@ -252,7 +252,13 @@ if [ "$COMP" = sway ]; then
     after="$(rect_of "$mine")"
     rep sway_rect_before_reload "$before"
     rep sway_rect_after_reload "$after"
-    [ -n "$mine" ] && [ "$before" = "$after" ] && rep sway_reload_kept yes || rep sway_reload_kept no
+    # Kept, and kept by Prostir giving its settings again (not by chance).
+    if [ -n "$mine" ] && [ "$before" = "$after" ] \
+        && grep -q 'Sway reloaded its config: restoring' "$OUT/prostir.log"; then
+        rep sway_reload_kept yes
+    else
+        rep sway_reload_kept no
+    fi
 fi
 pw-cli ls Node >"$OUT/pw-nodes.txt" 2>&1
 wait "$PID_probe"
@@ -304,7 +310,12 @@ if [ "$COMP" = sway ]; then
     # Quitting: nothing of Prostir's stays.
     kill -TERM "$PID_again"
     wait_for 15 bash -c "! kill -0 $PID_again"
-    [ -s "$OWNED" ] && rep sway_list_after_quit kept || rep sway_list_after_quit empty
+    if [ -s "$OWNED" ]; then
+        rep sway_list_after_quit kept
+        sway_ok=no
+    else
+        rep sway_list_after_quit empty
+    fi
     [ "$gone" = yes ] && [ "$still" -gt 0 ] && swaymsg -p -t get_outputs | grep -q "Output $other " || sway_ok=no
     # Sway quitting (the session ends) while a headset is connected: Prostir quits
     # with it.

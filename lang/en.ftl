@@ -156,7 +156,7 @@ pc-kde-not-offered = KWin does not offer its screencast interface to Prostir. If
 
 ## src/platform/linux/sway/mod.rs
 
-pc-sway-no-screencopy = Sway does not let Prostir capture its outputs (wlr-screencopy), so no virtual monitors can be added. The displays of this PC can still be shown.
+pc-sway-no-screencopy = Sway does not let Prostir capture its outputs (wlr-screencopy), so neither virtual monitors nor the displays of this PC can be shown.
 
 ## src/platform/linux/desktop.rs
 

@@ -20,7 +20,8 @@ IMAGE="${1:-arch}"
 TARGET="${CARGO_TARGET_DIR:-$ROOT/target}"
 OUT="${ENVMATRIX_OUT:-$HOME/.cache/prostir-build/envmatrix-out}/$IMAGE-sway-host"
 case "$IMAGE" in
-arch) install='pacman -Sy --noconfirm --needed sway grim >/dev/null' ;;
+# The whole system up to date with Sway (Arch has no partial upgrades).
+arch) install='pacman -Syu --noconfirm --needed sway grim >/dev/null' ;;
 fedora*) install='dnf install -y -q sway grim >/dev/null' ;;
 debian* | ubuntu*) install='apt-get update -qq && apt-get install -y -qq sway grim >/dev/null' ;;
 *) echo "unknown image $IMAGE" >&2; exit 2 ;;

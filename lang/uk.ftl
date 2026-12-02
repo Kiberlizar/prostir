@@ -147,7 +147,7 @@ pc-kde-not-offered = KWin не пропонує Prostir свій інтерфе�
 
 ## src/platform/linux/sway/mod.rs
 
-pc-sway-no-screencopy = Sway не дає Prostir захоплювати свої виходи (wlr-screencopy), тож віртуальні монітори додати не можна. Дисплеї цього ПК показувати можна.
+pc-sway-no-screencopy = Sway не дає Prostir захоплювати свої виходи (wlr-screencopy), тож показати не можна ні віртуальні монітори, ні дисплеї цього ПК.
 
 ## src/platform/linux/desktop.rs
 
