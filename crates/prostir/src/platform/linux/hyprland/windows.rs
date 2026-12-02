@@ -145,6 +145,8 @@ fn client(c: &Value, monitors: &[(i64, String, f64)]) -> Option<(i64, AppWindow)
     Some((
         rank,
         AppWindow {
+            // Hyprland gives every window an address; empty only keeps a client that
+            // has none from being skipped, as before.
             id: c
                 .get("address")
                 .and_then(Value::as_str)

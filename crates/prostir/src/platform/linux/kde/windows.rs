@@ -273,6 +273,8 @@ fn windows_script() -> String {
          var seen = {{}};
          function add(w) {{
            if (!w || !w.normalWindow || !w.output) return;
+           // KWin gives every window an internalId; empty only keeps a window that has
+           // none from being left out.
            var id = w.internalId ? w.internalId.toString() : '';
            if (id !== '') {{
              if (seen[id]) return;

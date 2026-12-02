@@ -12,13 +12,18 @@
 //! - The window stays chosen, by its id, while it exists and is not minimised, and its
 //!   program plays. Clicking or raising another window of the program changes nothing,
 //!   and a window that moves takes the direction with it. It is chosen again when a new
-//!   window of the program appears, or another one becomes full screen, but only while the
-//!   chosen one is not full screen itself.
-//! - Of several programs that play, the stream that started playing last wins, if its
-//!   program has a window. A stream that has only just started takes the direction from
-//!   another one only once it has played in two looks in a row, so that a short sound of
+//!   window of the program appears, or another one becomes full screen (a minimised one
+//!   that is restored counts), but only while the chosen one is not full screen itself.
+//! - Of several programs that play, the one that started playing last wins, if it has a
+//!   window. A program that has only just started takes the direction from another one
+//!   only once it has played in two looks in a row, so that a short sound of
 //!   notification does not turn it; with nothing chosen before, at once. When it stops,
-//!   the direction goes back to the stream before it and to the window it had.
+//!   the direction goes back to the program before it and to the window it had.
+//!
+//! The unit is the program, not the stream: a browser or a player opens a new stream
+//! (with a new index) for each video or track, and a program may play several at once.
+//! A program has played since its first look as long as one of its streams plays, and
+//! it is not lost by one look without any (the gap between two tracks).
 
 use std::collections::HashMap;
 
@@ -27,8 +32,9 @@ use crate::platform::{AppWindow, OutputKey};
 /// A stream that is playing.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Playing {
-    /// Its index in PulseAudio (the sink input's): what it is called for as long as it
-    /// exists.
+    /// Its index in PulseAudio (the sink input's). Never reused while the sound system
+    /// runs, and a program gets a new one for each track, so it only tells streams of
+    /// one look apart.
     pub index: u32,
     /// The process that plays it (0 when not known).
     pub pid: u32,
@@ -46,37 +52,42 @@ enum Program {
     Class(String),
 }
 
-/// What is known of a stream that plays.
+/// What is known of a program that plays (or played at the look before).
 #[derive(Debug)]
-struct Stream {
-    /// The look at which it was first seen playing, with no break since.
+struct Known {
+    /// The look at which it began to play: one of its streams has played in every look
+    /// since, but for gaps of one look.
     first_look: u64,
-    /// Who plays it, to tell it from another stream that gets the index later.
-    pid: u32,
-    name: String,
+    /// The look at which one of its streams played last.
+    last_seen: u64,
+    /// How many looks in a row one of its streams has played (2 is all that counts).
+    streak: u8,
+    /// The highest index of its streams at that look: of programs that began at the same
+    /// look, the one with the higher index goes first.
+    index: u32,
+    /// The window chosen for it.
+    chosen: Chosen,
 }
 
 /// The window chosen for a program, and what its windows were like at the last look.
 #[derive(Debug)]
 struct Chosen {
     window: String,
-    /// Window id to whether it was full screen.
+    /// Window id to whether it was full screen and not minimised.
     seen: HashMap<String, bool>,
 }
 
 /// What it remembers between looks. Everything in it is about what plays and what exists
-/// at the last look: what is gone is dropped at the next one.
+/// at the last look or the one before: what is gone is dropped at the next one.
 #[derive(Debug, Default)]
 pub struct Chooser {
     /// Looks made so far.
     looks: u64,
-    /// Streams that played at the last look, by index.
-    streams: HashMap<u32, Stream>,
-    /// The chosen window of each program that plays and has windows.
-    programs: HashMap<Program, Chosen>,
-    /// The stream that gave the direction at the last look: its index and the look it
-    /// started at (an index that comes back for another stream is not the same stream).
-    leader: Option<(u32, u64)>,
+    /// The programs that played at the last look, and those that played at the one before
+    /// it and not at the last (kept for that one look).
+    programs: HashMap<Program, Known>,
+    /// The program that gave the direction at the last look.
+    leader: Option<Program>,
 }
 
 impl Chooser {
@@ -92,61 +103,88 @@ impl Chooser {
         self.looks += 1;
         let now = self.looks;
 
-        // A stream that was not here at the last look started playing now, even where
-        // its index is an old one (it was paused, or it is another program's). A stream
-        // that was is the same, and keeps the look it started at.
-        let before = std::mem::take(&mut self.streams);
+        // The programs that play and have a window, with those windows and the highest
+        // index of their streams. A program with no window is not here: it never wins
+        // and never holds up one that has one.
+        let mut active: HashMap<Program, (Vec<&AppWindow>, u32)> = HashMap::new();
         for p in playing {
-            let first_look = match before.get(&p.index) {
-                Some(old) if old.pid == p.pid && old.name == p.name => old.first_look,
-                _ => now,
-            };
-            let stream = Stream {
-                first_look,
-                pid: p.pid,
-                name: p.name.clone(),
-            };
-            self.streams.insert(p.index, stream);
+            if let Some((program, own)) = locate(p.pid, &p.name, windows, parent) {
+                let entry = active.entry(program).or_insert((own, p.index));
+                entry.1 = entry.1.max(p.index);
+            }
         }
 
-        // The streams whose program has a window, with the windows of that program.
-        let mut windowed: Vec<(u64, u32, Program)> = Vec::new();
-        let mut found: HashMap<Program, Vec<&AppWindow>> = HashMap::new();
-        for (&index, stream) in &self.streams {
-            let Some((program, own)) = locate(stream.pid, &stream.name, windows, parent) else {
-                continue;
-            };
-            found.entry(program.clone()).or_insert(own);
-            windowed.push((stream.first_look, index, program));
-        }
-        // The one that started last first; of those that started at the same look, the
-        // higher index.
-        windowed.sort_by_key(|(first_look, index, _)| std::cmp::Reverse((*first_look, *index)));
-
-        // The window of each program that plays, kept or chosen again.
-        let before = std::mem::take(&mut self.programs);
+        // Each program's window, kept or chosen again. A program that played at the last
+        // look and has no stream now is kept for this one look: a player that opens
+        // the next track has none for a moment, and that must not change the direction.
+        // What `before` still has after this is two looks old or more, and is dropped.
+        let mut before = std::mem::take(&mut self.programs);
         let mut outputs: HashMap<Program, OutputKey> = HashMap::new();
-        for (program, own) in &found {
-            let Some((window, chosen)) = choose(before.get(program), own) else {
+        for (program, (own, index)) in &active {
+            let old = before.remove(program);
+            let Some((window, chosen)) = choose(old.as_ref().map(|k| &k.chosen), own) else {
                 continue;
             };
             outputs.insert(program.clone(), window.output.clone());
-            self.programs.insert(program.clone(), chosen);
+            let known = match old {
+                Some(old) if old.last_seen + 1 == now => Known {
+                    streak: old.streak.saturating_add(1).min(2),
+                    last_seen: now,
+                    index: *index,
+                    chosen,
+                    ..old
+                },
+                // New, or back after a gap of one look: it began at the first look it
+                // had, but its run of looks in a row starts again.
+                old => Known {
+                    first_look: old.map_or(now, |k| k.first_look),
+                    last_seen: now,
+                    streak: 1,
+                    index: *index,
+                    chosen,
+                },
+            };
+            self.programs.insert(program.clone(), known);
+        }
+        for (program, old) in before {
+            if old.last_seen + 1 != now {
+                continue;
+            }
+            let own = windows_of(&program, windows);
+            let Some((window, chosen)) = choose(Some(&old.chosen), &own) else {
+                continue;
+            };
+            outputs.insert(program.clone(), window.output.clone());
+            self.programs.insert(program, Known { chosen, ..old });
         }
 
-        // The stream that gives the direction is the one that started last. One that
+        // The program that gives the direction is the one that started last. One that
         // has played in this look only (a short sound, say) does not take it from the
-        // stream that has it, unless nothing had it, or that stream has stopped and no
-        // older one is left.
-        let leader = match self.leader {
-            None => windowed.first(),
-            Some(held) => windowed
+        // program that has it, unless nothing had it, or that program has stopped for
+        // more than a look and no older one is left. A program that has it and has just
+        // none for a look keeps it (the gap between two tracks).
+        let mut order: Vec<(u64, u32, &Program, bool)> = self
+            .programs
+            .iter()
+            .filter(|(program, known)| {
+                known.last_seen == now || self.leader.as_ref() == Some(*program)
+            })
+            .map(|(program, known)| (known.first_look, known.index, program, known.streak >= 2))
+            .collect();
+        order.sort_by_key(|(first_look, index, _, _)| std::cmp::Reverse((*first_look, *index)));
+        let leader = match &self.leader {
+            None => order.first(),
+            Some(held) => order
                 .iter()
-                .find(|(first_look, index, _)| (*index, *first_look) == held || *first_look < now)
-                .or_else(|| windowed.first()),
+                .find(|(_, _, program, ready)| *program == held || *ready)
+                .or_else(|| order.first()),
         };
-        self.leader = leader.map(|(first_look, index, _)| (*index, *first_look));
-        leader.and_then(|(_, _, program)| outputs.get(program).cloned())
+        let leader = leader.map(|(_, _, program, _)| (*program).clone());
+        let output = leader
+            .as_ref()
+            .and_then(|program| outputs.get(program).cloned());
+        self.leader = leader;
+        output
     }
 }
 
@@ -162,9 +200,10 @@ fn locate<'a>(
     let mut process = (pid > 0).then_some(pid);
     for _ in 0..6 {
         let Some(id) = process else { break };
-        let own: Vec<_> = windows.iter().filter(|w| w.pid == id).collect();
+        let program = Program::Process(id);
+        let own = windows_of(&program, windows);
         if !own.is_empty() {
-            return Some((Program::Process(id), own));
+            return Some((program, own));
         }
         process = parent(id).filter(|&p| p > 1);
     }
@@ -173,18 +212,27 @@ fn locate<'a>(
     if name.is_empty() {
         return None;
     }
-    let own: Vec<_> = windows
-        .iter()
-        .filter(|w| {
-            let class = w.class.to_lowercase();
-            !class.is_empty() && (class.contains(&name) || name.contains(&class))
-        })
-        .collect();
-    (!own.is_empty()).then_some((Program::Class(name), own))
+    let program = Program::Class(name);
+    let own = windows_of(&program, windows);
+    (!own.is_empty()).then_some((program, own))
+}
+
+/// The windows of a program, in the order of `windows`.
+fn windows_of<'a>(program: &Program, windows: &'a [AppWindow]) -> Vec<&'a AppWindow> {
+    match program {
+        Program::Process(id) => windows.iter().filter(|w| w.pid == *id).collect(),
+        Program::Class(name) => windows
+            .iter()
+            .filter(|w| {
+                let class = w.class.to_lowercase();
+                !class.is_empty() && (class.contains(name) || name.contains(&class))
+            })
+            .collect(),
+    }
 }
 
 /// The window of a program: the one it had (`was`) while it fits, else the best of its
-/// windows `own` (never empty), and what to remember. `None` for no windows.
+/// windows `own`, and what to remember. `None` for no windows.
 fn choose<'a>(was: Option<&Chosen>, own: &[&'a AppWindow]) -> Option<(&'a AppWindow, Chosen)> {
     // Not minimised, then full screen, then the first in the list.
     let best = *own
@@ -208,7 +256,7 @@ fn choose<'a>(was: Option<&Chosen>, own: &[&'a AppWindow]) -> Option<(&'a AppWin
         }
         None => best,
     };
-    let seen = own.iter().map(|w| (w.id.clone(), w.fullscreen)).collect();
+    let seen = own.iter().map(|w| (w.id.clone(), shows_full(w))).collect();
     let chosen = Chosen {
         window: window.id.clone(),
         seen,
@@ -216,11 +264,17 @@ fn choose<'a>(was: Option<&Chosen>, own: &[&'a AppWindow]) -> Option<(&'a AppWin
     Some((window, chosen))
 }
 
+/// Whether a window fills its output in view: a minimised one does not, so that it
+/// counts as becoming full screen when it is restored.
+fn shows_full(w: &AppWindow) -> bool {
+    w.fullscreen && !w.minimised
+}
+
 /// Whether a window of `own` is new since the last look, or has become full screen.
 fn stirred(was: &Chosen, own: &[&AppWindow]) -> bool {
     own.iter().any(|w| match was.seen.get(&w.id) {
         None => true,
-        Some(&full) => w.fullscreen && !full,
+        Some(&full) => shows_full(w) && !full,
     })
 }
 
@@ -467,7 +521,11 @@ mod tests {
             look(&mut c, &[telegram(1), nobody.clone()], &list),
             Some("DP-1".into())
         );
-        // Alone, it gives nothing.
+        // Alone, it gives nothing (after the one look that the direction is kept for).
+        assert_eq!(
+            look(&mut c, std::slice::from_ref(&nobody), &list),
+            Some("DP-1".into())
+        );
         assert_eq!(look(&mut c, std::slice::from_ref(&nobody), &list), None);
         // And it does not hold up one that has a window, at once, as nothing was chosen.
         assert_eq!(
@@ -514,9 +572,21 @@ mod tests {
         // One look of a notification, then it is gone.
         assert_eq!(look(&mut c, &[call(), video()], &list), Some("DP-1".into()));
         assert_eq!(look(&mut c, &[call()], &list), Some("DP-1".into()));
-        // It comes again: a new start, so one look is not enough again.
+        // It comes again: one look is not enough again.
         assert_eq!(look(&mut c, &[call(), video()], &list), Some("DP-1".into()));
         assert_eq!(look(&mut c, &[call()], &list), Some("DP-1".into()));
+    }
+
+    #[test]
+    fn a_sound_that_comes_every_other_look_never_turns_the_direction() {
+        // The gap that is not held against a program does not make a run of looks.
+        let list = two_programs();
+        let mut c = Chooser::default();
+        assert_eq!(look(&mut c, &[call()], &list), Some("DP-1".into()));
+        for _ in 0..6 {
+            assert_eq!(look(&mut c, &[call(), video()], &list), Some("DP-1".into()));
+            assert_eq!(look(&mut c, &[call()], &list), Some("DP-1".into()));
+        }
     }
 
     #[test]
@@ -550,15 +620,16 @@ mod tests {
     }
 
     #[test]
-    fn a_stream_that_plays_again_after_a_pause_started_later_than_a_higher_index() {
+    fn a_program_that_plays_again_after_a_pause_started_later_than_a_higher_index() {
         let list = two_programs();
         let mut c = Chooser::default();
-        // The video (index 11) plays all along; the call (index 10) is paused and plays
-        // again, so it started later even though its index is the lower.
+        // The video (index 11) plays all along; the call (index 10) is paused for two
+        // looks and plays again, so it started later even though its index is the lower.
         assert_eq!(look(&mut c, &[video()], &list), Some("DP-2".into()));
         assert_eq!(look(&mut c, &[video(), call()], &list), Some("DP-2".into()));
         assert_eq!(look(&mut c, &[video(), call()], &list), Some("DP-1".into()));
-        // The call pauses, the video goes on: the video again.
+        // The call pauses: the direction stays for one look, then the video has it.
+        assert_eq!(look(&mut c, &[video()], &list), Some("DP-1".into()));
         assert_eq!(look(&mut c, &[video()], &list), Some("DP-2".into()));
         // The call plays again: later than the video by now. Two looks.
         assert_eq!(look(&mut c, &[video(), call()], &list), Some("DP-2".into()));
@@ -566,15 +637,85 @@ mod tests {
     }
 
     #[test]
-    fn when_the_newer_stream_stops_the_direction_goes_back_to_the_older_one() {
+    fn when_the_newer_program_stops_the_direction_goes_back_to_the_older_one() {
         let list = two_programs();
         let mut c = Chooser::default();
         assert_eq!(look(&mut c, &[call()], &list), Some("DP-1".into()));
         assert_eq!(look(&mut c, &[call(), video()], &list), Some("DP-1".into()));
         assert_eq!(look(&mut c, &[call(), video()], &list), Some("DP-2".into()));
-        // The video stops: back to the call at once.
+        // The video has no stream for one look (as between two tracks): it keeps the
+        // direction. Longer than that, the direction goes back to the call.
+        assert_eq!(look(&mut c, &[call()], &list), Some("DP-2".into()));
         assert_eq!(look(&mut c, &[call()], &list), Some("DP-1".into()));
         assert_eq!(look(&mut c, &[call()], &list), Some("DP-1".into()));
+    }
+
+    #[test]
+    fn a_video_whose_stream_is_replaced_keeps_the_direction() {
+        let list = two_programs();
+        // A player opens a new stream (a new index) for each track.
+        let track = |index| stream(index, 300, "mpv");
+        let mut c = Chooser::default();
+        assert_eq!(look(&mut c, &[call()], &list), Some("DP-1".into()));
+        assert_eq!(
+            look(&mut c, &[call(), track(11)], &list),
+            Some("DP-1".into())
+        );
+        assert_eq!(
+            look(&mut c, &[call(), track(11)], &list),
+            Some("DP-2".into())
+        );
+        // The next track starts as the last one ends, at once and with a look with no
+        // stream between two others: at no look does the output change.
+        let looks = [
+            vec![call(), track(11), track(12)],
+            vec![call(), track(12)],
+            vec![call(), track(12)],
+            vec![call()],
+            vec![call(), track(13)],
+            vec![call(), track(13)],
+            vec![call(), track(14)],
+        ];
+        for streams in &looks {
+            assert_eq!(look(&mut c, streams, &list), Some("DP-2".into()));
+        }
+    }
+
+    #[test]
+    fn a_second_stream_of_the_older_program_does_not_take_the_direction() {
+        let list = two_programs();
+        let mut c = Chooser::default();
+        assert_eq!(look(&mut c, &[call()], &list), Some("DP-1".into()));
+        assert_eq!(look(&mut c, &[call(), video()], &list), Some("DP-1".into()));
+        assert_eq!(look(&mut c, &[call(), video()], &list), Some("DP-2".into()));
+        // A sound of the call lasts for four looks, and then another: the call is the
+        // older program, and the video that started later keeps the direction.
+        let sound = stream(13, 200, "discord");
+        let more = stream(14, 200, "discord");
+        for streams in [
+            vec![call(), sound.clone(), video()],
+            vec![call(), sound.clone(), video()],
+            vec![call(), sound, video()],
+            vec![call(), more.clone(), video()],
+            vec![call(), more, video()],
+        ] {
+            assert_eq!(look(&mut c, &streams, &list), Some("DP-2".into()));
+        }
+    }
+
+    #[test]
+    fn a_program_that_stops_for_longer_than_the_gap_loses_the_direction() {
+        let list = two_programs();
+        let mut c = Chooser::default();
+        assert_eq!(look(&mut c, &[call()], &list), Some("DP-1".into()));
+        assert_eq!(look(&mut c, &[call(), video()], &list), Some("DP-1".into()));
+        assert_eq!(look(&mut c, &[call(), video()], &list), Some("DP-2".into()));
+        // Two looks with no stream of the video: it is lost, and when it plays again it
+        // is a start like any other.
+        assert_eq!(look(&mut c, &[call()], &list), Some("DP-2".into()));
+        assert_eq!(look(&mut c, &[call()], &list), Some("DP-1".into()));
+        assert_eq!(look(&mut c, &[call(), video()], &list), Some("DP-1".into()));
+        assert_eq!(look(&mut c, &[call(), video()], &list), Some("DP-2".into()));
     }
 
     /// The windows of the call (the first one on `first_on`, if it is there, and one on
@@ -607,6 +748,7 @@ mod tests {
             look(&mut c, &[call(), video()], &moved),
             Some("DP-2".into())
         );
+        assert_eq!(look(&mut c, &[call()], &moved), Some("DP-2".into()));
         assert_eq!(look(&mut c, &[call()], &moved), Some("DP-5".into()));
     }
 
@@ -620,13 +762,14 @@ mod tests {
             look(&mut c, &[call(), video()], &closed),
             Some("DP-2".into())
         );
+        assert_eq!(look(&mut c, &[call()], &closed), Some("DP-2".into()));
         assert_eq!(look(&mut c, &[call()], &closed), Some("DP-4".into()));
     }
 
     #[test]
-    fn a_stream_that_has_just_begun_waits_even_when_the_leader_has_just_stopped() {
-        // Three programs. The video (11) leads; it stops just as a notification (12)
-        // begins: the direction goes back to the call, not to the notification.
+    fn a_program_that_has_just_begun_waits_even_when_the_leader_has_just_stopped() {
+        // Three programs. The video leads; it stops, and a notification begins just as the
+        // direction would leave it: it goes back to the call, not to the notification.
         let list = [
             window("n", 400, "notify", "DP-3"),
             window("v", 300, "mpv", "DP-2"),
@@ -637,8 +780,9 @@ mod tests {
         assert_eq!(look(&mut c, &[call()], &list), Some("DP-1".into()));
         assert_eq!(look(&mut c, &[call(), video()], &list), Some("DP-1".into()));
         assert_eq!(look(&mut c, &[call(), video()], &list), Some("DP-2".into()));
-        // The video stops while the notification has just begun: the call, not the
-        // notification (it has not played twice in a row).
+        assert_eq!(look(&mut c, &[call()], &list), Some("DP-2".into()));
+        // The video has been gone for two looks while the notification has just begun:
+        // the call, not the notification (it has not played twice in a row).
         assert_eq!(
             look(&mut c, &[call(), note.clone()], &list),
             Some("DP-1".into())
@@ -648,12 +792,53 @@ mod tests {
     }
 
     #[test]
-    fn when_the_leader_stops_and_only_new_streams_remain_the_newest_wins_at_once() {
-        let list = two_programs();
+    fn when_the_leader_has_stopped_and_only_new_programs_remain_the_newest_wins() {
+        let list = [
+            window("c", 200, "discord", "DP-1"),
+            window("v", 300, "mpv", "DP-2"),
+            window("k", 400, "kate", "DP-3"),
+        ];
+        let kate = stream(12, 400, "kate");
         let mut c = Chooser::default();
         assert_eq!(look(&mut c, &[call()], &list), Some("DP-1".into()));
-        // The call stops as the video begins: nothing older is left to go back to.
-        assert_eq!(look(&mut c, &[video()], &list), Some("DP-2".into()));
+        // The call stops as the video begins: the direction stays for a look.
+        assert_eq!(look(&mut c, &[video()], &list), Some("DP-1".into()));
+        // Then the video is gone too and a third program has begun: nothing older that
+        // has played twice is left to go back to, so it wins at once.
+        assert_eq!(look(&mut c, &[kate], &list), Some("DP-3".into()));
+    }
+
+    #[test]
+    fn a_full_screen_window_that_is_minimised_and_restored_wins_the_direction_back() {
+        let mut c = Chooser::default();
+        let other = || window("b", 100, "t", "DP-2");
+        let list = [full(window("a", 100, "t", "DP-1")), other()];
+        assert_eq!(look(&mut c, &[telegram(1)], &list), Some("DP-1".into()));
+        // The video is minimised: the other window.
+        let list = [hidden(full(window("a", 100, "t", "DP-1"))), other()];
+        assert_eq!(look(&mut c, &[telegram(1)], &list), Some("DP-2".into()));
+        assert_eq!(look(&mut c, &[telegram(1)], &list), Some("DP-2".into()));
+        // It is restored, in full screen: it became full screen now.
+        let list = [full(window("a", 100, "t", "DP-1")), other()];
+        assert_eq!(look(&mut c, &[telegram(1)], &list), Some("DP-1".into()));
+    }
+
+    #[test]
+    fn the_chosen_full_screen_window_stays_when_a_window_above_it_becomes_full_screen() {
+        let mut c = Chooser::default();
+        // The chosen window is below the other one in the list.
+        let list = [
+            window("above", 100, "t", "DP-2"),
+            full(window("chosen", 100, "t", "DP-1")),
+        ];
+        assert_eq!(look(&mut c, &[telegram(1)], &list), Some("DP-1".into()));
+        // The one above it becomes full screen: the chosen one is full screen itself, so
+        // it stays (without that the first full screen one in the list would win).
+        let list = [
+            full(window("above", 100, "t", "DP-2")),
+            full(window("chosen", 100, "t", "DP-1")),
+        ];
+        assert_eq!(look(&mut c, &[telegram(1)], &list), Some("DP-1".into()));
     }
 
     #[test]
@@ -702,11 +887,12 @@ mod tests {
         assert_eq!(look(&mut c, &[call()], &list), Some("DP-1".into()));
         assert_eq!(look(&mut c, &[call(), video()], &list), Some("DP-1".into()));
         assert_eq!(look(&mut c, &[call(), video()], &list), Some("DP-2".into()));
+        assert_eq!(look(&mut c, &[call()], &list), Some("DP-2".into()));
         assert_eq!(look(&mut c, &[call()], &list), Some("DP-1".into()));
     }
 
     #[test]
-    fn a_stream_index_that_comes_back_for_another_program_is_a_new_stream() {
+    fn a_stream_index_that_comes_back_for_another_program_is_a_new_program() {
         let list = [
             window("v", 300, "mpv", "DP-2"),
             window("c", 200, "discord", "DP-1"),
@@ -728,9 +914,16 @@ mod tests {
             look(&mut c, &[video.clone(), call], &list),
             Some("DP-1".into())
         );
-        // The call stops and the sound system gives index 5 to another program. That is
-        // a stream that has just begun, and not the call that had the direction: the
-        // direction goes back to the video until it has played twice.
+        // The call stops for two looks, and the index 5 comes back for another program:
+        // not the call that had the direction, so it waits for its second look.
+        assert_eq!(
+            look(&mut c, std::slice::from_ref(&video), &list),
+            Some("DP-1".into())
+        );
+        assert_eq!(
+            look(&mut c, std::slice::from_ref(&video), &list),
+            Some("DP-2".into())
+        );
         let other = stream(5, 400, "kate");
         assert_eq!(
             look(&mut c, &[video.clone(), other.clone()], &list),
@@ -745,17 +938,21 @@ mod tests {
         let mut c = Chooser::default();
         let _ = look(&mut c, &[call(), video()], &list);
         let _ = look(&mut c, &[call(), video()], &list);
-        assert_eq!((c.streams.len(), c.programs.len()), (2, 2));
+        assert_eq!(c.programs.len(), 2);
         assert!(c.leader.is_some());
-        // The video stops.
+        // The video stops: it is kept for one look.
         let _ = look(&mut c, &[call()], &list);
-        assert_eq!((c.streams.len(), c.programs.len()), (1, 1));
+        assert_eq!(c.programs.len(), 2);
+        let _ = look(&mut c, &[call()], &list);
+        assert_eq!(c.programs.len(), 1);
         // The call's window goes: its stream plays, but it has no program with a window.
         let _ = look(&mut c, &[call()], &[]);
-        assert_eq!((c.streams.len(), c.programs.len()), (1, 0));
+        assert_eq!(c.programs.len(), 0);
+        assert_eq!(c.leader, None);
         // Nothing plays.
-        assert_eq!(look(&mut c, &[], &list), None);
-        assert_eq!((c.streams.len(), c.programs.len()), (0, 0));
+        let _ = look(&mut c, &[call()], &list);
+        assert_eq!(look(&mut c, &[], &[]), None);
+        assert_eq!(c.programs.len(), 0);
         assert_eq!(c.leader, None);
     }
 
@@ -771,10 +968,13 @@ mod tests {
                 stream(n + 100_000, 1000 + n, "app"),
             ];
             let _ = look(&mut c, &streams, &windows);
-            assert!(c.streams.len() <= 2 && c.programs.len() <= 1);
-            if let Some(chosen) = c.programs.values().next() {
-                assert!(chosen.seen.len() <= 3);
-            }
+            // This program and the one of the look before.
+            assert!(c.programs.len() <= 2);
+            assert!(
+                c.programs
+                    .values()
+                    .all(|known| known.chosen.seen.len() <= 3)
+            );
         }
     }
 }
