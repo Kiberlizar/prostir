@@ -473,6 +473,8 @@
   headset"), not as a new PC, and pairing with it again says "Paired with".
 - Forgetting a PC while the headset is connecting to it opens no session with it; a
   Forget that cannot be saved changes nothing.
+- A PC you forget can no longer stay connected or come back as paired when the headset
+  was just reaching it, or had just paired with it: it is offered as a new PC.
 - "Blocked by the firewall" is said only after the PC refused the connection twice in a
   row, and goes away once a connection opens.
 - Leaving a PC, or a dropped connection, no longer leaves monitors with a frozen

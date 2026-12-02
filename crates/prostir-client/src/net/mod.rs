@@ -342,6 +342,10 @@ impl Config {
 pub struct Net {
     inbox: Sender<Inbox>,
     thread: Option<JoinHandle<()>>,
+    /// For tests that start a dial themselves, as the network thread would, at the
+    /// moment they choose.
+    #[cfg(test)]
+    shared: Arc<Shared>,
 }
 
 impl Net {
@@ -370,18 +374,32 @@ impl Net {
             trusted: Mutex::default(),
             quitting: std::sync::atomic::AtomicBool::new(false),
         });
+        #[cfg(test)]
+        let for_tests = shared.clone();
         let thread = std::thread::Builder::new()
             .name("net".into())
             .spawn(move || run(&config, &shared, &rx))?;
         Ok(Self {
             inbox: tx,
             thread: Some(thread),
+            #[cfg(test)]
+            shared: for_tests,
         })
     }
 
     /// Does `cmd` (it only queues it).
     pub fn send(&self, cmd: NetCmd) {
         let _ = self.inbox.send(Inbox::Cmd(cmd));
+    }
+
+    /// For tests: the network thread stops at this point of its queue until the
+    /// sender returned is used or dropped, so what is queued after it (a command, a
+    /// connection's news) waits, in its order, while the connections go on.
+    #[cfg(test)]
+    fn hold(&self) -> Sender<()> {
+        let (go, until) = mpsc::channel();
+        let _ = self.inbox.send(Inbox::Hold(until));
+        go
     }
 
     /// Whether the thread ended (it ends only on [`NetCmd::Quit`], or a panic).
@@ -432,13 +450,14 @@ enum Inbox {
         addr: SocketAddr,
         current: Arc<Current>,
     },
-    /// The connection of step `step` is PC `pc`'s.
-    Linked {
-        step: StepId,
-        pc: PcId,
-    },
     /// The user paired with the PC of `key`, which calls itself `name`.
     Trusted {
+        key: [u8; 32],
+        name: String,
+    },
+    /// The PC of `key`, just paired with, gave its own name in its session: it is kept
+    /// by that name, if it is still kept at all (a Forget may have come meanwhile).
+    Named {
         key: [u8; 32],
         name: String,
     },
@@ -458,6 +477,9 @@ enum Inbox {
         key: [u8; 32],
         addr: SocketAddr,
     },
+    /// For tests (see `Net::hold`).
+    #[cfg(test)]
+    Hold(Receiver<()>),
 }
 
 /// What every connection shares with the network thread.
@@ -474,9 +496,12 @@ pub(crate) struct Shared {
     media: Arc<dyn MediaSource>,
     inbox: Mutex<Sender<Inbox>>,
     events: Sender<NetEvent>,
-    /// The PCs a connection has, by key: never a second one to the same PC (the PC
-    /// would take it for the headset coming back, and drop the first).
-    linked: Mutex<std::collections::BTreeSet<PcId>>,
+    /// The PCs a connection has, by key, each with that connection: never a second one
+    /// to the same PC (the PC would take it for the headset coming back, and drop the
+    /// first). Leaving or forgetting a PC leaves the connection kept here, not only one
+    /// the network thread has heard of: a dial's news may still be queued behind the
+    /// command (see `holder`).
+    linked: Mutex<std::collections::BTreeMap<PcId, Arc<Current>>>,
     /// The keys of the trusted PCs, as the network thread's file has them now: a
     /// connection looks its PC up once it knows it (a PC forgotten while its dial was
     /// on the way is not trusted any more).
@@ -503,13 +528,31 @@ impl Shared {
         *lock(&self.media_to) == Some(pc)
     }
 
-    /// Takes PC `pc` for a connection: `false` when another one has it.
-    fn claim(&self, pc: PcId) -> bool {
-        lock(&self.linked).insert(pc)
+    /// Takes PC `pc` for the connection of `current`: `false` when another one has it.
+    fn claim(&self, pc: PcId, current: &Arc<Current>) -> bool {
+        match lock(&self.linked).entry(pc) {
+            std::collections::btree_map::Entry::Occupied(_) => false,
+            std::collections::btree_map::Entry::Vacant(v) => {
+                v.insert(current.clone());
+                true
+            }
+        }
     }
 
     fn release(&self, pc: PcId) {
         lock(&self.linked).remove(&pc);
+    }
+
+    /// The connection that has PC `pc` now, from the moment its dial took it: also one
+    /// the network thread has not heard of yet (its `Inbox::Opened` still queued behind
+    /// the command being done).
+    ///
+    /// A dial takes its PC before it looks up whether the PC is trusted, and Forget
+    /// makes the PC untrusted (`trusted_now`) before it looks here, each under its
+    /// lock: whatever the order of the threads, a dial that still found the PC trusted
+    /// is found here and left, and one that looks later finds the PC a stranger.
+    fn holder(&self, pc: PcId) -> Option<Arc<Current>> {
+        lock(&self.linked).get(&pc).cloned()
     }
 
     /// Whether the PC of `key` is trusted now.
@@ -544,8 +587,6 @@ pub(crate) struct Current {
 #[derive(Default)]
 struct CurrentState {
     feedback: Option<Feedback>,
-    /// The PC this connection took, once its key is known (before its session).
-    pc: Option<PcId>,
     /// The code typed for the PC's code while pairing.
     code: Option<String>,
     /// Given up on (or left): pairing stops waiting.
@@ -564,12 +605,6 @@ impl Current {
     /// The session is open: leaving it from now on says goodbye.
     fn opened(&self, feedback: &Feedback) {
         lock(&self.state).feedback = Some(feedback.clone());
-    }
-
-    /// The connection took PC `pc` (see `Shared::claim`): leaving or forgetting that
-    /// PC leaves it from now on.
-    fn took(&self, pc: PcId) {
-        lock(&self.state).pc = Some(pc);
     }
 
     /// Its session is open (it pairs no more).
@@ -615,16 +650,7 @@ impl Current {
 struct Conn {
     step: StepId,
     addr: SocketAddr,
-    pc: Option<PcId>,
     current: Arc<Current>,
-}
-
-impl Conn {
-    /// Whether it is PC `pc`'s: as its session said, or as soon as the connection took
-    /// it (its dial still on the way).
-    fn is_of(&self, pc: PcId) -> bool {
-        self.pc == Some(pc) || lock(&self.current.state).pc == Some(pc)
-    }
 }
 
 /// The network thread: commands and news, in order, until the app closes.
@@ -668,19 +694,20 @@ fn run(config: &Config, shared: &Arc<Shared>, inbox: &Receiver<Inbox>) {
             } => conns.push(Conn {
                 step,
                 addr,
-                pc: None,
                 current,
             }),
-            Inbox::Linked { step, pc } => {
-                if let Some(c) = conns.iter_mut().find(|c| c.step == step) {
-                    c.pc = Some(pc);
-                }
-            }
             Inbox::Trusted { key, name } => {
                 if let Err(e) = trusted.add(key, &name) {
                     warn!("cannot keep the PC paired with: {e}");
                 }
                 shared.trusted_now(&trusted);
+                shared.tell(NetEvent::Paired(paired(&trusted)));
+            }
+            // Only a rename: never bringing back a PC forgotten since it was paired.
+            Inbox::Named { key, name } if trusted.contains(&key) => {
+                if let Err(e) = trusted.add(key, &name) {
+                    warn!("cannot keep the PC's name: {e}");
+                }
                 shared.tell(NetEvent::Paired(paired(&trusted)));
             }
             Inbox::Thread(t) => threads.push(t),
@@ -689,7 +716,11 @@ fn run(config: &Config, shared: &Arc<Shared>, inbox: &Receiver<Inbox>) {
                 lock(&known).set_secret(key, secret);
             }
             Inbox::Seen { key, addr } if trusted.contains(&key) => lock(&known).seen(key, addr),
-            Inbox::Secret { .. } | Inbox::Seen { .. } => {}
+            Inbox::Secret { .. } | Inbox::Seen { .. } | Inbox::Named { .. } => {}
+            #[cfg(test)]
+            Inbox::Hold(until) => {
+                let _ = until.recv();
+            }
         }
     }
     // Closing: every connection is left (sessions with a goodbye), and their threads
@@ -717,7 +748,6 @@ fn run(config: &Config, shared: &Arc<Shared>, inbox: &Receiver<Inbox>) {
                     conns.push(Conn {
                         step,
                         addr,
-                        pc: None,
                         current,
                     });
                 }
@@ -807,8 +837,8 @@ impl Here<'_> {
                 }
             }
             NetCmd::Leave(pc, why) => {
-                for c in conns.iter().filter(|c| c.is_of(pc)) {
-                    c.current.leave(why);
+                if let Some(current) = shared.holder(pc) {
+                    current.leave(why);
                 }
             }
             NetCmd::SubmitCode(code) => {
@@ -856,8 +886,8 @@ impl Here<'_> {
                 drop(known);
                 // Connected to it (by its key, not its name: two PCs may share one):
                 // left, telling it so (after the new list, which the core hears first).
-                for c in conns.iter().filter(|c| c.is_of(pc)) {
-                    c.current.leave(HeadsetGoodbye::Forgotten);
+                if let Some(current) = shared.holder(pc) {
+                    current.leave(HeadsetGoodbye::Forgotten);
                 }
             }
             NetCmd::SetHeadset(state) => *lock(&shared.headset) = state,
