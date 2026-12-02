@@ -855,9 +855,17 @@ fn trip_desk(trip: &Trip) -> Trial {
     desk
 }
 
-/// The displays but the one resized `trip` says are back where they stood once it is
-/// as large as it was again: how far the furthest is off (none: it is not that large).
-fn come_home(trip: &Trip) -> Option<(u32, f32)> {
+/// How the others went in a [`Trip`]: the one furthest from where it stood once the
+/// resized one is as large as it was again, and how far (infinite: that one is not as
+/// large); the one that went furthest from one frame to the next, and how far.
+struct Went {
+    off: (u32, f32),
+    jump: (u32, f32),
+}
+
+/// The displays but the one resized `trip` says: whether they are back where they stood
+/// once it is as large as it was again, and how far one jumps in a frame meanwhile.
+fn come_home(trip: &Trip) -> Option<Went> {
     let mut desk = trip_desk(trip);
     let all = desk.every_display();
     let id = all[trip.which % all.len()].0;
@@ -866,7 +874,8 @@ fn come_home(trip: &Trip) -> Option<(u32, f32)> {
     let eye = desk.sim.head.0;
     let steps = trip.steps;
     let up = (0..=steps).map(|i| i as f32 / steps as f32);
-    let along: Vec<f32> = up.clone().chain(up.rev()).chain([0.0, 0.0]).collect();
+    // Held there a moment at the end (a fifth of a second).
+    let along: Vec<f32> = up.clone().chain(up.rev()).chain([0.0; 20]).collect();
     let wide = |t: f32| from.width * (1.0 + (trip.most - 1.0) * t);
     let turn = |t: f32| (trip.turn.0 * t, trip.turn.1 * t);
     if !trip.stick {
@@ -874,7 +883,7 @@ fn come_home(trip: &Trip) -> Option<(u32, f32)> {
     }
     // As the first frame leaves them: on a wall one of the PC's own displays, which
     // hangs tilted, is turned square to it as it is held, and pushes its neighbour.
-    let mut before = Vec::new();
+    let (mut before, mut last, mut jump) = (Vec::new(), desk.every_display(), (0, 0.0));
     for (i, t) in along.into_iter().enumerate() {
         if trip.stick {
             stick(&mut desk, &from, id, turn(t), wide(t));
@@ -890,13 +899,21 @@ fn come_home(trip: &Trip) -> Option<(u32, f32)> {
         }
         if i == 0 {
             before = desk.every_display();
+        } else {
+            let went = furthest(&desk, &last, id);
+            if went.1 > jump.1 {
+                jump = went;
+            }
         }
+        last = desk.every_display();
     }
     let now = desk.sim.place(k(id));
-    if (now.width - from.width).abs() > 1e-4 {
-        return Some((id, f32::INFINITY));
-    }
-    Some(furthest(&desk, &before, id))
+    let off = if (now.width - from.width).abs() > 1e-4 {
+        (id, f32::INFINITY)
+    } else {
+        furthest(&desk, &before, id)
+    };
+    Some(Went { off, jump })
 }
 
 /// Random desks of two to six monitors over none to three of the PC's own displays,
@@ -937,14 +954,22 @@ fn come_home_on_random_desks() {
         .ok()
         .and_then(|n| n.parse().ok())
         .unwrap_or(3840);
-    let mut wrong = Vec::new();
+    let (mut wrong, mut jumps) = (Vec::new(), 0);
     for (case, trip) in trips(cases).iter().enumerate() {
-        if let Some((one, off)) = come_home(trip)
-            && off > 0.001
-        {
+        let Some(went) = come_home(trip) else {
+            continue;
+        };
+        let (one, off) = went.off;
+        if off > 0.001 {
             wrong.push(format!("{case} {trip:?}: {one} is {off:.3} m off"));
         }
+        // By small steps (a thirtieth of the way a frame), one that goes further jumps.
+        if trip.steps == 30 && went.jump.1 > 0.15 {
+            jumps += 1;
+            eprintln!("{case}: {} jumps {:.3} m", went.jump.0, went.jump.1);
+        }
     }
+    eprintln!("jumps over 0.15 m by small steps: {jumps}");
     for w in &wrong {
         eprintln!("{w}");
     }
@@ -971,7 +996,35 @@ fn made_smaller_it_gets_smaller_and_the_others_come_home() {
             turn: (0.0, 0.0),
             arrived: Some(1_187_314_600),
         };
-        let (one, off) = come_home(&trip).expect("resized");
+        let (one, off) = come_home(&trip).expect("resized").off;
         assert!(off < 0.001, "stick {stick}: {one} is {off} m off");
     }
+}
+
+/// 2026-12-02, review of the above: made 1.6 times as large with both hands and smaller
+/// again. On the way down the steps from the homes find no way, and the others wait
+/// where they stand (before the fix above the monitor stayed large and they never came
+/// back). Back at its size, all are home. One of the PC's displays (102) comes back by
+/// 0.44 m in a frame: on its way back it would be seen deeper into 103 than at first,
+/// and 103 cannot come down first for being seen deeper into 102, so no way back by
+/// steps keeps the rule. No larger than that.
+#[test]
+fn back_from_where_they_stood_all_come_home() {
+    let trip = Trip {
+        preset: Preset::Arc,
+        ppd: Some(25.0),
+        row: vec![(3840, 2160), (1440, 2560)],
+        pcs: 3,
+        which: 7,
+        stick: false,
+        most: 1.624_603_4,
+        steps: 30,
+        turn: (0.0, 0.0),
+        arrived: Some(1_448_452_424),
+    };
+    let went = come_home(&trip).expect("resized");
+    let ((one, off), (jumped, jump)) = (went.off, went.jump);
+    eprintln!("furthest in a frame: {jumped} by {jump:.3} m");
+    assert!(off < 0.001, "{one} is {off} m off");
+    assert!(jump < 0.45, "{jumped} jumps {jump} m");
 }

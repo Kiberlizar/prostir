@@ -31,7 +31,9 @@ use prostir_proto::state::{DisplayId, DisplayKind, DisplayState, Displays, Mode,
 
 use crate::clarity::{self, Dev, Quality};
 use crate::ids::{DisplayKey, PcId, Target, Thing};
-use crate::layout::{self, Desk, Desktop, DesktopMemo, Hit, PixelSize, Placement, Ray, Role, Rule};
+use crate::layout::{
+    self, Begin, Desk, Desktop, DesktopMemo, Hit, PixelSize, Placement, Ray, Role, Rule,
+};
 use crate::pending::{Made, ProfileSwitch};
 use crate::persist::{Dirty, File};
 use crate::profiles::{self, Profile};
@@ -3090,6 +3092,18 @@ impl World {
     /// (or no further out of them than at home). `rule`: see `layout::Rule`.
     /// Whether it fits; where not, nothing moves.
     fn step(&mut self, id: DisplayKey, slot: Option<usize>, to: Placement, rule: Rule) -> bool {
+        self.step_from(id, slot, to, rule, Begin::Home)
+    }
+
+    /// [`World::step`], the others beginning where `begin` says.
+    fn step_from(
+        &mut self,
+        id: DisplayKey,
+        slot: Option<usize>,
+        to: Placement,
+        rule: Rule,
+        begin: Begin,
+    ) -> bool {
         let mut apart = std::mem::take(&mut self.apart);
         let group = slot.map_or(&[][..], |i| &self.groups[i]);
         let eye = self.center.0;
@@ -3113,6 +3127,7 @@ impl World {
                     let bounds = self.bounds.loosened_for(home, aspect, eye);
                     layout::within(p, aspect, eye, self.floor, &bounds)
                 },
+                begin,
             )
         });
         if fits {
@@ -3159,8 +3174,7 @@ impl World {
             return true;
         }
         self.apart.allow(STEP_WORK);
-        self.apart.from_now();
-        self.step(id, slot, to, Rule::NoWorse)
+        self.step_from(id, slot, to, Rule::NoWorse, Begin::Now)
     }
 
     /// [`World::resize_to`] `to`, larger than `from` where it stands; where there is no
