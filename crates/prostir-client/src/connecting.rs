@@ -73,7 +73,7 @@ mod tests {
         assert!(!Ended::default().retry_at_once(long), "never opened");
         let goodbye = Ended {
             opened: true,
-            goodbye: Some(PcGoodbye::from_code(1)),
+            goodbye: Some(PcGoodbye::Quit),
             ..Ended::default()
         };
         assert!(!goodbye.retry_at_once(long));

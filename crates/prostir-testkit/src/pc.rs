@@ -636,7 +636,8 @@ fn session(
     let pc = pc_state(config, &picked);
     let mut snapshot = pc.snapshot()?;
     if let HostMsg::Snapshot { parts } = &mut snapshot {
-        for part in parts.iter_mut().filter(|p| p.tag == DISPLAYS_TAG) {
+        let displays = displays_tag();
+        for part in parts.iter_mut().filter(|p| p.tag == displays) {
             part.body.extend_from_slice(&config.tail);
         }
     }
@@ -753,8 +754,16 @@ fn send(tx: &mut dyn RecordSender, lane: u8, msg: HostMsg) -> std::io::Result<()
     packet::send_whole(tx, lane, msg.encode()?, FRAGMENT)
 }
 
-/// The tag of the `Displays` part.
-const DISPLAYS_TAG: u8 = 20;
+/// The tag of the `Displays` part, as the protocol gives it.
+fn displays_tag() -> u8 {
+    HostMsg::Displays {
+        part: Displays::default(),
+    }
+    .to_part()
+    .and_then(Result::ok)
+    .map(|part| part.tag)
+    .expect("Displays is a part of the PC's state")
+}
 
 /// Sends `msg` whole in `lane` with `tail` after its fields.
 fn send_with_tail(

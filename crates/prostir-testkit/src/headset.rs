@@ -785,7 +785,8 @@ impl FakeHeadset {
     ) -> Result<Self, ConnectError> {
         let mut opening = state.open().map_err(|e| anyhow!("{e}"))?;
         if let ClientMsg::Open { parts } = &mut opening {
-            for part in parts.iter_mut().filter(|p| p.tag == PREFS_TAG) {
+            let prefs = prefs_tag();
+            for part in parts.iter_mut().filter(|p| p.tag == prefs) {
                 part.body.extend_from_slice(prefs_tail);
             }
         }
@@ -1155,8 +1156,16 @@ impl Ends<'_> {
     }
 }
 
-/// The tag of the `Prefs` part.
-const PREFS_TAG: u8 = 112;
+/// The tag of the `Prefs` part, as the protocol gives it.
+fn prefs_tag() -> u8 {
+    ClientMsg::Prefs {
+        part: Prefs::default(),
+    }
+    .to_part()
+    .and_then(Result::ok)
+    .map(|part| part.tag)
+    .expect("Prefs is a part of the headset's state")
+}
 
 /// Says hello, pairs if asked to and possible, and opens the session with `open` (the
 /// headset's state): the PC's protocol version, language and state (its snapshot,

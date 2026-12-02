@@ -1248,7 +1248,11 @@ impl HeadsetState {
             seen.push((part.tag, kind));
             state.apply(msg);
         }
-        if !seen.iter().any(|(tag, _)| *tag == 111) {
+        let caps_tag = crate::ClientMsg::HeadsetCaps {
+            part: HeadsetCaps::default(),
+        }
+        .wire_tag();
+        if !seen.iter().any(|(tag, _)| *tag == caps_tag) {
             return Err(WireError::Invalid(
                 "Open without the headset's capabilities",
             ));
