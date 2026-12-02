@@ -817,3 +817,161 @@ fn a_display_hidden_meanwhile_comes_back_out_of_the_way() {
     }
     none_wrong("gone into the one that was hidden", desks, &wrong);
 }
+
+/// One random resize of [`come_home`]: what is resized, how and how far, on what.
+#[derive(Debug, Clone)]
+struct Trip {
+    preset: Preset,
+    ppd: Option<f32>,
+    row: Vec<(u32, u32)>,
+    pcs: u32,
+    /// The display resized: its place among them (the monitors, then the PC's own).
+    which: usize,
+    stick: bool,
+    most: f32,
+    /// Frames each way, and how far round the eye and up it is carried meanwhile.
+    steps: usize,
+    turn: (f32, f32),
+    /// Laid out as monitors arrive and the PC's own displays shown later, of random
+    /// sizes, by this seed (none: as a preset lays out [`plain_desk`]).
+    arrived: Option<u64>,
+}
+
+/// The desk of `trip`.
+fn trip_desk(trip: &Trip) -> Trial {
+    let Some(seed) = trip.arrived else {
+        return plain_desk(trip.preset, trip.ppd, &trip.row, trip.pcs);
+    };
+    let mut desk = Trial::of_on(&trip.row, &WIDE, trip.ppd);
+    if trip.pcs > 0 {
+        desk.show_pc_displays(&mut Lcg(seed));
+        desk.sim.after(1000);
+    }
+    if trip.preset != Preset::Arc {
+        desk.preset(trip.preset);
+    }
+    desk.sim.s.magnet = false;
+    desk.sim.settled();
+    desk
+}
+
+/// The displays but the one resized `trip` says are back where they stood once it is
+/// as large as it was again: how far the furthest is off (none: it is not that large).
+fn come_home(trip: &Trip) -> Option<(u32, f32)> {
+    let mut desk = trip_desk(trip);
+    let all = desk.every_display();
+    let id = all[trip.which % all.len()].0;
+    let thing = Thing::Display(k(id));
+    let from = desk.sim.world.hold(thing, &desk.sim.s)?;
+    let eye = desk.sim.head.0;
+    let steps = trip.steps;
+    let up = (0..=steps).map(|i| i as f32 / steps as f32);
+    let along: Vec<f32> = up.clone().chain(up.rev()).chain([0.0, 0.0]).collect();
+    let wide = |t: f32| from.width * (1.0 + (trip.most - 1.0) * t);
+    let turn = |t: f32| (trip.turn.0 * t, trip.turn.1 * t);
+    if !trip.stick {
+        desk.sim.world.resize_start(k(id))?;
+    }
+    // As the first frame leaves them: on a wall one of the PC's own displays, which
+    // hangs tilted, is turned square to it as it is held, and pushes its neighbour.
+    let mut before = Vec::new();
+    for (i, t) in along.into_iter().enumerate() {
+        if trip.stick {
+            stick(&mut desk, &from, id, turn(t), wide(t));
+            if i % 3 == 0 {
+                let width = desk.sim.place(k(id)).width;
+                stick(&mut desk, &from, id, turn(t), width);
+            }
+        } else {
+            let sim = &mut desk.sim;
+            sim.world.resize(&sim.s, wide(t), eye);
+            let width = sim.place(k(id)).width;
+            stick(&mut desk, &from, id, turn(t), width);
+        }
+        if i == 0 {
+            before = desk.every_display();
+        }
+    }
+    let now = desk.sim.place(k(id));
+    if (now.width - from.width).abs() > 1e-4 {
+        return Some((id, f32::INFINITY));
+    }
+    Some(furthest(&desk, &before, id))
+}
+
+/// Random desks of two to six monitors over none to three of the PC's own displays,
+/// around the user, on a wall and lying down, each with one display made up to three
+/// times as large, with both hands or the stick, and as large as it was again: [`Trip`].
+fn trips(cases: usize) -> Vec<Trip> {
+    let sizes = [QHD, FHD, UHD, TALL, (3440, 1440), (5120, 1440)];
+    let mut rng = Lcg(0x0005_eed5);
+    (0..cases)
+        .map(|_| {
+            let n = 2 + rng.below(5);
+            Trip {
+                preset: [Preset::Arc, Preset::Wall, Preset::Overhead][rng.below(3)],
+                ppd: [None, Some(25.0)][rng.below(2)],
+                row: (0..n).map(|_| sizes[rng.below(sizes.len())]).collect(),
+                pcs: rng.below(4) as u32,
+                which: rng.below(9),
+                stick: rng.f() < 0.5,
+                most: 1.2 + 2.0 * rng.f(),
+                steps: [3, 8, 30][rng.below(3)],
+                turn: if rng.f() < 0.5 {
+                    (0.0, 0.0)
+                } else {
+                    ((rng.f() - 0.5) * 0.4, (rng.f() - 0.5) * 0.2)
+                },
+                arrived: (rng.f() < 0.5).then(|| u64::from(rng.0 as u32)),
+            }
+        })
+        .collect()
+}
+
+/// A measurement: on how many of [`trips`] (`PROSTIR_TRIPS` of them, 3840 if not said)
+/// one display does not come back home (run it in a release build).
+#[test]
+#[ignore = "a measurement: cargo test --release -- --ignored come_home_on_random --nocapture"]
+fn come_home_on_random_desks() {
+    let cases = std::env::var("PROSTIR_TRIPS")
+        .ok()
+        .and_then(|n| n.parse().ok())
+        .unwrap_or(3840);
+    let mut wrong = Vec::new();
+    for (case, trip) in trips(cases).iter().enumerate() {
+        if let Some((one, off)) = come_home(trip)
+            && off > 0.001
+        {
+            wrong.push(format!("{case} {trip:?}: {one} is {off:.3} m off"));
+        }
+    }
+    for w in &wrong {
+        eprintln!("{w}");
+    }
+    eprintln!("not home: {} of {cases}", wrong.len());
+}
+
+/// 2026-12-02, review: made three times as large with both hands and smaller again, on
+/// a desk with the PC's own displays shown after the monitors came: one step on the way
+/// down found no way (one of the PC's displays pushed both ways), the size it had no
+/// room at was kept, and nothing smaller was tried while the hands held it there. It
+/// stayed 1.91 m wide, not 1 m, the others up to 0.7 m from home. By the stick too.
+#[test]
+fn made_smaller_it_gets_smaller_and_the_others_come_home() {
+    for stick in [false, true] {
+        let trip = Trip {
+            preset: Preset::Arc,
+            ppd: Some(25.0),
+            row: vec![(3440, 1440), (1440, 2560), (3440, 1440)],
+            pcs: 3,
+            which: 3,
+            stick,
+            most: 3.052_015,
+            steps: 30,
+            turn: (0.0, 0.0),
+            arrived: Some(1_187_314_600),
+        };
+        let (one, off) = come_home(&trip).expect("resized");
+        assert!(off < 0.001, "stick {stick}: {one} is {off} m off");
+    }
+}

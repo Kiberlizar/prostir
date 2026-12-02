@@ -2939,7 +2939,7 @@ impl World {
                 };
                 let both = self.resizing == Some(id);
                 let wanted = self.wanted.filter(|_| both).unwrap_or(p.width);
-                if resized && p.width < before.width && self.resize_to(s, id, slot, p) {
+                if resized && p.width < before.width && self.shrink_to(s, id, slot, p) {
                     self.full = None;
                 } else if self.resize_to(s, id, slot, bounded(before.width, p)) {
                     // Moved, then as large as there is room for.
@@ -3129,11 +3129,31 @@ impl World {
         self.step(id, slot, to, Rule::NoWorse)
     }
 
+    /// [`World::resize_to`] `to`, smaller than it stands. Where the others find no way
+    /// to that from their homes (one pushed both ways by two), they begin where they
+    /// stand and go as far back home as they can: a monitor made smaller is never kept
+    /// as large, and the others get no further from home. Two steps at most.
+    fn shrink_to(
+        &mut self,
+        s: &Settings,
+        id: DisplayKey,
+        slot: Option<usize>,
+        to: Placement,
+    ) -> bool {
+        if self.resize_to(s, id, slot, to) {
+            return true;
+        }
+        self.apart.allow(STEP_WORK);
+        self.apart.from_now();
+        self.step(id, slot, to, Rule::NoWorse)
+    }
+
     /// [`World::resize_to`] `to`, larger than `from` where it stands; where there is no
     /// room for all of it, half the way from there to the size there was no room for,
     /// and so on in the next frames, until it is as large as there is room for. At a
     /// place where that is known nothing is tried, until it is moved or something else
-    /// is; two steps at most.
+    /// is; two steps at most. Smaller than `from`, it is tried every time, as
+    /// [`World::shrink_to`] does: what had no room once may have it as it gets smaller.
     fn grow(
         &mut self,
         s: &Settings,
@@ -3147,6 +3167,12 @@ impl World {
         const NEAR: f32 = 1e-5;
         const CLOSE: f32 = 0.0005;
         self.look_round(s, slot);
+        if to.width < from.width {
+            if self.shrink_to(s, id, slot, to) {
+                self.full = None;
+            }
+            return;
+        }
         let other = (0..2).any(|i| Some(i) != slot && self.held[i].is_some());
         let known = self.full.filter(|f| {
             !other

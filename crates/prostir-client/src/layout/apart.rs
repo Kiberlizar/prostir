@@ -239,6 +239,8 @@ struct Part<K> {
     moved: bool,
     /// Among those that stand now (see [`Apart::sync`]).
     here: bool,
+    /// Where it stood before it was tried nearer home (see [`Apart::back_home`]).
+    back: Placement,
 }
 
 impl<K> Part<K> {
@@ -287,6 +289,9 @@ pub struct Apart<K> {
     allowed: usize,
     /// And before that.
     before: usize,
+    /// The next step begins where the last one that fitted left the others, not at
+    /// their homes (see [`Apart::from_now`]).
+    from_now: bool,
 }
 
 impl<K> Default for Apart<K> {
@@ -301,6 +306,7 @@ impl<K> Default for Apart<K> {
             work: Cell::new(0),
             allowed: 0,
             before: 0,
+            from_now: false,
         }
     }
 }
@@ -381,6 +387,7 @@ impl<K: Key> Apart<K> {
                     check: false,
                     moved: false,
                     here: true,
+                    back: p,
                 });
                 joined = true;
                 continue;
@@ -438,6 +445,15 @@ impl<K: Key> Apart<K> {
         self.contacts.clear();
     }
 
+    /// The next step begins where the last one that fitted left those that make room,
+    /// not at their homes, and each of them then goes as far back towards its home as
+    /// it can (see [`Apart::back_home`]). For a monitor made smaller, where a step from
+    /// the homes finds no way (one pushed both ways by two): it gets smaller all the
+    /// same, and none of the others gets further from home.
+    pub fn from_now(&mut self) {
+        self.from_now = true;
+    }
+
     /// `a` and `b` may be seen no deeper into each other than `depth`, whatever they
     /// were when the resize began.
     pub fn keep_apart(&mut self, a: K, b: K, depth: f64) {
@@ -463,7 +479,8 @@ impl<K: Key> Apart<K> {
         fits: impl Fn(&Placement, &Placement, f32) -> bool,
     ) -> bool {
         let known = self.contacts.len();
-        let done = self.work_out(rule, &role, &fits);
+        let from_now = std::mem::take(&mut self.from_now);
+        let done = self.work_out(rule, &role, &fits, from_now);
         if done {
             for a in &mut self.parts {
                 a.now = a.at;
@@ -484,12 +501,14 @@ impl<K: Key> Apart<K> {
         rule: Rule,
         role: &impl Fn(K, &Placement) -> Role,
         fits: &impl Fn(&Placement, &Placement, f32) -> bool,
+        from_now: bool,
     ) -> bool {
         let (eye, mut pieces) = (self.frame.eye, true);
         let mut holding = false;
         for a in &mut self.parts {
             let role = role(a.id, &a.home);
             let to = match role {
+                Role::Free if from_now => a.now,
                 Role::Free => a.home,
                 Role::Goes(to) => to,
                 Role::Held { .. } => a.now,
@@ -538,6 +557,9 @@ impl<K: Key> Apart<K> {
                 continue;
             }
             let Some((by, gives)) = self.found(pieces, rule) else {
+                if from_now && self.work.get() <= self.allowed {
+                    self.back_home(pieces, rule, fits);
+                }
                 return self.work.get() <= self.allowed;
             };
             // Neither of two that stay where the hands have them gives way.
@@ -556,6 +578,81 @@ impl<K: Key> Apart<K> {
                 used: true,
             });
         }
+    }
+
+    /// Each that makes room and stands away from its home, with the piece it is of, goes
+    /// back towards it as a push would (round the eye, on a wall along it, and up or
+    /// down): all the way, half of it or a quarter, the furthest of them that puts it
+    /// into nothing it may not be in and within where it may stand. As far as the work
+    /// allowed goes.
+    fn back_home(
+        &mut self,
+        pieces: bool,
+        rule: Rule,
+        fits: &impl Fn(&Placement, &Placement, f32) -> bool,
+    ) {
+        let (eye, n) = (self.frame.eye, self.parts.len());
+        for i in 0..n {
+            let a = &self.parts[i];
+            let piece = pieces && a.piece;
+            // A piece goes as one, with the first of it.
+            if a.goes || a.held || (piece && self.parts[..i].iter().any(|b| b.piece)) {
+                continue;
+            }
+            let of = |parts: &[Part<K>], j: usize| j == i || (piece && parts[j].piece);
+            if (0..n).all(|j| !of(&self.parts, j) || self.parts[j].at == self.parts[j].home) {
+                continue;
+            }
+            for t in [1.0, 0.5, 0.25] {
+                for j in 0..n {
+                    if !of(&self.parts, j) {
+                        continue;
+                    }
+                    let (at, home) = (self.parts[j].at, self.parts[j].home);
+                    self.parts[j].back = at;
+                    let to = self.toward(at, home, t);
+                    self.parts[j].put(to, eye);
+                }
+                let fine = (0..n).filter(|&j| of(&self.parts, j)).all(|j| {
+                    let a = &self.parts[j];
+                    fits(&a.home, &a.at, a.px.aspect())
+                        && (0..n).all(|o| of(&self.parts, o) || !self.trouble(j, o, rule, false))
+                });
+                let over = self.work.get() > self.allowed;
+                if fine && !over {
+                    break;
+                }
+                for j in 0..n {
+                    if !of(&self.parts, j) {
+                        continue;
+                    }
+                    let back = self.parts[j].back;
+                    self.parts[j].put(back, eye);
+                }
+                if over {
+                    return;
+                }
+            }
+        }
+    }
+
+    /// `p` moved `t` of the way to `to` as pushes move one: round the eye (on a wall
+    /// along it), and up or down; all the way, just there.
+    fn toward(&self, p: Placement, to: Placement, t: f32) -> Placement {
+        if t >= 1.0 {
+            return to;
+        }
+        let (a, b) = (
+            self.frame.to_local(p.position),
+            self.frame.to_local(to.position),
+        );
+        let across = if self.wall {
+            b.x - a.x
+        } else {
+            unwrap(azimuth(b.as_dvec3()) - azimuth(a.as_dvec3()), 0.0) as f32
+        };
+        let p = along_row(p, &self.frame, self.wall, across * t, across * t);
+        lifted(p, &self.frame, (b.y - a.y) * t)
     }
 
     /// Two in each other's way, the one that gives way second: looked for from those
