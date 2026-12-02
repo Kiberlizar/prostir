@@ -3095,3 +3095,50 @@ fn carried_into_a_neighbour_and_let_go_it_cuts_into_nothing() {
         }
     }
 }
+
+/// Review: the PC's own displays carried with the row go out of reach and as wide as
+/// they look, but not lower than a monitor may be nor nearer: carried far down, the
+/// row stops where one of them would.
+#[test]
+fn a_row_takes_the_pcs_displays_no_lower_than_the_bounds() {
+    let (mut sim, sizes) = with_three_pc_displays();
+    sim.s.drag = Drag::Row;
+    sim.s.magnet = true;
+    let (eye, was) = (sim.head.0, sim.places());
+    let m = (1..=3)
+        .find(|m| {
+            let thing = Thing::Display(k(*m));
+            sim.world.hold(thing, &sim.s).expect("taken");
+            let carries = sim.world.groups.iter().flatten().any(|f| *f == k(101));
+            sim.world.cancel_holds(&sim.s);
+            carries
+        })
+        .expect("one carries them");
+    let thing = Thing::Display(k(m));
+    sim.world.hold(thing, &sim.s).expect("taken");
+    for step in 1..=30 {
+        let mut p = was[&k(m)];
+        p.position.y -= 0.05 * step as f32;
+        sim.world.drag(&sim.s, thing, p, eye);
+        for (n, size) in [
+            (101, (1920, 1080)),
+            (102, (2560, 1440)),
+            (103, (1920, 1080)),
+        ] {
+            let aspect = size.1 as f32 / size.0 as f32;
+            let bounds = layout::Bounds {
+                far_m: f32::INFINITY,
+                angle: std::f32::consts::PI,
+                ..sim.world.bounds.loosened_for(&was[&k(n)], aspect, eye)
+            };
+            let p = sim.place(k(n));
+            assert!(
+                layout::within(&p, aspect, eye, sim.world.floor, &bounds),
+                "step {step}: {n} at {p:?}"
+            );
+        }
+    }
+    sim.world.let_go(thing, &sim.s, sim.now);
+    sim.settled();
+    none_cut(&sim, &sizes);
+}

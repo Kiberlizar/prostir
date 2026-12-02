@@ -2535,11 +2535,20 @@ impl World {
             let bounds = self.bounds.loosened_for(was, aspect, head);
             let p = moved_along(was, before, after, scale);
             let at_first = moved_along(was, before, &taken, back);
-            // The PC's own displays go along as one piece wherever the row takes them,
-            // as the hand could take the row back: one of them far out of reach does
-            // not keep the row where it is. Into another or over one, none goes.
-            let mine = own.iter().any(|o| o.0 == *f);
-            (mine || layout::within(&p, aspect, head, self.floor, &bounds))
+            // The PC's own displays go along as one piece however far away or wide they
+            // look, as the hand could take the row back: one of them far out of reach
+            // does not keep the row where it is. Not too near, nor too low, nor into
+            // another or over one all the same.
+            let bounds = if own.iter().any(|o| o.0 == *f) {
+                layout::Bounds {
+                    far_m: f32::INFINITY,
+                    angle: std::f32::consts::PI,
+                    ..bounds
+                }
+            } else {
+                bounds
+            };
+            layout::within(&p, aspect, head, self.floor, &bounds)
                 && !self.worse_for(*f, (&at_first, &p), aspect, head, along)
         })
     }
