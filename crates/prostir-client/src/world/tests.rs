@@ -3057,3 +3057,209 @@ fn one_monitor_leaves_the_pcs_displays_where_they_are() {
     }
     none_cut(&sim, &sizes);
 }
+
+// ---- Putting the mirror apart after a switch ----
+
+/// An older profile (no place for the PC's own displays) of two monitors, `places` in
+/// the room, switched to: the PC answers before it lists them or streams them. The PC's
+/// own displays in `later` are not streaming then (and not shown). Everything else
+/// streams, and the room has settled. The monitors are 11 and 12.
+fn switched_to_two(sim: &mut Sim, places: [Placement; 2], later: &[u32]) -> Sized {
+    for &n in later {
+        sim.world.stream_ended(k(n));
+    }
+    sim.world.switch_to(Some((
+        PC,
+        ProfileSwitch {
+            sizes: vec![QHD; 2],
+            ..ProfileSwitch::new(ReqId(3), places.to_vec())
+        },
+    )));
+    sim.world
+        .profile_made(vec![k(11), k(12)], &sim.s, sim.head.1, sim.now);
+    let mut displays = vec![monitor(11, QHD), monitor(12, QHD)];
+    let mut sizes: Sized = vec![(11, QHD), (12, QHD)];
+    for (n, size, desk) in pc_displays() {
+        let d = pc_display(n, size, desk);
+        displays.push(if later.contains(&n) { hidden(d) } else { d });
+        sizes.push((n, size));
+    }
+    sim.list(displays);
+    sim.stream(11, QHD);
+    sim.stream(12, QHD);
+    sim.settled();
+    sizes
+}
+
+/// The leftmost of the usual three monitors, where it stands.
+fn leftmost(sim: &Sim) -> Placement {
+    (1..=3)
+        .map(|n| sim.place(k(n)))
+        .min_by(|a, b| a.position.x.total_cmp(&b.position.x))
+        .expect("three")
+}
+
+/// `p` moved `up` metres along its own up.
+fn up_its_own(p: &Placement, up: f32) -> Placement {
+    Placement {
+        position: p.position + p.rotation * Vec3::Y * up,
+        ..*p
+    }
+}
+
+/// An older profile puts a monitor where a display of the PC stands (as large, facing
+/// the same way, or upright), and the mirror is put apart: not only out of the monitor
+/// in the room (it hangs tilted towards the eye, so a few millimetres down it is out
+/// of the monitor's plane and still over it) but out of its way: none covers another.
+#[test]
+fn a_mirror_put_apart_is_not_left_in_front_of_a_monitor() {
+    for upright in [false, true] {
+        let (mut sim, _) = with_three_pc_displays();
+        let mirror = sim.place(k(102));
+        let at = if upright {
+            Placement {
+                rotation: layout::facing(mirror.position, sim.head.0),
+                ..mirror
+            }
+        } else {
+            mirror
+        };
+        let left = leftmost(&sim);
+        let sizes = switched_to_two(&mut sim, [left, at], &[]);
+        assert!(near(&sim.place(k(12)), &at), "the monitor stands as saved");
+        none_cut(&sim, &sizes);
+        none_covers(&sim, &sizes);
+        assert!(
+            sim.place(k(102)).position.y < mirror.position.y,
+            "it went down, upright {upright}"
+        );
+    }
+}
+
+/// A mirror cut by a monitor only at its top goes down only as far as it takes, not
+/// through the monitor below it: here 5 cm of overlap and 30 cm of room below, and it
+/// stops in that room.
+#[test]
+fn the_mirror_goes_down_to_the_first_clear_place_not_past_another_monitor() {
+    let (mut sim, _) = with_three_pc_displays();
+    let mirror = sim.place(k(102));
+    let height = mirror.width * 1440.0 / 2560.0;
+    // One over the top edge of 102 by 5 cm, one 30 cm under its bottom edge.
+    let over = up_its_own(&mirror, height - 0.05);
+    let under = up_its_own(&mirror, -(height + 0.30));
+    let before = sim.places();
+    let sizes = switched_to_two(&mut sim, [over, under], &[]);
+    for n in [101, 102, 103] {
+        let down = before[&k(n)].position.y - sim.place(k(n)).position.y;
+        assert!(
+            down > 0.04 && down < 0.30,
+            "{n} went down {down} m: clear of the one over it, short of the one under"
+        );
+    }
+    none_cut(&sim, &sizes);
+    none_covers(&sim, &sizes);
+}
+
+/// Where no place above the lowest a monitor may stand is clear of the monitor in its
+/// way, the mirror stays where it is: not moved into worse trouble.
+#[test]
+fn a_mirror_with_no_clear_place_stays_where_it_is() {
+    let (mut sim, _) = with_three_pc_displays();
+    let mirror = sim.place(k(102));
+    // An upright portrait monitor in the mirror's depth, over all of it and lower than
+    // the lowest a monitor may stand (the mirror's middle may be 70 degrees below eye
+    // level at most).
+    let tall = Placement {
+        position: mirror.position - Vec3::Y * 0.9,
+        rotation: layout::facing(mirror.position, sim.head.0),
+        width: 1.6,
+    };
+    let before = sim.places();
+    let places = [leftmost(&sim), tall];
+    // Made as 1440x2560, as tall as it is wide times 16 over 9.
+    sim.world.switch_to(Some((
+        PC,
+        ProfileSwitch {
+            sizes: vec![QHD, (1440, 2560)],
+            ..ProfileSwitch::new(ReqId(3), places.to_vec())
+        },
+    )));
+    sim.world
+        .profile_made(vec![k(11), k(12)], &sim.s, sim.head.1, sim.now);
+    let mut displays = vec![monitor(11, QHD), monitor(12, (1440, 2560))];
+    for (n, size, desk) in pc_displays() {
+        displays.push(pc_display(n, size, desk));
+    }
+    sim.list(displays);
+    sim.stream(11, QHD);
+    sim.stream(12, (1440, 2560));
+    sim.settled();
+    for n in [101, 102, 103] {
+        assert!(near(&sim.place(k(n)), &before[&k(n)]), "{n} stays");
+    }
+    assert!(sim.world.after_switch.is_empty(), "not tried again");
+}
+
+/// A display of the group that shows only later goes down with the others, as one
+/// piece: the PC lays its displays out as they stand to each other.
+#[test]
+fn a_display_shown_later_goes_down_with_its_group() {
+    let (mut sim, _) = with_three_pc_displays();
+    let mirror = sim.place(k(102));
+    let height = mirror.width * 1440.0 / 2560.0;
+    // The profile has all three of them, and a monitor over the top of 102 by 5 cm.
+    let saved = sim.places();
+    let mirrors: Vec<(DisplayKey, Placement)> =
+        [101, 102, 103].map(|n| (k(n), saved[&k(n)])).to_vec();
+    let over = up_its_own(&mirror, height - 0.05);
+    for n in [103] {
+        sim.world.stream_ended(k(n));
+    }
+    sim.world.switch_to(Some((
+        PC,
+        ProfileSwitch {
+            sizes: vec![QHD; 2],
+            shown_places: mirrors,
+            ..ProfileSwitch::new(ReqId(3), vec![leftmost(&sim), over])
+        },
+    )));
+    sim.world
+        .profile_made(vec![k(11), k(12)], &sim.s, sim.head.1, sim.now);
+    let mut displays = vec![monitor(11, QHD), monitor(12, QHD)];
+    for (n, size, desk) in pc_displays() {
+        let d = pc_display(n, size, desk);
+        displays.push(if n == 103 { hidden(d) } else { d });
+    }
+    sim.list(displays);
+    sim.stream(11, QHD);
+    sim.stream(12, QHD);
+    sim.settled();
+    let down = saved[&k(102)].position.y - sim.place(k(102)).position.y;
+    assert!(down > 0.04, "the shown ones went down: {down}");
+    // 103 appears.
+    let mut displays = vec![monitor(11, QHD), monitor(12, QHD)];
+    displays.extend(
+        pc_displays()
+            .into_iter()
+            .map(|(n, size, desk)| pc_display(n, size, desk)),
+    );
+    sim.list(displays);
+    sim.stream(103, (1920, 1080));
+    sim.settled();
+    for n in [101, 102, 103] {
+        let moved = saved[&k(n)].position - sim.place(k(n)).position;
+        assert!(
+            moved.distance(Vec3::new(0.0, down, 0.0)) < 1e-3,
+            "{n} went down with the group: {moved:?}, not {down}"
+        );
+    }
+    let sizes: Sized = vec![
+        (11, QHD),
+        (12, QHD),
+        (101, (1920, 1080)),
+        (102, (2560, 1440)),
+        (103, (1920, 1080)),
+    ];
+    none_cut(&sim, &sizes);
+    none_seen_over(&sim, &sizes);
+}

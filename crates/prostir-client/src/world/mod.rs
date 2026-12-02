@@ -26,7 +26,7 @@ use std::ops::Bound;
 use std::time::{Duration, Instant};
 
 use glam::{Quat, Vec2, Vec3};
-use log::info;
+use log::{info, warn};
 use prostir_proto::state::{DisplayId, DisplayKind, DisplayState, Displays, Mode, ReqId, Row};
 
 use crate::clarity::{self, Dev, Quality};
@@ -321,6 +321,10 @@ pub struct World {
     /// not checked against the monitors yet, since they did not stream when it was
     /// made (see `clear_physical`).
     after_switch: Vec<DisplayKey>,
+    /// How far (as a movement) the PC's own displays were put down after a switch so far:
+    /// a display of the group that is shown only later goes down as far (see
+    /// `clear_physical`), while `after_switch` has any.
+    switch_drop: Vec3,
 
     // The person's things.
     menu: Placement,
@@ -518,6 +522,7 @@ impl World {
             switch: None,
             switch_pc: None,
             after_switch: Vec::new(),
+            switch_drop: Vec3::ZERO,
             menu: Placement {
                 position: Vec3::new(0.0, -0.12, -0.7),
                 rotation: Quat::IDENTITY,
@@ -864,7 +869,14 @@ impl World {
             // A display of the PC that a profile put in its place before its stream
             // came: where the profile's monitors stand now it is checked, as the others
             // of its switch were.
-            Kind::Physical if self.after_switch.contains(&id) => self.clear_physical(&[]),
+            Kind::Physical if self.after_switch.contains(&id) => {
+                // It goes down with the group it belongs to, as far as that went.
+                let drop = self.switch_drop;
+                if let Some(p) = self.placements.get_mut(&id) {
+                    p.position += drop;
+                }
+                self.clear_physical(&[]);
+            }
             // It stood where a monitor resized meanwhile, or moved out of that one's way,
             // is now: out of the way, or with no room there as a new one.
             _ => {
@@ -1810,6 +1822,7 @@ impl World {
     /// After a profile switch the PC's own displays are checked against the monitors,
     /// all that this PC lists as its own (see `World::clear_physical`).
     fn check_after_switch(&mut self, pc: Option<PcId>) {
+        self.switch_drop = Vec3::ZERO;
         self.after_switch.retain(|k| Some(k.pc) != pc);
         let listed = &self.listed;
         self.after_switch.extend(
@@ -1823,13 +1836,18 @@ impl World {
 
     /// The PC's own displays that a profile switch set or left (see `after_switch`) and
     /// that stream, checked against the monitors: where one of them stands in a monitor
-    /// (the monitors went where the profile saved them and an older profile has no
-    /// place for the display, or its picture is another shape now), the group of them
-    /// goes straight down, as one piece, until none does, as a new group is put where
-    /// monitors stand (see `World::place_new_physical`). Never through a monitor, and
-    /// nothing else moves. `made`: the monitors the switch made, with their sizes in
-    /// pixels, which the list and the streams may not say yet; the PC's other monitors
-    /// are then the ones it replaced. Not in cinema, where the desk is not what stands.
+    /// or in front of one, seen from the eye (the monitors went where the profile saved
+    /// them and an older profile has no place for the display, or its picture is
+    /// another shape now), the group of them goes straight down, as one piece, to the
+    /// first place where none is (see `layout::first_clear_along_up`), as a new group is
+    /// put where monitors stand (see `World::place_new_physical`). Never through a
+    /// monitor, and nowhere lower than a monitor may stand (the floor where it is known,
+    /// else the lowest a hand may put one, see `layout::within`): where there is no
+    /// clear place above that, the group stays as it is. How far it went is kept for a
+    /// display of the group that shows later (`switch_drop`). Nothing else moves.
+    /// `made`: the monitors the switch made, with their sizes in pixels, which the list
+    /// and the streams may not say yet; the PC's other monitors are then the ones it
+    /// replaced. Not in cinema, where the desk is not what stands.
     fn clear_physical(&mut self, made: &[(DisplayKey, PixelSize)]) {
         if self.cinema {
             return;
@@ -1858,29 +1876,53 @@ impl World {
             })
             .collect();
         let frame = layout::frame(self.center, self.tilt);
-        let mut moved = false;
-        // Clear of one monitor may be into another further down: until none is cut.
-        for _ in 0..4 {
-            let down = group
-                .iter()
-                .filter_map(|id| {
-                    let p = *self.placements.get(id)?;
-                    let h = self.height_at(*id, &p)?;
-                    Some(layout::clear_along_up(p, h, &monitors, &frame, -1.0))
-                })
-                .fold(0.0f32, f32::max);
-            if down <= 0.0 {
-                break;
-            }
-            for id in &group {
-                if let Some(p) = self.placements.get_mut(id) {
-                    *p = layout::lifted(*p, &frame, -down);
+        let eye = self.center.0;
+        // Each with the bounds it stands within (loosened as far as it stands outside
+        // them), so the group goes no lower than a monitor may.
+        let members: Vec<(Placement, f32, f32, layout::Bounds)> = group
+            .iter()
+            .filter_map(|id| {
+                let p = *self.placements.get(id)?;
+                let aspect = self.aspect_of(*id);
+                Some((
+                    p,
+                    p.width * aspect,
+                    aspect,
+                    self.bounds.loosened_for(&p, aspect, eye),
+                ))
+            })
+            .collect();
+        let standing: Vec<(Placement, f32)> = members.iter().map(|m| (m.0, m.1)).collect();
+        let allowed = |t: f32| {
+            members.iter().all(|(p, _, aspect, bounds)| {
+                layout::within(
+                    &layout::lifted(*p, &frame, -t),
+                    *aspect,
+                    eye,
+                    self.floor,
+                    bounds,
+                )
+            })
+        };
+        let down = layout::first_clear_along_up(&standing, &monitors, &frame, -1.0, allowed);
+        match (down, standing.first()) {
+            (Some(down), Some(first)) if down > 0.0 => {
+                let moved = layout::lifted(first.0, &frame, -down).position - first.0.position;
+                for id in &group {
+                    if let Some(p) = self.placements.get_mut(id) {
+                        p.position += moved;
+                    }
                 }
+                self.switch_drop += moved;
+                self.save_layout();
             }
-            moved = true;
+            (None, _) => {
+                warn!("the PC's own displays stand in a monitor, and no place below is clear: left")
+            }
+            _ => {}
         }
-        if moved {
-            self.save_layout();
+        if self.after_switch.is_empty() {
+            self.switch_drop = Vec3::ZERO;
         }
     }
 
