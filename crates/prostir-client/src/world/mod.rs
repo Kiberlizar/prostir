@@ -3477,12 +3477,11 @@ impl World {
                 }
                 if let Some(i) = slot
                     && !resized
-                    && self.groups[i].is_empty()
                     && !self.carries_all(s, id)
                     && !self.in_resize()
                     && let Some((taken, _)) = self.taken[i]
                 {
-                    moved |= self.clear_dropped(s, id, &taken);
+                    moved |= self.clear_dropped(s, id, i, &taken);
                 }
                 if let Some(i) = slot {
                     self.groups[i].clear();
@@ -3507,29 +3506,84 @@ impl World {
         stuck
     }
 
-    /// Monitor `id`, let go by a hand (taken at `taken`) where it cuts into another it
-    /// did not cut into there, the magnet having nowhere for it: monitors never cut
-    /// into each other. It is pushed just clear of what it is in, the others staying
-    /// where they are; where it has no room so, the others make room for it, as for one
-    /// resized. Whether anything moved.
-    fn clear_dropped(&mut self, s: &Settings, id: DisplayKey, taken: &Placement) -> bool {
+    /// Monitor `id`, let go by hand `slot` (taken at `taken`) with the group it carries,
+    /// where one of them cuts into a display not of it that it did not cut into there,
+    /// the magnet having nowhere for it: monitors never cut into each other. Alone, it
+    /// is pushed just clear of what it is in, the others staying where they are; else
+    /// it goes back where it was taken, with its group, where nothing is in the way
+    /// there; else the others make room for it, as for one resized. Whether it moved;
+    /// where none of that can be, it stays cut (said in the log).
+    fn clear_dropped(
+        &mut self,
+        s: &Settings,
+        id: DisplayKey,
+        slot: usize,
+        taken: &Placement,
+    ) -> bool {
         use prostir_layout::space::cuts;
-        let Some(p) = self.placements.get(&id).copied() else {
+        let Some(now) = self.placements.get(&id).copied() else {
             return false;
         };
-        let h = p.width * self.aspect_of(id);
-        let th = taken.width * self.aspect_of(id);
-        let into = self.sizes.iter().any(|&(other, w, oh)| {
-            let Some(q) = self.placements.get(&other).filter(|_| other != id) else {
-                return false;
+        let group = self.groups[slot].clone();
+        // Where one of it stands, and how high, with `id` at `at`.
+        let member = |w: &Self, m: DisplayKey, at: &Placement| {
+            let p = if m == id {
+                *at
+            } else {
+                let scale = at.width / now.width.max(1e-3);
+                moved_along(w.placements.get(&m)?, &now, at, scale)
             };
-            let qh = q.width * oh as f32 / w.max(1) as f32;
-            cuts(&p, h, q, qh) && !cuts(taken, th, q, qh)
-        });
-        if !into {
+            Some((p, p.width * w.aspect_of(m)))
+        };
+        // Whether, with `id` at `at`, one of it cuts into a display not of it (with
+        // `new`, one it did not cut into where taken).
+        let cutting = |w: &Self, at: &Placement, new: bool| {
+            w.sizes.iter().any(|&(other, pw, ph)| {
+                let Some(q) = w.placements.get(&other) else {
+                    return false;
+                };
+                if other == id || group.contains(&other) {
+                    return false;
+                }
+                let qh = q.width * ph as f32 / pw.max(1) as f32;
+                std::iter::once(id).chain(group.iter().copied()).any(|m| {
+                    let (Some((p, h)), Some((t, th))) = (member(w, m, at), member(w, m, taken))
+                    else {
+                        return false;
+                    };
+                    cuts(&p, h, q, qh) && !(new && cuts(&t, th, q, qh))
+                })
+            })
+        };
+        if !cutting(self, &now, true) {
             return false;
         }
         self.apart.end();
+        if group.is_empty() && self.pushed_clear(s, id) {
+            return true;
+        }
+        if !cutting(self, taken, false) {
+            for m in &group {
+                if let Some((p, _)) = member(self, *m, taken) {
+                    self.placements.insert(*m, p);
+                }
+            }
+            self.placements.insert(id, *taken);
+            return true;
+        }
+        self.look_round(s, Some(slot));
+        self.apart.allow(4 * STEP_WORK);
+        let room = self.step(id, Some(slot), now, Rule::NoneCut);
+        self.apart.end();
+        if !room {
+            log::warn!("{id:?} let go cutting into another, with no room to put it apart");
+        }
+        room
+    }
+
+    /// Monitor `id` pushed just clear of what it cuts into, the others staying where
+    /// they are (see [`World::clear_dropped`]). Whether it could be.
+    fn pushed_clear(&mut self, s: &Settings, id: DisplayKey) -> bool {
         self.look_round(s, None);
         self.apart.allow(4 * STEP_WORK);
         let mut apart = std::mem::take(&mut self.apart);
@@ -3556,13 +3610,9 @@ impl World {
                 }
             }
         }
+        apart.end();
         self.apart = apart;
-        if !clear {
-            self.apart.allow(4 * STEP_WORK);
-            self.step(id, None, p, Rule::NoneCut);
-        }
-        self.apart.end();
-        true
+        clear
     }
 
     /// Every monitor the hands hold is let go (see [`World::let_go`]): the hands then

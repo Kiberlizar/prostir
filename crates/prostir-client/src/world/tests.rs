@@ -3096,6 +3096,86 @@ fn carried_into_a_neighbour_and_let_go_it_cuts_into_nothing() {
     }
 }
 
+/// Review of the above: where pushed clear it would go out of the bounds or into
+/// another (monitor 3 carried far over monitor 1), the others made room, up to 0.7 m
+/// even with "One monitor". It goes back where it was taken instead: none cuts into
+/// another, and the others stay where they are.
+#[test]
+fn let_go_deep_in_another_it_goes_back_rather_than_move_the_others() {
+    for into in [0.6, 0.8, 1.0, 1.2, 1.4] {
+        let (mut sim, sizes) = with_three_pc_displays();
+        sim.s.drag = Drag::One;
+        sim.s.magnet = true;
+        let (eye, was) = (sim.head.0, sim.places());
+        let thing = Thing::Display(k(3));
+        sim.world.hold(thing, &sim.s).expect("taken");
+        for step in 1..=10 {
+            let to = turned(&was[&k(3)], eye, into * step as f32 / 10.0);
+            sim.world.drag(&sim.s, thing, to, eye);
+        }
+        sim.world.let_go(thing, &sim.s, sim.now);
+        sim.settled();
+        none_cut(&sim, &sizes);
+        for n in [1, 2, 101, 102, 103] {
+            assert!(near(&sim.place(k(n)), &was[&k(n)]), "{into}: {n} moved");
+        }
+    }
+}
+
+/// Review: a row carried by its anchor and let go into a monitor outside it (above it,
+/// not glued to it) was left cut into it where the magnet had nowhere for the row (7
+/// of these 25). However far into it, and turned round the eye, nothing cuts into
+/// anything once it is let go.
+#[test]
+fn a_row_let_go_into_another_cuts_into_nothing() {
+    let sizes: Sized = (1..=4).map(|n| (n, QHD)).collect();
+    for (up, yaw) in [0.3f32, 0.5, 0.7, 0.9, 1.1]
+        .into_iter()
+        .flat_map(|up| [-0.4f32, -0.2, 0.0, 0.2, 0.4].map(|yaw| (up, yaw)))
+    {
+        let mut sim = Sim::new(None);
+        sim.connect(PC);
+        let displays = Displays {
+            displays: (1..=4).map(|n| monitor(n, QHD)).collect(),
+            primary: Some(DisplayId(1)),
+        };
+        sim.world
+            .listed(sim.pc, &displays, &sim.s, sim.head, sim.now);
+        for n in 1..=4 {
+            sim.stream(n, QHD);
+        }
+        sim.settled();
+        // Monitor 4 over the middle of the row, apart from it.
+        let mut over = sim.place(k(2));
+        over.position.y += 0.95;
+        sim.world.placements.insert(k(4), over);
+        sim.settled();
+        sim.s.drag = Drag::Row;
+        sim.s.magnet = true;
+        let anchor = (1..=3)
+            .find(|m| {
+                let thing = Thing::Display(k(*m));
+                sim.world.hold(thing, &sim.s).expect("taken");
+                let carries = sim.world.groups.iter().flatten().count() >= 2;
+                sim.world.cancel_holds(&sim.s);
+                carries
+            })
+            .expect("the row's anchor");
+        let was = sim.places();
+        let thing = Thing::Display(k(anchor));
+        sim.world.hold(thing, &sim.s).expect("taken");
+        for step in 1..=10 {
+            let t = step as f32 / 10.0;
+            let mut p = turned(&was[&k(anchor)], sim.head.0, yaw * t);
+            p.position.y += up * t;
+            sim.world.drag(&sim.s, thing, p, sim.head.0);
+        }
+        sim.world.let_go(thing, &sim.s, sim.now);
+        sim.settled();
+        none_cut(&sim, &sizes);
+    }
+}
+
 /// Review: the PC's own displays carried with the row go out of reach and as wide as
 /// they look, but not lower than a monitor may be nor nearer: carried far down, the
 /// row stops where one of them would.
