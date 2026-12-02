@@ -7,6 +7,7 @@
 //! the stream of events. What the replies mean is read in `mod.rs` and `windows.rs`.
 
 use std::io::{self, Read, Write};
+use std::os::fd::AsRawFd;
 use std::os::unix::net::UnixStream;
 use std::path::{Path, PathBuf};
 use std::time::Duration;
@@ -51,26 +52,31 @@ pub fn socket() -> Option<PathBuf> {
     let runtime = std::env::var_os("XDG_RUNTIME_DIR").filter(|d| !d.is_empty())?;
     // SAFETY: plain libc call, no arguments.
     let uid = unsafe { libc::getuid() };
-    find_socket(Path::new(&runtime), uid, &|pid| {
-        Path::new("/proc").join(pid.to_string()).exists()
+    find_socket(Path::new(&runtime), uid, &|path| {
+        Client::new(path.to_owned())
+            .request(GET_VERSION, "")
+            .is_ok()
     })
 }
 
-/// The socket of a Sway of user `uid` in `dir` whose process is `alive`
-/// (`sway-ipc.<uid>.<pid>.sock`); of several, the newest process.
-fn find_socket(dir: &Path, uid: u32, alive: &dyn Fn(u32) -> bool) -> Option<PathBuf> {
+/// The socket of a Sway of user `uid` in `dir` (`sway-ipc.<uid>.<pid>.sock`) that
+/// `answers`: the newest process first.
+fn find_socket(dir: &Path, uid: u32, answers: &dyn Fn(&Path) -> bool) -> Option<PathBuf> {
     let prefix = format!("sway-ipc.{uid}.");
-    std::fs::read_dir(dir)
+    let mut found: Vec<(u32, PathBuf)> = std::fs::read_dir(dir)
         .ok()?
         .flatten()
         .filter_map(|e| {
             let name = e.file_name().into_string().ok()?;
             let pid = name.strip_prefix(&prefix)?.strip_suffix(".sock")?;
-            let pid: u32 = pid.parse().ok()?;
-            alive(pid).then(|| (pid, e.path()))
+            Some((pid.parse().ok()?, e.path()))
         })
-        .max_by_key(|(pid, _)| *pid)
+        .collect();
+    found.sort_by_key(|(pid, _)| std::cmp::Reverse(*pid));
+    found
+        .into_iter()
         .map(|(_, path)| path)
+        .find(|path| answers(path))
 }
 
 /// A message of type `kind` with `payload`.
@@ -142,6 +148,29 @@ impl Client {
         socket.set_read_timeout(Some(self.timeout))?;
         socket.set_write_timeout(Some(self.timeout))?;
         Ok(socket)
+    }
+
+    /// The process at the other end of the socket (Sway's), as the kernel says it.
+    pub fn peer_pid(&self) -> Option<u32> {
+        let socket = UnixStream::connect(&self.path).ok()?;
+        let mut cred = libc::ucred {
+            pid: 0,
+            uid: 0,
+            gid: 0,
+        };
+        let mut len = size_of::<libc::ucred>() as libc::socklen_t;
+        // SAFETY: asks for the peer's credentials of a socket that lives through the
+        // call, into a `ucred` of the length given.
+        let done = unsafe {
+            libc::getsockopt(
+                socket.as_raw_fd(),
+                libc::SOL_SOCKET,
+                libc::SO_PEERCRED,
+                (&raw mut cred).cast(),
+                &raw mut len,
+            )
+        };
+        (done == 0 && cred.pid > 0).then_some(cred.pid as u32)
     }
 
     /// One request; its reply's JSON as text.
@@ -313,11 +342,11 @@ pub mod tests {
         ] {
             std::fs::write(dir.join(name), "").unwrap();
         }
-        // 90 is gone, 95 is another user's: the newest running one is 77.
-        let alive = |pid| pid != 90;
-        let found = find_socket(&dir, 1000, &alive).unwrap();
+        // 90 does not answer, 95 is another user's: the newest that answers is 77.
+        let answers = |p: &Path| !p.ends_with("sway-ipc.1000.90.sock");
+        let found = find_socket(&dir, 1000, &answers).unwrap();
         assert!(found.ends_with("sway-ipc.1000.77.sock"), "{found:?}");
-        assert!(find_socket(&dir, 1002, &alive).is_none());
+        assert!(find_socket(&dir, 1002, &answers).is_none());
         std::fs::remove_dir_all(&dir).unwrap();
     }
 
@@ -354,6 +383,15 @@ pub mod tests {
     fn names_are_quoted_whole() {
         assert_eq!(quoted("HEADLESS-1"), "\"HEADLESS-1\"");
         assert_eq!(quoted("a \"b\"; c\\"), "\"a \\\"b\\\"; c\\\\\"");
+    }
+
+    /// The process behind a socket: here the test's own (the pretend Sway is a thread).
+    #[test]
+    fn the_process_behind_the_socket() {
+        let sway = FakeSway::start("peer", |kind, _| Some(encode(kind, "{}")));
+        assert_eq!(sway.client().peer_pid(), Some(std::process::id()));
+        let gone = Client::new(std::env::temp_dir().join("prostir-no-such-sway.sock"));
+        assert_eq!(gone.peer_pid(), None);
     }
 
     #[test]

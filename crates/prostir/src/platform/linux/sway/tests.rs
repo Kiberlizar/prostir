@@ -136,20 +136,24 @@ fn head(name: &str) -> Head {
 fn the_new_output_is_the_one_that_was_not_there() {
     let before = [head("eDP-1"), head("HEADLESS-1")];
     let one = [head("eDP-1"), head("HEADLESS-1"), head("HEADLESS-4")];
-    assert_eq!(new_output(&before, &one).as_deref(), Some("HEADLESS-4"));
+    assert_eq!(new_outputs(&before, &one), ["HEADLESS-4"]);
     // Inside another desktop it is a window, `WL-N`.
     let nested = [head("WL-1"), head("WL-2")];
-    assert_eq!(
-        new_output(&[head("WL-1")], &nested).as_deref(),
-        Some("WL-2")
-    );
-    // Two at once: the newest (wlroots numbers in turn, also past 9).
+    assert_eq!(new_outputs(&[head("WL-1")], &nested), ["WL-2"]);
     let two = [head("HEADLESS-9"), head("HEADLESS-10"), head("eDP-1")];
+    assert_eq!(new_outputs(&[head("eDP-1")], &two).len(), 2);
+    assert!(new_outputs(&before, &before).is_empty());
+}
+
+#[test]
+fn reads_a_variable_of_sways_environment() {
+    let all = b"PATH=/usr/bin\0WLR_NO_HARDWARE_CURSORS=1\0WLR_X=2\0";
     assert_eq!(
-        new_output(&[head("eDP-1")], &two).as_deref(),
-        Some("HEADLESS-10")
+        environ_var(all, "WLR_NO_HARDWARE_CURSORS").as_deref(),
+        Some("1")
     );
-    assert_eq!(new_output(&before, &before), None);
+    assert_eq!(environ_var(all, "WLR"), None);
+    assert_eq!(environ_var(all, "HOME"), None);
 }
 
 #[test]
@@ -330,10 +334,7 @@ fn a_monitor_is_made_set_and_removed() {
     let name = state.create(&spec(2)).unwrap();
     assert_eq!(name, "HEADLESS-11");
     assert!(state.ours(&name) && !state.ours("HEADLESS-1"));
-    assert_eq!(
-        owned::read(&file, sway.fake.path.as_path()),
-        [name.as_str()]
-    );
+    assert_eq!(owned::read(&file, &state.run), [name.as_str()]);
     let made = sway.outputs.lock().unwrap()[2].clone();
     assert_eq!((made.width, made.height, made.scale), (2560, 1440, 1.25));
     assert_eq!((made.x, made.y), (120_000, 0));
@@ -443,18 +444,43 @@ fn a_crashed_runs_outputs_go_and_nobody_elses() {
         vec![head("eDP-1"), head("HEADLESS-1"), head("HEADLESS-3")],
     );
     let file = temp_file("leftovers");
-    let socket = sway.fake.path.clone();
-    owned::write(&file, &socket, &["HEADLESS-3".into(), "HEADLESS-7".into()]);
+    let run = sway.state(&file).run;
+    assert!(run.started.is_some(), "the pretend Sway is this process");
+    owned::write(&file, &run, &["HEADLESS-3".into(), "HEADLESS-7".into()]);
     sway.state(&file).remove_leftovers();
     assert_eq!(sway.names(), ["eDP-1", "HEADLESS-1"]);
     assert!(!file.exists());
-    owned::write(
-        &file,
-        Path::new("/run/other-sway.sock"),
-        &["HEADLESS-1".into()],
-    );
+    let elsewhere = owned::Run {
+        socket: "/run/other-sway.sock".into(),
+        started: run.started,
+    };
+    owned::write(&file, &elsewhere, &["HEADLESS-1".into()]);
     sway.state(&file).remove_leftovers();
     assert_eq!(sway.names(), ["eDP-1", "HEADLESS-1"]);
     assert!(!file.exists());
+    // The same socket, but a process that started at another time: another Sway.
+    let reused = owned::Run {
+        started: run.started.map(|t| t + 1),
+        ..run
+    };
+    owned::write(&file, &reused, &["HEADLESS-1".into()]);
+    sway.state(&file).remove_leftovers();
+    assert_eq!(sway.names(), ["eDP-1", "HEADLESS-1"]);
+    let _ = std::fs::remove_dir_all(file.parent().unwrap());
+}
+
+/// Sway not answering: an output whose removal is not known to have happened stays
+/// Prostir's (in the file, for the next start), and the clean-up changes nothing.
+#[test]
+fn what_is_not_known_removed_stays_ours() {
+    let silent = FakeSway::start("silent-remove", |_, _| None);
+    let file = temp_file("silent-remove");
+    let state = State::new(silent.client(), file.clone());
+    state.own("HEADLESS-5");
+    state.remove("HEADLESS-5");
+    assert!(state.ours("HEADLESS-5"));
+    assert_eq!(owned::read(&file, &state.run), ["HEADLESS-5"]);
+    state.remove_leftovers();
+    assert_eq!(owned::read(&file, &state.run), ["HEADLESS-5"]);
     let _ = std::fs::remove_dir_all(file.parent().unwrap());
 }

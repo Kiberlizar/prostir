@@ -43,10 +43,15 @@ use crate::platform::{
 use ipc::{Client, GET_OUTPUTS, GET_VERSION, quoted};
 use windows::SwayWindows;
 
-/// Whether this session says it is Sway (its socket in the environment), without
-/// asking Sway.
+/// Whether this session is Sway's: its socket, from the environment or found (see
+/// [`ipc::socket`]).
 pub fn present() -> bool {
     ipc::socket().is_some()
+}
+
+/// Sway's socket for this session (see [`ipc::socket`]).
+pub fn socket() -> Option<PathBuf> {
+    ipc::socket()
 }
 
 /// Whether Prostir runs inside Sway: the socket in the environment answers.
@@ -162,26 +167,14 @@ fn took(heads: &[Head], rule: &Rule, ours: bool) -> bool {
     })
 }
 
-/// The output `create_output` made: the one in `after` that was not in `before`; of
-/// several (another program made one at the same moment), the highest number, as
-/// wlroots numbers them in turn.
-fn new_output(before: &[Head], after: &[Head]) -> Option<String> {
-    let number = |name: &str| {
-        let digits = name.len() - name.trim_end_matches(|c: char| c.is_ascii_digit()).len();
-        name[name.len() - digits..].parse::<u64>().unwrap_or(0)
-    };
-    let fresh: Vec<&str> = after
+/// The outputs in `after` that were not in `before`: the one `create_output` made,
+/// unless another program made one at the same moment.
+fn new_outputs(before: &[Head], after: &[Head]) -> Vec<String> {
+    after
         .iter()
-        .map(|h| h.name.as_str())
-        .filter(|n| !before.iter().any(|b| b.name == *n))
-        .collect();
-    if fresh.len() > 1 {
-        warn!("Sway made {fresh:?} at once: taking the newest as Prostir's");
-    }
-    fresh
-        .into_iter()
-        .max_by_key(|n| number(n))
-        .map(str::to_owned)
+        .map(|h| h.name.clone())
+        .filter(|n| !before.iter().any(|b| &b.name == n))
+        .collect()
 }
 
 /// Asks `look` every `every` until it says something, for at most `within`.
@@ -235,6 +228,9 @@ struct State {
     /// Prostir's outputs, also in the file `owned`.
     ours: Mutex<BTreeSet<String>>,
     owned: PathBuf,
+    /// Sway's process, as its socket says it, and which run of Sway it is.
+    pid: Option<u32>,
+    run: owned::Run,
 }
 
 /// The state of the Sway desktop connected now, for the clean-up when quitting hangs
@@ -243,11 +239,30 @@ static LIVE: Mutex<Weak<State>> = Mutex::new(Weak::new());
 
 impl State {
     fn new(client: Client, owned: PathBuf) -> Self {
+        let pid = client.peer_pid();
         Self {
+            run: owned::Run::of(client.path(), pid),
+            pid,
             client,
             kept: Kept::default(),
             ours: Mutex::new(BTreeSet::new()),
             owned,
+        }
+    }
+
+    /// Whether Sway has gone, its events having ended: its process is gone (a moment
+    /// after its sockets close), or, where its process is not known, it has not
+    /// answered for 10 s.
+    fn sway_gone(&self) -> bool {
+        match self.pid {
+            Some(pid) => wait_for(Duration::from_millis(200), Duration::from_secs(3), || {
+                (!owned::alive(pid, self.run.started)).then_some(())
+            })
+            .is_some(),
+            None => wait_for(Duration::from_secs(1), Duration::from_secs(10), || {
+                self.client.request(GET_VERSION, "").ok()
+            })
+            .is_none(),
         }
     }
 
@@ -266,14 +281,14 @@ impl State {
         let mut ours = self.ours.lock().unwrap();
         ours.insert(name.to_owned());
         let names: Vec<String> = ours.iter().cloned().collect();
-        owned::write(&self.owned, self.client.path(), &names);
+        owned::write(&self.owned, &self.run, &names);
     }
 
     fn disown(&self, name: &str) {
         let mut ours = self.ours.lock().unwrap();
         ours.remove(name);
         let names: Vec<String> = ours.iter().cloned().collect();
-        owned::write(&self.owned, self.client.path(), &names);
+        owned::write(&self.owned, &self.run, &names);
     }
 
     /// A new output of `spec`'s mode and scale, out of the way until the layout is
@@ -283,10 +298,16 @@ impl State {
         self.client
             .run("create_output")
             .context("Sway cannot make an output")?;
-        let name = wait_for(Duration::from_millis(50), Duration::from_secs(1), || {
-            new_output(&before, &outputs_of(&self.client)?)
+        let fresh = wait_for(Duration::from_millis(50), Duration::from_secs(1), || {
+            let fresh = new_outputs(&before, &outputs_of(&self.client)?);
+            (!fresh.is_empty()).then_some(fresh)
         })
         .context("Sway made no new output")?;
+        // Two at once: which is Prostir's cannot be told, so neither is taken (and
+        // neither is ever removed as Prostir's).
+        let [name] = <[String; 1]>::try_from(fresh).map_err(|fresh| {
+            anyhow::anyhow!("Sway made {fresh:?} at once: none is taken as Prostir's")
+        })?;
         self.own(&name);
         let rule = Rule {
             name: name.clone(),
@@ -313,13 +334,20 @@ impl State {
         Ok(name)
     }
 
+    /// Unplugs output `name`. It stays Prostir's (in the file, for the next start)
+    /// until Sway took the command or no longer lists it.
     fn remove(&self, name: &str) {
         self.kept.forget(name);
-        match self.client.run(&format!("output {} unplug", quoted(name))) {
-            Ok(()) => info!("removed {name}"),
-            Err(e) => warn!("cannot remove {name}: {e:#}"),
+        let done = self.client.run(&format!("output {} unplug", quoted(name)));
+        // The answer may be lost while the command was taken: Sway lists it no more.
+        let gone = done.is_ok()
+            || outputs_of(&self.client).is_some_and(|now| !now.iter().any(|h| h.name == name));
+        if gone {
+            info!("removed {name}");
+            self.disown(name);
+        } else if let Err(e) = done {
+            warn!("cannot remove {name} (the next start tries again): {e:#}");
         }
-        self.disown(name);
     }
 
     /// Moves outputs where `positions` say, with new scales for those of `scales`
@@ -351,19 +379,27 @@ impl State {
     /// Removes what a run left behind: the real displays go back where they were (a
     /// desktop still connected), and Prostir's outputs (in memory, and in the file for
     /// this very Sway) go. Other programs' headless outputs stay.
+    /// When Sway does not answer, nothing is known: the list stays as it is.
     fn remove_leftovers(&self) {
         self.kept.restore_real_outputs(self);
+        let Some(present) = outputs_of(&self.client) else {
+            warn!("Sway does not answer: outputs Prostir left on it stay until it does");
+            return;
+        };
         let mut names: BTreeSet<String> = self.ours.lock().unwrap().clone();
-        names.extend(owned::read(&self.owned, self.client.path()));
-        let present = self.heads();
+        names.extend(owned::read(&self.owned, &self.run));
         for name in names {
+            self.own(&name);
             if present.iter().any(|h| h.name == name) {
                 self.remove(&name);
             } else {
                 self.disown(&name);
             }
         }
-        owned::write(&self.owned, self.client.path(), &[]);
+        // Written for this Sway: what could not be removed (a file of another run of
+        // Sway goes).
+        let left: Vec<String> = self.ours.lock().unwrap().iter().cloned().collect();
+        owned::write(&self.owned, &self.run, &left);
     }
 
     /// Hears Sway's events: puts the layout back after a config reload, quits with
@@ -407,8 +443,7 @@ impl State {
                 if alive.kept.stopped() {
                     return;
                 }
-                std::thread::sleep(Duration::from_millis(500));
-                if !alive.kept.stopped() && alive.client.request(GET_VERSION, "").is_err() {
+                if alive.sway_gone() && !alive.kept.stopped() {
                     quit_with_sway();
                 }
             },
@@ -499,6 +534,24 @@ fn pointer_in_frames(sessions: bool, no_hardware_cursors: Option<&str>) -> Optio
     }
 }
 
+/// Variable `name` of Sway's environment (its process `pid`'s), where it can be read;
+/// else of this program's.
+fn sway_var(pid: Option<u32>, name: &str) -> Option<String> {
+    let environ = pid.and_then(|p| std::fs::read(format!("/proc/{p}/environ")).ok());
+    match environ {
+        Some(all) => environ_var(&all, name),
+        None => std::env::var(name).ok(),
+    }
+}
+
+/// Variable `name` of a process environment as `/proc/<pid>/environ` has it.
+fn environ_var(all: &[u8], name: &str) -> Option<String> {
+    all.split(|b| *b == 0).find_map(|entry| {
+        let value = entry.strip_prefix(name.as_bytes())?.strip_prefix(b"=")?;
+        Some(String::from_utf8_lossy(value).into_owned())
+    })
+}
+
 /// Sway as the desktop.
 pub struct Sway {
     caps: DesktopCaps,
@@ -555,7 +608,7 @@ impl Sway {
         };
         let cursor = match pointer_in_frames(
             pointer::offers_sessions(protocols.iter().map(String::as_str)),
-            std::env::var("WLR_NO_HARDWARE_CURSORS").ok().as_deref(),
+            sway_var(state.pid, "WLR_NO_HARDWARE_CURSORS").as_deref(),
         ) {
             Some(why) => {
                 info!("Sway: the pointer stays in the frames: {why}");
