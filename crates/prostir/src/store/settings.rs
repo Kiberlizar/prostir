@@ -209,7 +209,9 @@ fn codec_name(codec: Codec) -> &'static str {
     }
 }
 
-/// A palette's or a language's name: one short word of letters, digits and `-`.
+/// A palette's or a language's name: one short word of letters, digits and `-`. The 32
+/// is this file's own limit for a name, not a protocol field (the longest language a
+/// message carries is `MAX_LANGUAGE`, 35, and a message's is not kept here).
 pub fn is_word(value: &str) -> bool {
     (1..=32).contains(&value.len())
         && value

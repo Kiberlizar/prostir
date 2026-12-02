@@ -1028,7 +1028,14 @@ impl Model {
             }
             Event::Menu(action, by) => self.act(action, by),
             Event::Platform(event) => self.platform(event),
-            Event::Persist(PersistEvent::Failed { file, error }) => {
+            Event::Persist(event) => {
+                let (file, error) = match event {
+                    PersistEvent::Failed { file, error } => (file, error),
+                    // Told as a save that failed is: once in this start for the file.
+                    PersistEvent::Left { file } => {
+                        (file, self.texts().t("headset-save-left").to_owned())
+                    }
+                };
                 if !self.save_failures_told.has(file) && !self.save_failures.has(file) {
                     self.save_failures.mark(file);
                     self.first_failure.get_or_insert((file, error));

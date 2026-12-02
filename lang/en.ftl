@@ -1064,6 +1064,8 @@ headset-error-save-profiles = Could not save the profiles: { $error }
 headset-error-save-keyboard = Could not save where the keyboard window lies: { $error }
 # $error (String): what went wrong, as the system says it
 headset-error-save-files = Could not save the changes: { $error }
+# Said after "Could not save ...: " when the file is left as it is (made by a newer version of the app, or unreadable)
+headset-save-left = the file is from another version or unreadable, left as it is
 headset-pc-usb = PC (USB)
 headset-bye-pc-quit = The PC app was closed
 headset-bye-forgotten = The PC no longer knows this headset. Pair them again

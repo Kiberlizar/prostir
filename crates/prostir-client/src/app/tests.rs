@@ -1511,6 +1511,85 @@ fn profiles_are_a_list_the_pc_hears_of() {
     );
 }
 
+/// Lines of a profile's section that a newer version wrote stay with the profile: a
+/// name given from the PC keeps them, saving the profile over (a new snapshot of the
+/// setup) drops them, deleting the profile takes them along; the others' own stay.
+#[test]
+fn the_lines_a_newer_version_gave_a_profile_follow_it() {
+    let mut sim = Sim::new();
+    sim.connect(&[1, 2]);
+    sim.menu(Action::NewProfile);
+    sim.menu(Action::NewProfile);
+    sim.m.profiles[0].extra = vec!["bend 0123456789abcdef:3 1.2".into()];
+    sim.m.profiles[1].extra = vec!["lens 2".into()];
+    let text = |sim: &Sim| {
+        let mut out = String::new();
+        sim.m.write_file(persist::File::Profiles, &mut out);
+        out
+    };
+    let count = |sim: &Sim, line: &str| text(sim).matches(line).count();
+    assert_eq!(count(&sim, "bend 0123456789abcdef:3 1.2"), 1);
+    // Given a name: it stays.
+    sim.command(
+        30,
+        Command::RenameProfile {
+            profile: "1".into(),
+            name: "Work".into(),
+        },
+    );
+    sim.take();
+    assert_eq!(sim.m.profiles()[0].name.as_deref(), Some("Work"));
+    assert_eq!(count(&sim, "bend 0123456789abcdef:3 1.2"), 1);
+    // Saved over: the name stays, the line does not; the other profile's stays.
+    sim.menu(Action::SaveProfile(0));
+    sim.menu(Action::SaveProfile(0));
+    assert_eq!(sim.m.profiles()[0].name.as_deref(), Some("Work"));
+    assert_eq!(count(&sim, "bend 0123456789abcdef:3 1.2"), 0);
+    assert_eq!(count(&sim, "lens 2"), 1);
+    // Deleted: it goes with its profile.
+    sim.menu(Action::DeleteProfile(1));
+    sim.menu(Action::DeleteProfile(1));
+    assert_eq!(sim.m.profiles().len(), 1);
+    assert_eq!(count(&sim, "lens 2"), 0);
+}
+
+/// A file the app leaves as it is (a newer version's, or one it cannot read) says so
+/// once, the first time a change of it is not saved, in the words of a save that
+/// failed; said again for the same file in this start, nothing; for another, it is;
+/// and several together are one message.
+#[test]
+fn a_file_left_as_it_is_is_said_once() {
+    let mut sim = Sim::new();
+    let said = |sim: &Sim| crate::view::build(&sim.m).error;
+    sim.handle(Event::Persist(PersistEvent::Left {
+        file: persist::File::Desk,
+    }));
+    sim.after(MS);
+    let texts = sim.m.texts().clone();
+    let why = texts.t("headset-save-left").to_owned();
+    assert_eq!(
+        said(&sim),
+        Some(texts.f("headset-error-save-desk", &[("error", why.clone().into())]))
+    );
+    assert!(why.len() > 20 && !why.contains('\u{2014}') && !why.contains('\u{2013}'));
+    sim.after(ERROR_SHOWN_FOR);
+    assert_eq!(said(&sim), None);
+    sim.handle(Event::Persist(PersistEvent::Left {
+        file: persist::File::Desk,
+    }));
+    sim.after(MS);
+    assert_eq!(said(&sim), None, "once in this start");
+    // Two others together: one message for the changes.
+    for file in [persist::File::Profiles, persist::File::Keyboard] {
+        sim.handle(Event::Persist(PersistEvent::Left { file }));
+    }
+    sim.after(MS);
+    assert_eq!(
+        said(&sim),
+        Some(texts.f("headset-error-save-files", &[("error", why.into())]))
+    );
+}
+
 /// A headset with every optional extension: the cameras, their window onto the
 /// keyboard, hands, two display rates.
 fn full_caps() -> Caps {
