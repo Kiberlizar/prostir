@@ -101,7 +101,9 @@ fn head_from_json(v: &Value) -> Option<Head> {
         name,
         width,
         height,
-        refresh: if refresh > 0.0 { refresh } else { 60.0 },
+        // 0: no rate of its own (a mode set without one, or a nested Sway's `WL-N`,
+        // a window of another compositor, which refuses a mode that names one).
+        refresh,
         x: int(rect, "x"),
         y: int(rect, "y"),
         scale,
@@ -136,18 +138,19 @@ fn hz(refresh: f64) -> String {
 }
 
 /// The command for a rule: an output of ours gets its mode, place and scale; a display
-/// of the PC only its place (its mode and scale are the person's).
+/// of the PC only its place (its mode and scale are the person's). A mode with no rate
+/// (0) names none.
 fn rule_command(r: &Rule, ours: bool) -> String {
     let name = quoted(&r.name);
     if ours {
+        let rate = if r.refresh > 0.0 {
+            format!("@{}Hz", hz(r.refresh))
+        } else {
+            String::new()
+        };
         format!(
-            "output {name} mode {}x{}@{}Hz position {} {} scale {}",
-            r.width,
-            r.height,
-            hz(r.refresh),
-            r.x,
-            r.y,
-            r.scale
+            "output {name} mode {}x{}{rate} position {} {} scale {}",
+            r.width, r.height, r.x, r.y, r.scale
         )
     } else {
         format!("output {name} position {} {}", r.x, r.y)
@@ -309,11 +312,20 @@ impl State {
             anyhow::anyhow!("Sway made {fresh:?} at once: none is taken as Prostir's")
         })?;
         self.own(&name);
+        // An output with no rate of its own (in a nested Sway) refuses a mode with one.
+        let rateless = self
+            .heads()
+            .iter()
+            .any(|h| h.name == name && h.refresh <= 0.0);
         let rule = Rule {
             name: name.clone(),
             width: spec.w as i32,
             height: spec.h as i32,
-            refresh: f64::from(spec.refresh),
+            refresh: if rateless {
+                0.0
+            } else {
+                f64::from(spec.refresh)
+            },
             x: 100_000 + 10_000 * spec.number as i32,
             y: 0,
             scale: spec.factor(),

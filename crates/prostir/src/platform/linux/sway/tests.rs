@@ -22,8 +22,8 @@ fn reads_the_outputs_sway_lists() {
     assert_eq!((made.x, made.y, made.refresh), (100_010, 0, 60.0));
     // Sway says `Unknown` where a display says nothing: nothing, then.
     assert_eq!((made.make.as_str(), made.serial.as_str()), ("", ""));
-    // A mode set without a rate says 0 Hz: taken as 60.
-    assert_eq!(heads[0].refresh, 60.0);
+    // A mode set without a rate says 0 Hz: kept, so a mode sent back names none.
+    assert_eq!(heads[0].refresh, 0.0);
     assert!(heads[0].focused && !heads[0].disabled);
 }
 
@@ -103,6 +103,18 @@ fn writes_output_commands() {
     assert!(
         rule_command(&dp, true).contains("@59.951Hz")
             && rule_command(&dp, true).ends_with("scale 1")
+    );
+    // No rate of its own (a nested Sway's output): the mode names none, which such an
+    // output refuses (Sway 1.12, wlroots 0.19: "Requested backend configuration failed",
+    // and it can no longer be captured).
+    let nested = Rule {
+        name: "WL-2".into(),
+        refresh: 0.0,
+        ..r.clone()
+    };
+    assert_eq!(
+        rule_command(&nested, true),
+        r#"output "WL-2" mode 2560x1440 position -2048 360 scale 1.25"#
     );
     // A name with a space, a quote or a `;` stays one argument.
     let odd = Rule {
@@ -190,20 +202,23 @@ fn the_pointer_goes_apart_only_with_sessions_and_a_cursor_of_its_own() {
     );
 }
 
-/// A pretend Sway that keeps outputs: `create_output` adds `HEADLESS-N`, `output …`
-/// sets them (unless it is told to answer `success` and do nothing), `unplug`
-/// removes them.
+/// A pretend Sway that keeps outputs: `create_output` adds `HEADLESS-N` (or, told
+/// it is nested, `WL-N` with no rate of its own, which refuses a mode with one),
+/// `output …` sets them (unless it is told to answer `success` and do nothing),
+/// `unplug` removes them.
 struct MiniSway {
     fake: FakeSway,
     outputs: Arc<Mutex<Vec<Head>>>,
     applies: Arc<AtomicBool>,
+    nested: Arc<AtomicBool>,
 }
 
 impl MiniSway {
     fn start(name: &str, outputs: Vec<Head>) -> Self {
         let outputs = Arc::new(Mutex::new(outputs));
         let applies = Arc::new(AtomicBool::new(true));
-        let (o, a) = (outputs.clone(), applies.clone());
+        let nested = Arc::new(AtomicBool::new(false));
+        let (o, a, n) = (outputs.clone(), applies.clone(), nested.clone());
         let created = Mutex::new(10);
         let fake = FakeSway::start(name, move |kind, payload| {
             let mut outputs = o.lock().unwrap();
@@ -215,7 +230,13 @@ impl MiniSway {
                     let done: Vec<Value> = payload
                         .split("; ")
                         .map(|c| {
-                            let ok = run(c, &mut outputs, &created, a.load(Ordering::Relaxed));
+                            let ok = run(
+                                c,
+                                &mut outputs,
+                                &created,
+                                a.load(Ordering::Relaxed),
+                                n.load(Ordering::Relaxed),
+                            );
                             json!({"success": ok})
                         })
                         .collect();
@@ -229,6 +250,7 @@ impl MiniSway {
             fake,
             outputs,
             applies,
+            nested,
         }
     }
 
@@ -261,15 +283,29 @@ fn listed(h: &Head) -> Value {
     json!({"name": h.name, "make": "Unknown", "model": "Unknown", "serial": "Unknown",
            "active": !h.disabled, "scale": h.scale, "focused": h.focused,
            "rect": {"x": h.x, "y": h.y, "width": w, "height": h_},
-           "current_mode": {"width": h.width, "height": h.height, "refresh": 60000}})
+           "current_mode": {"width": h.width, "height": h.height,
+                            "refresh": (h.refresh * 1000.0).round() as i64}})
 }
 
 /// One command of the pretend Sway; whether it says it took it.
-fn run(command: &str, outputs: &mut Vec<Head>, created: &Mutex<u32>, applies: bool) -> bool {
+fn run(
+    command: &str,
+    outputs: &mut Vec<Head>,
+    created: &Mutex<u32>,
+    applies: bool,
+    nested: bool,
+) -> bool {
     if command == "create_output" {
         let mut n = created.lock().unwrap();
         *n += 1;
-        outputs.push(head(&format!("HEADLESS-{n}")));
+        outputs.push(if nested {
+            Head {
+                refresh: 0.0,
+                ..head(&format!("WL-{n}"))
+            }
+        } else {
+            head(&format!("HEADLESS-{n}"))
+        });
         return true;
     }
     let words: Vec<&str> = command.split_whitespace().collect();
@@ -292,7 +328,11 @@ fn run(command: &str, outputs: &mut Vec<Head>, created: &Mutex<u32>, applies: bo
     while let Some(word) = it.next() {
         match *word {
             "mode" => {
-                let mode = it.next().unwrap().split('@').next().unwrap();
+                let mode = it.next().unwrap();
+                if o.refresh == 0.0 && mode.contains('@') {
+                    return false;
+                }
+                let mode = mode.split('@').next().unwrap();
                 let (w, h) = mode.split_once('x').unwrap();
                 (o.width, o.height) = (w.parse().unwrap(), h.parse().unwrap());
             }
@@ -350,6 +390,24 @@ fn a_monitor_is_made_set_and_removed() {
     assert_eq!(sway.names(), ["eDP-1", "HEADLESS-1"]);
     assert!(!state.ours(&name));
     assert!(!file.exists(), "nothing of ours left");
+    let _ = std::fs::remove_dir_all(file.parent().unwrap());
+}
+
+/// In a nested Sway the new output is a window of the outer compositor, with no rate
+/// of its own: its mode is set without one, which it takes.
+#[test]
+fn a_nested_output_gets_a_mode_with_no_rate() {
+    let sway = MiniSway::start("nested", vec![head("WL-1")]);
+    sway.nested.store(true, Ordering::Relaxed);
+    let file = temp_file("nested");
+    let state = sway.state(&file);
+    let name = state.create(&spec(1)).unwrap();
+    assert_eq!(name, "WL-11");
+    assert_eq!(
+        sway.commands()[1],
+        r#"output "WL-11" mode 2560x1440 position 110000 0 scale 1.25"#
+    );
+    state.remove(&name);
     let _ = std::fs::remove_dir_all(file.parent().unwrap());
 }
 
