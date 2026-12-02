@@ -35,7 +35,12 @@ impl Worker {
         );
         self.shared.router.remove_stream(id);
         self.begin(format!("removing the output of {}", slot.name));
+        // Its pause ends with it: made again, the screen must not show it paused.
+        let was_paused = slot.paused;
         drop(slot);
+        if was_paused {
+            self.done(Done::Paused { id, pause: None });
+        }
         self.layout_due = true;
     }
 
