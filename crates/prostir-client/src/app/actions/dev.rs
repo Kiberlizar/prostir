@@ -18,7 +18,7 @@ impl Model {
                 return;
             }
             Action::DevSizeReset => {
-                self.world.reset_size(self.now);
+                self.world.reset_size(&self.settings, self.head.1, self.now);
                 return;
             }
             // The others are not this part's (see `Model::act`).

@@ -31,7 +31,7 @@ use prostir_proto::state::{DisplayId, DisplayKind, DisplayState, Displays, Mode,
 
 use crate::clarity::{self, Dev, Quality};
 use crate::ids::{DisplayKey, PcId, Target, Thing};
-use crate::layout::{self, Desk, Desktop, DesktopMemo, Hit, PixelSize, Placement, Ray};
+use crate::layout::{self, Desk, Desktop, DesktopMemo, Hit, PixelSize, Placement, Ray, Role, Rule};
 use crate::pending::{Made, ProfileSwitch};
 use crate::persist::{Dirty, File};
 use crate::profiles::{self, Profile};
@@ -105,9 +105,37 @@ enum Kind {
 #[derive(Debug, Clone, Copy)]
 struct Listed {
     kind: Kind,
+    /// Its picture's size, as the list says.
+    size: PixelSize,
     /// It could not start.
     failed: bool,
 }
+
+/// Two monitors that may not stay as they are, but one of which could not be moved when
+/// the other was resized (the other hand held it, or it did not show): put apart once
+/// both show and no hand holds either (see [`World::put_apart`]).
+#[derive(Debug, Clone, Copy)]
+struct Owed {
+    /// The one resized, or moved out of its way.
+    mine: DisplayKey,
+    other: DisplayKey,
+    /// How deep they were seen into each other before, as they may be.
+    depth: f64,
+}
+
+/// How large a monitor being resized could get at a place (see [`World::grow`]).
+#[derive(Debug, Clone, Copy)]
+struct Full {
+    at: Vec3,
+    /// There was no room for it this wide.
+    width: f32,
+}
+
+/// How many pairs of monitors one step of a resize may look at closely (see
+/// `layout::Apart`), four steps a frame at most: more and it does not fit, so a desk
+/// where everything is in each other's way takes no frame long. Of the steps that fit,
+/// half take 33 and one in a thousand more than 160.
+const STEP_WORK: usize = 450;
 
 /// What the world keeps of one PC (step 7 note, 4.5: what belongs to each PC): whether
 /// it is in a session, its list in that session, its monitors' order and its primary as
@@ -198,6 +226,8 @@ struct Clear {
 #[derive(Debug, Clone)]
 struct BeforeDev {
     placements: HashMap<DisplayKey, Placement>,
+    /// The stream size each was made for (see [`World::placed_for`]).
+    sizes: HashMap<DisplayKey, PixelSize>,
     radius: f32,
     tilt: f32,
     sized: layout::Sizes,
@@ -313,6 +343,20 @@ pub struct World {
     same_size: [Vec<DisplayKey>; 2],
     /// The monitor resized with both hands.
     resizing: Option<DisplayKey>,
+    /// The room the others make for a monitor resized in a hand (with both, or by a
+    /// controller's stick), from where everything stood when that began until it is let
+    /// go (see [`World::resize_to`]).
+    apart: layout::Apart<DisplayKey>,
+    /// Where and at what size there was no more room for it.
+    full: Option<Full>,
+    /// How wide both hands ask it to be.
+    wanted: Option<f32>,
+    /// Those to be put apart later.
+    owed: Vec<Owed>,
+    /// Monitors that came back larger during a resize: the others make room after it.
+    grown: Vec<DisplayKey>,
+    /// The arrangement is to be kept once the resize is over.
+    unsaved: bool,
     /// A display in a hand moved, or the one resized changed size, since it was taken.
     dragged: bool,
     /// The arrangement was changed by hand since the app last asked: a display moved
@@ -380,21 +424,43 @@ fn moved_along(p: &Placement, before: &Placement, after: &Placement, scale: f32)
     }
 }
 
+/// `after`, where a monitor goes from `before`, no larger or smaller than lets every
+/// one of `placements` that goes `along` with it, one piece, stay within the size
+/// limits (one outside them goes no further out): one scale for all, its own too, or
+/// they would go into each other as it alone went on growing.
+fn one_scale(
+    placements: &HashMap<DisplayKey, Placement>,
+    along: impl Fn(DisplayKey) -> bool,
+    before: &Placement,
+    after: Placement,
+) -> Placement {
+    let width = before.width.max(1e-3);
+    let mut scale = after.width / width;
+    for (other, p) in placements {
+        if along(*other) {
+            let w = p.width.max(1e-3);
+            scale = scale.clamp(0.2f32.min(w) / w, 8.0f32.max(w) / w);
+        }
+    }
+    // As it was asked to the bit where nothing stops it.
+    if scale == after.width / width {
+        return after;
+    }
+    Placement {
+        width: width * scale,
+        ..after
+    }
+}
+
 /// Every one of `placements` that goes `along` moves as a monitor went from `before`
-/// to `after`, one piece: moved, turned and scaled with it. One scale for all, kept so
-/// none goes past the size limits: clamping each on its own would pull them apart.
+/// to `after` (see [`one_scale`]), one piece: moved, turned and scaled with it.
 fn carry_along(
     placements: &mut HashMap<DisplayKey, Placement>,
     along: impl Fn(DisplayKey) -> bool,
     before: &Placement,
     after: &Placement,
 ) {
-    let mut scale = after.width / before.width.max(1e-3);
-    for (other, p) in placements.iter() {
-        if along(*other) {
-            scale = scale.clamp(0.2 / p.width.max(1e-3), 8.0 / p.width.max(1e-3));
-        }
-    }
+    let scale = after.width / before.width.max(1e-3);
     for (other, p) in placements.iter_mut() {
         if along(*other) {
             *p = moved_along(p, before, after, scale);
@@ -461,6 +527,12 @@ impl World {
             taken: [None, None],
             same_size: [Vec::new(), Vec::new()],
             resizing: None,
+            apart: layout::Apart::default(),
+            full: None,
+            wanted: None,
+            owed: Vec::new(),
+            grown: Vec::new(),
+            unsaved: false,
             dragged: false,
             rearranged: false,
             bounds: layout::Bounds::default(),
@@ -669,7 +741,8 @@ impl World {
                 DisplayKind::Physical { .. } => Kind::Physical,
             };
             let failed = matches!(d.state, DisplayState::Failed { .. });
-            self.listed.insert(key(d.id), Listed { kind, failed });
+            let size = (d.mode.w, d.mode.h);
+            self.listed.insert(key(d.id), Listed { kind, size, failed });
         }
         let view = self.pcs.entry(pc).or_default();
         view.has_list = true;
@@ -764,16 +837,13 @@ impl World {
             && !self.cinema
             && self.fit_to_stream(id, size)
         {
-            // Larger now: the neighbours it reaches into make room along the row.
-            let group = self.placed_group();
-            layout::make_room(
-                &mut self.placements,
-                &self.sizes,
-                (self.center, self.tilt),
-                s.preset == Preset::Wall,
-                &group,
-                id,
-            );
+            // Larger now: the neighbours it reaches into make room along the row (after
+            // a resize that is on, which has them where they are only for now).
+            if self.in_resize() {
+                self.grown.push(id);
+            } else {
+                self.make_room_for(s, id);
+            }
         }
         match kind {
             Kind::Window => {
@@ -785,7 +855,14 @@ impl World {
             // A monitor the arrangement has no place for: next to the others, which
             // stay. One it knows stays where it is.
             _ if !self.placements.contains_key(&id) => self.place_missing(s, head.1, now),
-            _ => {}
+            // It stood where a monitor resized meanwhile, or moved out of that one's way,
+            // is now: out of the way, or with no room there as a new one.
+            _ => {
+                for other in self.put_apart(s) {
+                    self.placements.remove(&other);
+                    self.place_missing(s, head.1, now);
+                }
+            }
         }
         self.build_cinema_view_if_due(s, now);
     }
@@ -1041,7 +1118,11 @@ impl World {
 
     /// Keeps the desktops' arrangements in step once nothing is being moved: no
     /// monitor in a hand, none resized, no profile being switched to.
-    pub fn settle(&mut self, now: Instant) {
+    pub fn settle(&mut self, s: &Settings, now: Instant) {
+        if self.apart.on() && !self.in_resize() {
+            // What was resized is gone, so nothing let it go.
+            self.end_resize(s);
+        }
         if !self.carried() && !self.switching() {
             self.send_layout(now);
         }
@@ -1441,6 +1522,13 @@ impl World {
     /// desk layout stays as the user left it. Window panels are placed afresh when
     /// they appear, so they are not kept.
     pub fn save_layout(&mut self) {
+        // The others may stand out of the way of a monitor being resized only for now:
+        // kept once it is let go.
+        if self.in_resize() {
+            self.unsaved = true;
+            return;
+        }
+        self.unsaved = false;
         let listed = &self.listed;
         let kept = self.desk.keep(
             self.placements
@@ -1563,6 +1651,8 @@ impl World {
             return;
         }
         if on {
+            // What the hands held is let go: kept as it stands.
+            self.drop_holds();
             self.save_layout();
             self.cinema = true;
             self.arrange_all(s, now);
@@ -2275,11 +2365,37 @@ impl World {
 
     // ---- Hands ----
 
+    /// Whether the whole arrangement goes along with monitor `id` in a hand, as one
+    /// piece ("Move all together": monitors and the laptop screen, not window panels).
+    fn carries_all(&self, s: &Settings, id: DisplayKey) -> bool {
+        s.move_all && !self.cinema && !self.is_window(id) && self.streams.contains_key(&id)
+    }
+
+    /// `after`, where monitor `id` goes from `before` in a hand, at a size what goes
+    /// along with it can keep up with (see [`one_scale`]).
+    fn kept_one_piece(
+        &self,
+        s: &Settings,
+        id: DisplayKey,
+        before: &Placement,
+        after: Placement,
+    ) -> Placement {
+        if self.carries_all(s, id) {
+            let along = |other| other != id && !window(&self.listed, other);
+            return one_scale(&self.placements, along, before, after);
+        }
+        let Some(slot) = self.slot_of(id) else {
+            return after;
+        };
+        let group = &self.groups[slot];
+        one_scale(&self.placements, |k| group.contains(&k), before, after)
+    }
+
     /// "Move all together": monitor `id` went from `before` to `after` in the user's
     /// hand, and the rest of the arrangement (monitors and the laptop screen, not
     /// window panels) goes along as one piece: moved, turned and scaled with it.
     fn carry_all(&mut self, s: &Settings, id: DisplayKey, before: &Placement, after: &Placement) {
-        if !s.move_all || self.cinema || self.is_window(id) || !self.streams.contains_key(&id) {
+        if !self.carries_all(s, id) {
             return;
         }
         let listed = &self.listed;
@@ -2293,6 +2409,8 @@ impl World {
 
     /// The hands hold nothing now, and carry no group.
     fn drop_holds(&mut self) {
+        self.apart.end();
+        (self.full, self.wanted) = (None, None);
         self.held = [None, None];
         self.taken = [None, None];
         for group in &mut self.groups {
@@ -2507,6 +2625,10 @@ impl World {
                 .filter(|(_, h)| h.is_some_and(|t| t.display().is_some()))
                 .flat_map(|(g, _)| g.iter().copied()),
         );
+        // What makes room for a monitor being resized, or it would be drawn into them.
+        if self.in_resize() {
+            self.moving.extend(self.apart.moved());
+        }
         let carrying = s.move_all
             && !self.cinema
             && self
@@ -2622,10 +2744,7 @@ impl World {
         let at = match thing {
             Thing::Display(_) if s.locked => return None,
             Thing::Display(id) => {
-                let carries = s.move_all
-                    && !self.cinema
-                    && self.streams.contains_key(&id)
-                    && !self.is_window(id);
+                let carries = self.carries_all(s, id);
                 self.placements.get(&id)?;
                 for group in &mut self.groups {
                     group.retain(|f| *f != id);
@@ -2694,6 +2813,7 @@ impl World {
     fn aspect_of(&self, id: DisplayKey) -> f32 {
         self.streams
             .get(&id)
+            .or_else(|| self.placed_for.get(&id))
             .map_or(9.0 / 16.0, |&(w, h)| h as f32 / w.max(1) as f32)
     }
 
@@ -2716,15 +2836,17 @@ impl World {
             let aspect = self.aspect_of(id);
             let was = self.placements.get(&id).copied();
             let bounds = match &was {
-                Some(was) => self.bounds.loosened_for(was, aspect, head),
+                Some(was) => self.bounds_for(id, was, aspect, head),
                 None => self.bounds,
             };
             let limited = layout::limit(p, aspect, head, self.floor, &bounds, layout::Keep::Size);
             // The bounds never put it into another monitor or over one: where they
-            // would (and where the hand put it would not), it stays where it was.
+            // would (and where the hand put it would not), it stays where it was. One
+            // being resized goes there all the same: the others make room.
             p = match was {
                 Some(was)
                     if limited != p
+                        && !(self.sizing(id) && self.makes_room(s, id))
                         && self.troubles(id, &limited, aspect, head)
                         && !self.troubles(id, &p, aspect, head) =>
                 {
@@ -2732,6 +2854,9 @@ impl World {
                 }
                 _ => limited,
             };
+            if let Some(was) = &was {
+                p = self.kept_one_piece(s, id, was, p);
+            }
             // A group it carries turns round the eye with it, and stays within them too:
             // where one of it would not, the group stays where it was.
             if let Some(was) = was
@@ -2741,6 +2866,49 @@ impl World {
                 if !self.group_within(id, &was, &p, head) {
                     p = was;
                 }
+            }
+        }
+        if let Some(id) = thing.display() {
+            let Some(before) = self.placements.get(&id).copied() else {
+                return;
+            };
+            let resized = (before.width - p.width).abs() > 1e-5;
+            if resized {
+                self.resized(id);
+            }
+            // Resized once, it is moved so until it is let go: a moment without the
+            // stick is no end of it, and as it gets smaller the others come back.
+            let slot = self.slot_of(id);
+            if self.sizing(id) && self.makes_room(s, id) {
+                // `p` is within the bounds at its own size: at another, made smaller
+                // where it has to be.
+                let (aspect, floor) = (self.aspect_of(id), self.floor);
+                let bounds = self.bounds_for(id, &before, aspect, head);
+                let bounded = |width, from: Placement| {
+                    let p = Placement { width, ..from };
+                    layout::limit(p, aspect, head, floor, &bounds, layout::Keep::Place)
+                };
+                let both = self.resizing == Some(id);
+                let wanted = self.wanted.filter(|_| both).unwrap_or(p.width);
+                if resized && p.width < before.width && self.resize_to(s, id, slot, p) {
+                    self.full = None;
+                } else if self.resize_to(s, id, slot, bounded(before.width, p)) {
+                    // Moved, then as large as there is room for.
+                    if resized && p.width > before.width {
+                        let from = self.placements.get(&id).copied().unwrap_or(before);
+                        self.grow(s, id, slot, &from, bounded(p.width, from));
+                    }
+                } else if wanted != before.width && self.resize_to(s, id, slot, bounded(wanted, p))
+                {
+                    // There is room there only at the size asked for: with each tried
+                    // alone, it could get neither there nor to that size.
+                    self.full = None;
+                } else if resized && p.width > before.width {
+                    // With no room there, it stays where it was.
+                    self.grow(s, id, slot, &before, bounded(p.width, before));
+                }
+                self.dragged |= self.placements.get(&id) != Some(&before);
+                return;
             }
         }
         let target = match thing {
@@ -2759,11 +2927,370 @@ impl World {
         *target = p;
         if let Some(id) = thing.display() {
             self.dragged |= before != p;
-            if (before.width - p.width).abs() > 1e-5 {
-                self.resized(id);
-            }
             self.carry_all(s, id, &before, &p);
             self.carry_group(id, &before, &p);
+        }
+    }
+
+    /// Whether monitor `id` is being resized, or was in the hand that still holds it.
+    fn sizing(&self, id: DisplayKey) -> bool {
+        self.resizing == Some(id)
+            || self
+                .slot_of(id)
+                .is_some_and(|i| self.taken[i].is_some_and(|t| t.1))
+    }
+
+    /// The bounds for monitor `id` at `was`, seen from `head`: loosened as far as it
+    /// stands outside them, and during a resize as far as it did when that began, so it
+    /// can get back.
+    fn bounds_for(
+        &self,
+        id: DisplayKey,
+        was: &Placement,
+        aspect: f32,
+        head: Vec3,
+    ) -> layout::Bounds {
+        let bounds = self.bounds.loosened_for(was, aspect, head);
+        match self.apart.first(id).filter(|_| self.sizing(id)) {
+            Some(first) => bounds.loosened_for(&first, aspect, head),
+            None => bounds,
+        }
+    }
+
+    /// A monitor was resized in a hand that still holds it, or is being resized.
+    fn in_resize(&self) -> bool {
+        let held = self.held.iter().zip(&self.taken);
+        self.apart.on()
+            && (self.resizing.is_some()
+                || held.into_iter().any(|(h, t)| {
+                    h.is_some_and(|h| h.display().is_some()) && t.is_some_and(|t| t.1)
+                }))
+    }
+
+    /// Whether the others make room for monitor `id` as it is resized (see
+    /// [`World::resize_to`]): not in cinema, for a window panel, nor where everything
+    /// goes along with it.
+    fn makes_room(&self, s: &Settings, id: DisplayKey) -> bool {
+        !self.cinema
+            && !self.carries_all(s, id)
+            && self.standing().any(|m| m.0 == id)
+            && self.placements.contains_key(&id)
+    }
+
+    /// The monitors and the main PC's own displays that show (as `sizes`), and those
+    /// whose picture is away for now: the list has them, and they come back where they
+    /// stand. Not one that could not start.
+    fn standing(&self) -> impl Iterator<Item = (DisplayKey, u32, u32)> + '_ {
+        let shown = |k: &DisplayKey, l: &Listed| match l.kind {
+            Kind::Monitor => !l.failed,
+            Kind::Physical => self.physical().iter().any(|p| p.0 == *k),
+            Kind::Window => false,
+        };
+        let away = self
+            .listed
+            .iter()
+            .filter(move |(k, l)| !self.streams.contains_key(k) && shown(k, l))
+            .map(|(k, l)| {
+                let (w, h) = self.placed_for.get(k).copied().unwrap_or(l.size);
+                (*k, w, h)
+            });
+        self.sizes.iter().copied().chain(away)
+    }
+
+    /// The room is as everything stands now, for a step of a resize: from where it stood
+    /// when the resize began, if one is on. What a hand other than `slot` holds, and the
+    /// group it carries, is that hand's.
+    fn look_round(&mut self, s: &Settings, slot: Option<usize>) {
+        let mut apart = std::mem::take(&mut self.apart);
+        let seen = (
+            layout::frame(self.center, self.tilt),
+            s.preset == Preset::Wall,
+        );
+        let own = |k| self.physical().iter().any(|p| p.0 == k);
+        let held = |k| self.held_by_other(k, slot).is_some();
+        if apart.sync(&self.placements, self.standing(), seen, own, held) {
+            self.full = None;
+        }
+        self.apart = apart;
+    }
+
+    /// The hand other than `slot` that holds `k`, or carries it along.
+    fn held_by_other(&self, k: DisplayKey, slot: Option<usize>) -> Option<usize> {
+        (0..2).filter(|i| Some(*i) != slot).find(|&i| {
+            self.held[i].is_some_and(|h| h == Thing::Display(k) || self.groups[i].contains(&k))
+        })
+    }
+
+    /// One step of `apart`, as it is synced: monitor `id` goes to `to`, with the group
+    /// of hand `slot`, and the others make room, each within the bounds a hand keeps to
+    /// (or no further out of them than at home). `rule`: see `layout::Rule`.
+    /// Whether it fits; where not, nothing moves.
+    fn step(&mut self, id: DisplayKey, slot: Option<usize>, to: Placement, rule: Rule) -> bool {
+        let mut apart = std::mem::take(&mut self.apart);
+        let group = slot.map_or(&[][..], |i| &self.groups[i]);
+        let eye = self.center.0;
+        let fits = apart.home(id).is_some_and(|from| {
+            let scale = to.width / from.width.max(1e-3);
+            apart.step(
+                rule,
+                |k, home| {
+                    if k == id {
+                        Role::Goes(to)
+                    } else if group.contains(&k) {
+                        Role::Goes(moved_along(home, &from, &to, scale))
+                    } else if let Some(i) = self.held_by_other(k, slot) {
+                        let sized = self.taken[i].is_some_and(|t| t.1);
+                        Role::Held { sized }
+                    } else {
+                        Role::Free
+                    }
+                },
+                |home, p, aspect| {
+                    let bounds = self.bounds.loosened_for(home, aspect, eye);
+                    layout::within(p, aspect, eye, self.floor, &bounds)
+                },
+            )
+        });
+        if fits {
+            for (k, _, _, p) in apart.all() {
+                if let Some(at) = self.placements.get_mut(&k) {
+                    *at = p;
+                }
+            }
+        }
+        self.apart = apart;
+        fits
+    }
+
+    /// Monitor `id`, resized and not let go yet, goes to `to`, with the group hand
+    /// `slot` carries with it, and the others make room as far as it takes, from where
+    /// they stood when the resize began: none is cut into, nor seen deeper into another
+    /// than it was (see `layout::Apart`). What the other hand holds stays where that
+    /// hand has it. Whether there is room; where there is not, nothing moves. Takes no
+    /// memory once its own is large enough.
+    fn resize_to(
+        &mut self,
+        s: &Settings,
+        id: DisplayKey,
+        slot: Option<usize>,
+        to: Placement,
+    ) -> bool {
+        self.look_round(s, slot);
+        self.apart.allow(STEP_WORK);
+        self.step(id, slot, to, Rule::NoWorse)
+    }
+
+    /// [`World::resize_to`] `to`, larger than `from` where it stands; where there is no
+    /// room for all of it, half the way from there to the size there was no room for,
+    /// and so on in the next frames, until it is as large as there is room for. At a
+    /// place where that is known nothing is tried, until it is moved or something else
+    /// is; two steps at most.
+    fn grow(
+        &mut self,
+        s: &Settings,
+        id: DisplayKey,
+        slot: Option<usize>,
+        from: &Placement,
+        to: Placement,
+    ) {
+        /// A place this near is the same (the last bits of a float: edge to edge, a
+        /// millimetre away there may be room), a size this near as large as it gets.
+        const NEAR: f32 = 1e-5;
+        const CLOSE: f32 = 0.0005;
+        self.look_round(s, slot);
+        let other = (0..2).any(|i| Some(i) != slot && self.held[i].is_some());
+        let known = self.full.filter(|f| {
+            !other
+                && f.at.distance(from.position) < NEAR
+                && (f.width - from.width) * (to.width - f.width) >= 0.0
+        });
+        if known.is_none() {
+            if self.resize_to(s, id, slot, to) {
+                self.full = None;
+                return;
+            }
+            self.full = Some(Full {
+                at: from.position,
+                width: to.width,
+            });
+        }
+        let Some(full) = self.full else {
+            return;
+        };
+        let wide = to.width - from.width;
+        if (full.width - from.width).abs() < CLOSE || wide == 0.0 {
+            return;
+        }
+        let width = (from.width + full.width) / 2.0;
+        let half = Placement {
+            position: from.position.lerp(to.position, (width - from.width) / wide),
+            width,
+            ..to
+        };
+        if !self.resize_to(s, id, slot, half) {
+            self.full = Some(Full { width, ..full });
+        }
+    }
+
+    /// Monitor `id`, resized in hand `slot`, is let go, where it stands or where the
+    /// magnet puts it (`stick`): the others stay where they made room for it. The hand
+    /// may have put it into another since the last step (a tremor is enough, edge to
+    /// edge): that one makes room; where it has none left, `id` gets as large as there
+    /// is room for. Whether the magnet has it.
+    fn release(
+        &mut self,
+        s: &Settings,
+        id: DisplayKey,
+        slot: Option<usize>,
+        stick: Option<Placement>,
+    ) -> bool {
+        self.look_round(s, slot);
+        self.apart.settle();
+        let Some(at) = self.placements.get(&id).copied() else {
+            return false;
+        };
+        self.apart.allow(STEP_WORK);
+        // The magnet's own rules say what may be seen over what at its seams.
+        let stuck = stick.is_some_and(|to| self.step(id, slot, to, Rule::Magnet));
+        if !stuck {
+            self.as_large_as_fits(id, slot, at);
+        }
+        self.apart.settle();
+        self.owe(id, slot);
+        stuck
+    }
+
+    /// Monitor `id` at `at`, or where there is no room for it as large as there is.
+    fn as_large_as_fits(&mut self, id: DisplayKey, slot: Option<usize>, at: Placement) {
+        // Two that cut into each other since before the resize and cannot be put apart
+        // stay so: it does not get smaller for that.
+        for rule in [Rule::NoneCut, Rule::NoWorse] {
+            self.apart.allow(STEP_WORK);
+            if self.step(id, slot, at, rule) {
+                return;
+            }
+        }
+        let (mut lo, mut hi) = (self.bounds.width_min_m.min(at.width), at.width);
+        for _ in 0..12 {
+            let width = (lo + hi) / 2.0;
+            self.apart.allow(STEP_WORK);
+            if self.step(id, slot, Placement { width, ..at }, Rule::NoneCut) {
+                lo = width;
+            } else {
+                hi = width;
+            }
+        }
+    }
+
+    /// Notes what could not be put apart as monitor `id`, resized in hand `slot`, was
+    /// let go (see [`Owed`]): what the other hand holds, which it may still put into
+    /// `id`, and what does not show and is now where a monitor of the resize stands.
+    fn owe(&mut self, id: DisplayKey, slot: Option<usize>) {
+        let eye = self.center.0;
+        let find = |k| self.apart.all().find(|a| a.0 == k);
+        let mut owed = Vec::new();
+        if let Some((_, px, first, _)) = find(id) {
+            for (other, opx, ofirst, _) in self.apart.all() {
+                if other != id && self.held_by_other(other, slot).is_some() {
+                    let mine = (&first, first.height(px));
+                    let depth = layout::seen_depth(mine, (&ofirst, ofirst.height(opx)), eye);
+                    owed.push((id, other, depth));
+                }
+            }
+        }
+        for (other, p) in &self.placements {
+            if self.is_window(*other) || find(*other).is_some() {
+                continue;
+            }
+            let listed = || self.listed.get(other).map(|l| l.size);
+            let (w, h) = self
+                .placed_for
+                .get(other)
+                .copied()
+                .or_else(listed)
+                .unwrap_or((16, 9));
+            let there = (p, p.width * h as f32 / w.max(1) as f32);
+            for (mine, px, first, now) in self.apart.all().filter(|a| a.2 != a.3) {
+                let depth = |m: &Placement| layout::seen_depth((m, m.height(px)), there, eye);
+                let was = depth(&first).max(0.0);
+                if depth(&now) > was + layout::SEEN_SLACK {
+                    owed.push((mine, *other, was));
+                }
+            }
+        }
+        // The same every time, whatever the order of the map.
+        owed.sort_unstable_by_key(|o| (o.0, o.1));
+        for (mine, other, depth) in owed {
+            let known = |o: &Owed| (o.mine, o.other) == (mine, other);
+            if !self.owed.iter().any(known) {
+                let depth = depth.max(0.0);
+                self.owed.push(Owed { mine, other, depth });
+            }
+        }
+    }
+
+    /// Puts apart those owed (see [`Owed`]) that both show and are in no hand, once no
+    /// resize is on: the other makes room, or where it has none the one it is in the way
+    /// of. Those for which neither has room.
+    fn put_apart(&mut self, s: &Settings) -> Vec<DisplayKey> {
+        let mut stuck = Vec::new();
+        if self.cinema || self.in_resize() || self.owed.is_empty() {
+            return stuck;
+        }
+        self.apart.end();
+        let owed = std::mem::take(&mut self.owed);
+        for o in owed {
+            let placed = |k| self.placements.get(&k).copied();
+            let (Some(mine), Some(other)) = (placed(o.mine), placed(o.other)) else {
+                continue;
+            };
+            let here = |k| self.streams.contains_key(&k) && self.held_by_other(k, None).is_none();
+            if !here(o.mine) || !here(o.other) {
+                self.owed.push(o);
+                continue;
+            }
+            self.look_round(s, None);
+            self.apart.keep_apart(o.mine, o.other, o.depth);
+            self.apart.allow(4 * STEP_WORK);
+            if !self.step(o.mine, None, mine, Rule::NoneCut) {
+                self.apart.allow(4 * STEP_WORK);
+                if !self.step(o.other, None, other, Rule::NoneCut) {
+                    stuck.push(o.other);
+                }
+            }
+            self.apart.end();
+        }
+        self.save_layout();
+        stuck
+    }
+
+    /// The hands let go of what they resized, unless one still holds such a monitor:
+    /// what waited for that is done. With no room for two to be put apart, the one
+    /// resized gets smaller.
+    fn end_resize(&mut self, s: &Settings) {
+        if self.in_resize() {
+            return;
+        }
+        self.apart.end();
+        (self.full, self.wanted) = (None, None);
+        for id in std::mem::take(&mut self.grown) {
+            self.make_room_for(s, id);
+        }
+        let owed = self.owed.clone();
+        for other in self.put_apart(s) {
+            let Some(o) = owed.iter().find(|o| o.other == other) else {
+                continue;
+            };
+            let Some(at) = self.placements.get(&o.mine).copied() else {
+                continue;
+            };
+            self.look_round(s, None);
+            self.apart.keep_apart(o.mine, o.other, o.depth);
+            self.as_large_as_fits(o.mine, None, at);
+            self.apart.end();
+        }
+        if self.unsaved {
+            self.save_layout();
         }
     }
 
@@ -2782,6 +3309,11 @@ impl World {
     /// cinema nothing is kept. The group it carries sticks with it, one piece.
     pub fn let_go(&mut self, thing: Thing, s: &Settings, now: Instant) -> bool {
         let slot = self.held.iter().position(|h| *h == Some(thing));
+        let resized = slot.is_some_and(|i| self.taken[i].is_some_and(|t| t.1));
+        if self.apart.on() {
+            // What the other hand resizes goes by where this one stood last.
+            self.look_round(s, None);
+        }
         for h in &mut self.held {
             if *h == Some(thing) {
                 *h = None;
@@ -2802,7 +3334,11 @@ impl World {
             Thing::Menu if !self.cinema => self.save_layout(),
             Thing::Display(id) if !self.cinema => {
                 let mut moved = std::mem::take(&mut self.dragged);
-                if let Some(st) = self.stick_with(s, id, slot) {
+                let stick = self.stick_with(s, id, slot);
+                if resized && self.makes_room(s, id) {
+                    moved = true;
+                    stuck = self.release(s, id, slot, stick.map(|st| st.placement));
+                } else if let Some(st) = stick {
                     // Stuck where it stood already (taken and let go): no change.
                     let was = self.placements.insert(id, st.placement);
                     moved |= was.is_none_or(|w| {
@@ -2821,6 +3357,11 @@ impl World {
                     }
                     stuck = true;
                 }
+                if let Some(i) = slot {
+                    self.groups[i].clear();
+                    self.taken[i] = None;
+                }
+                self.end_resize(s);
                 self.rearranged |= moved;
                 self.save_layout();
                 self.send_layout(now);
@@ -2859,39 +3400,63 @@ impl World {
 
     /// The monitor resized with both hands is `width` wide now, as wide as the bounds
     /// let it be where it stands, seen from `head` (the rest goes along with "move all
-    /// together").
+    /// together"). The others make room for it (see [`World::resize_to`]); where they
+    /// cannot, it is as large as they can.
     pub fn resize(&mut self, s: &Settings, width: f32, head: Vec3) {
         let Some(id) = self.resizing else {
             return;
         };
-        let (aspect, floor, bounds) = (self.aspect_of(id), self.floor, self.bounds);
-        let Some(p) = self.placements.get_mut(&id) else {
+        let (aspect, floor) = (self.aspect_of(id), self.floor);
+        let Some(before) = self.placements.get(&id).copied() else {
             return;
         };
-        let before = *p;
-        let bounds = bounds.loosened_for(&before, aspect, head);
-        p.width = width;
-        *p = layout::limit(*p, aspect, head, floor, &bounds, layout::Keep::Place);
-        let after = *p;
+        self.wanted = Some(width);
+        let bounds = self.bounds_for(id, &before, aspect, head);
+        let after = Placement { width, ..before };
+        let after = layout::limit(after, aspect, head, floor, &bounds, layout::Keep::Place);
+        let after = self.kept_one_piece(s, id, &before, after);
+        if self.makes_room(s, id) {
+            if after != before {
+                let slot = self.slot_of(id);
+                self.grow(s, id, slot, &before, after);
+            }
+            self.dragged |= self.placements.get(&id) != Some(&before);
+            return;
+        }
+        self.placements.insert(id, after);
         self.dragged |= before != after;
         self.carry_all(s, id, &before, &after);
         self.carry_group(id, &before, &after);
     }
 
-    /// The second hand let go: resizing ends, and the arrangement is kept.
+    /// The second hand let go: resizing ends, and the arrangement is kept once the
+    /// first one lets go too (until then the others may still come back).
     pub fn resize_end(&mut self) {
         self.resizing = None;
+        self.wanted = None;
         self.rearranged |= std::mem::take(&mut self.dragged);
         self.save_layout();
     }
 
     /// The hands are not the app's any more (the system menu over it): what they held
     /// is let go, and the arrangement is kept.
-    pub fn cancel_holds(&mut self) {
+    pub fn cancel_holds(&mut self, s: &Settings) {
         // Saved only if something was held: nothing moved otherwise.
         let held = self.held.iter().any(Option::is_some) || self.resizing.is_some();
+        if self.apart.on() {
+            self.look_round(s, None);
+        }
+        // Both hands let go at once: neither's is in the other's way for good.
+        for (slot, thing) in std::mem::take(&mut self.held).into_iter().enumerate() {
+            if let (Some(Thing::Display(id)), Some((_, true))) = (thing, self.taken[slot])
+                && self.makes_room(s, id)
+            {
+                self.release(s, id, Some(slot), None);
+            }
+        }
         self.drop_holds();
         self.resizing = None;
+        self.end_resize(s);
         if held {
             self.save_layout();
         }
@@ -3361,6 +3926,7 @@ impl World {
         if self.before_dev.is_none() {
             self.before_dev = Some(BeforeDev {
                 placements: self.placements.clone(),
+                sizes: self.placed_for.clone(),
                 radius: self.radius,
                 tilt: self.tilt,
                 sized: self.sized,
@@ -3378,25 +3944,65 @@ impl World {
 
     /// "Reset": the size of new monitors as by default, and the monitors back where
     /// they stood before the first size of "For development" laid them out again: those
-    /// still here. A monitor added in between stays where it was put, and nothing else
-    /// moves.
+    /// still here (one with another resolution since, at the size of its pixels then,
+    /// its neighbours making room). A display added in between stays where it was put,
+    /// unless one put back would go into it or be seen over it: then it is placed again
+    /// as a new one. Nothing else moves. `gaze`: where the head looks.
     #[cfg(feature = "preview")]
-    pub fn reset_size(&mut self, now: Instant) {
+    pub fn reset_size(&mut self, s: &Settings, gaze: Vec3, now: Instant) {
         self.dev.size = clarity::MonitorSize::default();
         // Cinema shows its own view: the desk arrangement is not the one to put back.
         let Some(before) = self.before_dev.take().filter(|_| !self.cinema) else {
             self.sized = clarity::start_sizes(self.ppd, self.dev.size);
             return;
         };
-        for (id, p) in before.placements {
-            if let Some(at) = self.placements.get_mut(&id) {
-                *at = p;
+        let mut larger = Vec::new();
+        for (&id, &p) in &before.placements {
+            let Some(at) = self.placements.get_mut(&id) else {
+                continue;
+            };
+            *at = p;
+            if let (Some(&was), Some(&now)) = (before.sizes.get(&id), self.placed_for.get(&id)) {
+                *at = layout::refit(p, was, now);
+                if was != now {
+                    larger.push(id);
+                }
             }
         }
         self.radius = before.radius;
         self.tilt = before.tilt;
         self.sized = before.sized;
         self.drop_holds();
+        // Those back first, then those added since, out of their way. In order, so the
+        // same every time.
+        let (back, added): (Vec<_>, Vec<_>) = self
+            .sizes
+            .iter()
+            .filter(|m| self.placements.contains_key(&m.0))
+            .copied()
+            .partition(|m| before.placements.contains_key(&m.0));
+        larger.sort_unstable();
+        let group = self.placed_group();
+        let at = (self.center, self.tilt);
+        let wall = s.preset == Preset::Wall;
+        for id in larger {
+            layout::make_room(&mut self.placements, &back, at, wall, &group, id);
+        }
+        let in_the_way: Vec<DisplayKey> = added
+            .iter()
+            .filter(|&&(id, w, h)| {
+                self.placements
+                    .get(&id)
+                    .is_some_and(|p| layout::covers_any(&self.placements, &back, id, (w, h), p, at))
+            })
+            .map(|m| m.0)
+            .collect();
+        for id in &in_the_way {
+            self.placements.remove(id);
+        }
+        if !in_the_way.is_empty() {
+            self.place_missing(s, gaze, now);
+        }
         self.rearranged = true;
         self.save_layout();
         self.send_layout(now);

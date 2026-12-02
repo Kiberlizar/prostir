@@ -1245,17 +1245,21 @@ headset): `k`, headset pixels per logical pixel of the desktop, is the headset p
 pixel of the stream takes where the monitor is shown, times the scale. It asks with
 `AutoScale` for the smallest of `Limits.scales` (100 % and above) at which `k` is at
 least 0.85; where none is, the largest. Monitors glued edge to edge in the headset get
-scales chosen together, so their `k` is as close as the steps allow (one scale for
-neighbours of one size), the seam between them seamless. It asks only after the
-arrangement held for 0.8 s with nothing in a hand, goes up only once `k` fell below
-0.82 and down only where `k` stays at 0.88 or more, asks a monitor at most every 3 s,
-and does not ask again a scale the host did not give while the monitor keeps its size.
+one scale, the smallest at which `k` is enough on each of those in Auto, so a window
+keeps its size across the seam; one not in Auto keeps its own, has no say, and joins
+those glued to it. It asks only after the arrangement held for 0.8 s with nothing in a
+hand, goes up only once `k` fell below 0.82 and down only where `k` stays at 0.88 or
+more (on one of a glued row; a row with more than one scale always goes to one), asks a
+monitor at most every 3 s and not while a request for it may still be answered (5 s:
+one it does not have by then was not given), and does not ask again a scale the host
+did not give while the monitor keeps its size: the others of its row then take the one
+it keeps, or where they cannot another one that all can have.
 A headset whose pixels per degree it does not know asks nothing; a guest asks nothing.
-A monitor it adds in Auto it asks for at the scale its place wants already
-(`AddDisplay`'s `mode.scale`), so it needs no second change; one added at a scale chosen
-by hand it takes out of Auto (`SetScaleAuto`) once made. A profile keeps which of its
-monitors were in Auto: switched to, the headset turns Auto on for those and gives the
-others the profile's scale.
+A monitor it adds in Auto it asks for at the scale its place wants already, with the row
+it will be glued to (`AddDisplay`'s `mode.scale`), so it needs no second change; one
+added at a scale chosen by hand it takes out of Auto (`SetScaleAuto`) once made. A
+profile keeps which of its monitors were in Auto: switched to, the headset turns Auto on
+for those and gives the others the profile's scale.
 
 The host gives a scale its desktop does not take for that size as the nearest it takes
 among `Limits.scales`, the larger of two as near (Hyprland takes only scales that make

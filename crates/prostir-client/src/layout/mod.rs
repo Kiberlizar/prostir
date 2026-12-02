@@ -5,11 +5,13 @@
 //! make and the PC desktop made of those is `prostir_layout`, the code the PC runs too;
 //! here the headset's state goes in and out of it. Pure functions, by topic: where a
 //! ray meets a monitor ([`hit`]), the magnet ([`stick`]), the presets, a new monitor
-//! and "Line up" ([`arrange`]), cinema ([`cinema`]), a thing held ([`grab`]), where a monitor may stand ([`limit`]), the PC's
+//! and "Line up" ([`arrange`]), the room made for one being resized ([`apart`]), cinema
+//! ([`cinema`]), a thing held ([`grab`]), where a monitor may stand ([`limit`]), the PC's
 //! desktop ([`desktop`]), the order of drawing ([`draw`]) and the files ([`saved`]).
 
 #![forbid(unsafe_code)]
 
+mod apart;
 mod arrange;
 mod cinema;
 mod desktop;
@@ -22,6 +24,9 @@ mod stick;
 #[cfg(test)]
 mod tests;
 
+#[cfg(test)]
+pub use apart::seen_shared;
+pub use apart::{Apart, Role, Rule, SEEN_SLACK, seen_depth};
 pub use arrange::{
     Circle, Physical, ahead, alone_out_of_view, arrange, arrange_sized, carried, clear_along_up,
     covers_any, cut_any, edge_to, facing_yaw, frame, further, glued_pairs, hidden_pairs, in_view,
@@ -42,8 +47,8 @@ pub use prostir_layout::space::cuts;
 pub use saved::{Arrangement, Desk, PixelSize, parse_keyboard, write_keyboard};
 pub(crate) use saved::{parse_place, parse_radius, parse_tilt, placed_well, upright, write_place};
 pub use stick::{
-    MATCH_SIZE, Stick, StickScratch, carried_with, glued_group, seen_as_before, stick, stick_group,
-    stick_group_on_wall, stick_on_wall,
+    MATCH_SIZE, Stick, StickScratch, carried_with, glued_group, seen_as_before, seen_edge_to_edge,
+    stick, stick_group, stick_group_on_wall, stick_on_wall,
 };
 
 pub use prostir_layout::circle::{OVERHEAD_PITCH, RADIUS, VIEW_RADIUS};

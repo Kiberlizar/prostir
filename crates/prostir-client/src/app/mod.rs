@@ -1074,7 +1074,7 @@ impl Model {
         }
         self.expire_asks();
         self.adding_due();
-        self.world.settle(now);
+        self.world.settle(&self.settings, now);
         self.world_done();
         self.auto_scale();
         self.expire_shown();
@@ -1143,7 +1143,7 @@ impl Model {
         // Far monitors first so nearer (and grabbed) ones draw on top.
         self.world.animate(&self.settings, input.dt);
         // Keep the desktop's arrangement in step once nothing is being moved.
-        self.world.settle(now);
+        self.world.settle(&self.settings, now);
         self.world_done();
         let session = &self.session;
         // Gone from view as soon as asked to go; back if the PC does not remove it.

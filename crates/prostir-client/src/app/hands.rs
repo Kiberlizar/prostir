@@ -252,7 +252,7 @@ impl Scene for Model {
 
     fn cancel_holds(&mut self) {
         self.rev += 1;
-        self.world.cancel_holds();
+        self.world.cancel_holds(&self.settings);
     }
 
     fn haptic(&mut self, hand: usize) {

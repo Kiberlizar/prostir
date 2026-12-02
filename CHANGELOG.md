@@ -56,9 +56,10 @@
   0.85 of the headset's pixels where the monitor stands, so text stays clear without
   making the monitor bigger. It changes only after a monitor is let go and the
   arrangement held for a moment, with a margin either way; monitors glued edge to
-  edge get scales that keep the seam seamless. Choosing a number in the headset, in
-  the settings window or in the desktop's display settings turns Auto off for that
-  monitor. Monitors kept from before are not in Auto until you choose it. A monitor
+  edge, 4K beside 1440p too, get one scale (the smallest clear enough for all of them),
+  so a window keeps its size across the seam; one whose scale you chose keeps it.
+  Choosing a number in the headset, in the settings window or in the desktop's display
+  settings turns Auto off for that monitor. Monitors kept from before are not in Auto until you choose it. A monitor
   added in Auto starts at the scale it needs, and profiles keep which monitors are in
   Auto.
 - KDE Plasma 6.0 to 6.7: KWin hides its screencast interface from a program that no
@@ -94,6 +95,11 @@
   Line up no longer puts monitors into each other: a row leaned back stands with the
   edges nearer you meeting, and a row is never closed onto the row before it through
   one of its monitors.
+- Resizing a monitor (with both hands, or with the controller's stick) no longer puts
+  it into the others. The ones beside it move along the row, edge to edge with it, and
+  the ones over or under it, the PC's own displays too, move just out of its way; as it
+  gets smaller again, before you let go, they come back. Where there is no room left
+  around you, it stops growing.
 - A monitor stays in its row while you move it about. A portrait monitor between two
   others no longer jumps into a row of its own when one of them is nudged; a monitor
   leaves its row only when you clearly move it out.

@@ -3151,6 +3151,95 @@ fn auto_asks_the_scale_a_monitor_wants() {
     assert!(requests(&sim.take()).is_empty(), "a guest");
 }
 
+/// A 3840x2160 glued beside a 2560x1440, made smaller by hand (the magnet glues it
+/// again): alone it would want 125 % and the other 100 %, and the row gets one scale,
+/// both asked for at once. Not in Auto, the 2560x1440 keeps its own.
+#[test]
+fn auto_asks_one_scale_for_a_glued_row() {
+    use crate::interaction::Scene as _;
+    for both in [true, false] {
+        let mut sim = Sim::of(Caps {
+            model: crate::platform::pixels::MODELS[0].0.into(),
+            ..test_caps()
+        });
+        sim.connect(&[1]);
+        let wide = Display {
+            mode: Mode::new(3840, 2160),
+            ..monitor(3)
+        };
+        let part = Displays {
+            displays: vec![monitor(1), wide],
+            primary: Some(DisplayId(1)),
+        };
+        sim.net(NetEvent::Part(PC, HostMsg::Displays { part }));
+        sim.handle(Event::StreamStarted {
+            id: k(3),
+            generation: Gen(1),
+            codec: Codec::H264,
+            size: (3840, 2160),
+        });
+        sim.limits(4, true);
+        sim.frames(Duration::from_secs(2));
+        assert!(sim.m.world().glued(k(1), k(3)), "beside it");
+        let thing = Thing::Display(k(3));
+        sim.m.hold(thing).expect("taken");
+        let width = sim.m.resize_start(k(3)).expect("resized");
+        sim.m.resize(width * 0.85);
+        sim.m.resize_end();
+        // Carried round the eye to the other until the magnet takes it.
+        let (eye, to) = (sim.m.head.0, sim.m.world().placement(k(1)).copied());
+        let to = to.expect("placed").position - eye;
+        for _ in 0..100 {
+            if sim.m.magnet(k(3)).is_some() {
+                break;
+            }
+            let mut p = sim.m.place(thing).expect("held");
+            let from = p.position - eye;
+            let side = if from.cross(to).y > 0.0 { 1.0 } else { -1.0 };
+            p.position = eye + glam::Quat::from_rotation_y(side * 0.01) * from;
+            p.rotation = layout::facing(p.position, eye);
+            sim.m.drag(thing, p, eye);
+        }
+        assert!(sim.m.let_go(sim.now, thing), "glued again");
+        sim.frames(Duration::from_secs(2));
+        let world = sim.m.world();
+        assert!(world.glued(k(1), k(3)));
+        let own = |n| {
+            let p = world.shown_scale(k(n)).expect("known");
+            crate::autoscale::smallest(p, &[100, 125, 150], crate::autoscale::LINE)
+        };
+        assert_eq!((own(1), own(3)), (Some(100), Some(125)));
+        let auto = if both { vec![1, 3] } else { vec![3] };
+        sim.net(NetEvent::Part(
+            PC,
+            HostMsg::ScaleAuto {
+                part: state::ScaleAuto {
+                    auto: auto.iter().copied().map(DisplayId).collect(),
+                },
+            },
+        ));
+        sim.net(NetEvent::Part(
+            PC,
+            HostMsg::Access {
+                part: state::Access::MAIN,
+            },
+        ));
+        sim.host_can(vec![caps::pc::SCALE, caps::pc::SCALE_IN_PLACE]);
+        sim.take();
+        sim.frames(Duration::from_secs(2));
+        let mut asked: Vec<(u32, u16)> = requests(&sim.take())
+            .into_iter()
+            .filter_map(|r| match r.1 {
+                Request::AutoScale { id, scale } => Some((id.0, scale)),
+                _ => None,
+            })
+            .collect();
+        asked.sort_unstable();
+        let want: Vec<(u32, u16)> = auto.iter().map(|id| (*id, 125)).collect();
+        assert_eq!(asked, want);
+    }
+}
+
 /// With Auto: a profile keeps which monitors were in it, and switched to, gives the
 /// monitors it made Auto or the profile's own scale; a monitor added in Auto is made
 /// at the scale its place in the room wants, not at 100 % to change once shown.
@@ -3205,12 +3294,9 @@ fn auto_in_profiles_and_new_monitors() {
     // Added in Auto: at the scale its place wants (the headset knows its pixels).
     sim.frames(Duration::from_secs(1));
     sim.take();
-    let p = sim
-        .m
-        .world()
-        .shown_if_added((3840, 2160), sim.m.head.1, &sim.m.settings)
-        .expect("known");
-    let want = crate::autoscale::smallest(p, &[100, 125, 150], crate::autoscale::LINE).unwrap();
+    let (gaze, s) = (sim.m.head.1, sim.m.settings);
+    let new = sim.m.world.if_added((3840, 2160), gaze, &s).expect("known");
+    let want = crate::autoscale::smallest(new.p, &[100, 125, 150], crate::autoscale::LINE).unwrap();
     sim.menu(Action::Add {
         width: 3840,
         height: 2160,

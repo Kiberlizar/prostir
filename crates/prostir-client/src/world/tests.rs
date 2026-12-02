@@ -155,7 +155,7 @@ impl Sim {
         self.world.follow_head(&self.s, dt, self.head);
         self.world.place_button(&self.s);
         self.world.animate(&self.s, dt);
-        self.world.settle(self.now);
+        self.world.settle(&self.s, self.now);
         while let Some((pc, rows)) = self.world.take_arrange() {
             self.told.push(pc);
             if pc == self.pc {
@@ -388,7 +388,7 @@ fn cinema_leaves_the_desk_as_it_was() {
     p.position += Vec3::new(0.4, 0.3, 0.5);
     sim.world
         .drag(&sim.s, Thing::Display(screen), p, sim.head.0);
-    sim.world.cancel_holds();
+    sim.world.cancel_holds(&sim.s);
     sim.world.hold(Thing::Display(screen), &sim.s);
     sim.world.resize_start(screen);
     sim.world.resize(&sim.s, 1.0, sim.head.0);
@@ -439,7 +439,7 @@ fn the_system_menu_lets_a_drag_go() {
         "nothing kept while it moves"
     );
     let there = sim.place(k(1));
-    sim.world.cancel_holds();
+    sim.world.cancel_holds(&sim.s);
     assert!(!sim.world.holding() && !sim.world.holds(Thing::Display(k(1))));
     let mut saves = sim.world.take_saves();
     assert_eq!(
@@ -938,7 +938,7 @@ fn the_desktop_is_told_without_frames() {
     let mut told = None;
     for _ in 0..20 {
         sim.now += Duration::from_millis(100);
-        sim.world.settle(sim.now);
+        sim.world.settle(&sim.s, sim.now);
         if let Some(t) = sim.world.take_arrange() {
             told = Some(t);
             break;
@@ -1302,7 +1302,7 @@ fn the_other_hand_pulls_one_out_of_the_group() {
         sim.place(third).position.distance(was[&third].position) > 0.1,
         "the rest went along"
     );
-    sim.world.cancel_holds();
+    sim.world.cancel_holds(&sim.s);
 
     for (move_all, magnet) in [(false, false), (true, true)] {
         let mut sim = Sim::at_desk();
@@ -2333,7 +2333,7 @@ fn the_sizes_for_development_and_reset() {
         }
     }
     assert!(sim.world.can_reset_size());
-    sim.world.reset_size(sim.now);
+    sim.world.reset_size(&sim.s, sim.head.1, sim.now);
     sim.settled();
     assert!(same_places(&sim.places(), &before), "back as it was");
     assert_eq!(sim.world.dev().size, MonitorSize::default());
