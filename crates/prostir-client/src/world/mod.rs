@@ -374,6 +374,15 @@ pub struct World {
     /// height where it is known.
     bounds: layout::Bounds,
     floor: Option<f32>,
+    /// Something happened that may have covered the PC's own displays: they are put
+    /// clear of the monitors once nothing is in a hand (see `clear_pc_group`).
+    pc_clear_due: bool,
+    /// The pairs (one of the PC's own displays, a monitor) that may stay seen into each
+    /// other this deep (radians): the group put so by hand, or with no room for it.
+    pc_base: Vec<(DisplayKey, DisplayKey, f64)>,
+    /// A hand put the group where it stands: one of it shown later stays where the
+    /// group puts it, and the group with it.
+    pc_by_hand: bool,
 
     /// The magnet's memory (see `stick_of`), asked every frame of a drag.
     stick: layout::StickScratch<DisplayKey>,
@@ -543,6 +552,9 @@ impl World {
             rearranged: false,
             bounds: layout::Bounds::default(),
             floor: None,
+            pc_clear_due: false,
+            pc_base: Vec::new(),
+            pc_by_hand: false,
             stick: layout::StickScratch::default(),
             gone: Vec::new(),
             waiting: Vec::new(),
@@ -827,6 +839,9 @@ impl World {
             view.primary = primary;
         }
         let now_shown: Vec<DisplayKey> = view.physical.iter().map(|p| p.0).collect();
+        if was_shown.as_ref().is_some_and(|was| *was != now_shown) {
+            self.pc_clear_due = true;
+        }
         if let Some(was) = was_shown
             && Some(pc) == self.pc()
         {
@@ -909,6 +924,9 @@ impl World {
             } else {
                 self.make_room_for(s, id);
             }
+        }
+        if kind == Kind::Physical {
+            self.pc_clear_due = true;
         }
         match kind {
             Kind::Window => {
@@ -1188,8 +1206,27 @@ impl World {
             // What was resized is gone, so nothing let it go.
             self.end_resize(s);
         }
+        if self.pc_clear_due
+            && !self.holding()
+            && !self.in_resize()
+            && !self.cinema
+            && !self.switching()
+        {
+            self.pc_clear_due = false;
+            self.clear_pc_group(s);
+        }
         if !self.carried() && !self.switching() {
             self.send_layout(now);
+        }
+    }
+
+    /// The floor is this high in the room (none: not known): neither a hand nor the
+    /// PC's own displays put clear of the monitors take a monitor into it.
+    pub fn set_floor(&mut self, floor: Option<f32>) {
+        if floor != self.floor {
+            info!("floor: {floor:?}");
+            self.floor = floor;
+            self.pc_clear_due = true;
         }
     }
 
@@ -1260,6 +1297,7 @@ impl World {
         let laid = self.physical_laid(s);
         self.placements.extend(laid);
         self.drop_waiting_places();
+        self.pc_clear_due = true;
     }
 
     /// Those of the PC's own displays shown whose streams do not show yet have no place:
@@ -1290,53 +1328,152 @@ impl World {
             .collect()
     }
 
-    /// The PC's own displays that show and have no place yet get one in the group: all
-    /// of them where none has one (under the primary monitor, and further down if a
-    /// monitor stands there: they go through none); else each where the group puts it
-    /// next to one placed already, wherever the person moved that one, at its scale
-    /// (see `layout::kept_to`: the group is laid out with every display shown, so one
-    /// whose stream comes later is as large as it is in the group). Those placed stay
-    /// where they are.
-    fn place_new_physical(&mut self, s: &Settings) {
-        let mut laid = self.physical_laid(s);
+    /// Where each of the PC's own displays shown stands in the group, with its height:
+    /// where it is placed, else where the group puts it next to one placed already,
+    /// wherever the person moved that one, at its scale (see `layout::kept_to`: the
+    /// group is laid out with every display shown, so one whose stream comes later is
+    /// as large as it is in the group); where none is placed, as the preset lays the
+    /// group out (see [`Self::physical_laid`]). The one the others stand by first.
+    fn group_places(&self, s: &Settings) -> Vec<(DisplayKey, Placement, f32)> {
+        let laid = self.physical_laid(s);
         // One that shows first: one without a stream may stand where it stood long ago.
-        let placed = laid
+        let anchor = laid
             .iter()
             .filter(|(id, _)| self.streams.contains_key(id))
             .chain(laid.iter())
             .find_map(|(id, at)| Some((*id, *at, *self.placements.get(id)?)));
-        let anchor = placed.map(|(_, from, to)| (from, to));
-        let frame = layout::frame(self.center, self.tilt);
-        let height = |id: &DisplayKey, p: &Placement| self.height_at(*id, p).unwrap_or(0.0);
-        let others = self.placed_heights(&self.lineup);
-        let anchor_clear = placed.is_some_and(|(id, _, to)| {
-            let h = height(&id, &to);
-            !others.iter().any(|(o, oh)| layout::cuts(&to, h, o, *oh))
-        });
-        if anchor.is_none() {
-            let down = laid
-                .iter()
-                .map(|(id, p)| layout::clear_along_up(*p, height(id, p), &others, &frame, -1.0))
-                .fold(0.0f32, f32::max);
-            for (_, p) in &mut laid {
-                *p = layout::lifted(*p, &frame, -down);
+        let mut out: Vec<(DisplayKey, Placement, f32)> = laid
+            .iter()
+            .map(|&(id, at)| {
+                let p = match (self.placements.get(&id), anchor) {
+                    (Some(p), _) => *p,
+                    (None, Some((_, from, to))) => layout::kept_to(at, from, to),
+                    (None, None) => at,
+                };
+                let (w, h) = self
+                    .streams
+                    .get(&id)
+                    .copied()
+                    .or_else(|| self.listed.get(&id).map(|l| l.size))
+                    .unwrap_or((16, 9));
+                (id, p, p.width * h as f32 / w.max(1) as f32)
+            })
+            .collect();
+        if let Some(i) = anchor.and_then(|a| out.iter().position(|o| o.0 == a.0)) {
+            out.swap(0, i);
+        }
+        out
+    }
+
+    /// The PC's own displays that show and have no place yet get one in the group (see
+    /// [`Self::group_places`]); those placed stay where they are. Then the group is put
+    /// clear of the monitors (see [`Self::clear_pc_group`]).
+    fn place_new_physical(&mut self, s: &Settings) {
+        let mut new = Vec::new();
+        for (id, p, _) in self.group_places(s) {
+            if !self.placements.contains_key(&id) && self.streams.contains_key(&id) {
+                self.placements.insert(id, p);
+                new.push(id);
             }
         }
-        for (id, at) in laid {
-            if self.placements.contains_key(&id) || !self.streams.contains_key(&id) {
-                continue;
-            }
-            let mut p = anchor.map_or(at, |(from, to)| layout::kept_to(at, from, to));
-            // Next to one of the group that goes through no monitor, where a monitor
-            // stands: further down, out of its way. A group put over monitors by hand
-            // is the person's to move.
-            if anchor_clear {
-                let h = self.height_at(id, &p).unwrap_or(0.0);
-                let down = layout::clear_along_up(p, h, &others, &frame, -1.0);
-                p = layout::lifted(p, &frame, -down);
-            }
-            self.placements.insert(id, p);
+        if self.pc_by_hand {
+            // Where a hand put the group, the one shown now stays with it.
+            let depths = self.pc_depths_now(s);
+            self.pc_base
+                .extend(depths.into_iter().filter(|d| new.contains(&d.0)));
         }
+        self.pc_clear_due = true;
+    }
+
+    /// The PC's own displays turned down round the eye (or up), as one piece, out of
+    /// the way of the monitors as the eye sees them, or made smaller where they must
+    /// (see `layout::clear_group`, plans/pc-display-placement.md): once something may
+    /// have covered them, when nothing is in a hand. Where there is no room, the least
+    /// bad place, and how deep the group is seen into the monitors there is allowed
+    /// from then on (said in the log).
+    fn clear_pc_group(&mut self, s: &Settings) {
+        let group = self.group_places(s);
+        if !group.iter().any(|g| self.placements.contains_key(&g.0)) {
+            return;
+        }
+        let others = self.pc_obstacles();
+        let clear = layout::Clear {
+            group: &group,
+            others: &others,
+            base: &self.pc_base,
+            frame: layout::frame(self.center, self.tilt),
+            floor: self.floor,
+            bounds: self.bounds,
+        };
+        let mut work = 0;
+        let cleared = layout::clear_group(&clear, &mut work);
+        let turn = match cleared {
+            layout::Cleared::Stays => return,
+            layout::Cleared::Moved(t) => {
+                self.pc_by_hand = false;
+                Some(t)
+            }
+            layout::Cleared::Least(t, depths) => {
+                log::warn!(
+                    "no room for the PC's displays clear of the monitors ({work} looks): \
+                     {} pairs seen into each other",
+                    depths.len()
+                );
+                self.pc_base = depths;
+                t
+            }
+        };
+        if let Some(t) = turn {
+            for (id, ..) in &group {
+                if let Some(p) = self.placements.get_mut(id) {
+                    *p = layout::turned(p, &t);
+                }
+            }
+            self.save_layout();
+        }
+    }
+
+    /// What the PC's own displays are put clear of: every monitor placed whose height
+    /// is known, those of the main PC that will stream soon too (placed, not failed:
+    /// after a switch). Not window panels, the menu nor the keyboard.
+    fn pc_obstacles(&self) -> Vec<(DisplayKey, Placement, f32)> {
+        let mut out: Vec<(DisplayKey, Placement, f32)> = self
+            .lineup
+            .iter()
+            .filter_map(|m| {
+                let p = *self.placements.get(&m.0)?;
+                Some((m.0, p, p.width * m.2 as f32 / m.1.max(1) as f32))
+            })
+            .collect();
+        let main = self.pc();
+        for (id, l) in &self.listed {
+            if Some(id.pc) == main
+                && l.kind == Kind::Monitor
+                && !l.failed
+                && !self.streams.contains_key(id)
+                && let Some(p) = self.placements.get(id)
+            {
+                out.push((*id, *p, p.width * l.size.1 as f32 / l.size.0.max(1) as f32));
+            }
+        }
+        out.sort_unstable_by_key(|o| o.0);
+        out
+    }
+
+    /// The pairs of the PC's own displays and monitors seen into each other as they
+    /// stand: a group a hand put so may stay so (no deeper), until it is moved again or
+    /// the arrangement is made anew.
+    fn pc_depths_now(&self, s: &Settings) -> Vec<(DisplayKey, DisplayKey, f64)> {
+        let group = self.group_places(s);
+        let others = self.pc_obstacles();
+        layout::seen_depths(&layout::Clear {
+            group: &group,
+            others: &others,
+            base: &[],
+            frame: layout::frame(self.center, self.tilt),
+            floor: self.floor,
+            bounds: self.bounds,
+        })
     }
 
     /// The main PC's own displays that show and have a place: the group they stand in,
@@ -1399,6 +1536,9 @@ impl World {
         ));
         self.placements.extend(laid);
         self.drop_waiting_places();
+        self.pc_clear_due = true;
+        self.pc_base.clear();
+        self.pc_by_hand = false;
         self.drop_holds();
         self.save_layout();
         self.send_layout(now);
@@ -1495,6 +1635,7 @@ impl World {
             placed = true;
         }
         if placed {
+            self.pc_clear_due = true;
             self.save_layout();
         }
     }
@@ -1559,6 +1700,7 @@ impl World {
     /// then go through one of them or are seen behind one are lifted clear (see
     /// `layout::make_room`).
     fn make_room_for(&mut self, s: &Settings, id: DisplayKey) {
+        self.pc_clear_due = true;
         let group = self.placed_group();
         layout::make_room(
             &mut self.placements,
@@ -1720,6 +1862,7 @@ impl World {
             *p = now;
         }
         self.placed_for.insert(id, size);
+        self.pc_clear_due |= changed;
         changed
     }
 
@@ -1743,6 +1886,8 @@ impl World {
         self.cinema = false;
         let saved = self.desk.arrangement().clone();
         self.adopt_desk(saved);
+        // Shown first in cinema, or covered meanwhile: cleared now.
+        self.pc_clear_due = true;
         self.place_missing(s, gaze, now);
     }
 
@@ -1947,6 +2092,9 @@ impl World {
                         self.placements.remove(&id);
                     }
                 }
+                self.pc_clear_due = true;
+                self.pc_base.clear();
+                self.pc_by_hand = false;
                 self.radius = radius;
                 // The profile's arrangement is seen as it was, whatever the preset.
                 if let Some(f) = frame {
@@ -2168,6 +2316,9 @@ impl World {
             lined
         };
         self.further_into_view(s, &glued);
+        self.pc_clear_due = true;
+        self.pc_base.clear();
+        self.pc_by_hand = false;
         self.rearranged = true;
         self.drop_holds();
         self.save_layout();
@@ -2494,6 +2645,7 @@ impl World {
                     moved,
                 );
             }
+            self.pc_clear_due = true;
             self.save_layout();
         }
     }
@@ -3486,6 +3638,7 @@ impl World {
         for id in std::mem::take(&mut self.grown) {
             self.make_room_for(s, id);
         }
+        self.pc_clear_due = true;
         let owed = self.owed.clone();
         for other in self.put_apart(s) {
             let Some(o) = owed.iter().find(|o| o.other == other) else {
@@ -3580,6 +3733,15 @@ impl World {
                     self.taken[i] = None;
                 }
                 self.end_resize(s);
+                if self.physical().iter().any(|p| p.0 == id) {
+                    // The person put the group there: it stays, and what it is seen
+                    // into may stay so (no deeper) until it is moved again.
+                    self.pc_clear_due = false;
+                    self.pc_base = self.pc_depths_now(s);
+                    self.pc_by_hand = true;
+                } else {
+                    self.pc_clear_due = true;
+                }
                 self.rearranged |= moved;
                 self.save_layout();
                 self.send_layout(now);
@@ -4330,6 +4492,7 @@ impl World {
         if !in_the_way.is_empty() {
             self.place_missing(s, gaze, now);
         }
+        self.pc_clear_due = true;
         self.rearranged = true;
         self.save_layout();
         self.send_layout(now);

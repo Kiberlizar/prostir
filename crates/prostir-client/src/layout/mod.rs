@@ -37,7 +37,7 @@ pub use arrange::{
     refit, seam_gaps, spread, tilt,
 };
 pub use cinema::{cinema, cinema_choice};
-pub use clear::{CLEAR_WORK, Clear, Cleared, Face, Turn, clear_group, eyes, turned};
+pub use clear::{CLEAR_WORK, Clear, Cleared, Face, Turn, clear_group, eyes, seen_depths, turned};
 pub use desktop::{Desktop, DesktopMemo};
 pub use draw::{DRAW_HOLD, draw_order};
 pub use grab::Grab;

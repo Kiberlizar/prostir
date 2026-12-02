@@ -686,7 +686,7 @@ impl Trial {
     fn resize(&mut self, rng: &mut Lcg) -> Option<String> {
         let all = self.shown_displays();
         let m = all[rng.below(all.len())].0;
-        let (cut_before, before) = (self.cutting(), self.shown_displays());
+        let (mut cut_before, before) = (self.cutting(), self.shown_displays());
         // Two with one in front of the other already may go on so.
         let eye = self.sim.world.center.0;
         let over = |a: u32, b: u32| {
@@ -732,7 +732,7 @@ impl Trial {
         let mut done = Vec::new();
         // Until it is first resized, the stick's hand only carries it, and where a hand
         // puts it is its own.
-        let (mut begun, mut carried) = (both, false);
+        let (mut begun, mut carried, mut resizing) = (both, false, false);
         let was_larger = self.larger;
         self.one_resized |= m > 100 || group.iter().any(|f| *f > 100);
         let whole = self.sim.s.drag == Drag::All || !group.is_empty();
@@ -807,6 +807,12 @@ impl Trial {
                     carried = true;
                     continue;
                 }
+                if carried && !resizing {
+                    // Where the hand carried it before it was resized is its own: what
+                    // it cut into then may stay so.
+                    cut_before = self.cutting();
+                }
+                resizing = true;
                 self.new_cuts(&cut_before, &format!("{i} to {to}, dragged"));
                 if !whole {
                     // The PC's own displays go as one piece, as they stand to each
@@ -1059,6 +1065,14 @@ impl Trial {
         ]
     }
 
+    /// Whether the world allows one of the PC's displays to be seen into a monitor:
+    /// where there was no room for them, or a hand put them so (see
+    /// `World::clear_pc_group`).
+    fn allowed(&self, h: &Hid) -> bool {
+        let base = &self.sim.world.pc_base;
+        base.iter().any(|b| b.0 == k(h.0) && b.1 == k(h.1))
+    }
+
     /// How the monitors hide the PC's own displays: those hidden from the eye at all
     /// (by a point of the grid), and those hidden by more than [`HIDDEN`] from an eye
     /// leaning 10 cm away (a display hung from a monitor's edge, which no lean shows
@@ -1212,6 +1226,17 @@ fn holds_through_on(ppd: Option<f32>, sizes: &'static [(u32, u32)], steps: &[Ste
             } else {
                 Vec::new()
             };
+            // The PC's displays shown: no monitor hides them, from the eye nor leaning,
+            // but where there is no room for them.
+            let pc_hidden: Vec<Hid> = if kind == Step::PcDisplays {
+                let (c, l) = desk.pc_hidden();
+                c.into_iter()
+                    .chain(l)
+                    .filter(|h| !desk.allowed(h))
+                    .collect()
+            } else {
+                Vec::new()
+            };
             let torn = std::mem::take(&mut desk.torn);
             let resized = std::mem::take(&mut desk.resized);
             // One of the PC's own displays resized on its own stands as the hand made it.
@@ -1233,11 +1258,12 @@ fn holds_through_on(ppd: Option<f32>, sizes: &'static [(u32, u32)], steps: &[Ste
                 || !hiding.is_empty()
                 || !torn.is_empty()
                 || !resized.is_empty()
+                || !pc_hidden.is_empty()
             {
                 failures.push(format!(
                     "{ppd:?} case {case} {first:?}: {done:?}: cut {cutting:?}, glued apart \
                      {unglued:?}, hidden (by, share, meeting) {hiding:?}, torn {torn:?}, \
-                     resized {resized:?}"
+                     resized {resized:?}, the PC's hidden {pc_hidden:?}"
                 ));
                 if std::env::var_os("PROSTIR_CUT_DEBUG").is_some() {
                     for (n, p) in &desk.sim.world.placements {
@@ -2046,6 +2072,10 @@ struct SeenWhole {
     desks: usize,
     center: Vec<String>,
     leaning: Vec<String>,
+    /// The same where there was no room for them, as the world says (see
+    /// `World::clear_pc_group`).
+    no_room: Vec<String>,
+    leaning_no_room: Vec<String>,
 }
 
 /// `cases` random desks (the same every run), the PC's own displays shown on each in
@@ -2058,6 +2088,8 @@ fn pcs_seen_whole(steps: &[Step], cases: usize) -> SeenWhole {
         desks: cases,
         center: Vec::new(),
         leaning: Vec::new(),
+        no_room: Vec::new(),
+        leaning_no_room: Vec::new(),
     };
     for case in 0..cases {
         let n = 2 + rng.below(3);
@@ -2065,6 +2097,7 @@ fn pcs_seen_whole(steps: &[Step], cases: usize) -> SeenWhole {
         let mut desk = Trial::new(&first);
         let mut done = Vec::new();
         let (mut center, mut leaning) = (false, false);
+        let (mut no_room, mut leaning_no_room) = (false, false);
         for i in 0..7 {
             let kind = if i == 0 {
                 Step::PcShown
@@ -2104,15 +2137,25 @@ fn pcs_seen_whole(steps: &[Step], cases: usize) -> SeenWhole {
                     eprintln!("{} {local:?} h {}", n.id.0, desk.height(n.id.0, p));
                 }
             }
+            let allowed = |h: &Hid| desk.allowed(h);
+            let (c_room, c): (Vec<Hid>, Vec<Hid>) = c.into_iter().partition(allowed);
+            let (l_room, l): (Vec<Hid>, Vec<Hid>) = l.into_iter().partition(allowed);
+            let line = |h: &[Hid]| format!("case {case} {first:?}: {done:?}: hidden {h:?}");
             if !c.is_empty() && !center {
                 center = true;
-                out.center
-                    .push(format!("case {case} {first:?}: {done:?}: hidden {c:?}"));
+                out.center.push(line(&c));
             }
             if !l.is_empty() && !leaning {
                 leaning = true;
-                out.leaning
-                    .push(format!("case {case} {first:?}: {done:?}: hidden {l:?}"));
+                out.leaning.push(line(&l));
+            }
+            if !c_room.is_empty() && !no_room {
+                no_room = true;
+                out.no_room.push(line(&c_room));
+            }
+            if !l_room.is_empty() && !leaning_no_room {
+                leaning_no_room = true;
+                out.leaning_no_room.push(line(&l_room));
             }
         }
     }
@@ -2123,7 +2166,6 @@ fn pcs_seen_whole(steps: &[Step], cases: usize) -> SeenWhole {
 /// what changes the arrangement: no monitor hides any bit of one from the eye, nor more
 /// than 3 % from an eye leaning 10 cm away (plans/pc-display-placement.md).
 #[test]
-#[ignore = "known: monitors hide the PC's displays from the eye"]
 fn the_pcs_displays_are_seen_whole_on_many_desks() {
     use Step::{Add, Carry, Cinema, Curve, LineUp, Overhead, Refit, Swap, Toggle, Wall};
     let seen = pcs_seen_whole(
@@ -2133,11 +2175,17 @@ fn the_pcs_displays_are_seen_whole_on_many_desks() {
         200,
     );
     eprintln!(
-        "of {} desks: hidden from the eye on {}, more than 3 % from an eye leaning away on {}",
+        "of {} desks: hidden from the eye on {}, more than 3 % from an eye leaning away on \
+         {}; with no room for them (allowed) {} and {}",
         seen.desks,
         seen.center.len(),
-        seen.leaning.len()
+        seen.leaning.len(),
+        seen.no_room.len(),
+        seen.leaning_no_room.len()
     );
+    if std::env::var_os("PROSTIR_PC_DEBUG").is_some() {
+        eprintln!("no room:\n{}", seen.no_room.join("\n"));
+    }
     assert!(
         seen.center.is_empty() && seen.leaning.is_empty(),
         "hidden from the eye on {}:\n{}\nfrom an eye leaning away on {}:\n{}",

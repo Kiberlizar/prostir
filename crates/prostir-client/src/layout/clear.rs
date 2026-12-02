@@ -5,7 +5,10 @@
 //! and none cuts into it in the room; its middles no lower than 45° below eye level,
 //! no lower than the floor. Where there is no such place it is made smaller, down to
 //! 60 %; where there is none then either, it goes where it is seen least into the
-//! monitors, if that is less than where it stands. Turned round the eye, it is seen as
+//! monitors, if that is less than where it stands. Monitors never cut into each other:
+//! where every such place cuts, the group goes further, down as low as a hand may put a
+//! monitor or up as high as the view goes, to the nearest place that does not (and,
+//! where even that cuts, out of those bounds). Turned round the eye, it is seen as
 //! large as before, and as far from the monitors over it as the angle it turned.
 //!
 //! Pure: `World` calls it once after something that may have covered the group, when
@@ -58,6 +61,12 @@ const HALVINGS: u32 = 10;
 /// Two seen further apart than this (radians) are not looked at closer: apart with
 /// [`GAP`] to spare.
 const APART: f64 = 3.0 * GAP;
+
+/// How bad a cut is, past any depth seen (a sine, no more than 1).
+const CUT: f64 = 2.0;
+
+/// A place found further out: how far turned, how, and what it is seen into there.
+type Found<K> = (f32, Turn, Vec<(K, K, f64)>);
 
 /// A display: its number, where it stands, how high it is.
 pub type Face<K> = (K, Placement, f32);
@@ -163,40 +172,61 @@ struct Search<'a, K> {
 /// Where the group goes, if anywhere (see the module's description). `work` counts the
 /// looks taken (see [`CLEAR_WORK`]).
 pub fn clear_group<K: Key>(c: &Clear<'_, K>, work: &mut usize) -> Cleared<K> {
-    let Some(first) = c.group.first() else {
-        return Cleared::Stays;
-    };
-    let eyes = eyes(&c.frame);
-    let seen = c
-        .others
-        .iter()
-        .map(|o| eyes.map(|e| Look::new(&o.1, o.2, e)))
-        .collect();
-    // The group's box in the first one's plane: its middle, and the middles of its top
-    // and bottom edges.
-    let (at, inv) = (first.1, first.1.rotation.inverse());
-    let (mut lo, mut hi) = (Vec3::splat(f32::MAX), Vec3::splat(f32::MIN));
-    for g in c.group {
-        for corner in g.1.corners(g.2) {
-            let l = inv * (corner - at.position);
-            (lo, hi) = (lo.min(l), hi.max(l));
-        }
+    match Search::new(c) {
+        Some(search) => search.run(work),
+        None => Cleared::Stays,
     }
-    let x = (lo.x + hi.x) / 2.0;
-    let on = |y: f32| at.position + at.rotation * Vec3::new(x, y, 0.0);
-    let middle = c.frame.to_local(on((lo.y + hi.y) / 2.0));
-    let ahead = Vec3::new(middle.x, 0.0, middle.z).normalize_or(Vec3::NEG_Z);
-    let search = Search {
-        c,
-        eyes,
-        seen,
-        // Turned round it by a positive angle, the group goes up.
-        axis: c.frame.turn * ahead.cross(Vec3::Y),
-        top: on(hi.y),
-        bottom: on(lo.y),
-        per: c.group.len() * c.others.len() * eyes.len(),
+}
+
+/// The pairs (of the group, a monitor) seen into each other where the group stands, and
+/// how deep at most from the eye or leaning (see [`Cleared::Least`]): where a hand put
+/// the group, they may stay so, no deeper.
+pub fn seen_depths<K: Key>(c: &Clear<'_, K>) -> Vec<(K, K, f64)> {
+    let Some(search) = Search::new(c) else {
+        return Vec::new();
     };
-    search.run(work)
+    let mut work = 0;
+    let none = search.turn(true, 0.0, 1.0);
+    let base = Clear { base: &[], ..*c };
+    Search { c: &base, ..search }
+        .judge(&none, true, &mut work)
+        .depths
+}
+
+impl<'a, K: Key> Search<'a, K> {
+    fn new(c: &'a Clear<'a, K>) -> Option<Self> {
+        let first = c.group.first()?;
+        let eyes = eyes(&c.frame);
+        let seen = c
+            .others
+            .iter()
+            .map(|o| eyes.map(|e| Look::new(&o.1, o.2, e)))
+            .collect();
+        // The group's box in the first one's plane: its middle, and the middles of its
+        // top and bottom edges.
+        let (at, inv) = (first.1, first.1.rotation.inverse());
+        let (mut lo, mut hi) = (Vec3::splat(f32::MAX), Vec3::splat(f32::MIN));
+        for g in c.group {
+            for corner in g.1.corners(g.2) {
+                let l = inv * (corner - at.position);
+                (lo, hi) = (lo.min(l), hi.max(l));
+            }
+        }
+        let x = (lo.x + hi.x) / 2.0;
+        let on = |y: f32| at.position + at.rotation * Vec3::new(x, y, 0.0);
+        let middle = c.frame.to_local(on((lo.y + hi.y) / 2.0));
+        let ahead = Vec3::new(middle.x, 0.0, middle.z).normalize_or(Vec3::NEG_Z);
+        Some(Self {
+            c,
+            eyes,
+            seen,
+            // Turned round it by a positive angle, the group goes up.
+            axis: c.frame.turn * ahead.cross(Vec3::Y),
+            top: on(hi.y),
+            bottom: on(lo.y),
+            per: c.group.len() * c.others.len() * eyes.len(),
+        })
+    }
 }
 
 impl<K: Key> Search<'_, K> {
@@ -293,10 +323,87 @@ impl<K: Key> Search<'_, K> {
                 .total_cmp(&b.1.worst)
                 .then(a.0.angle.abs().total_cmp(&b.0.angle.abs()))
         });
-        match least {
-            Some((t, j)) if j.worst < now.worst => Cleared::Least(Some(t), j.depths),
-            _ => Cleared::Least(None, now.depths),
+        let (t, j) = match least {
+            Some((t, j)) if j.worst < now.worst => (Some(t), j),
+            _ => (None, now),
+        };
+        if j.worst < CUT {
+            return Cleared::Least(t, j.depths);
         }
+        // Monitors never cut into each other: where every place within those bounds
+        // cuts, further, down as low as a hand may put a monitor (70° below eye level,
+        // or the floor where it is known) or up as high as the view goes, the least
+        // turn to a place clear as seen, or else to one that cuts into none.
+        let mut clear: Option<Found<K>> = None;
+        let mut uncut: Option<Found<K>> = None;
+        // Last, where even that cuts, wherever it cuts into none (as far as a quarter
+        // of a turn each way), out of the bounds too.
+        let mut out: Option<Found<K>> = None;
+        for down in [true, false] {
+            let mut bounded = true;
+            for i in 1..=90 {
+                let angle = i as f32 * STEP;
+                let t = self.turn(down, angle, 1.0);
+                if *work + self.per > CLEAR_WORK {
+                    break;
+                }
+                bounded &= self.may_stand(&t) && self.in_view(&t);
+                if !bounded && (clear.is_some() || uncut.is_some()) {
+                    break;
+                }
+                let j = self.judge(&t, true, work);
+                if j.worst >= CUT {
+                    continue;
+                }
+                let found = Some((angle, t, j.depths));
+                let nearer = |c: &Option<Found<K>>| c.as_ref().is_none_or(|c| angle < c.0);
+                if !bounded {
+                    if nearer(&out) {
+                        out = found;
+                    }
+                    break;
+                }
+                if j.place {
+                    if nearer(&clear) {
+                        clear = found;
+                    }
+                    break;
+                }
+                if nearer(&uncut) {
+                    uncut = found;
+                }
+            }
+        }
+        match clear.or(uncut).or(out) {
+            Some((_, t, depths)) => Cleared::Least(Some(t), depths),
+            None => Cleared::Least(t, j.depths),
+        }
+    }
+
+    /// Whether the middle of every display of the group moved by `t` is seen no higher
+    /// than the view's cone.
+    fn in_view(&self, t: &Turn) -> bool {
+        let c = self.c;
+        c.group
+            .iter()
+            .all(|g| elevation(c.frame.to_local(turned(&g.1, t).position).as_dvec3()) <= VIEW_CONE)
+    }
+
+    /// Whether every display of the group moved by `t` stands where a hand may put a
+    /// monitor (as loosened for where it stands now; see `limit::within`).
+    fn may_stand(&self, t: &Turn) -> bool {
+        let c = self.c;
+        let eye = c.frame.eye;
+        c.group.iter().all(|g| {
+            let aspect = g.2 / g.1.width.max(1e-6);
+            within(
+                &turned(&g.1, t),
+                aspect,
+                eye,
+                c.floor,
+                &c.bounds.loosened_for(&g.1, aspect, eye),
+            )
+        })
     }
 
     /// Whether every display of the group moved by `t` stands within the bounds: its
@@ -317,18 +424,8 @@ impl<K: Key> Search<'_, K> {
                 .iter()
                 .map(|v| v.y)
                 .fold(f32::MAX, f32::min);
-            let aspect = g.2 / g.1.width.max(1e-6);
-            up >= -f64::from(LOW)
-                && up <= VIEW_CONE
-                && lowest >= floor - 1e-4
-                && within(
-                    &p,
-                    aspect,
-                    eye,
-                    c.floor,
-                    &c.bounds.loosened_for(&g.1, aspect, eye),
-                )
-        })
+            up >= -f64::from(LOW) && up <= VIEW_CONE && lowest >= floor - 1e-4
+        }) && self.may_stand(t)
     }
 
     /// How the group stands moved by `t`. Unless `full`, only until it is plain it
@@ -381,7 +478,7 @@ impl<K: Key> Search<'_, K> {
                 }
                 if cut {
                     j.keep = false;
-                    j.worst = j.worst.max(1.0 + most);
+                    j.worst = j.worst.max(CUT + most);
                 }
                 j.place &= j.keep;
                 if most > 0.0 {

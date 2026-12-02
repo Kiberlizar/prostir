@@ -1638,7 +1638,6 @@ fn none_cut(sim: &Sim, sizes: &[(u32, (u32, u32))]) {
 /// headset, never over each other; "Line up" takes them along with the first of them
 /// and leaves no monitor covering any.
 #[test]
-#[ignore = "until the group is put clear of the monitors as seen (the next commit)"]
 fn the_pcs_displays_stand_apart_and_line_up_along() {
     let (mut sim, sizes) = with_three_pc_displays();
     none_covers(&sim, &sizes);
@@ -1648,13 +1647,17 @@ fn the_pcs_displays_stand_apart_and_line_up_along() {
         (b.position - b.rotation * Vec3::X * b.width / 2.0 - (a.position + side * a.width / 2.0))
             .dot(side);
     assert!(gap > 0.0 && gap < 0.01, "glued, a hair apart: {gap}");
-    // A monitor pushed down over them, then "Line up".
+    // A monitor pushed down over them, then "Line up": the group is seen whole, and
+    // cuts into nothing.
     let mut low = sim.place(k(2));
     low.position.y -= 0.35;
     sim.world.placements.insert(k(2), low);
     sim.world.tidy_up(&sim.s, sim.now);
     sim.settled();
-    none_covers(&sim, &sizes);
+    let (monitors, pcs) = sizes.split_at(3);
+    let hidden = pcs_hidden(&sim, pcs, monitors);
+    assert!(hidden.iter().all(|h| h.1 == 0.0), "hidden: {hidden:?}");
+    none_cut(&sim, &sizes);
 }
 
 /// Displays that show one desktop cloned (the same place on it) stand side by side,
@@ -1694,10 +1697,11 @@ fn a_display_moved_by_hand_stays_when_another_comes() {
     }
     sim.stream(101, (1920, 1080));
     sim.settled();
-    // Moved by hand, up and to the left.
+    // Moved by hand, down and to the left.
     let mut moved = sim.place(k(101));
-    moved.position += Vec3::new(-0.4, 0.2, 0.0);
+    moved.position += Vec3::new(-0.5, -0.1, 0.0);
     sim.world.placements.insert(k(101), moved);
+    put_by_hand(&mut sim);
     let mut displays = three();
     displays.extend([first, second]);
     sim.list(displays);
@@ -1710,6 +1714,14 @@ fn a_display_moved_by_hand_stays_when_another_comes() {
         local.x > a.width * 0.9 && local.y.abs() < 1e-3,
         "beside it: {local:?}"
     );
+}
+
+/// What a hand leaves as it lets go of one of the PC's displays moved here by setting
+/// its place (see `World::let_go`): the group stays where it stands, seen into the
+/// monitors as deep as it is now, no deeper.
+fn put_by_hand(sim: &mut Sim) {
+    sim.world.pc_by_hand = true;
+    sim.world.pc_base = sim.world.pc_depths_now(&sim.s);
 }
 
 /// The ids of each row, top to bottom.
@@ -2585,7 +2597,7 @@ fn a_profile_puts_the_mirror_where_it_was_saved() {
     // The mirror moved to the right by hand, as a group; nothing else.
     for (n, ..) in pc_displays() {
         let mut p = sim.place(k(n));
-        p.position += Vec3::new(0.35, 0.0, 0.0);
+        p.position += Vec3::new(0.35, -0.08, 0.0);
         sim.world.placements.insert(k(n), p);
     }
     sim.world.save_layout();
@@ -2785,7 +2797,7 @@ fn the_mirror_is_kept_for_the_desk_when_a_profile_is_switched_to_in_cinema() {
     let shown: Vec<DisplayKey> = pc_displays().iter().map(|d| k(d.0)).collect();
     for (n, ..) in pc_displays() {
         let mut p = sim.place(k(n));
-        p.position += Vec3::new(0.35, 0.0, 0.0);
+        p.position += Vec3::new(0.35, -0.08, 0.0);
         sim.world.placements.insert(k(n), p);
     }
     sim.world.save_layout();
