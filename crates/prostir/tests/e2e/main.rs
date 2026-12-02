@@ -22,6 +22,7 @@ mod link;
 mod mcp;
 mod measure;
 mod pc;
+mod rekey;
 mod requests;
 mod resize;
 mod saved;

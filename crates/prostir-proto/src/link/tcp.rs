@@ -10,7 +10,9 @@
 //!   handshake payloads.
 //! * Every handshake message and every record goes as a 2-byte big-endian length, then
 //!   that many bytes: a Noise message, or a record's ciphertext with its 16-byte tag.
-//!   Nonces are counters, one per direction, from 0; there is no rekeying.
+//!   Nonces are counters, one per direction, from 0.
+//! * Each direction changes its key (Noise `Rekey()`) after every [`REKEY_EVERY`] records
+//!   of that direction: both ends count, nothing is sent for it (see `Count`).
 //!
 //! The socket belongs to the transport: the sender, the receiver and the [`Closer`]
 //! each hold a handle to it. Each half keeps its buffers for the whole connection, so
@@ -18,7 +20,7 @@
 
 use std::io::{self, Read, Write};
 use std::net::{Shutdown, TcpStream};
-use std::sync::Arc;
+use std::sync::{Arc, RwLock};
 use std::time::Duration;
 
 use snow::StatelessTransportState;
@@ -33,6 +35,15 @@ pub(crate) const NOISE: &str = "Noise_XX_25519_AESGCM_BLAKE2s";
 const MAX_NOISE: usize = 65535;
 /// A write the network does not take within this ends the connection.
 pub const WRITE_LIMIT: Duration = Duration::from_secs(5);
+/// How many records of one direction go under one key: 2^20, well under the 2^24.5
+/// records TLS 1.3 allows one AES-GCM key. The end-to-end tests' build (feature
+/// `rekey-often`) changes keys every 64 records, so that a short session crosses the
+/// limit many times; it then cannot talk to any other build past its 64th record.
+pub const REKEY_EVERY: u64 = if cfg!(feature = "rekey-often") {
+    64
+} else {
+    1 << 20
+};
 
 /// Socket settings that need system calls this crate does not make (it has no unsafe
 /// code): keepalive, `TCP_USER_TIMEOUT`, `TCP_NOTSENT_LOWAT`, pacing. Each app's
@@ -105,6 +116,17 @@ fn open(
     options: Arc<dyn SocketOptions>,
     initiator: bool,
 ) -> io::Result<Link> {
+    open_rekeying(stream, identity, options, initiator, REKEY_EVERY)
+}
+
+/// [`open`], with keys that change every `every` records (tests set a small number).
+fn open_rekeying(
+    stream: TcpStream,
+    identity: &Identity,
+    options: Arc<dyn SocketOptions>,
+    initiator: bool,
+    every: u64,
+) -> io::Result<Link> {
     stream.set_nodelay(true)?;
     stream.set_write_timeout(Some(WRITE_LIMIT))?;
     options.prepare(&stream);
@@ -146,7 +168,9 @@ fn open(
         .and_then(|k| k.try_into().ok())
         .ok_or_else(|| err("peer sent no static key"))?;
     let binding = hs.get_handshake_hash().to_vec();
-    let transport = Arc::new(hs.into_stateless_transport_mode().map_err(err)?);
+    let keys: Keys = Arc::new(RwLock::new(
+        hs.into_stateless_transport_mode().map_err(err)?,
+    ));
     let closer = {
         let stream = stream.try_clone()?;
         Closer::new(move || {
@@ -156,8 +180,10 @@ fn open(
     Ok(Link {
         sender: Box::new(TcpSender {
             stream: stream.try_clone()?,
-            transport: transport.clone(),
-            nonce: 0,
+            seal: Seal {
+                keys: keys.clone(),
+                count: Count::new(every),
+            },
             plain: vec![0; MAX_RECORD].into_boxed_slice(),
             record: vec![0; 2 + MAX_NOISE].into_boxed_slice(),
             options,
@@ -165,8 +191,10 @@ fn open(
         }),
         receiver: Box::new(TcpReceiver {
             stream,
-            transport,
-            nonce: 0,
+            open: Open {
+                keys,
+                count: Count::new(every),
+            },
             record: vec![0; 2 + MAX_NOISE].into_boxed_slice(),
             got: 0,
             plain: vec![0; MAX_NOISE].into_boxed_slice(),
@@ -176,10 +204,93 @@ fn open(
     })
 }
 
+/// Both directions' keys of one connection (Noise's transport state), shared by the
+/// two halves; each uses only its own direction's key. `snow` changes a key only
+/// through the whole state, so a key change takes the lock for writing: once in
+/// [`REKEY_EVERY`] records, never across a read or a write of the socket.
+type Keys = Arc<RwLock<StatelessTransportState>>;
+
+/// One direction's records, counted the same way at both ends: the count is the nonce
+/// of the next record, from 0 and never reset (Noise's `Rekey()` leaves the nonce as it
+/// is).
+///
+/// The rule at the limit: record `n` goes under key `k(n / every)` (rounded down),
+/// where `k(0)` is the handshake's key and `k(i + 1) = REKEY(k(i))`. So records
+/// `0 ..= every - 1` use `k(0)` and record `every` is the first under `k(1)`. The key
+/// changes right after record `i * every - 1` (for each `i` from 1) is counted, before
+/// the next one is sealed or opened: the count then reached `i * every`. Only a record
+/// that was sealed, or that opened (authenticated), is counted: one that fails to open
+/// changes neither the count nor the key, and every later record then fails as well,
+/// so the connection ends.
+struct Count {
+    next: u64,
+    every: u64,
+}
+
+impl Count {
+    fn new(every: u64) -> Self {
+        Self { next: 0, every }
+    }
+
+    /// Counts the record numbered `self.next`; whether the key changes now.
+    fn advance(&mut self) -> bool {
+        self.next += 1;
+        self.next % self.every == 0
+    }
+}
+
+fn poisoned<T>(_: T) -> io::Error {
+    err("the connection's keys are unusable")
+}
+
+/// Encrypts this side's records.
+struct Seal {
+    keys: Keys,
+    count: Count,
+}
+
+impl Seal {
+    /// `plain` encrypted into `out`; its length.
+    fn seal(&mut self, plain: &[u8], out: &mut [u8]) -> io::Result<usize> {
+        let n = self
+            .keys
+            .read()
+            .map_err(poisoned)?
+            .write_message(self.count.next, plain, out)
+            .map_err(err)?;
+        if self.count.advance() {
+            self.keys.write().map_err(poisoned)?.rekey_outgoing();
+        }
+        Ok(n)
+    }
+}
+
+/// Decrypts the peer's records.
+struct Open {
+    keys: Keys,
+    count: Count,
+}
+
+impl Open {
+    /// `record` decrypted into `out`; its length. An error when it does not
+    /// authenticate (tampered, out of order, or under another key).
+    fn open(&mut self, record: &[u8], out: &mut [u8]) -> io::Result<usize> {
+        let n = self
+            .keys
+            .read()
+            .map_err(poisoned)?
+            .read_message(self.count.next, record, out)
+            .map_err(|_| err("decryption failed (tampered or out-of-order data)"))?;
+        if self.count.advance() {
+            self.keys.write().map_err(poisoned)?.rekey_incoming();
+        }
+        Ok(n)
+    }
+}
+
 struct TcpSender {
     stream: TcpStream,
-    transport: Arc<StatelessTransportState>,
-    nonce: u64,
+    seal: Seal,
     /// The record before encryption.
     plain: Box<[u8]>,
     /// Its length and ciphertext, as they go on the wire.
@@ -202,11 +313,7 @@ impl RecordSender for TcpSender {
             self.plain[at..at + p.len()].copy_from_slice(p);
             at += p.len();
         }
-        let n = self
-            .transport
-            .write_message(self.nonce, &self.plain[..len], &mut self.record[2..])
-            .map_err(err)?;
-        self.nonce += 1;
+        let n = self.seal.seal(&self.plain[..len], &mut self.record[2..])?;
         self.record[..2].copy_from_slice(&(n as u16).to_be_bytes());
         // One write: length and ciphertext leave together.
         (&self.stream)
@@ -232,8 +339,7 @@ impl RecordSender for TcpSender {
 
 struct TcpReceiver {
     stream: TcpStream,
-    transport: Arc<StatelessTransportState>,
-    nonce: u64,
+    open: Open,
     /// The record coming in: its length, then its ciphertext.
     record: Box<[u8]>,
     /// How much of it came so far: a read that times out goes on where it stopped.
@@ -269,11 +375,7 @@ impl RecordReceiver for TcpReceiver {
         let len = 2 + usize::from(u16::from_be_bytes([self.record[0], self.record[1]]));
         self.fill(len)?;
         self.got = 0;
-        let n = self
-            .transport
-            .read_message(self.nonce, &self.record[2..len], &mut self.plain)
-            .map_err(|_| err("decryption failed (tampered or out-of-order data)"))?;
-        self.nonce += 1;
+        let n = self.open.open(&self.record[2..len], &mut self.plain)?;
         Ok(&self.plain[..n])
     }
 
@@ -308,6 +410,208 @@ mod tests {
         let (s, _) = l.accept().unwrap();
         let pc_link = NoiseTcp::accept(s, &pc, Arc::new(Plain)).unwrap();
         (h.join().unwrap(), pc_link, keys.0, keys.1)
+    }
+
+    /// Both directions' keys of one connection, from a Noise handshake in memory: the
+    /// headset's (the initiator's) and the PC's.
+    fn handshake() -> (Keys, Keys) {
+        let params: snow::params::NoiseParams = NOISE.parse().unwrap();
+        let builder = || snow::Builder::new(params.clone());
+        let (hk, pk) = (
+            builder().generate_keypair().unwrap(),
+            builder().generate_keypair().unwrap(),
+        );
+        let mut h = builder()
+            .local_private_key(&hk.private)
+            .unwrap()
+            .build_initiator()
+            .unwrap();
+        let mut p = builder()
+            .local_private_key(&pk.private)
+            .unwrap()
+            .build_responder()
+            .unwrap();
+        let (mut buf, mut payload) = (vec![0u8; MAX_NOISE], vec![0u8; MAX_NOISE]);
+        for step in 0..3 {
+            let (from, to) = if step % 2 == 0 {
+                (&mut h, &mut p)
+            } else {
+                (&mut p, &mut h)
+            };
+            let n = from.write_message(&[], &mut buf).unwrap();
+            to.read_message(&buf[..n], &mut payload).unwrap();
+        }
+        let keys = |hs: snow::HandshakeState| -> Keys {
+            Arc::new(RwLock::new(hs.into_stateless_transport_mode().unwrap()))
+        };
+        (keys(h), keys(p))
+    }
+
+    /// The two ends of one direction, both at record `next`, changing keys every
+    /// `seal_every` and `open_every` records: from the headset to the PC, or back.
+    fn direction(from_headset: bool, next: u64, seal_every: u64, open_every: u64) -> (Seal, Open) {
+        let (headset, pc) = handshake();
+        let (from, to) = if from_headset {
+            (headset, pc)
+        } else {
+            (pc, headset)
+        };
+        let seal = Seal {
+            keys: from,
+            count: Count {
+                next,
+                every: seal_every,
+            },
+        };
+        let open = Open {
+            keys: to,
+            count: Count {
+                next,
+                every: open_every,
+            },
+        };
+        (seal, open)
+    }
+
+    /// Seals record `n` (its number as its content) and opens it at the other end.
+    fn pass(seal: &mut Seal, open: &mut Open, n: u64) -> io::Result<()> {
+        assert_eq!((seal.count.next, open.count.next), (n, n));
+        let mut record = [0u8; 8 + 16];
+        let len = seal.seal(&n.to_le_bytes(), &mut record).unwrap();
+        let mut plain = [0u8; 8 + 16];
+        let got = open.open(&record[..len], &mut plain)?;
+        assert_eq!(plain[..got], n.to_le_bytes(), "record {n}");
+        Ok(())
+    }
+
+    /// Records just before the limit, at it and after it go through, in both
+    /// directions; with a small limit, across it several times. Starting two records
+    /// before the limit is the same as having sent the records before: the key is
+    /// still the handshake's, and the count is the nonce.
+    #[test]
+    fn records_around_the_limit_in_both_directions() {
+        for every in [3, REKEY_EVERY] {
+            for from_headset in [true, false] {
+                let start = every - 2;
+                let (mut seal, mut open) = direction(from_headset, start, every, every);
+                for n in start..=3 * every + 1 {
+                    pass(&mut seal, &mut open, n).unwrap();
+                    if every == REKEY_EVERY && n == every + 2 {
+                        break;
+                    }
+                }
+            }
+        }
+    }
+
+    /// Each end changes its key right after record `REKEY_EVERY - 1`, not a record
+    /// sooner or later: against an end that never changes its key, records up to
+    /// `REKEY_EVERY - 1` open, and record `REKEY_EVERY` does not. A record that does
+    /// not open is not counted, so nothing after it opens either.
+    #[test]
+    fn each_end_changes_its_key_exactly_at_the_limit() {
+        let (e, never) = (REKEY_EVERY, u64::MAX);
+        for from_headset in [true, false] {
+            for (seal_every, open_every) in [(e, never), (never, e)] {
+                let (mut seal, mut open) = direction(from_headset, e - 2, seal_every, open_every);
+                pass(&mut seal, &mut open, e - 2).unwrap();
+                pass(&mut seal, &mut open, e - 1).unwrap();
+                let wrong = pass(&mut seal, &mut open, e).unwrap_err();
+                assert_eq!(wrong.kind(), io::ErrorKind::InvalidData);
+                assert_eq!(open.count.next, e, "not counted");
+                seal.count.next = e + 1;
+                let mut record = [0u8; 8 + 16];
+                let len = seal.seal(b"next one", &mut record).unwrap();
+                let mut plain = [0u8; 8 + 16];
+                assert!(open.open(&record[..len], &mut plain).is_err());
+            }
+        }
+    }
+
+    /// A link whose keys change every 3 records carries records both ways across many
+    /// changes, records of any size and empty ones alike.
+    #[test]
+    fn a_link_goes_on_across_key_changes() {
+        let (headset, pc) = (identity("often-h"), identity("often-p"));
+        let l = TcpListener::bind("127.0.0.1:0").unwrap();
+        let addr = l.local_addr().unwrap();
+        let h = std::thread::spawn(move || {
+            let s = TcpStream::connect(addr).unwrap();
+            open_rekeying(s, &headset, Arc::new(Plain), true, 3).unwrap()
+        });
+        let (s, _) = l.accept().unwrap();
+        let mut p = open_rekeying(s, &pc, Arc::new(Plain), false, 3).unwrap();
+        let mut h = h.join().unwrap();
+        let big: Vec<u8> = (0..MAX_RECORD).map(|i| (i % 251) as u8).collect();
+        for n in 0..20usize {
+            let record = &big[..(n * 997) % 3000];
+            h.sender.send(&[record]).unwrap();
+            assert_eq!(p.receiver.recv().unwrap(), record);
+            // The PC sends twice as many: the two directions cross their limits at
+            // different times.
+            for _ in 0..2 {
+                p.sender.send(&[&big[n..]]).unwrap();
+                assert_eq!(h.receiver.recv().unwrap(), &big[n..]);
+            }
+        }
+    }
+
+    /// A record changed on the way after the keys changed twice does not open, and the
+    /// connection is over: nothing after it opens either.
+    #[test]
+    fn a_tampered_record_after_a_key_change_ends_the_connection() {
+        const EVERY: u64 = 4;
+        // The record changed: the second under the third key.
+        const TAMPERED: usize = 2 * EVERY as usize + 1;
+        let (headset, pc) = (identity("tamper-h"), identity("tamper-p"));
+        let l = TcpListener::bind("127.0.0.1:0").unwrap();
+        let relay = TcpListener::bind("127.0.0.1:0").unwrap();
+        let (pc_addr, relay_addr) = (l.local_addr().unwrap(), relay.local_addr().unwrap());
+        // Between the two: passes everything on, but flips a bit of one record from
+        // the headset (counted after its two handshake messages).
+        std::thread::spawn(move || {
+            let (mut from, _) = relay.accept().unwrap();
+            let mut to = TcpStream::connect(pc_addr).unwrap();
+            let back = (from.try_clone().unwrap(), to.try_clone().unwrap());
+            std::thread::spawn(move || {
+                let (mut from, mut to) = (back.1, back.0);
+                let _ = io::copy(&mut from, &mut to);
+            });
+            let mut buf = vec![0u8; MAX_NOISE];
+            for frame in 0.. {
+                let mut len = [0u8; 2];
+                if from.read_exact(&mut len).is_err() {
+                    return;
+                }
+                let n = usize::from(u16::from_be_bytes(len));
+                from.read_exact(&mut buf[..n]).unwrap();
+                if frame == 2 + TAMPERED {
+                    buf[n / 2] ^= 0x10;
+                }
+                to.write_all(&len).unwrap();
+                to.write_all(&buf[..n]).unwrap();
+            }
+        });
+        let h = std::thread::spawn(move || {
+            let s = TcpStream::connect(relay_addr).unwrap();
+            let mut link = open_rekeying(s, &headset, Arc::new(Plain), true, EVERY).unwrap();
+            for n in 0..TAMPERED + 3 {
+                link.sender
+                    .send(&[format!("record {n}").as_bytes()])
+                    .unwrap();
+            }
+            link
+        });
+        let (s, _) = l.accept().unwrap();
+        let mut p = open_rekeying(s, &pc, Arc::new(Plain), false, EVERY).unwrap();
+        let _h = h.join().unwrap();
+        for n in 0..TAMPERED {
+            assert_eq!(p.receiver.recv().unwrap(), format!("record {n}").as_bytes());
+        }
+        for _ in 0..3 {
+            let e = p.receiver.recv().unwrap_err();
+            assert_eq!(e.kind(), io::ErrorKind::InvalidData, "{e}");
+        }
     }
 
     #[test]

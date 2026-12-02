@@ -37,7 +37,9 @@ desktop = [
 # memory instead of KDE Plasma or Hyprland (see src/platform/fake). Never in releases.
 # It replaces `desktop`, so it is built without the default features: `cargo e2e`
 # runs the tests so (`--no-default-features --features fake-desktop`).
-fake-desktop = ["dep:gstreamer-base"]
+# With it, keys change every 64 records (`prostir-proto/rekey-often`): every end-to-end
+# session crosses that limit many times.
+fake-desktop = ["dep:gstreamer-base", "prostir-proto/rekey-often"]
 
 # Started by the end-to-end tests with the fake desktop and driven by a fake headset.
 [[test]]
