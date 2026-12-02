@@ -510,6 +510,9 @@
   log instead of being waited for.
 - A headset can be given more or fewer rights with a line in `settings.txt` (see the
   README). A mistyped line gives that headset no rights rather than all of them.
+- The encryption keys of a connection change every 1048576 records in each direction,
+  well within what AES-GCM allows one key, so a session that streams for a whole day
+  stays safe. Both sides change them by the count alone, with nothing sent for it.
 
 ## 0.1.3 (2026-11-20)
 

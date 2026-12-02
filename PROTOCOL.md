@@ -465,8 +465,20 @@ After the Noise handshake, everything travels in records:
 - So one record holds at most 65519 bytes of plaintext.
 - Nonces are not sent. Each direction has its own Noise cipher state, and the nonce is
   a counter starting at 0 for the first record in that direction and growing by 1 per
-  record (standard Noise nonce encoding). There is no rekeying. A record that does not
-  decrypt ends the connection.
+  record (standard Noise nonce encoding). A record that does not decrypt ends the
+  connection.
+- Keys change on their own, each direction apart, with no message for it. Record `n`
+  of a direction (`n` from 0, its nonce) is encrypted with key `k(floor(n / 2^20))`,
+  where `k(0)` is the key the handshake gave that direction and `k(i + 1)` is Noise
+  `REKEY(k(i))` (section 4.2 of the Noise specification: the first 32 bytes of
+  encrypting 32 zero bytes under `k(i)` with nonce 2^64-1 and no associated data; that
+  nonce is encoded as every record's, 32 zero bits and then the 64-bit counter
+  big-endian, here `00000000 ffffffffffffffff`). So records 0 to 1048575 use `k(0)`,
+  record 1048576 is the first under `k(1)`, and so on.
+  Each side changes a direction's key right after the record numbered `i * 2^20 - 1` is
+  encrypted (sending) or decrypted and authenticated (receiving). The nonce goes on
+  counting across the change; it never starts over. Every record counts, empty ones and
+  those of the version handshake included; the three Noise handshake messages do not.
 - No associated data.
 - The TCP connection closing between two records is a normal end of session; closing in
   the middle of a record is an error.
@@ -683,6 +695,10 @@ where it has a budget, within that budget. The revision stayed 6, as no developm
 build of the old meaning is in use. A headset that measured no budget for a decoder
 says sides no larger than those taken for granted for its codec (4096x4096 for H.264,
 8192x4320 for H.265), and no budget for it.
+
+Revision 7 changes the keys of a connection every 2^20 records (see
+[Records](#records)). Builds of revision 6 and 7 turn each other away at `Hello`, long
+before the first change.
 
 A first message other than `Hello` can only come from a version 1 client (Prostir
 0.1.x), which may ask to pair before saying hello. The host answers it the same way

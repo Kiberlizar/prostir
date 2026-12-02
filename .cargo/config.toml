@@ -4,6 +4,7 @@
 [target.aarch64-linux-android]
 rustflags = ["--cfg", "aes_armv8", "--cfg", "polyval_armv8"]
 
-# `cargo e2e`: the PC app's end-to-end tests, with the fake desktop (crates/prostir/tests/e2e).
+# `cargo e2e`: the PC app's end-to-end tests, with the fake desktop (crates/prostir/tests/e2e)
+# and keys that change every 64 records (`prostir-proto/rekey-often`).
 [alias]
-e2e = "test -p prostir --no-default-features --features fake-desktop --test e2e"
+e2e = "test -p prostir --no-default-features --features fake-desktop,prostir-proto/rekey-often --test e2e"

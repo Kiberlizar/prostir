@@ -36,7 +36,10 @@ desktop = [
 # For the end-to-end tests only (crates/prostir/tests/e2e): the platform is a fake desktop in
 # memory instead of KDE Plasma or Hyprland (see src/platform/fake). Never in releases.
 # It replaces `desktop`, so it is built without the default features: `cargo e2e`
-# runs the tests so (`--no-default-features --features fake-desktop`).
+# runs the tests so (`--no-default-features --features fake-desktop`), and with keys
+# that change every 64 records (`--features prostir-proto/rekey-often`), so every
+# end-to-end session crosses that limit many times. The fake desktop alone keeps the
+# usual limit: `scripts/selftest-headset.sh --pc` runs it against a real headset.
 fake-desktop = ["dep:gstreamer-base"]
 
 # Started by the end-to-end tests with the fake desktop and driven by a fake headset.

@@ -344,12 +344,36 @@ fn another_development_revision_is_turned_away() {
     let Some(ours) = prostir_proto::PROTO_REVISION else {
         return;
     };
-    let pc = TestPc::new("rev");
+    turned_away_at_hello("rev", format!("0.2.0-dev+p{}", ours + 1));
+}
+
+/// A development build of the same revision whose keys change at another count (the
+/// end-to-end build's every 64 records, `+p7r64`, or the usual 2^20) is turned away at
+/// `Hello` the same way, before the first key change could fail to decrypt.
+#[test]
+fn a_build_whose_keys_change_at_another_count_is_turned_away() {
+    let Some(ours) = prostir_proto::PROTO_REVISION else {
+        return;
+    };
+    let ours_app = prostir_proto::app_version("0.2.0");
+    let other = if ours_app.ends_with("r64") {
+        format!("0.2.0-dev+p{ours}")
+    } else {
+        format!("0.2.0-dev+p{ours}r64")
+    };
+    turned_away_at_hello("rekey", other);
+}
+
+/// The headset says hello as `app`: the PC answers `Incompatible` with its own app
+/// version, and no session starts.
+fn turned_away_at_hello(name: &str, app: String) {
+    let ours = prostir_proto::PROTO_REVISION;
+    let pc = TestPc::new(name);
     let (refused, answer) = connect(&pc, move |h| {
         let hello = ClientMsg::Hello {
             version: PROTOCOL_VERSION,
             min: PROTOCOL_VERSION,
-            app: format!("0.2.0-dev+p{}", ours + 1),
+            app,
         };
         let mut bytes = Vec::new();
         hello.write(&mut bytes).unwrap();
@@ -361,10 +385,10 @@ fn another_development_revision_is_turned_away() {
         panic!("expected Incompatible, got {answer:?}");
     };
     assert_eq!(protocol, PROTOCOL_VERSION);
-    assert_eq!(prostir_proto::revision_of(&app), Some(ours));
+    assert_eq!(prostir_proto::revision_of(&app), ours);
     assert!(
         !prostir_proto::peer_is_newer(protocol, &app),
-        "the headset is newer"
+        "the headset is newer or the same"
     );
 }
 
