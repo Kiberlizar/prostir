@@ -240,7 +240,8 @@ esac
 # Sway: Prostir's outputs are those its list names; a config reload drops their
 # settings, which Prostir gives again.
 OWNED="$XDG_RUNTIME_DIR/prostir/sway-outputs"
-ours() { tail -n +2 "$OWNED" 2>/dev/null; }
+# The list: Sway's socket, when its process started, then the names.
+ours() { tail -n +3 "$OWNED" 2>/dev/null; }
 rect_of() { swaymsg -p -t get_outputs | awk -v n="$1" '$1 == "Output" { on = ($2 == n) }
     on && /Current mode|Position|Scale factor/ { sub(/^ */, ""); printf "%s; ", $0 }'; }
 if [ "$COMP" = sway ]; then
@@ -253,7 +254,7 @@ if [ "$COMP" = sway ]; then
     rep sway_rect_before_reload "$before"
     rep sway_rect_after_reload "$after"
     # Kept, and kept by Prostir giving its settings again (not by chance).
-    if [ -n "$mine" ] && [ "$before" = "$after" ] \
+    if [ -n "$mine" ] && [ -n "$before" ] && [ "$before" = "$after" ] \
         && grep -q 'Sway reloaded its config: restoring' "$OUT/prostir.log"; then
         rep sway_reload_kept yes
     else
