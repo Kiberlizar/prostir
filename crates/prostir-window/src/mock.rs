@@ -112,7 +112,7 @@ fn headset(key: &str, name: &str, hours_ago: u64) -> Headset {
         app: "0.2.0".into(),
         last_seen: Some(now_unix() - hours_ago * 3600),
         role: Role::Main,
-        rights: ["input", "mic", "camera", "clipboard", "changes", "private"]
+        rights: ["input", "mic", "clipboard", "changes", "private"]
             .map(String::from)
             .to_vec(),
         asks_input: false,

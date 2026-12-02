@@ -26,6 +26,31 @@ use crate::platform::mic_permission::{LOOK_EVERY, PermissionWait, Prompt, Step};
 const PERMISSION: &str = "android.permission.RECORD_AUDIO";
 /// 10 ms per slice.
 const FRAMES: usize = AUDIO_RATE as usize / 100;
+
+/// Where a recording is (`Up.seq`, `Up.at`): the number of its next piece and that
+/// piece's first frame, from 0 at its `UpStart`. Counted before a piece goes to the
+/// queue, so one the queue drops leaves a gap in the numbers; the frames go on while
+/// the input is opened again, so the PC hears that time as silence.
+#[derive(Debug, Default)]
+struct Count {
+    seq: u32,
+    at: u64,
+    /// When the input broke, while it is opened again.
+    broke: Option<Instant>,
+}
+
+impl Count {
+    /// The piece of `frames` frames made now: its number and first frame.
+    fn next(&mut self, frames: usize) -> (u32, u64) {
+        if let Some(broke) = self.broke.take() {
+            self.at += (broke.elapsed().as_secs_f64() * f64::from(AUDIO_RATE)) as u64;
+        }
+        let now = (self.seq, self.at);
+        self.seq = self.seq.wrapping_add(1);
+        self.at += frames as u64;
+        now
+    }
+}
 /// The microphone of one start of the app: the user's switch, what the system allows,
 /// the numbers of its up streams. Made at the start and shared: the menu flips the
 /// switch, the network thread records while a PC app asks. A new start in the same
@@ -216,12 +241,14 @@ impl Recorder {
                 }
                 // A broken input stream (an audio route change) is opened again.
                 let mut failures = 0;
+                let mut count = Count::default();
                 while failures < 5 && !flag.load(Ordering::Relaxed) {
                     match Input::open() {
                         Ok(input) => {
-                            if record(&input, up, &feedback, &flag) {
+                            if record(&input, up, &feedback, &flag, &mut count) {
                                 break;
                             }
+                            count.broke = Some(Instant::now());
                             failures = 0;
                         }
                         Err(e) => {
@@ -245,7 +272,13 @@ impl Drop for Recorder {
 }
 
 /// Records until stopped (`true`) or the stream breaks (`false`).
-fn record(input: &Input, up: u8, feedback: &Feedback, stop: &AtomicBool) -> bool {
+fn record(
+    input: &Input,
+    up: u8,
+    feedback: &Feedback,
+    stop: &AtomicBool,
+    count: &mut Count,
+) -> bool {
     let mut buf = vec![0i16; FRAMES * MIC_CHANNELS as usize];
     info!("headset microphone on");
     while !stop.load(Ordering::Relaxed) {
@@ -259,7 +292,14 @@ fn record(input: &Input, up: u8, feedback: &Feedback, stop: &AtomicBool) -> bool
                 for s in samples {
                     pcm.extend_from_slice(&s.to_le_bytes());
                 }
-                if feedback.send(ClientMsg::Up { up, data: pcm }).is_err() {
+                let (seq, at) = count.next(samples.len() / MIC_CHANNELS as usize);
+                let piece = ClientMsg::Up {
+                    up,
+                    seq,
+                    at,
+                    data: pcm,
+                };
+                if feedback.send(piece).is_err() {
                     break;
                 }
             }

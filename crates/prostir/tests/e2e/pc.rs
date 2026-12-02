@@ -214,7 +214,7 @@ impl TestDir {
     pub fn allow_input(&self, name: &str) {
         let key = prostir_proto::secure::to_hex(&self.keys_of(name).identity.public);
         let before = self.saved("settings.txt");
-        let text = format!("{before}access {key} main input mic camera changes private\n");
+        let text = format!("{before}access {key} main input mic changes private\n");
         self.save("settings.txt", &text);
     }
 

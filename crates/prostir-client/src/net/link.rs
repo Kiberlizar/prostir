@@ -638,6 +638,7 @@ fn session(conn: &mut Conn, wire: &mut Wire, language: Option<Lang>) -> io::Resu
     // Pauses between messages: with sound on, anything over ~10 ms is something
     // (a frame being written, Wi-Fi) holding the rest up.
     let mut gaps = Gaps::default();
+    let mut sound_gaps = prostir_proto::stats::SoundGaps::default();
     let mut media_bytes = 0u64;
     let mut report = Period::new(REPORT_EVERY);
     let caps = opened_with.caps.unwrap_or_default();
@@ -684,13 +685,15 @@ fn session(conn: &mut Conn, wire: &mut Wire, language: Option<Lang>) -> io::Resu
         }
         media_bytes += match &msg {
             HostMsg::Frame { data, .. } => data.len(),
-            HostMsg::Audio { pcm } => pcm.len(),
+            HostMsg::Audio { pcm, .. } => pcm.len(),
             _ => 0,
         } as u64;
         if let Some(window) = report.due(now) {
+            let (lost, silence_ms, out_of_step) = sound_gaps.take();
             info!(
                 "received {} messages, {:.1} Mbit/s of video and sound; pauses {}; \
-                 round trip {}; microphone queue max {}",
+                 round trip {}; microphone queue max {}; sound: {lost} slices lost, \
+                 {silence_ms} ms of silence not sent, {out_of_step} out of step",
                 gaps.events(),
                 media_bytes as f64 * 8.0 / window.as_secs_f64() / 1e6,
                 gaps.summary(window),
@@ -863,7 +866,9 @@ fn session(conn: &mut Conn, wire: &mut Wire, language: Option<Lang>) -> io::Resu
                 conn.ended.refused = Some(Instant::now());
                 shared.tell(NetEvent::HostError(text));
             }
-            HostMsg::Audio { pcm } => {
+            HostMsg::Audio { seq, at, pcm } => {
+                let samples = pcm.len() / (2 * prostir_proto::AUDIO_CHANNELS as usize);
+                sound_gaps.slice(seq, at, samples as u64);
                 // Only the session with the sound plays it; a slice played is
                 // received into again.
                 if shared.has_media(pc) {

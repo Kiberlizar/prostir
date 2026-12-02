@@ -212,18 +212,11 @@ pub(crate) fn headset_state() -> HeadsetState {
             seq: 3,
             ask: 0,
         }),
-        up: [
-            UpState {
-                kind: UpKind::Mic,
-                switch: true,
-                permission: state::permission::DENIED,
-            },
-            UpState {
-                kind: UpKind::Camera,
-                switch: false,
-                permission: state::permission::UNKNOWN,
-            },
-        ]
+        up: [UpState {
+            kind: UpKind::Mic,
+            switch: true,
+            permission: state::permission::DENIED,
+        }]
         .into_iter()
         .map(|u| (u.kind, u))
         .collect(),
@@ -285,6 +278,8 @@ pub(crate) fn host_samples() -> Vec<HostMsg> {
             text: "Не вдалося".into(),
         },
         HostMsg::Audio {
+            seq: 3,
+            at: 1_440,
             pcm: vec![0, 1, 2, 3],
         },
         HostMsg::VolumeAsk {
@@ -409,6 +404,8 @@ pub(crate) fn client_samples() -> Vec<ClientMsg> {
         },
         ClientMsg::Up {
             up: 0,
+            seq: 2,
+            at: 960,
             data: vec![1, 0, 2, 0],
         },
         ClientMsg::UpEnd { up: 0 },
@@ -506,6 +503,10 @@ fn every_message_round_trips() {
     let mut stream = Vec::new();
     for m in &hosts {
         assert_eq!(&read_host(&host_bytes(m)).unwrap(), m);
+        // What this build writes is all that it reads: no tail of its own.
+        let mut payload = Vec::new();
+        m.put_fields(&mut payload).unwrap();
+        assert_eq!(&HostMsg::decode_exact(m.wire_tag(), &payload).unwrap(), m);
         m.write(&mut stream).unwrap();
     }
     let mut r = stream.as_slice();
@@ -522,6 +523,9 @@ fn every_message_round_trips() {
     assert_eq!(tags, all, "a sample for every headset message");
     for m in &clients {
         assert_eq!(&read_client(&client_bytes(m)).unwrap(), m);
+        let mut payload = Vec::new();
+        m.put_fields(&mut payload).unwrap();
+        assert_eq!(&ClientMsg::decode_exact(m.wire_tag(), &payload).unwrap(), m);
     }
 }
 
@@ -537,7 +541,11 @@ fn media_by_hand_matches_the_declared_fields() {
         pts_us: 77,
         data: vec![9; 1000],
     };
-    let audio = HostMsg::Audio { pcm: vec![5; 1920] };
+    let audio = HostMsg::Audio {
+        seq: 7,
+        at: 6_720,
+        pcm: vec![5; 1920],
+    };
     for m in [&frame, &audio] {
         assert_eq!(host_bytes(m), generic_host(m));
         let mut payload = Vec::new();
@@ -548,6 +556,8 @@ fn media_by_hand_matches_the_declared_fields() {
     assert_eq!(audio.wire_tag(), tag::AUDIO);
     let mic = ClientMsg::Up {
         up: 2,
+        seq: 1,
+        at: 480,
         data: vec![3; 960],
     };
     assert_eq!(mic.wire_tag(), tag::UP);
@@ -555,16 +565,101 @@ fn media_by_hand_matches_the_declared_fields() {
     mic.put_fields(&mut payload).unwrap();
     assert_eq!(client_bytes(&mic), framed(tag::UP, &payload));
     assert_eq!(read_client(&client_bytes(&mic)).unwrap(), mic);
-    // A frame whose keyframe byte is not a boolean: after the header, the id, the
-    // generation and the number.
-    let mut bad = host_bytes(&frame);
-    bad[5 + 12] = 2;
-    assert_wire(read_host(&bad), WireError::BadBool(2));
     // Shorter than its header.
     assert_wire(
         read_host(&framed(tag::FRAME, &[4, 0])),
         WireError::Truncated,
     );
+    assert_wire(
+        read_host(&framed(tag::AUDIO, &[0; AUDIO_HEAD - 1])),
+        WireError::Truncated,
+    );
+    assert_wire(
+        read_client(&framed(tag::UP, &[0; UP_HEAD - 1])),
+        WireError::Truncated,
+    );
+}
+
+/// A frame's byte after its number is a byte of flags: bit 0 makes it a keyframe, the
+/// others a reader skips. A keyframe's bytes are those it had as a boolean.
+#[test]
+fn a_frames_flags_skip_unknown_bits() {
+    let frame = |keyframe| HostMsg::Frame {
+        id: DisplayId(1),
+        generation: Gen(2),
+        seq: 3,
+        keyframe,
+        pts_us: 4,
+        data: vec![0, 0, 1],
+    };
+    #[rustfmt::skip]
+    let key_bytes = [
+        3, 24, 0, 0, 0,  // tag, length
+        1, 0, 0, 0,      // id
+        2, 0, 0, 0,      // generation
+        3, 0, 0, 0,      // seq
+        1,               // flags: a keyframe
+        4, 0, 0, 0, 0, 0, 0, 0, // pts_us
+        0, 0, 1,         // data
+    ];
+    assert_eq!(host_bytes(&frame(true)), key_bytes);
+    let mut other = key_bytes;
+    other[17] = 0;
+    assert_eq!(host_bytes(&frame(false)), other);
+    for (flags, keyframe) in [(0b11, true), (0b10, false), (0xff, true), (0xfe, false)] {
+        let mut bytes = key_bytes;
+        bytes[17] = flags;
+        assert_eq!(read_host(&bytes).unwrap(), frame(keyframe), "{flags:#b}");
+    }
+}
+
+/// A slice of sound and a piece of an up stream have a length within the protocol's:
+/// whole samples, from one to 100 ms.
+#[test]
+fn sound_pieces_are_of_whole_samples_within_100_ms() {
+    assert_eq!(MAX_SOUND_PIECE, 19_200);
+    let audio = |len| HostMsg::Audio {
+        seq: 0,
+        at: 0,
+        pcm: vec![1; len],
+    };
+    for len in [4, 1920, MAX_SOUND_PIECE] {
+        assert_eq!(read_host(&host_bytes(&audio(len))).unwrap(), audio(len));
+    }
+    for len in [0, 2, 6, 1921, MAX_SOUND_PIECE + 4] {
+        assert!(
+            matches!(
+                wire_error(&read_host(&host_bytes(&audio(len))).unwrap_err()),
+                Some(WireError::Invalid(_))
+            ),
+            "{len} bytes of sound"
+        );
+    }
+    let up = |len| ClientMsg::Up {
+        up: 1,
+        seq: 0,
+        at: 0,
+        data: vec![1; len],
+    };
+    for len in [2, 960, MAX_SOUND_PIECE] {
+        assert_eq!(read_client(&client_bytes(&up(len))).unwrap(), up(len));
+    }
+    for len in [0, 1, 961, MAX_SOUND_PIECE + 2] {
+        assert!(
+            matches!(
+                wire_error(&read_client(&client_bytes(&up(len))).unwrap_err()),
+                Some(WireError::Invalid(_))
+            ),
+            "{len} bytes of an up stream"
+        );
+    }
+    // The fields' path checks the same.
+    let mut payload = Vec::new();
+    audio(6).put_fields(&mut payload).unwrap();
+    assert!(HostMsg::decode(tag::AUDIO, &payload).is_err());
+    let mut payload = Vec::new();
+    up(3).put_fields(&mut payload).unwrap();
+    assert!(ClientMsg::decode(tag::UP, &payload).is_err());
 }
 
 /// The version handshake keeps the bytes of protocol 1 forever, so every version can
@@ -635,17 +730,10 @@ fn the_version_handshake_is_frozen() {
     assert_eq!(read_host(&error_bytes).unwrap(), error);
 }
 
+/// The fields a reader knows are read strictly; only what follows the last of them is
+/// a tail it skips (see `messages_with_a_tail_read_the_same`).
 #[test]
 fn messages_are_read_strictly() {
-    // Bytes left over after a known message.
-    let end = HostMsg::StreamEnd {
-        id: DisplayId(1),
-        generation: Gen(1),
-    };
-    let mut longer = host_bytes(&end);
-    longer[1] += 1;
-    longer.push(0);
-    assert_wire(read_host(&longer), WireError::Trailing(1));
     // A codec this build does not know, in a stream's start: after the id, the
     // generation and the size.
     let mut payload = Vec::new();
@@ -688,13 +776,242 @@ fn messages_are_read_strictly() {
         read_client(&framed(133, &[1, 0, 1, 0, 7, 0])),
         WireError::Truncated,
     );
-    // A known kind of request with a byte too many.
-    let mut add = Vec::new();
-    ClientMsg::request(ReqId(1), Request::FindMouse)
-        .put_fields(&mut add)
-        .unwrap();
-    add.push(0);
-    assert_wire(read_client(&framed(131, &add)), WireError::Trailing(1));
+    // A known kind of request cut off in its fields: `SetScale` without its scale.
+    let mut payload = Vec::new();
+    ClientMsg::request(
+        ReqId(1),
+        Request::SetScale {
+            id: DisplayId(3),
+            scale: 150,
+        },
+    )
+    .put_fields(&mut payload)
+    .unwrap();
+    payload.truncate(payload.len() - 1);
+    assert_wire(read_client(&framed(131, &payload)), WireError::Truncated);
+}
+
+/// `bytes` (a whole message: tag, length, payload) with `tail` added after its fields,
+/// the length counting it.
+fn with_tail(bytes: &[u8], tail: &[u8]) -> Vec<u8> {
+    let mut out = bytes.to_vec();
+    let len = u32::from_le_bytes(out[1..5].try_into().unwrap()) + tail.len() as u32;
+    out[1..5].copy_from_slice(&len.to_le_bytes());
+    out.extend_from_slice(tail);
+    out
+}
+
+/// A tail of `n` bytes, letters (so a frozen text that takes them is still UTF-8).
+fn tail(n: usize) -> Vec<u8> {
+    (0..n).map(|i| b'a' + (i % 26) as u8).collect()
+}
+
+/// Tags whose last field runs to the end of the payload: the frozen messages and the
+/// media. They have no tail: bytes added are more of their data.
+const HOST_TO_THE_END: [u8; 6] = [1, 6, 17, tag::FRAME, tag::AUDIO, 42];
+const CLIENT_TO_THE_END: [u8; 2] = [tag::HELLO, tag::UP];
+
+/// Every message but the frozen and the media ones, with bytes after its fields (a
+/// newer peer's), reads as the same message: parts, requests and commands of a known
+/// kind, replies, events.
+#[test]
+fn messages_with_a_tail_read_the_same() {
+    for n in [1, 7, 300] {
+        for m in host_samples() {
+            if HOST_TO_THE_END.contains(&m.wire_tag()) {
+                continue;
+            }
+            let bytes = with_tail(&host_bytes(&m), &tail(n));
+            assert_eq!(read_host(&bytes).unwrap(), m, "{n} bytes after {m:?}");
+        }
+        for m in client_samples() {
+            if CLIENT_TO_THE_END.contains(&m.wire_tag()) {
+                continue;
+            }
+            let bytes = with_tail(&client_bytes(&m), &tail(n));
+            assert_eq!(read_client(&bytes).unwrap(), m, "{n} bytes after {m:?}");
+        }
+    }
+    // As this build's tests read them, they are not exact.
+    let ping = HostMsg::Ping { seq: 1 };
+    assert_eq!(
+        HostMsg::decode_exact(25, &[1, 0, 0, 0, 9]),
+        Err(WireError::Trailing(1))
+    );
+    assert_eq!(HostMsg::decode(25, &[1, 0, 0, 0, 9]), Ok(ping));
+}
+
+/// The frozen and the media messages with bytes added: their data is longer by exactly
+/// those bytes, where that is still data of the right kind (whole samples of sound, a
+/// pointer's picture of its size); otherwise the message is refused.
+#[test]
+fn messages_to_the_end_take_more_bytes_as_data() {
+    for n in [1, 7, 300] {
+        let more = tail(n);
+        for m in host_samples() {
+            if !HOST_TO_THE_END.contains(&m.wire_tag()) {
+                continue;
+            }
+            let read = read_host(&with_tail(&host_bytes(&m), &more));
+            let longer = |data: &[u8]| [data, &more].concat();
+            match m {
+                HostMsg::Welcome { version, language } => assert_eq!(
+                    read.unwrap(),
+                    HostMsg::Welcome {
+                        version,
+                        language: language + std::str::from_utf8(&more).unwrap(),
+                    }
+                ),
+                HostMsg::Error { text } => assert_eq!(
+                    read.unwrap(),
+                    HostMsg::Error {
+                        text: text + std::str::from_utf8(&more).unwrap(),
+                    }
+                ),
+                HostMsg::Incompatible { protocol, app } => assert_eq!(
+                    read.unwrap(),
+                    HostMsg::Incompatible {
+                        protocol,
+                        app: app + std::str::from_utf8(&more).unwrap(),
+                    }
+                ),
+                HostMsg::Frame {
+                    id,
+                    generation,
+                    seq,
+                    keyframe,
+                    pts_us,
+                    data,
+                } => assert_eq!(
+                    read.unwrap(),
+                    HostMsg::Frame {
+                        id,
+                        generation,
+                        seq,
+                        keyframe,
+                        pts_us,
+                        data: longer(&data),
+                    }
+                ),
+                HostMsg::Audio { seq, at, pcm } if (pcm.len() + n).is_multiple_of(4) => {
+                    assert_eq!(
+                        read.unwrap(),
+                        HostMsg::Audio {
+                            seq,
+                            at,
+                            pcm: longer(&pcm),
+                        }
+                    );
+                }
+                HostMsg::Audio { .. } | HostMsg::CursorShape { .. } => assert!(
+                    matches!(wire_error(&read.unwrap_err()), Some(WireError::Invalid(_))),
+                    "{n} bytes more"
+                ),
+                other => panic!("{other:?} does not run to the end"),
+            }
+        }
+        for m in client_samples() {
+            let read = read_client(&with_tail(&client_bytes(&m), &more));
+            match m {
+                ClientMsg::Hello { version, min, app } => assert_eq!(
+                    read.unwrap(),
+                    ClientMsg::Hello {
+                        version,
+                        min,
+                        app: app + std::str::from_utf8(&more).unwrap(),
+                    }
+                ),
+                ClientMsg::Up { up, seq, at, data } if (data.len() + n).is_multiple_of(2) => {
+                    assert_eq!(
+                        read.unwrap(),
+                        ClientMsg::Up {
+                            up,
+                            seq,
+                            at,
+                            data: [data.as_slice(), &more].concat(),
+                        }
+                    );
+                }
+                ClientMsg::Up { .. } => assert!(matches!(
+                    wire_error(&read.unwrap_err()),
+                    Some(WireError::Invalid(_))
+                )),
+                _ => {}
+            }
+        }
+    }
+}
+
+/// A part with a tail inside `Snapshot` or `Open` (after its body's fields, within the
+/// body's length) gives the same state; so does a tail after the list of parts.
+#[test]
+fn parts_with_a_tail_give_the_same_state() {
+    let state = pc_state();
+    let HostMsg::Snapshot { mut parts } = state.snapshot().unwrap() else {
+        panic!("not a snapshot")
+    };
+    for part in &mut parts {
+        part.body.extend_from_slice(&tail(5));
+    }
+    let snapshot = host_bytes(&HostMsg::Snapshot { parts });
+    let HostMsg::Snapshot { parts: back } = read_host(&with_tail(&snapshot, &tail(9))).unwrap()
+    else {
+        panic!("not a snapshot")
+    };
+    assert_eq!(PcState::from_snapshot(&back).unwrap(), state);
+
+    let headset = headset_state();
+    let ClientMsg::Open { mut parts } = headset.open().unwrap() else {
+        panic!("not Open")
+    };
+    parts[0].body.extend_from_slice(&tail(300));
+    let open = client_bytes(&ClientMsg::Open { parts });
+    let ClientMsg::Open { parts: back } = read_client(&with_tail(&open, &tail(1))).unwrap() else {
+        panic!("not Open")
+    };
+    assert_eq!(HeadsetState::from_open(&back).unwrap(), headset);
+}
+
+/// A request or command of a known kind with a tail is that request; one of an unknown
+/// kind is still unknown, its number kept; a failed reply with a tail is the same reply.
+#[test]
+fn requests_commands_and_replies_with_a_tail() {
+    let request = ClientMsg::request(
+        ReqId(4),
+        Request::SetScale {
+            id: DisplayId(3),
+            scale: 150,
+        },
+    );
+    let bytes = with_tail(&client_bytes(&request), &[1, 2, 3]);
+    assert_eq!(read_client(&bytes).unwrap(), request);
+    let unknown = ClientMsg::Request {
+        req: ReqId(5),
+        asked: Asked::Unknown { kind: 250 },
+    };
+    let bytes = with_tail(&client_bytes(&unknown), &[1, 2, 3]);
+    assert_eq!(read_client(&bytes).unwrap(), unknown);
+    let command = HostMsg::command(ReqId(6), Command::Recenter);
+    let bytes = with_tail(&host_bytes(&command), &tail(7));
+    assert_eq!(read_host(&bytes).unwrap(), command);
+    let reply = ClientMsg::Reply {
+        req: ReqId(6),
+        outcome: Outcome::failed(ErrorCode::BAD_ARGUMENT, "no"),
+    };
+    let bytes = with_tail(&client_bytes(&reply), &tail(7));
+    assert_eq!(read_client(&bytes).unwrap(), reply);
+}
+
+/// Inside a value without a length nothing may be added: a byte between the list of
+/// displays and the primary one breaks what follows.
+#[test]
+fn bytes_inside_a_message_are_not_a_tail() {
+    let displays = pc_state().displays.unwrap();
+    let mut payload = Vec::new();
+    wire::Limited::put(&displays.displays, &mut payload, MAX_DISPLAYS).unwrap();
+    payload.push(7);
+    displays.primary.put(&mut payload).unwrap();
+    assert!(read_host(&framed(31, &payload)).is_err());
 }
 
 /// A request of a kind this build does not know reads with its number, so it can be
@@ -819,8 +1136,8 @@ fn a_long_notice_goes_through() {
     );
 }
 
-/// What the PC sets aside for a headset: one message of 64 KiB before the session,
-/// one on each of 32 lanes in it, and never more than all of those at once.
+/// What the PC sets aside for a headset: one message of 64 KiB before the session;
+/// in it messages of up to 1 MiB on 32 lanes, 4 MiB of them at once.
 #[test]
 fn what_a_pc_accepts_from_a_headset() {
     assert_eq!(
@@ -834,11 +1151,80 @@ fn what_a_pc_accepts_from_a_headset() {
     assert_eq!(
         ClientMsg::limits(true),
         Limits {
-            message: 64 * 1024,
+            message: 1024 * 1024,
             lanes: 32,
-            in_flight: 32 * 64 * 1024,
+            in_flight: 4 * 1024 * 1024,
         }
     );
+    // The first packet of a message of `len` bytes in `lane`, the rest to come.
+    let first = |lane: u8, len: u32| {
+        let mut record = vec![1, lane, 133];
+        record.extend_from_slice(&len.to_le_bytes());
+        record.push(0);
+        record
+    };
+    let too_large = |asm: &mut Assembler, len: u32| {
+        matches!(
+            asm.push(&first(2, len)),
+            Err(packet::PacketError::TooLarge { .. })
+        )
+    };
+    let mut before = ClientMsg::assembler();
+    assert!(too_large(&mut before, 64 * 1024 + 1));
+    assert_eq!(before.push(&first(2, 64 * 1024)), Ok(None));
+    let mut session = ClientMsg::assembler();
+    session.set_limits(ClientMsg::limits(true));
+    assert!(too_large(&mut session, 1024 * 1024 + 1));
+    for lane in 2..6 {
+        assert_eq!(session.push(&first(lane, 1024 * 1024)), Ok(None));
+    }
+    assert!(matches!(
+        session.push(&first(6, 2)),
+        Err(packet::PacketError::TooMuchAtOnce { .. })
+    ));
+}
+
+/// The limits of 0.2.0 that later versions may need more of: a language tag of 35
+/// bytes, 255 profiles, a path of 4096 bytes. One more is refused.
+#[test]
+fn limits_with_room_to_grow() {
+    use crate::state::{MAX_LANGUAGE, MAX_PROFILES};
+    assert_eq!(
+        (MAX_LANGUAGE, MAX_PROFILES, request::MAX_PATH),
+        (35, 255, 4096)
+    );
+    let info = |language: String| HostMsg::PcInfo {
+        part: PcInfo {
+            language,
+            ..pc_state().info.unwrap()
+        },
+    };
+    let ok = info("x".repeat(35));
+    assert_eq!(read_host(&host_bytes(&ok)).unwrap(), ok);
+    assert!(info("x".repeat(36)).write(&mut Vec::new()).is_err());
+    let profiles = |n: usize| ClientMsg::Profiles {
+        part: Profiles {
+            list: vec![ProfileName::default(); n],
+            active: Some(254),
+        },
+    };
+    let ok = profiles(255);
+    assert_eq!(read_client(&client_bytes(&ok)).unwrap(), ok);
+    assert!(profiles(256).write(&mut Vec::new()).is_err());
+    let saved = HostMsg::Reply {
+        req: ReqId(1),
+        outcome: Outcome::Saved {
+            path: "/".repeat(4096),
+        },
+    };
+    assert_eq!(read_host(&host_bytes(&saved)).unwrap(), saved);
+    let longer = HostMsg::Reply {
+        req: ReqId(1),
+        outcome: Outcome::Saved {
+            path: "/".repeat(4097),
+        },
+    };
+    assert!(longer.write(&mut Vec::new()).is_err());
 }
 
 /// Before the session is open the PC is not trusted yet: its messages are kept small.
@@ -860,8 +1246,8 @@ fn a_pc_message_before_the_session_cannot_be_huge() {
 #[test]
 fn a_headset_message_cannot_be_huge() {
     let mut big = vec![133];
-    big.extend_from_slice(&(1u32 << 20).to_le_bytes());
-    big.extend(std::iter::repeat_n(0u8, 1 << 20));
+    big.extend_from_slice(&((1u32 << 16) + 1).to_le_bytes());
+    big.extend(std::iter::repeat_n(0u8, (1 << 16) + 1));
     let too_large = |big: &[u8]| {
         let err = client_read(&mut &big[..]).unwrap_err();
         assert_eq!(err.kind(), io::ErrorKind::InvalidData);
@@ -979,11 +1365,49 @@ fn development_revisions() {
     }
     assert!(peer_is_newer(PROTOCOL_VERSION + 1, "9.0.0"));
     assert!(!peer_is_newer(PROTOCOL_VERSION - 1, "0.1.3"));
+    // A released build turns every development build away (whose messages may differ
+    // from the released ones), and takes released ones.
+    assert!(same_revision_as(None, "0.2.0"));
+    assert!(same_revision_as(None, "0.2.1"));
+    assert!(!same_revision_as(None, "0.2.0-dev+p8"));
+    assert!(!same_revision_as(None, "0.3.0-dev+p1r64"));
+    // A development build takes only its own revision.
+    let mark = if cfg!(feature = "rekey-often") {
+        "r64"
+    } else {
+        ""
+    };
+    assert!(same_revision_as(Some(8), &format!("0.2.0-dev+p8{mark}")));
+    assert!(!same_revision_as(Some(8), &format!("0.2.0-dev+p7{mark}")));
+    assert!(!same_revision_as(Some(8), "0.2.0"));
 }
 
-/// The tags of earlier development builds never come back.
+/// The tags of earlier development builds never come back, and the tags kept for a
+/// longer number are no message's.
 #[test]
 fn retired_tags_stay_unused() {
+    assert_eq!(
+        (RESERVED_HOST_TAGS, RESERVED_CLIENT_TAGS),
+        (&[100][..], &[255][..])
+    );
+    for tag in RESERVED_HOST_TAGS {
+        assert!(!HostMsg::TAGS.contains(tag), "PC tag {tag} is reserved");
+        assert!(!RETIRED_HOST_TAGS.contains(tag));
+    }
+    for tag in RESERVED_CLIENT_TAGS {
+        assert!(
+            !ClientMsg::TAGS.contains(tag),
+            "headset tag {tag} is reserved"
+        );
+        assert!(!RETIRED_CLIENT_TAGS.contains(tag));
+    }
+    // A reader skips them as any tag it does not know.
+    let mut buf = framed(100, &[1, 0, 2]);
+    HostMsg::Ping { seq: 1 }.write(&mut buf).unwrap();
+    assert_eq!(
+        host_read(&mut buf.as_slice()).unwrap(),
+        HostMsg::Ping { seq: 1 }
+    );
     for tag in RETIRED_HOST_TAGS {
         assert!(
             !HostMsg::TAGS.contains(tag),
@@ -1318,6 +1742,158 @@ fn encoding_into_a_used_body_is_the_same() {
     assert_eq!(body.as_ptr(), at, "the same memory");
 }
 
+/// The numbers of the camera and the poses (features, a right, kinds and formats of
+/// up streams) are kept: nothing of this build has them.
+#[test]
+fn reserved_numbers_stay_unused() {
+    use crate::state::caps::{self, RESERVED_HEADSET_FEATURES, RESERVED_PC_FEATURES};
+    use crate::state::{RESERVED_PERMS, RESERVED_UP_FORMATS, RESERVED_UP_KINDS, perms};
+    assert_eq!(
+        (RESERVED_PC_FEATURES, RESERVED_HEADSET_FEATURES),
+        ([12, 13], [4, 5])
+    );
+    assert_eq!(RESERVED_PERMS, 4);
+    assert_eq!((RESERVED_UP_KINDS, RESERVED_UP_FORMATS), ([1, 2], [1, 2]));
+    let pc = [
+        caps::pc::MOVE_MOUSE,
+        caps::pc::SCREENSHOT_ONE,
+        caps::pc::WINDOWS,
+        caps::pc::PHYSICAL,
+        caps::pc::VOLUME,
+        caps::pc::NOTIFICATIONS,
+        caps::pc::SOUND_FROM,
+        caps::pc::COMMANDS,
+        caps::pc::NO_LIMITS,
+        caps::pc::SCALE,
+        caps::pc::MIC,
+        caps::pc::GAZE,
+        caps::pc::INPUT,
+        caps::pc::CURSOR,
+        caps::pc::SCALE_IN_PLACE,
+    ];
+    let headset = [
+        caps::headset::COMMANDS,
+        caps::headset::VOLUME,
+        caps::headset::MIC,
+        caps::headset::GAZE,
+        caps::headset::PHYSICAL,
+        caps::headset::WINDOWS,
+        caps::headset::ROWS_UP,
+        caps::headset::CURSOR,
+    ];
+    for f in pc {
+        assert!(!RESERVED_PC_FEATURES.contains(&f.0), "PC feature {}", f.0);
+    }
+    for f in headset {
+        assert!(
+            !RESERVED_HEADSET_FEATURES.contains(&f.0),
+            "headset feature {}",
+            f.0
+        );
+    }
+    assert_eq!(perms::ALL & RESERVED_PERMS, 0);
+    for v in RESERVED_UP_KINDS {
+        assert!(!UpKind::TAGS.contains(&v));
+        assert!(wire::decode::<UpKind>(&[v]).is_err());
+    }
+    for v in RESERVED_UP_FORMATS {
+        assert!(!UpFormat::TAGS.contains(&v));
+    }
+}
+
+/// What lets a value of an enum go on the wire (see `PROTOCOL.md`, "Capabilities").
+#[derive(Debug, Clone, Copy)]
+enum Gate {
+    /// Every peer of protocol 2 reads it.
+    Always,
+    /// Only to a PC that names the feature.
+    Pc(Feature),
+    /// Only to a headset that names the feature.
+    Headset(Feature),
+    /// Only to a PC and a headset that both name theirs.
+    Both(Feature, Feature),
+    /// Only to a headset whose decoders name the codec.
+    Decoder,
+    /// Only in the reply to the kind of request or command that gives it.
+    Kind,
+}
+
+/// Every value of every enum of the messages has a row: what lets it go on the wire,
+/// and what the sender does instead. A value added without a row fails here, so a new
+/// one cannot slip onto the wire to a peer that refuses it (an unknown value of an
+/// enum ends the session).
+#[test]
+fn every_enum_value_has_a_capability_and_a_fallback() {
+    use crate::request::Primary;
+    use crate::state::caps::{headset as h, pc};
+    use crate::state::{DisplayKind, DisplayState, MicDevice};
+    use input::{Button, TouchPhase};
+    let none = "";
+    #[rustfmt::skip]
+    let table: &[(&str, &[u8], u8, Gate, &str)] = &[
+        ("Codec", Codec::TAGS, 0, Gate::Always, none),
+        ("Codec", Codec::TAGS, 1, Gate::Decoder, "not offered, no stream in it"),
+        ("Codec", Codec::TAGS, 2, Gate::Decoder, "not offered, no stream in it"),
+        ("DisplayKind", DisplayKind::TAGS, 0, Gate::Always, none),
+        ("DisplayKind", DisplayKind::TAGS, 1, Gate::Headset(h::WINDOWS), "not listed, UNSUPPORTED"),
+        ("DisplayKind", DisplayKind::TAGS, 2, Gate::Headset(h::PHYSICAL), "not listed"),
+        ("DisplayState", DisplayState::TAGS, 0, Gate::Always, none),
+        ("DisplayState", DisplayState::TAGS, 1, Gate::Always, none),
+        ("DisplayState", DisplayState::TAGS, 2, Gate::Always, none),
+        ("DisplayState", DisplayState::TAGS, 3, Gate::Headset(h::PHYSICAL), "displays of the PC not listed"),
+        ("MicDevice", MicDevice::TAGS, 0, Gate::Always, none),
+        ("MicDevice", MicDevice::TAGS, 1, Gate::Always, none),
+        ("MicDevice", MicDevice::TAGS, 2, Gate::Always, none),
+        ("UpKind", UpKind::TAGS, 0, Gate::Both(pc::MIC, h::MIC), "no UpWanted, no microphone"),
+        ("UpFormat", UpFormat::TAGS, 0, Gate::Both(pc::MIC, h::MIC), "no microphone"),
+        ("Button", Button::TAGS, 0, Gate::Pc(pc::INPUT), "only the mouse moved"),
+        ("Button", Button::TAGS, 1, Gate::Pc(pc::INPUT), "only the mouse moved"),
+        ("Button", Button::TAGS, 2, Gate::Pc(pc::INPUT), "only the mouse moved"),
+        ("Button", Button::TAGS, 3, Gate::Pc(pc::INPUT), "only the mouse moved"),
+        ("Button", Button::TAGS, 4, Gate::Pc(pc::INPUT), "only the mouse moved"),
+        ("TouchPhase", TouchPhase::TAGS, 0, Gate::Pc(pc::INPUT), "no touch sent"),
+        ("TouchPhase", TouchPhase::TAGS, 1, Gate::Pc(pc::INPUT), "no touch sent"),
+        ("TouchPhase", TouchPhase::TAGS, 2, Gate::Pc(pc::INPUT), "no touch sent"),
+        ("TouchPhase", TouchPhase::TAGS, 3, Gate::Pc(pc::INPUT), "no touch sent"),
+        ("Primary", Primary::TAGS, 0, Gate::Always, none),
+        ("Primary", Primary::TAGS, 1, Gate::Headset(h::PHYSICAL), "not sent: no display of the PC listed"),
+        ("Outcome", Outcome::TAGS, 0, Gate::Kind, none),
+        ("Outcome", Outcome::TAGS, 1, Gate::Kind, none),
+        ("Outcome", Outcome::TAGS, 2, Gate::Kind, none),
+        ("Outcome", Outcome::TAGS, 3, Gate::Kind, none),
+        ("Outcome", Outcome::TAGS, 4, Gate::Kind, none),
+        ("Outcome", Outcome::TAGS, 5, Gate::Always, none),
+    ];
+    let mut enums: Vec<(&str, &[u8])> = table
+        .iter()
+        .map(|(name, tags, ..)| (*name, *tags))
+        .collect();
+    enums.dedup_by_key(|(name, _)| *name);
+    for (name, tags) in enums {
+        let mut rows: Vec<u8> = table
+            .iter()
+            .filter(|(n, ..)| *n == name)
+            .map(|(_, _, value, ..)| *value)
+            .collect();
+        rows.sort_unstable();
+        let mut all = tags.to_vec();
+        all.sort_unstable();
+        assert_eq!(rows, all, "a row for every value of {name}");
+    }
+    // A gated value says what happens without the capability, and its capability is
+    // one there is.
+    for (name, _, value, gate, fallback) in table {
+        let gated = match *gate {
+            Gate::Pc(f) => (1..=17).contains(&f.0),
+            Gate::Headset(f) => (1..=10).contains(&f.0),
+            Gate::Both(pc, headset) => pc.0 > 0 && headset.0 > 0,
+            Gate::Decoder => true,
+            Gate::Always | Gate::Kind => false,
+        };
+        assert_eq!(gated, !fallback.is_empty(), "{name} {value}: {gate:?}");
+    }
+}
+
 /// A small random number generator, the same numbers on every run.
 pub(crate) struct Seeded(pub(crate) u64);
 
@@ -1417,6 +1993,49 @@ fn damaged_messages_never_panic_and_read_back_exactly() {
     assert!(
         read > 1000 && refused > 1000,
         "{read} read, {refused} refused"
+    );
+
+    // A tail of up to 512 random bytes, sometimes damaged too: never a crash, and
+    // undamaged, a message that may have a tail reads as it does without one.
+    let samples: Vec<(Vec<u8>, bool)> = host_samples()
+        .iter()
+        .map(|m| (host_bytes(m), true))
+        .chain(client_samples().iter().map(|m| (client_bytes(m), false)))
+        .collect();
+    let (mut same, mut damaged) = (0, 0);
+    for _ in 0..10_000 {
+        let (bytes, host) = &samples[rng.below(samples.len())];
+        let tail: Vec<u8> = (0..rng.below(513)).map(|_| rng.next() as u8).collect();
+        let mut longer = with_tail(bytes, &tail);
+        let mutated = rng.below(4) == 0;
+        if mutated {
+            longer = mutate(&mut rng, &longer);
+            damaged += 1;
+        }
+        let to_the_end = if *host {
+            HOST_TO_THE_END.contains(&bytes[0])
+        } else {
+            CLIENT_TO_THE_END.contains(&bytes[0])
+        };
+        if *host {
+            let read = host_read(&mut longer.as_slice());
+            let _ = HostMsg::read_setup(&mut longer.as_slice());
+            if !mutated && !to_the_end {
+                assert_eq!(read.unwrap(), read_host(bytes).unwrap());
+                same += 1;
+            }
+        } else {
+            let read = client_read(&mut longer.as_slice());
+            let _ = ClientMsg::read_first(&mut longer.as_slice());
+            if !mutated && !to_the_end {
+                assert_eq!(read.unwrap(), read_client(bytes).unwrap());
+                same += 1;
+            }
+        }
+    }
+    assert!(
+        same > 5000 && damaged > 1000,
+        "{same} same, {damaged} damaged"
     );
 }
 

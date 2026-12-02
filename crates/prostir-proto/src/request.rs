@@ -3,15 +3,21 @@
 //! A request or command is an envelope: the asking side's [`ReqId`], a `u8` kind, then
 //! the kind's fields. A kind the reader does not know reads as [`Asked::Unknown`] with
 //! its fields skipped, and is answered with [`ErrorCode::UNSUPPORTED`], so "exactly
-//! one reply" holds between any two versions. A new field in a kind makes a new kind,
-//! never a longer old one; a new [`Outcome`] comes only with a new kind.
+//! one reply" holds between any two versions.
+//!
+//! The envelope runs to the end of its message, so the bytes after a known kind's
+//! fields are the message's tail (see the crate root): a later version may add a field
+//! at the end of a kind that an older reader can do without (doing what it did before
+//! the field). A field without which an older reader would do the wrong thing (and
+//! still say `Done`) makes a new kind instead. A new [`Outcome`], or a new meaning of
+//! a field, comes only with a new kind or a capability.
 
 use crate::Codec;
 use crate::state::{DisplayId, ErrorCode, MAX_DETAIL, MAX_DISPLAY_NAME, MAX_DISPLAYS, Mode};
 use crate::wire::{Reader, Wire, WireError, wire_enum};
 
-/// Longest path in [`Outcome::Saved`], in bytes.
-pub const MAX_PATH: usize = 1024;
+/// Longest path in [`Outcome::Saved`], in bytes: a path on Linux.
+pub const MAX_PATH: usize = 4096;
 
 wire_enum! {
     /// Which display becomes the primary one after [`Request::SetDisplays`].
@@ -252,10 +258,14 @@ mod tests {
             decode::<Asked<Request>>(&unknown).unwrap(),
             Asked::Unknown { kind: 200 }
         );
-        // A known kind stays strict.
+        // A known kind read as a value alone stays strict: in a message, the bytes
+        // after it are the message's tail (see `tests.rs`).
         let mut longer = bytes;
         longer.push(0);
         assert!(decode::<Asked<Request>>(&longer).is_err());
+        let mut r = Reader::new(&longer);
+        assert_eq!(Asked::<Request>::get(&mut r).unwrap(), asked);
+        assert_eq!(r.remaining(), 1, "left for the tail");
     }
 
     /// Retired kinds are never given out again, and read as unknown, so an older

@@ -144,6 +144,10 @@ pub struct PcConfig {
     /// What the headsets it trusts make their tags with: given in each session, as
     /// the PC app does.
     pub find_secret: FindSecret,
+    /// Bytes after the fields of the `Displays` part in its snapshot, as a newer PC
+    /// with fields this build does not know would send (see `prostir_proto`, "The
+    /// tail"); empty for none.
+    pub tail: Vec<u8>,
 }
 
 /// Something the fake PC saw or did, when.
@@ -218,6 +222,11 @@ pub enum Happened {
     Goodbye {
         reason: u8,
     },
+    /// The headset answered command `req`.
+    Replied {
+        req: prostir_proto::state::ReqId,
+        outcome: Outcome,
+    },
     /// The session ended (either side).
     Closed,
 }
@@ -237,6 +246,8 @@ enum Cmd {
     Restart(DisplayId),
     RestartWithoutKeyframe(DisplayId),
     Goodbye(u8),
+    /// A message with bytes after its fields, in the control lane.
+    WithTail(HostMsg, Vec<u8>),
 }
 
 /// The session in progress, for [`FakePc`]'s methods.
@@ -477,6 +488,13 @@ impl FakePc {
         self.shared.command(Cmd::Goodbye(reason))
     }
 
+    /// Sends `msg` in the control lane with `tail` after its fields, as a newer PC with
+    /// fields this build does not know would (see `prostir_proto`, "The tail"). `false`
+    /// without a session.
+    pub fn send_with_tail(&self, msg: HostMsg, tail: Vec<u8>) -> bool {
+        self.shared.command(Cmd::WithTail(msg, tail))
+    }
+
     /// Stops: the session ends, the port closes, and its threads are gone on return.
     pub fn stop(mut self) {
         self.shut_down();
@@ -616,7 +634,13 @@ fn session(
     shared.tell(Happened::Opened { caps: caps.clone() });
     let picked = pick_clips(&config.clips, caps.as_ref(), config.monitors);
     let pc = pc_state(config, &picked);
-    send(&mut *sender, lane::CONTROL, pc.snapshot()?)?;
+    let mut snapshot = pc.snapshot()?;
+    if let HostMsg::Snapshot { parts } = &mut snapshot {
+        for part in parts.iter_mut().filter(|p| p.tag == DISPLAYS_TAG) {
+            part.body.extend_from_slice(&config.tail);
+        }
+    }
+    send(&mut *sender, lane::CONTROL, snapshot)?;
     send(
         &mut *sender,
         lane::CONTROL,
@@ -729,6 +753,23 @@ fn send(tx: &mut dyn RecordSender, lane: u8, msg: HostMsg) -> std::io::Result<()
     packet::send_whole(tx, lane, msg.encode()?, FRAGMENT)
 }
 
+/// The tag of the `Displays` part.
+const DISPLAYS_TAG: u8 = 31;
+
+/// Sends `msg` whole in `lane` with `tail` after its fields.
+fn send_with_tail(
+    tx: &mut dyn RecordSender,
+    lane: u8,
+    msg: &HostMsg,
+    tail: &[u8],
+) -> std::io::Result<()> {
+    let mut bytes = Vec::new();
+    msg.write(&mut bytes)?;
+    bytes.extend_from_slice(tail);
+    let longer = packet::Encoded::new(bytes[0], &[], bytes.split_off(5))?;
+    packet::send_whole(tx, lane, longer, FRAGMENT)
+}
+
 /// Streams every picked clip at its frame rate and does what is asked, until the
 /// session is over.
 fn stream_until_over(
@@ -820,6 +861,7 @@ fn stream_until_over(
                     start_stream(tx, config, s, shared)?;
                 }
             }
+            Ok(Cmd::WithTail(msg, tail)) => send_with_tail(tx, lane::CONTROL, &msg, &tail)?,
             Ok(Cmd::Goodbye(reason)) => {
                 send(tx, lane::CONTROL, HostMsg::Goodbye { reason })?;
                 let _ = tx.finish();
@@ -969,6 +1011,7 @@ fn read(
             ClientMsg::Request { req, .. } => {
                 let _ = cmds.send(Cmd::Reply(req));
             }
+            ClientMsg::Reply { req, outcome } => shared.tell(Happened::Replied { req, outcome }),
             ClientMsg::Presence { part } => {
                 shared.tell(Happened::Presence { worn: part.worn });
                 let _ = cmds.send(Cmd::Presence(part.worn));
@@ -1016,6 +1059,7 @@ mod tests {
             monitors,
             name: "Fake".into(),
             find_secret: [7; 32],
+            tail: Vec::new(),
         })
         .unwrap();
         (pc, Keys::load(&dir.join("headset")).unwrap())
@@ -1191,6 +1235,7 @@ mod tests {
             monitors: 1,
             name: "Fake".into(),
             find_secret: [7; 32],
+            tail: Vec::new(),
         })
         .unwrap();
         let mut keys = Keys::load(&dir.join("headset")).unwrap();

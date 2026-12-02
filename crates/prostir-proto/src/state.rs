@@ -13,7 +13,11 @@
 //! A list or text over its limit is refused by every reader, so a limit cannot grow
 //! without a new protocol version. What grows from version to version (parts,
 //! features, codecs, sizes) has limits up to what a `u16` count holds; the size of a
-//! message bounds the rest.
+//! message bounds the rest. Names and texts count bytes, not letters: a name of 64
+//! bytes holds 32 Cyrillic letters.
+//!
+//! A part's body is at most 65535 bytes, and a part goes whole on every change: large
+//! data (a picture, a profile's contents) goes in messages of its own, never in a part.
 
 use crate::Codec;
 use crate::wire::{Reader, Wire, WireError, wire_enum, wire_struct};
@@ -38,10 +42,11 @@ pub const MAX_SIZES: usize = 64;
 pub const MAX_SCALES: usize = 32;
 /// Longest short name (an app version, a model, a desktop), in bytes.
 pub const MAX_SHORT: usize = 32;
-/// Longest language code, in bytes.
-pub const MAX_LANGUAGE: usize = 8;
-/// Most profiles the headset lists ([`Profiles`]).
-pub const MAX_PROFILES: usize = 32;
+/// Longest language code, in bytes: a BCP 47 tag (`zh-Hant-TW`) of up to 35.
+pub const MAX_LANGUAGE: usize = 35;
+/// Most profiles the headset lists ([`Profiles`]): as many as `active` (a `u8`) can
+/// name. A headset may keep fewer of its own.
+pub const MAX_PROFILES: usize = 255;
 
 /// The text `text` cut to at most `max` bytes, on a character boundary: what the PC
 /// puts into its state (window titles, error details, names), so a long text never
@@ -208,8 +213,7 @@ pub mod caps {
         pub const SCALE: Feature = Feature(10);
         /// The headset microphone as an up stream.
         pub const MIC: Feature = Feature(11);
-        pub const CAMERA: Feature = Feature(12);
-        pub const POSES: Feature = Feature(13);
+        // 12 and 13 are reserved (see `RESERVED_PC_FEATURES`).
         /// Uses the gaze for which display gets the most bits.
         pub const GAZE: Feature = Feature(14);
         /// Takes mouse buttons, the wheel and touches from the headset
@@ -234,8 +238,7 @@ pub mod caps {
         pub const VOLUME: Feature = Feature(2);
         /// Sends its microphone as an up stream.
         pub const MIC: Feature = Feature(3);
-        pub const CAMERA: Feature = Feature(4);
-        pub const POSES: Feature = Feature(5);
+        // 4 and 5 are reserved (see `RESERVED_HEADSET_FEATURES`).
         /// Says where the user looks.
         pub const GAZE: Feature = Feature(6);
         /// Shows displays of the PC itself.
@@ -248,6 +251,12 @@ pub mod caps {
         /// Draws the PC's mouse pointer itself, from `CursorShape` and `CursorAt`.
         pub const CURSOR: Feature = Feature(10);
     }
+
+    /// Numbers of the PC's features kept for later, never given to another feature:
+    /// they were the camera and the poses, planned without a function to use them.
+    pub const RESERVED_PC_FEATURES: [u16; 2] = [12, 13];
+    /// The headset's, the same.
+    pub const RESERVED_HEADSET_FEATURES: [u16; 2] = [4, 5];
 }
 
 wire_struct! {
@@ -459,26 +468,30 @@ wire_struct! {
 }
 
 wire_enum! {
-    /// What a stream from the headset to the PC carries.
+    /// What a stream from the headset to the PC carries. 1 and 2 are reserved (see
+    /// [`RESERVED_UP_KINDS`]).
     #[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash)]
     pub enum UpKind {
         0 => Mic,
-        1 => Camera,
-        /// The poses of the head and hands.
-        2 => Poses,
     }
 }
 
 wire_enum! {
-    /// The format of a stream from the headset.
+    /// The format of a stream from the headset. 1 and 2 are reserved (see
+    /// [`RESERVED_UP_FORMATS`]).
     #[derive(Debug, Clone, Copy, PartialEq, Eq)]
     pub enum UpFormat {
         /// Signed 16-bit little-endian samples, interleaved.
         0 => Pcm16 { rate: u32, channels: u8 },
-        1 => Video { codec: Codec, w: u32, h: u32 },
-        2 => Poses { hz: u8 },
     }
 }
+
+/// Values of [`UpKind`] kept for later, never given to another kind: the camera and
+/// the poses, planned without a function to use them. They come back with one, to a
+/// peer that names its capability.
+pub const RESERVED_UP_KINDS: [u8; 2] = [1, 2];
+/// Values of [`UpFormat`] kept the same way (video, poses).
+pub const RESERVED_UP_FORMATS: [u8; 2] = [1, 2];
 
 impl UpFormat {
     /// The microphone at 48 kHz, one or two channels: what the PC takes.
@@ -491,17 +504,14 @@ impl UpFormat {
                     "sound other than 48 kHz, one or two channels",
                 ))
             }
-            Self::Video { w, h, .. } if w == 0 || h == 0 => {
-                Err(WireError::Invalid("a video of no size"))
-            }
-            _ => Ok(()),
+            Self::Pcm16 { .. } => Ok(()),
         }
     }
 }
 
 wire_struct! {
-    /// A program on the PC started or stopped recording from the headset's microphone
-    /// (camera later): a part for each kind.
+    /// A program on the PC started or stopped recording from the headset's microphone:
+    /// a part for each kind.
     #[derive(Debug, Clone, Copy, PartialEq, Eq)]
     pub struct UpWanted {
         pub kind: UpKind,
@@ -545,15 +555,17 @@ pub mod perms {
     /// The mouse and keyboard (the mouse following the gaze, windows moved to a monitor).
     pub const INPUT: u32 = 1;
     pub const MIC: u32 = 2;
-    pub const CAMERA: u32 = 4;
     pub const CLIPBOARD: u32 = 8;
     /// Changes: monitors, the PC's settings.
     pub const CHANGES: u32 = 16;
     /// Private things: notifications, window titles, where screenshots go.
     pub const PRIVATE: u32 = 32;
     /// Every right this build knows.
-    pub const ALL: u32 = INPUT | MIC | CAMERA | CLIPBOARD | CHANGES | PRIVATE;
+    pub const ALL: u32 = INPUT | MIC | CLIPBOARD | CHANGES | PRIVATE;
 }
+
+/// Bits of [`perms`] kept for later, never given to another right: 4 was the camera.
+pub const RESERVED_PERMS: u32 = 4;
 
 /// The role of a headset ([`Access::role`]): the main one arranges the desktop;
 /// any other value reads as a guest.
@@ -979,6 +991,14 @@ impl Wire for Part {
     }
 }
 
+/// Says that a part of `Snapshot` or `Open` came with a tail (a newer peer): once in a
+/// session, as those come once.
+fn note_part_tail(tag: u8, tail: usize) {
+    if tail > 0 {
+        log::debug!("part {tag}: a tail of {tail} bytes (a newer peer), skipped");
+    }
+}
+
 /// The PC's state in parts: what the PC builds from what it has and compares with
 /// what it sent this session (so a part goes out only when it changed), and what the
 /// headset keeps from `Snapshot` and the parts after it. One type for both, so the two
@@ -1094,7 +1114,8 @@ impl PcState {
         let mut state = Self::default();
         let mut seen = Vec::new();
         for part in parts.iter().filter(|p| Self::is_part(p.tag)) {
-            let msg = crate::HostMsg::decode(part.tag, &part.body)?;
+            let (msg, tail) = crate::HostMsg::decode_tail(part.tag, &part.body)?;
+            note_part_tail(part.tag, tail);
             let kind = match &msg {
                 crate::HostMsg::UpWanted { part } => Some(part.kind),
                 _ => None,
@@ -1196,7 +1217,8 @@ impl HeadsetState {
         let mut state = Self::default();
         let mut seen = Vec::new();
         for part in parts.iter().filter(|p| Self::is_part(p.tag)) {
-            let msg = crate::ClientMsg::decode(part.tag, &part.body)?;
+            let (msg, tail) = crate::ClientMsg::decode_tail(part.tag, &part.body)?;
+            note_part_tail(part.tag, tail);
             let kind = match &msg {
                 crate::ClientMsg::UpState { part } => Some(part.kind),
                 _ => None,

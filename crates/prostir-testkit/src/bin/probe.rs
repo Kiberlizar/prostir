@@ -172,7 +172,7 @@ fn main() -> Result<()> {
                 s.bytes += data.len() as u64;
                 s.file.write_all(&data)?;
             }
-            HostMsg::Audio { pcm } => {
+            HostMsg::Audio { pcm, .. } => {
                 audio_bytes += pcm.len() as u64;
                 audio.write_all(&pcm)?;
             }

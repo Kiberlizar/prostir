@@ -91,6 +91,17 @@ fn start(
     stranger: bool,
     unknown: bool,
 ) -> (FakePc, Net, Receiver<NetEvent>, Arc<Played>) {
+    start_with_tail(dir, stranger, unknown, Vec::new())
+}
+
+/// The same, the fake PC's `Displays` part in its snapshot with `tail` after its
+/// fields (see [`PcConfig::tail`]).
+fn start_with_tail(
+    dir: &Path,
+    stranger: bool,
+    unknown: bool,
+    tail: Vec<u8>,
+) -> (FakePc, Net, Receiver<NetEvent>, Arc<Played>) {
     let headset_dir = dir.join("headset");
     let pc_key = dir.join("pc-identity");
     let (headset, _) = trust_each_other(&headset_dir, &pc_key, "Fake").unwrap();
@@ -104,6 +115,7 @@ fn start(
         monitors: 1,
         name: "Fake".into(),
         find_secret: SECRET,
+        tail,
     })
     .unwrap();
     let (tx, rx) = mpsc::channel();
@@ -256,6 +268,49 @@ fn a_session_opens_streams_and_comes_back() {
             }
         )
         .then_some(())
+    });
+    assert!(net.stop(Duration::from_secs(2)));
+    pc.stop();
+    let _ = std::fs::remove_dir_all(&dir);
+}
+
+/// A newer PC's messages with fields this build does not know (a tail after the
+/// fields it knows): the snapshot whose `Displays` has one is taken as it is, and so is
+/// a command with one, which the headset answers.
+#[test]
+fn a_newer_pcs_tails_are_skipped() {
+    use prostir_proto::request::{Asked, Command, Outcome};
+    use prostir_proto::state::ReqId;
+    let dir = temp_dir("tails");
+    let (pc, mut net, rx, _) = start_with_tail(&dir, false, false, vec![9; 40]);
+    let id = PcId::of(&pc.key());
+    dial(&net, 1, pc.addr());
+    let feedback = wait(&rx, |e| match e {
+        NetEvent::Connected { feedback, .. } => Some(feedback),
+        _ => None,
+    });
+    let displays = wait(&rx, |e| match e {
+        NetEvent::Part(p, HostMsg::Displays { part }) if p == id => Some(part),
+        _ => None,
+    });
+    assert_eq!(displays.displays.len(), 1, "{displays:?}");
+    assert!(pc.send_with_tail(HostMsg::command(ReqId(5), Command::Recenter), vec![1, 2, 3]));
+    let (req, asked) = wait(&rx, |e| match e {
+        NetEvent::Command { req, asked, .. } => Some((req, asked)),
+        _ => None,
+    });
+    assert_eq!((req, asked), (ReqId(5), Asked::Known(Command::Recenter)));
+    feedback
+        .send(ClientMsg::Reply {
+            req,
+            outcome: Outcome::Done,
+        })
+        .unwrap();
+    wait_pc(&pc, |h| {
+        *h == Happened::Replied {
+            req: ReqId(5),
+            outcome: Outcome::Done,
+        }
     });
     assert!(net.stop(Duration::from_secs(2)));
     pc.stop();

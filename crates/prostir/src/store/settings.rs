@@ -73,12 +73,18 @@ impl Settings {
 }
 
 /// The role and rights of a paired headset without an `access` line: the main one,
-/// with every right but the mouse and keyboard (and the clipboard), which the person
-/// at the PC allows for each headset.
+/// with the microphone, changes and private things. Not the mouse and keyboard nor the
+/// clipboard, which the person at the PC allows for each headset. Named one by one, so
+/// a right added later is off for such a headset until someone decides otherwise.
 pub const UNLISTED: Access = Access {
     role: role::MAIN,
-    perms: perms::ALL & !(perms::INPUT | perms::CLIPBOARD),
+    perms: perms::MIC | perms::CHANGES | perms::PRIVATE,
 };
+
+/// Rights a headset without a line does not have, as decided for each (the test that
+/// every right is decided reads it).
+#[cfg(test)]
+pub const NOT_UNLISTED: u32 = perms::INPUT | perms::CLIPBOARD;
 
 /// A key as `access` lines name it.
 pub(super) fn hex(key: &[u8; 32]) -> String {
@@ -86,10 +92,9 @@ pub(super) fn hex(key: &[u8; 32]) -> String {
 }
 
 /// The words of rights in `access` lines.
-const PERMS: [(&str, u32); 6] = [
+const PERMS: [(&str, u32); 5] = [
     ("input", perms::INPUT),
     ("mic", perms::MIC),
-    ("camera", perms::CAMERA),
     ("clipboard", perms::CLIPBOARD),
     ("changes", perms::CHANGES),
     ("private", perms::PRIVATE),
@@ -103,6 +108,9 @@ pub fn perm_words(perms: u32) -> Vec<String> {
         .map(|(word, _)| (*word).to_owned())
         .collect()
 }
+
+/// Words of rights there are no more (the camera, never used): still read in a line.
+const RETIRED_PERM_WORDS: [&str; 1] = ["camera"];
 
 /// No right at all: a headset whose `access` line has a word that is no role or right.
 const NO_RIGHTS: Access = Access {
@@ -130,6 +138,9 @@ fn parse_access(value: &str) -> Option<(String, Access, bool)> {
     for w in words {
         match PERMS.iter().find(|(name, _)| *name == w) {
             Some((_, bit)) => perms |= bit,
+            // Lines written before the right went: read, giving nothing, and not
+            // written again.
+            None if RETIRED_PERM_WORDS.contains(&w) => {}
             None => return Some((key, NO_RIGHTS, true)),
         }
     }

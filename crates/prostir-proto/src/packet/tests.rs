@@ -273,7 +273,7 @@ fn every_broken_packet_is_refused() {
 }
 
 /// Before the session a PC may send only small messages in one lane; in it, large
-/// ones in many. A headset's messages stay small.
+/// ones in many. A headset's messages stay within 1 MiB in the session.
 #[test]
 fn limits_before_and_in_the_session() {
     let first = |lane, len| packet(FIRST, lane, &header(6, len));
@@ -314,12 +314,12 @@ fn limits_before_and_in_the_session() {
     );
     let mut from_headset = ClientMsg::assembler();
     from_headset.set_limits(ClientMsg::limits(true));
-    assert_eq!(from_headset.push(&first(0, 64 * 1024)), Ok(None));
+    assert_eq!(from_headset.push(&first(0, 1024 * 1024)), Ok(None));
     assert_eq!(
-        from_headset.push(&first(1, 64 * 1024 + 1)),
+        from_headset.push(&first(1, 1024 * 1024 + 1)),
         Err(PacketError::TooLarge {
-            len: 64 * 1024 + 1,
-            max: 64 * 1024
+            len: 1024 * 1024 + 1,
+            max: 1024 * 1024
         })
     );
 }

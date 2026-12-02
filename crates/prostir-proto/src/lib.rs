@@ -5,9 +5,35 @@
 //! sides run an encrypted handshake ([`link::tcp`]); who trusts whom is [`secure`].
 //! After it every message is framed as `[tag: u8][len: u32 LE][payload: len bytes]`,
 //! and travels in [`packet`]s after the version handshake ([`handshake`]). A payload
-//! is the message's fields encoded as [`wire`] describes, and must be read whole:
-//! bytes left over are an error. A message with a tag a reader does not know is
-//! skipped, so a newer peer can add messages without a new protocol version.
+//! is the message's fields encoded as [`wire`] describes. A message with a tag a
+//! reader does not know is skipped, so a newer peer can add messages without a new
+//! protocol version.
+//!
+//! # The tail
+//!
+//! A reader reads the fields it knows in order, each as strictly as ever; the bytes
+//! after the last one it knows (one or more) are the message's *tail*, fields of a
+//! newer peer, which it skips: the message is read. So a newer version may add fields
+//! at the end of a message (its late fields, see [`wire`]) where an older one does
+//! what it did without them. Where the tail is:
+//!
+//! * a part (`Displays`, `Prefs`, ...) on its own: the end of the payload; inside
+//!   `Snapshot` or `Open`: the end of the part's body, which has a length; and after
+//!   the list of parts, for `Snapshot` and `Open` themselves;
+//! * [`ClientMsg::Request`], [`HostMsg::Command`] of a known kind: after the kind's
+//!   fields (the envelope runs to the end of the message); of an unknown kind
+//!   everything after the kind is skipped as before;
+//! * a reply: after the fields of its [`request::Outcome`]; any other message: the end
+//!   of the payload.
+//!
+//! Inside values without a length (an item of a list, the fields of an enum's
+//! variant, an `Option`'s value) nothing may be added: bytes there break what follows,
+//! so a new field of a list's item comes as a new part beside it. Messages whose last
+//! field runs to the end of the payload (the frozen four, [`HostMsg::Frame`],
+//! [`HostMsg::Audio`], [`ClientMsg::Up`], [`HostMsg::CursorShape`]) have no tail: more
+//! bytes are more data. The tail counts toward the size limit of the message and
+//! nowhere else; a reader does nothing with it but say once in a session for each tag,
+//! at `debug`, how long it was. A writer writes its fields and nothing more.
 //!
 //! # The version handshake (frozen)
 //!
@@ -19,9 +45,9 @@
 //! fields, then a UTF-8 text running to the end of the payload. They must never
 //! change; what a new version needs goes into other messages.
 //!
-//! Only the media messages ([`HostMsg::Frame`], [`HostMsg::Audio`], [`ClientMsg::Up`])
-//! end in bytes running to the end of the payload too. They are read and written by
-//! hand, so their data is never copied on the way.
+//! Only the media messages ([`HostMsg::Frame`], [`HostMsg::Audio`], [`ClientMsg::Up`],
+//! [`HostMsg::CursorShape`]) end in bytes running to the end of the payload too. The
+//! first three are read and written by hand, so their data is never copied on the way.
 //!
 //! # State, requests and replies
 //!
@@ -83,7 +109,7 @@ pub fn compatible(version: u32, min: u32) -> bool {
 /// messages: the revision in their app versions ([`app_version`]) lets the PC turn a
 /// build of another revision away with a clear word instead of a session that fails to
 /// parse. `None` in released builds, where the protocol version alone decides.
-pub const PROTO_REVISION: Option<u32> = Some(7);
+pub const PROTO_REVISION: Option<u32> = Some(8);
 
 /// What a development build says after its revision when its keys change every 64
 /// records (feature `rekey-often`, for the end-to-end tests): `r64`, so that it and
@@ -119,11 +145,21 @@ pub fn revision_of(app: &str) -> Option<u32> {
     tag_of(app).map(|(n, _)| n)
 }
 
-/// Whether a peer that said `app` reads the messages this build sends. A released
-/// build does not look; a development build needs the same revision, and keys that
-/// change as often as its own.
+/// Whether a peer that said `app` reads the messages this build sends: see
+/// [`same_revision_as`].
 pub fn same_revision(app: &str) -> bool {
-    PROTO_REVISION.is_none_or(|ours| tag_of(app) == Some((ours, REKEY_MARK)))
+    same_revision_as(PROTO_REVISION, app)
+}
+
+/// Whether a peer that said `app` reads the messages of a build of revision `ours`. A
+/// development build needs the same revision, and keys that change as often as its
+/// own; a released build (`None`) turns every development build away, whose messages
+/// may differ from the released ones while the protocol version is the same.
+pub fn same_revision_as(ours: Option<u32>, app: &str) -> bool {
+    match ours {
+        Some(ours) => tag_of(app) == Some((ours, REKEY_MARK)),
+        None => tag_of(app).is_none(),
+    }
 }
 
 /// Whether a peer that turned this build away (its protocol and app version) is the
@@ -141,6 +177,9 @@ pub const AUDIO_CHANNELS: u32 = 2;
 /// Headset microphone sent to the PC (an up stream, [`ClientMsg::UpStart`]):
 /// interleaved signed 16-bit little-endian mono.
 pub const MIC_CHANNELS: u32 = 1;
+/// The most bytes of sound in one [`HostMsg::Audio`] or [`ClientMsg::Up`]: 100 ms of
+/// the PC's stereo sound.
+pub const MAX_SOUND_PIECE: usize = 19_200;
 
 /// The widest and tallest picture of the mouse pointer ([`HostMsg::CursorShape`]), in
 /// pixels.
@@ -218,13 +257,19 @@ const MAX_HOST_PAYLOAD: u32 = 64 * 1024 * 1024;
 /// Largest message from the PC before the session is open ([`HostMsg::read_setup`]):
 /// the PC is not trusted yet, and nothing it sends then is big.
 const MAX_SETUP_PAYLOAD: u32 = 64 * 1024;
-/// Largest message from the headset: the biggest real ones are `Open` with the
-/// headset's state (a few hundred bytes; up to about 2.2 KiB with 32 profiles of the
-/// longest names, also as the `Profiles` part alone) and a slice of microphone sound
-/// (under 1 KiB).
-/// A peer is not trusted yet when its first messages arrive, so this keeps what it can
-/// make the PC allocate small.
+/// Largest message from the headset before the session (the hello, pairing, `Open`
+/// waits for the PC's trust): a peer is not trusted yet when its first messages
+/// arrive, so this keeps what it can make the PC allocate small.
 const MAX_CLIENT_PAYLOAD: u32 = 64 * 1024;
+/// Largest message from the headset in the session, a frozen limit: the biggest real
+/// ones are `Open` with the headset's state (about 17 KiB with 255 profiles of the
+/// longest names, also as the `Profiles` part alone) and a slice of microphone sound
+/// (under 1 KiB); the rest is room for what later versions send (large data still goes
+/// in pieces).
+const MAX_CLIENT_SESSION_PAYLOAD: u32 = 1024 * 1024;
+/// The most bytes of messages from the headset being put together at once, in the
+/// session.
+const MAX_CLIENT_IN_FLIGHT: usize = 4 * 1024 * 1024;
 /// Lanes that may hold a message being put together at once, in the session: one for
 /// control, one for sound and one for each stream (the sender picks a free one in
 /// `2..32` for each), with room to spare. Before the session one is enough.
@@ -328,7 +373,9 @@ wire_enum! {
             codec: Codec,
         },
         /// One encoded access unit (Annex-B byte stream, parameter sets in-band on
-        /// keyframes), number `seq` of its generation, from 0.
+        /// keyframes), number `seq` of its generation, from 0. On the wire `keyframe`
+        /// is a byte of flags ([`FRAME_KEYFRAME`] its bit 0; a reader ignores the
+        /// others), read and written by hand.
         3 => Frame {
             id: DisplayId,
             generation: Gen,
@@ -348,8 +395,18 @@ wire_enum! {
             #[wire(rest)]
             text: String,
         },
-        /// A slice of PC sound (see [`AUDIO_RATE`]).
+        /// A slice of PC sound (see [`AUDIO_RATE`]): from 4 to [`MAX_SOUND_PIECE`]
+        /// bytes, whole samples of both channels.
         12 => Audio {
+            /// The slice's number: from 0 in the session, one more for each slice the
+            /// PC made for this headset, also one its queue dropped (a gap in `seq` is
+            /// sound lost on the way).
+            seq: u32,
+            /// The number of the slice's first sample (one for both channels) at
+            /// [`AUDIO_RATE`], from 0 in the session: it goes on through silence the
+            /// PC does not send, so `seq` in a row with a jump in `at` is silence to
+            /// play.
+            at: u64,
             #[wire(rest)]
             pcm: Vec<u8>,
         },
@@ -463,9 +520,17 @@ wire_enum! {
         /// The headset starts an up stream `up` (the microphone) of `kind`, in `format`.
         /// In the sound lane, so it never overtakes the stream's data.
         139 => UpStart { up: u8, kind: UpKind, format: UpFormat },
-        /// A piece of up stream `up` (10 ms of the microphone).
+        /// A piece of up stream `up` (10 ms of the microphone): from 2 to
+        /// [`MAX_SOUND_PIECE`] bytes, whole samples (whole frames of its channels the
+        /// PC checks by its `UpStart`).
         140 => Up {
             up: u8,
+            /// The piece's number: from 0 after the stream's `UpStart`, one more for each
+            /// piece made, also one the headset's queue dropped.
+            seq: u32,
+            /// The number of the piece's first frame at the stream's rate, from 0 after
+            /// its `UpStart`, going on while nothing is sent.
+            at: u64,
             #[wire(rest)]
             data: Vec<u8>,
         },
@@ -553,6 +618,11 @@ pub const RETIRED_HOST_TAGS: &[u8] = &[5, 7, 8, 13, 14, 15, 18, 19, 21, 22, 24];
 pub const RETIRED_CLIENT_TAGS: &[u8] = &[
     104, 105, 106, 107, 108, 112, 113, 114, 116, 117, 118, 120, 121, 122, 123, 125, 126,
 ];
+/// Tags kept for a later way to number messages past what a `u8` holds ("an extension:
+/// a `u16` number follows"), never to be given to a message: 100 from the PC, 255 from
+/// the headset. A reader skips them as any tag it does not know.
+pub const RESERVED_HOST_TAGS: &[u8] = &[100];
+pub const RESERVED_CLIENT_TAGS: &[u8] = &[255];
 
 impl ClientMsg {
     /// Request `asked`, numbered `req`.
@@ -588,18 +658,63 @@ mod tag {
     pub const TOUCH: u8 = 147;
 }
 
-/// [`HostMsg::Frame`] before its data: id, generation, seq, keyframe, pts_us.
+/// [`HostMsg::Frame`] before its data: id, generation, seq, flags, pts_us.
 const FRAME_HEAD: usize = 4 + 4 + 4 + 1 + 8;
+/// The bit of a frame's flags that makes it a keyframe. The other bits a reader skips:
+/// a new bit that changes how a frame decodes goes only to a headset that names the
+/// capability for it.
+pub const FRAME_KEYFRAME: u8 = 1;
+/// [`HostMsg::Audio`] before its sound: seq, at.
+const AUDIO_HEAD: usize = 4 + 8;
+/// [`ClientMsg::Up`] before its data: up, seq, at.
+const UP_HEAD: usize = 1 + 4 + 8;
 
 /// The first payload bytes of a message from the PC kept apart from its data, so
-/// the data of a frame is the body as it came (see [`packet::Assembler`]).
+/// the data of a frame or a slice of sound is the body as it came (see
+/// [`packet::Assembler`]).
 fn host_head(tag: u8) -> usize {
-    if tag == tag::FRAME { FRAME_HEAD } else { 0 }
+    match tag {
+        tag::FRAME => FRAME_HEAD,
+        tag::AUDIO => AUDIO_HEAD,
+        _ => 0,
+    }
 }
 
-/// [`ClientMsg::Up`] keeps its stream's number apart from its data.
+/// [`ClientMsg::Up`] keeps its stream's number, the piece's number and time apart from
+/// its data.
 fn client_head(tag: u8) -> usize {
-    usize::from(tag == tag::UP)
+    if tag == tag::UP { UP_HEAD } else { 0 }
+}
+
+/// Whether a slice of the PC's sound has a length the protocol allows: 4 to
+/// [`MAX_SOUND_PIECE`] bytes, whole samples of both channels.
+pub fn check_audio(pcm: &[u8]) -> Result<(), WireError> {
+    let frame = 2 * AUDIO_CHANNELS as usize;
+    if !(frame..=MAX_SOUND_PIECE).contains(&pcm.len()) || !pcm.len().is_multiple_of(frame) {
+        return Err(WireError::Invalid(
+            "a slice of sound of no length, too long or not of whole samples",
+        ));
+    }
+    Ok(())
+}
+
+/// Whether a piece of an up stream has a length the protocol allows: 2 to
+/// [`MAX_SOUND_PIECE`] bytes, whole 16-bit samples.
+pub fn check_up(data: &[u8]) -> Result<(), WireError> {
+    if !(2..=MAX_SOUND_PIECE).contains(&data.len()) || !data.len().is_multiple_of(2) {
+        return Err(WireError::Invalid(
+            "a piece of an up stream of no length, too long or not of whole samples",
+        ));
+    }
+    Ok(())
+}
+
+/// Says once for each tag in a connection (`seen` keeps which tags it said) that a
+/// message came with a tail: a newer peer.
+fn note_tail(seen: &mut Assembler, tag: u8, tail: usize) {
+    if tail > 0 && seen.first_tail(tag) {
+        log::debug!("tag {tag}: a tail of {tail} bytes (a newer peer), skipped");
+    }
 }
 
 /// Whether a look of the pointer is one the protocol allows: numbered, of a size within
@@ -705,15 +820,21 @@ impl HostMsg {
                 data,
             } => {
                 let mut head = Vec::with_capacity(FRAME_HEAD);
+                let flags = if keyframe { FRAME_KEYFRAME } else { 0 };
                 id.put(&mut head)
                     .and_then(|()| generation.put(&mut head))
                     .and_then(|()| seq.put(&mut head))
-                    .and_then(|()| keyframe.put(&mut head))
+                    .and_then(|()| flags.put(&mut head))
                     .and_then(|()| pts_us.put(&mut head))
                     .map_err(unsendable)?;
                 Encoded::new(tag::FRAME, &head, data)
             }
-            HostMsg::Audio { pcm } => Encoded::new(tag::AUDIO, &[], pcm),
+            HostMsg::Audio { seq, at, pcm } => {
+                let mut head = [0u8; AUDIO_HEAD];
+                head[..4].copy_from_slice(&seq.to_le_bytes());
+                head[4..].copy_from_slice(&at.to_le_bytes());
+                Encoded::new(tag::AUDIO, &head, pcm)
+            }
             other => {
                 let mut fields = Vec::new();
                 other.put_fields(&mut fields).map_err(unsendable)?;
@@ -725,6 +846,11 @@ impl HostMsg {
     /// The message put together in `m`; `None` for a tag this build does not know
     /// (skipped, so a newer PC can add messages).
     pub fn from_message(m: Message) -> io::Result<Option<Self>> {
+        Ok(Self::read_message(m)?.map(|(msg, _)| msg))
+    }
+
+    /// The message put together in `m` and the length of its tail.
+    fn read_message(m: Message) -> io::Result<Option<(Self, usize)>> {
         Ok(Some(match m.tag {
             tag::FRAME => {
                 let mut h = Reader::new(m.head());
@@ -733,19 +859,31 @@ impl HostMsg {
                     Gen::get(&mut h)?,
                     u32::get(&mut h)?,
                 );
-                let (keyframe, pts_us) = (bool::get(&mut h)?, u64::get(&mut h)?);
+                let (flags, pts_us) = (u8::get(&mut h)?, u64::get(&mut h)?);
                 h.finish()?;
-                HostMsg::Frame {
+                let frame = HostMsg::Frame {
                     id,
                     generation,
                     seq,
-                    keyframe,
+                    keyframe: flags & FRAME_KEYFRAME != 0,
                     pts_us,
                     data: m.body,
-                }
+                };
+                (frame, 0)
             }
-            tag::AUDIO => HostMsg::Audio { pcm: m.body },
-            tag if Self::TAGS.contains(&tag) => Self::decode(tag, &m.body)?,
+            tag::AUDIO => {
+                let mut h = Reader::new(m.head());
+                let (seq, at) = (u32::get(&mut h)?, u64::get(&mut h)?);
+                h.finish()?;
+                check_audio(&m.body)?;
+                let audio = HostMsg::Audio {
+                    seq,
+                    at,
+                    pcm: m.body,
+                };
+                (audio, 0)
+            }
+            tag if Self::TAGS.contains(&tag) => Self::decode_tail(tag, &m.body)?,
             _ => return Ok(None),
         }))
     }
@@ -754,10 +892,12 @@ impl HostMsg {
     /// together by `packets`.
     pub fn recv(rx: &mut dyn RecordReceiver, packets: &mut Assembler) -> io::Result<Self> {
         loop {
-            if let Some(m) = packets.push(rx.recv()?)?
-                && let Some(msg) = Self::from_message(m)?
-            {
-                return Ok(msg);
+            if let Some(m) = packets.push(rx.recv()?)? {
+                let tag = m.tag;
+                if let Some((msg, tail)) = Self::read_message(m)? {
+                    note_tail(packets, tag, tail);
+                    return Ok(msg);
+                }
             }
         }
     }
@@ -790,16 +930,31 @@ impl HostMsg {
     }
 
     /// The message with `tag` whose fields are `payload`, checked (see
-    /// [`HostMsg::check`]).
+    /// [`HostMsg::check`]); a tail after its fields is skipped (see the crate root).
+    #[cfg(test)]
     pub(crate) fn decode(tag: u8, payload: &[u8]) -> Result<Self, WireError> {
+        Ok(Self::decode_tail(tag, payload)?.0)
+    }
+
+    /// The same as [`HostMsg::decode`], with the length of the tail.
+    pub(crate) fn decode_tail(tag: u8, payload: &[u8]) -> Result<(Self, usize), WireError> {
         let mut r = Reader::new(payload);
         let msg = Self::get_fields(tag, &mut r)?.ok_or(WireError::UnknownTag {
             what: "HostMsg",
             tag,
         })?;
-        r.finish()?;
         msg.check()?;
-        Ok(msg)
+        Ok((msg, r.remaining()))
+    }
+
+    /// The message with `tag` whose fields are all of `payload`: no tail. For the
+    /// tests, so that what this build writes is exactly what it reads.
+    #[cfg(test)]
+    pub(crate) fn decode_exact(tag: u8, payload: &[u8]) -> Result<Self, WireError> {
+        match Self::decode_tail(tag, payload)? {
+            (msg, 0) => Ok(msg),
+            (_, tail) => Err(WireError::Trailing(tail)),
+        }
     }
 
     /// Values the format allows but the protocol does not: a bug of the PC, which
@@ -809,6 +964,7 @@ impl HostMsg {
             Self::Displays { part } => part.check(),
             Self::Limits { part } => part.check(),
             Self::VolumeAsk { asked } => asked.check(),
+            Self::Audio { pcm, .. } => check_audio(pcm),
             Self::CursorShape {
                 shape,
                 w,
@@ -849,13 +1005,20 @@ impl ClientMsg {
         tag::TOUCH,
     ];
 
-    /// What the PC accepts from a headset: before the session, or in it (`opened`).
+    /// What the PC accepts from a headset: before the session, or in it (`opened`,
+    /// once the PC trusts it).
     pub fn limits(opened: bool) -> Limits {
-        let lanes = if opened { SESSION_LANES } else { 1 };
-        Limits {
-            message: MAX_CLIENT_PAYLOAD,
-            lanes,
-            in_flight: lanes * MAX_CLIENT_PAYLOAD as usize,
+        match opened {
+            false => Limits {
+                message: MAX_CLIENT_PAYLOAD,
+                lanes: 1,
+                in_flight: MAX_CLIENT_PAYLOAD as usize,
+            },
+            true => Limits {
+                message: MAX_CLIENT_SESSION_PAYLOAD,
+                lanes: SESSION_LANES,
+                in_flight: MAX_CLIENT_IN_FLIGHT,
+            },
         }
     }
 
@@ -876,7 +1039,13 @@ impl ClientMsg {
     /// each. An up stream's data is its body as it is (`body` goes unused).
     pub fn encode_into(self, mut body: Vec<u8>) -> io::Result<Encoded> {
         match self {
-            ClientMsg::Up { up, data } => Encoded::new(tag::UP, &[up], data),
+            ClientMsg::Up { up, seq, at, data } => {
+                let mut head = [0u8; UP_HEAD];
+                head[0] = up;
+                head[1..5].copy_from_slice(&seq.to_le_bytes());
+                head[5..].copy_from_slice(&at.to_le_bytes());
+                Encoded::new(tag::UP, &head, data)
+            }
             other => {
                 body.clear();
                 other.put_fields(&mut body).map_err(unsendable)?;
@@ -887,14 +1056,26 @@ impl ClientMsg {
 
     /// The message put together in `m`; `None` for a tag this build does not know.
     pub fn from_message(m: Message) -> io::Result<Option<Self>> {
+        Ok(Self::read_message(m)?.map(|(msg, _)| msg))
+    }
+
+    /// The message put together in `m` and the length of its tail.
+    fn read_message(m: Message) -> io::Result<Option<(Self, usize)>> {
         Ok(Some(match m.tag {
             tag::UP => {
                 let mut h = Reader::new(m.head());
-                let up = u8::get(&mut h)?;
+                let (up, seq, at) = (u8::get(&mut h)?, u32::get(&mut h)?, u64::get(&mut h)?);
                 h.finish()?;
-                ClientMsg::Up { up, data: m.body }
+                check_up(&m.body)?;
+                let piece = ClientMsg::Up {
+                    up,
+                    seq,
+                    at,
+                    data: m.body,
+                };
+                (piece, 0)
             }
-            tag if Self::TAGS.contains(&tag) => Self::decode(tag, &m.body)?,
+            tag if Self::TAGS.contains(&tag) => Self::decode_tail(tag, &m.body)?,
             _ => return Ok(None),
         }))
     }
@@ -902,10 +1083,12 @@ impl ClientMsg {
     /// The next message from the headset this build knows.
     pub fn recv(rx: &mut dyn RecordReceiver, packets: &mut Assembler) -> io::Result<Self> {
         loop {
-            if let Some(m) = packets.push(rx.recv()?)?
-                && let Some(msg) = Self::from_message(m)?
-            {
-                return Ok(msg);
+            if let Some(m) = packets.push(rx.recv()?)? {
+                let tag = m.tag;
+                if let Some((msg, tail)) = Self::read_message(m)? {
+                    note_tail(packets, tag, tail);
+                    return Ok(msg);
+                }
             }
         }
     }
@@ -947,16 +1130,30 @@ impl ClientMsg {
     }
 
     /// The message with `tag` whose fields are `payload`, checked (see
-    /// [`ClientMsg::check`]).
+    /// [`ClientMsg::check`]); a tail after its fields is skipped (see the crate root).
     pub(crate) fn decode(tag: u8, payload: &[u8]) -> Result<Self, WireError> {
+        Ok(Self::decode_tail(tag, payload)?.0)
+    }
+
+    /// The same as [`ClientMsg::decode`], with the length of the tail.
+    pub(crate) fn decode_tail(tag: u8, payload: &[u8]) -> Result<(Self, usize), WireError> {
         let mut r = Reader::new(payload);
         let msg = Self::get_fields(tag, &mut r)?.ok_or(WireError::UnknownTag {
             what: "ClientMsg",
             tag,
         })?;
-        r.finish()?;
         msg.check()?;
-        Ok(msg)
+        Ok((msg, r.remaining()))
+    }
+
+    /// The message with `tag` whose fields are all of `payload`: no tail (for the
+    /// tests).
+    #[cfg(test)]
+    pub(crate) fn decode_exact(tag: u8, payload: &[u8]) -> Result<Self, WireError> {
+        match Self::decode_tail(tag, payload)? {
+            (msg, 0) => Ok(msg),
+            (_, tail) => Err(WireError::Trailing(tail)),
+        }
     }
 
     /// Values the format allows but the protocol does not: a bug of the headset,
@@ -970,6 +1167,7 @@ impl ClientMsg {
             Self::DecoderPixels { part } => part.check(),
             Self::Volume { part } => part.check(),
             Self::UpStart { format, .. } => format.check(),
+            Self::Up { data, .. } => check_up(data),
             _ => Ok(()),
         }
     }

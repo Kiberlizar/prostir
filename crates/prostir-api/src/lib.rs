@@ -744,7 +744,7 @@ pub struct Headset {
     pub last_seen: Option<u64>,
     /// Its role by its line in `settings.txt` (a headset without one is `main`).
     pub role: Role,
-    /// Its rights: `input`, `mic`, `camera`, `clipboard`, `changes`, `private`. A
+    /// Its rights: `input`, `mic`, `clipboard`, `changes`, `private`. A
     /// headset without a line in `settings.txt` has every one but `input` and
     /// `clipboard`.
     pub rights: Vec<String>,

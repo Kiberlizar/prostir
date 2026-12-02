@@ -323,7 +323,7 @@ change older clients would misread.
 | `headsets[].model` | what it says it is, while connected |
 | `headsets[].app` | its Prostir app's version as it last connected (`0.2.0`), empty where not known: two apps on one headset (a release and a test build) are two headsets, each with its own key |
 | `headsets[].last_seen` | when it last connected or left, Unix seconds; `null` where not known (it has not connected since the PC began to keep this) |
-| `headsets[].role`, `rights` | from its line in `settings.txt` (without one: `main`, with every right but `input` and `clipboard`); rights: `input`, `mic`, `camera`, `clipboard`, `changes`, `private` |
+| `headsets[].role`, `rights` | from its line in `settings.txt` (without one: `main`, with `mic`, `changes` and `private`); rights: `input`, `mic`, `clipboard`, `changes`, `private` |
 | `headsets[].asks_input` | it tried to use the mouse without the input right, and the PC asks the person whether it may, until `set_input` answers or its session ends |
 | `headsets[].session` | while connected: `via` (`wifi`, `usb`; from 127.0.0.1 counts as USB), `worn`, `battery`, `profiles` (the profiles saved in the headset, in its menu's order: the name each was given, empty for one called by its number; empty where the headset does not say), `profile` (the one in use: its name, else its number; `null`: none, or not said), `mic_allowed` (whether the headset's system lets it record; `null`: not known), `mic_on` (its switch), `main` (the main headset now: its arrangement is the desktop's, commands go to it), `commands` (it takes commands), `no_limits` (where it takes commands) |
 | `connecting` | a headset being connected now, by name (not yet) |

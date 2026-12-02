@@ -337,6 +337,9 @@ pub struct Assembler {
     /// Bodies handed back once their messages were used (see [`Assembler::recycle`]),
     /// with their messages' tag: taken for the next messages of that tag that fit.
     spare: Vec<(u8, Vec<u8>)>,
+    /// The tags of messages that came with a tail on this connection, a bit each (see
+    /// [`Assembler::first_tail`]).
+    tails: [u64; 4],
 }
 
 /// How many bodies handed back an assembler keeps at most.
@@ -354,7 +357,17 @@ impl Assembler {
             limits,
             head,
             spare: Vec::new(),
+            tails: [0; 4],
         }
+    }
+
+    /// Whether a message with `tag` came with a tail (see the crate root) for the first
+    /// time on this connection: said once, not for every message.
+    pub fn first_tail(&mut self, tag: u8) -> bool {
+        let (word, bit) = (usize::from(tag / 64), 1u64 << (tag % 64));
+        let first = self.tails[word] & bit == 0;
+        self.tails[word] |= bit;
+        first
     }
 
     /// Hands back the body of a message with `tag` used up (a slice of sound played):

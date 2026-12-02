@@ -3790,6 +3790,7 @@ dependencies = [
  "aes-gcm",
  "getrandom 0.3.4",
  "hmac",
+ "log",
  "sha2",
  "snow",
  "spake2",

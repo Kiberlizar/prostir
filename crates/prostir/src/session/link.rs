@@ -172,7 +172,9 @@ pub(super) fn spawn_reader(
                             );
                         }
                     }
-                    ClientMsg::Up { up, data } => ups.piece(up, &data, &mic, &mut mono),
+                    ClientMsg::Up { up, seq, at, data } => {
+                        ups.piece(up, (seq, at), &data, &mic, &mut mono);
+                    }
                     msg => {
                         // Which up streams there are counts at once; the control loop
                         // then looks at which session has the microphone.

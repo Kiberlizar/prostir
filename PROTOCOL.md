@@ -313,6 +313,12 @@ mode (see [Records](#records)).
 
 The implementation uses the Rust crate `snow` 0.10.
 
+The suite is frozen as `Hello` is: it comes before any message, so a later one
+(another cipher, a post-quantum exchange) can only come as one a host tells apart by
+the client's first handshake message, which in this suite is always 32 bytes (the
+ephemeral key, an empty payload). A new suite differs there (its length, or a payload),
+and a host keeps answering this one.
+
 ### Static keys and identity
 
 Each device has one long-term Curve25519 key pair (its *identity*), created on first use.
@@ -512,6 +518,10 @@ packet.
   and a free lane from `2` to `31` for each video stream). A receiver accepts any body
   size from 1 byte to the size of a record and any lane.
 - A message with a tag the receiver does not know is put together and skipped.
+- Lanes, and what this document promises about order and loss (such as "after a gap
+  in a stream, the next frame is a keyframe", see [When frames are late](#when-frames-are-late)),
+  are of this connection. A receiver drops a stream's non-key frames after a gap by
+  itself and waits for a keyframe, wherever the gap came from.
 
 The transport is reliable and ordered, so a packet out of place is a bug or an attack,
 never a loss. Each of these ends the connection:
@@ -536,14 +546,16 @@ Limits:
 | What | Before the session | In the session |
 |---|---|---|
 | Payload of a message from the host | 64 KiB | 64 MiB |
-| Payload of a message from the headset | 64 KiB | 64 KiB |
+| Payload of a message from the headset | 64 KiB | 1 MiB |
 | Lanes holding a message being put together at once | 1 | 32 |
-| Bytes those messages say they hold, together | 64 KiB | 128 MiB from the host, 2 MiB from the headset |
+| Bytes those messages say they hold, together | 64 KiB | 128 MiB from the host, 4 MiB from the headset |
 
 Before the session the host may not be trusted yet, and the headset is not trusted
 until it pairs, so what either can make the other allocate stays small. The biggest
-headset messages in use, `Open` and a piece of microphone sound, are around 1 KiB. A
-message complete in one packet takes no lane. The headset applies the session column
+headset messages in use, `Open` and a piece of microphone sound, are around 1 KiB
+(`Open` up to about 17 KiB with 255 profiles of the longest names); 1 MiB leaves later
+versions room, and these limits are frozen with the release: large data (a file, the
+clipboard) still goes in pieces. A message complete in one packet takes no lane. The headset applies the session column
 once it has sent `Open` (it sends it only to a host it trusts, so `Snapshot` need not
 fit in 64 KiB), the host once it has sent `Snapshot`.
 
@@ -556,7 +568,10 @@ fit in 64 KiB), the host once it has sent `Snapshot`.
 ```
 
 - `tag`: which message (see [Message reference](#5-message-reference)). Host→client tags
-  are 1 to 44, client→host tags 101 to 147 (some of them retired).
+  are 1 to 44, client→host tags 101 to 147 (some of them retired). Tag 100 from the
+  host and 255 from the headset are kept for a later way to number messages past what
+  a `u8` holds ("an extension: a `u16` number follows"); no message has them, and a
+  reader skips them as any tag it does not know.
 - `length`: payload length in bytes, **little-endian**, at most the limit above.
 
 ### Encoding
@@ -576,16 +591,15 @@ lists them, with nothing in between (`crates/prostir-proto/src/wire.rs`):
 | `(A, B)` | An `A`, then a `B` |
 | struct | Its fields in order |
 | enum | A `u8` tag, then the fields of the variant with that tag |
-| `str*`, `bytes*` | The rest of the payload, no count (only in the frozen messages and the media messages `Frame`, `Audio`, `Up`) |
+| `str*`, `bytes*` | The rest of the payload, no count (only in the frozen messages and the media messages `Frame`, `Audio`, `Up`, `CursorShape`) |
 
 Enum tags are fixed numbers written next to each variant in the code, so reordering
 variants never changes the bytes. A request or command adds an envelope that a reader
 can skip whole (see [Requests, commands and replies](#requests-commands-and-replies)).
 
-Reading is strict, and any of these ends the connection:
+Reading the fields a reader knows is strict, and any of these ends the connection:
 
 - a payload shorter than its fields;
-- bytes left over after the last field;
 - a `bool` or `opt` byte other than `0` or `1`;
 - an enum tag no variant has (an unknown codec, say), except the soft values listed
   under [Capabilities](#capabilities);
@@ -595,6 +609,31 @@ Reading is strict, and any of these ends the connection:
 A message with a tag the reader does not know is skipped whole (its length is known),
 see [Forward compatibility](#forward-compatibility). Unknown values inside a known
 message are not skipped: they are errors.
+
+**The tail.** A reader reads the fields it knows in order; the bytes after the last of
+them (one or more) are the message's tail, fields of a newer peer, and it skips them:
+the message is read. Where the tail starts:
+
+| What | The tail is after |
+|---|---|
+| A part on its own (`Displays`, `Prefs`, ...) | its fields, to the end of the payload |
+| A part inside `Snapshot` or `Open` | its fields, to the end of its `body` (which has a length) |
+| `Snapshot`, `Open` themselves | the list of parts |
+| `Request`, `Command` of a known kind | the kind's fields (the envelope runs to the end of the message) |
+| `Request`, `Command` of an unknown kind | the kind: everything after it is skipped, and the answer is `UNSUPPORTED` |
+| `Reply` | the fields of its `Outcome` |
+| Any other message (`Gaze`, `MouseTo`, `CursorAt`, `Ping`, `VolumeAsk`, `Problem`, the pairing messages, ...) | its fields, to the end of the payload |
+
+There is no tail inside a value without a length: an item of a list (`Display`,
+`Placed`, `Decoder`, `Mode`, ...), the fields of an enum's variant, the value of an
+`opt`. Bytes put in there break what follows, as before. The frozen messages and the
+media messages (`Frame`, `Audio`, `Up`, `CursorShape`) end in `str*` or `bytes*`, so
+they have no tail: more bytes are more of their text or data (and must still be a
+valid one: whole samples of sound, a pointer's picture of its size).
+
+The tail counts toward the message's length limit and nothing else. A reader does
+nothing with it but log once a session, for each tag, how long it was (the current
+apps, at `debug`: so a newer peer shows). A writer writes its fields and nothing more.
 
 ## 4. Session flow
 
@@ -684,8 +723,9 @@ development branch while the version stays 2. A development build says so in its
 version: `0.2.0-dev+p5` reads messages of revision 5 (`PROTO_REVISION`). A development
 host turns away a `Hello` whose app version carries another revision (or none) the same
 way as an incompatible one: `Error`, then `Incompatible`; the side with the lower
-revision is the one to update. Released builds carry no revision and do not look at
-it.
+revision is the one to update. Released builds carry no revision, and a released host
+turns away a `Hello` whose app version carries one (`+pN`) the same way: a development
+build may read other messages than the release of the same version.
 
 Within revision 6, `Decoder.max_w` and `max_h` changed their meaning (0.2.0 B6): they
 were one box, every picture within it decoding in time; now they are the widest and the
@@ -699,6 +739,12 @@ says sides no larger than those taken for granted for its codec (4096x4096 for H
 Revision 7 changes the keys of a connection every 2^20 records (see
 [Records](#records)). Builds of revision 6 and 7 turn each other away at `Hello`, long
 before the first change.
+
+Revision 8 sets the rules of the wire before the release: the tail (see
+[Encoding](#encoding)), `Frame.flags` instead of `keyframe`, `Audio` and `Up` with
+their number and time and a length within 100 ms, messages of the headset up to 1 MiB
+in the session, longer limits of `PcInfo.language` (35), `Profiles.list` (255) and
+`Outcome::Saved.path` (4096), and the camera's and the poses' numbers kept unused.
 
 A first message other than `Hello` can only come from a version 1 client (Prostir
 0.1.x), which may ask to pair before saying hello. The host answers it the same way
@@ -745,16 +791,21 @@ part: tag:u8, body:list<u8>(max 65535)
 
 where `tag` and `body` are the tag and the payload the part has as a message of its
 own, so a reader parses a part in `Snapshot` with the same code as the same part
-arriving later. A part with a tag the reader does not know is skipped; a part twice in
-one `Open` or `Snapshot` (of the same kind, for the parts kept per kind) is an error.
+arriving later (a tail after its fields included, see [Encoding](#encoding)). A part
+with a tag the reader does not know is skipped; a part twice in one `Open` or
+`Snapshot` (of the same kind, for the parts kept per kind) is an error. A part is at
+most 64 KiB and goes whole on every change, so large data (a picture, a profile's
+contents, a keyboard's labels) goes in messages of its own, never in a part.
 
 | Side | Parts | Kept |
 |---|---|---|
 | Host | `Displays`, `PcInfo`, `HostCaps`, `Access`, `Limits`, `ScaleAuto`, `Encoding`, `Sound`, `UpWanted`, `Focus`, `SoundFrom` | one of each; `UpWanted` one per kind |
 | Headset | `HeadsetCaps`, `DecoderPixels`, `Prefs`, `Presence`, `Battery`, `Volume`, `UpState`, `Profiles` | one of each; `UpState` one per kind |
 
-`HeadsetCaps` is always in `Open`, and `HostCaps` in `Snapshot`; neither changes in a
-session. `DecoderPixels`, when the headset sends it, is in `Open` only too. The host sends `Displays` first and `Focus` and `SoundFrom` last, in one pass,
+`HeadsetCaps` is always in `Open`, and `HostCaps` in `Snapshot`. `HeadsetCaps` never
+changes in a session; `HostCaps` may: the host sends it again when a right given or
+taken changes what it names (feature 15, see [Rights](#rights)). `DecoderPixels`, when
+the headset sends it, is in `Open` only. The host sends `Displays` first and `Focus` and `SoundFrom` last, in one pass,
 so a part that names a display comes after the `Displays` that lists it.
 
 **Checked on arrival**, on both sides: the ids in `Displays` differ, `primary`, `Focus`
@@ -767,7 +818,8 @@ request are not: they get a failed reply.
 
 The host cuts its texts (window titles, names, details) to their limits on a character
 boundary when it builds its state, so a long text never makes a part impossible to
-send.
+send. Limits of texts count bytes, not letters: a name of 64 bytes holds 32 Cyrillic
+letters, a window title of 128 bytes 64.
 
 ### Requests, commands and replies
 
@@ -783,8 +835,15 @@ Each side counts its own `req` from 1 in every session, and each request or comm
 gets **exactly one** `Reply` with its number. A `kind` the reader does not know is
 read with its fields skipped (the envelope runs to the end of the message) and answered
 `Failed{UNSUPPORTED}`, so this holds between any two versions. A reply with a `req`
-nobody asked is skipped and logged. A new field for a kind makes a new kind, never a
-longer old one; a new `Outcome` comes only with a new kind.
+nobody asked is skipped and logged.
+
+The bytes after the fields of a known kind, and after the fields of a reply's
+`Outcome`, are the message's tail (see [Encoding](#encoding)): a later version may add
+a field at the end of a kind that an older reader can do without, doing what it did
+before the field. A field without which an older reader would do the wrong thing and
+still answer `Done` (a curve for `Place`, say, which an older headset would not bend)
+makes a new kind instead. A new `Outcome`, or a new meaning of a field, comes only with
+a new kind or a capability.
 
 **The state before the reply.** The side that answers first sends the parts the
 request changed, then the `Reply`, in the same lane: when the headset reads
@@ -815,16 +874,16 @@ the table says. A new value later comes with a capability and a fallback of its 
 | 1 | moves the mouse | 1 | takes commands |
 | 2 | a screenshot of one display | 2 | one volume with the PC (see [Volume](#volume)) |
 | 3 | window panels | 3 | the microphone as an up stream |
-| 4 | displays of the PC itself | 4 | the camera |
-| 5 | one volume with the headset (see [Volume](#volume)) | 5 | poses |
+| 4 | displays of the PC itself | 4 | reserved |
+| 5 | one volume with the headset (see [Volume](#volume)) | 5 | reserved |
 | 6 | notifications | 6 | says where the user looks (see [Gaze](#gaze)) |
 | 7 | which display the sound comes from | 7 | shows displays of the PC itself |
 | 8 | commands | 8 | shows window panels |
 | 9 | "No limits" | 9 | wants a stream's rows bottom first (see [Frames](#frames)) |
 | 10 | monitors with a scale | 10 | draws the PC's mouse pointer itself (see [The mouse pointer](#the-mouse-pointer)) |
 | 11 | the microphone as an up stream | | |
-| 12 | the camera | | |
-| 13 | poses | | |
+| 12 | reserved | | |
+| 13 | reserved | | |
 | 14 | takes `Gaze` (see [Gaze](#gaze)) | | |
 | 15 | takes mouse buttons, the wheel and touches (see [Input from the headset](#input-from-the-headset)), named only to a headset with the input right | | |
 | 16 | tells the mouse pointer apart from the pictures (see [The mouse pointer](#the-mouse-pointer)) | | |
@@ -837,16 +896,24 @@ the table says. A new value later comes with a capability and a fallback of its 
 | `DisplayKind` | `Virtual` | nothing | |
 | | `Window` | headset 8 | panels are not in `Displays` and do not stream; `DetachWindow` fails `UNSUPPORTED` |
 | | `Physical` | headset 7 | displays of the PC are not in `Displays` and do not stream; `primary` is none when one of them is primary |
+| `DisplayState` | `Absent` | headset 7 (only displays of the PC are absent) | displays of the PC are not in `Displays` |
 | `UpKind`, `UpFormat` | `Mic` / `Pcm16` | host 11 and headset 3 | no `UpWanted`, no microphone |
-| | `Camera` / `Video`, `Poses` | host 12 / 13 and headset 4 / 5 | the same (not used yet) |
-| `Primary` | `Display` | headset 7 (it names a display of the PC) | |
+| `Primary` | `Display` | headset 7 (it names a display of the PC) | not sent: no display of the PC is listed |
 | `Outcome` | all | the request's kind | |
 | `VolumeAsk` | | host 5 and headset 2, and only to the main headset | the PC's volume and the headset's are separate |
 | `Gaze` | | host 14 | the headset sends none |
 | `Frame` rows | bottom first | headset 9, on every headset with a session | top first |
+| `Frame.flags` | a bit other than bit 0 that changes how a frame decodes | a capability of its own | not set (a reader skips the bits it does not know) |
 | `Command` | | headset 1 | no commands |
 | `MouseButton`, `MouseScroll`, `Touch` (and `Button`, `TouchPhase`) | all | host 15 | the headset sends none of them; `MouseTo` alone moves the mouse (host 1) |
 | `CursorShape`, `CursorAt` | | host 16, and headset 10 named by every headset with a session | the pointer is in the pictures, as in every older build (see [The mouse pointer](#the-mouse-pointer)) |
+
+A capability's number never changes its meaning: an extension of a feature is a new
+number. Host features 12 and 13, headset features 4 and 5, right bit 4, and the values
+1 and 2 of `UpKind` and `UpFormat` are reserved (they were the camera and the poses,
+planned without a function): no feature or value takes them, and they come back with
+such a function, behind a capability. The current code checks every value of every
+enum against this table (`every_enum_value_has_a_capability_and_a_fallback`).
 
 Soft values need no capability: `role`, `permission` and `os` read an unknown value as
 a guest, not known and another OS; unknown bits of `perms` and unknown `features` are
@@ -857,9 +924,12 @@ a `Request` or `Command` of an unknown kind gets `UNSUPPORTED`, an unknown prese
 ### Rights
 
 The host checks the rights of the headset (`Access`, told to it as a part, again
-whenever it changes). Without a line of its own in the host's `settings.txt` a headset
-is the main one with every right but input and the clipboard: those the person at the
-host gives each headset (the current host asks the first time a headset without the
+whenever it changes). The rights (`perms` bits): `1` input, `2` the microphone, `8` the
+clipboard, `16` changes, `32` private; `4` is reserved (it was the camera). Without a
+line of its own in the host's `settings.txt` a headset is the main one with the
+microphone, changes and private, not input nor the clipboard (the current host names
+these one by one, so a right added later is off for such a headset until decided
+otherwise): those the person at the host gives each headset (the current host asks the first time a headset without the
 input right sends `MouseTo`, `MouseButton`, `MouseScroll` or `Touch`, or a request
 that needs it, and writes the answer into the headset's line; never from a headset). A
 line of its own with a word that is no role or right gives it no rights (a guest),
@@ -884,7 +954,7 @@ go to the main headset, else to the first connected.
 | `Screenshot`, `Prefs.notifications` | private |
 | `FindMouse`, `RequestKeyframe` | nothing (keyframes at most every 300 ms for a display, from all sessions together) |
 | `Gaze` | nothing, and the headset sends it only to a host that listed feature 14 |
-| `UpStart` | the microphone (or the camera, by kind) |
+| `UpStart` | the microphone |
 | `Arrange`, `Volume` | the main headset: a guest's arrangement does not move the desktop, its volume does not move the PC's |
 | `Presence` | anyone: the host sends no frames and no sound to a headset not worn, pauses the desktop once no headset is worn, and ends the session of one taken off (see [End of session](#end-of-session)) |
 | `Prefs.no_limits` | changes the host's `Limits` only from the main headset |
@@ -1070,9 +1140,18 @@ Without a goodbye, implementation-defined details of the current apps:
 - Unknown values inside a known message (an enum tag, an `opt` byte) are errors, not
   skipped, except the soft values of [Capabilities](#capabilities). A new value of an
   enum therefore comes with a capability, and is sent only to a peer that names it.
-- A new field of a part makes a new part next to it (say `DisplayHdr{id, …}` next to
-  `Displays`), never a longer old one; a new field of a request or command makes a
-  new kind.
+- **New fields go at the end.** A later version may add a field only at the end of a
+  message's fields (of a part, of a request's or command's kind, of an `Outcome`,
+  of any message that has a tail, see [Encoding](#encoding)), and only one an older
+  reader can safely not know: without it, the older reader does what it did before
+  the field existed. Each such field states the default a newer reader takes when the
+  field is not there (the payload ends right before it; in the code `#[wire(late)]`,
+  and only late fields may follow a late field). A payload that ends inside a field is
+  an error, as ever. There are no such fields in 0.2.0.
+- A field without which an older reader would do the wrong thing (and still say
+  `Done`) comes as a new kind or a new part, as does a new field of an item of a list
+  (say `DisplayHdr{id, …}` next to `Displays`). A new meaning of an existing field, or
+  a new `Outcome`, comes only with a capability or a new kind.
 - So new optional things need no new protocol version: older peers skip them.
 - Raise `MIN_PROTOCOL` (and `PROTOCOL_VERSION` with it) only for a change an older peer
   cannot just skip: a different layout or meaning of an existing message, a message the
@@ -1080,9 +1159,13 @@ Without a goodbye, implementation-defined details of the current apps:
   handshake or pairing. Peers whose ranges no longer overlap then get `Incompatible`
   instead of misreading each other.
 - Never reuse a tag number for a different message, and never change the
-  [frozen messages](#the-version-handshake-frozen). Tags of messages of development
-  builds of version 2 that are gone (`RETIRED_HOST_TAGS`, `RETIRED_CLIENT_TAGS`) are
-  never used again.
+  [frozen messages](#the-version-handshake-frozen) or the
+  [Noise suite](#noise-handshake). Tags of messages of development builds of version 2
+  that are gone (`RETIRED_HOST_TAGS`, `RETIRED_CLIENT_TAGS`), kinds of requests and
+  commands that are gone (`RETIRED_REQUEST_KINDS` 8, `RETIRED_COMMAND_KINDS` 9), and the
+  reserved numbers (tags 100 and 255, the features, the right and the values of
+  [Capabilities](#capabilities)) are never given to anything else once a release is
+  out.
 
 ## 5. Message reference
 
@@ -1107,8 +1190,8 @@ are marked as such (their bytes never change). "Part" marks a part of the state 
 | 33 | `Sound` | `to_headset:bool, mic:MicDevice` | Part. Whether the PC's sound plays in the headset, and the PC's end of the headset microphone. |
 | 34 | `Limits` | `virtual_max:u8, windows_max:u8, physical_max:u8, streams_max:u8, min:(u32, u32), max:(u32, u32), sizes:list<Mode>(max 64), scales:list<u16>(max 32)` | Part. What the host allows this headset: how many displays of each kind, how many streams, the smallest and largest monitor, the sizes and scales it offers. |
 | 35 | `Access` | `role:u8, perms:u32` | Part. This headset's role (`0` main, `1` guest, anything else a guest) and rights (see [Rights](#rights)). |
-| 36 | `PcInfo` | `name:str(64), app:str(32), language:str(8), os:u8, desktop:str(32)` | Part. The PC's name, app version, interface language, OS (`1` Linux, `2` Windows) and desktop (`KDE Plasma`, `Hyprland`). |
-| 37 | `HostCaps` | `features:list<u16>(max 65535)` | Part, in `Snapshot` only. What the host can do (see [Capabilities](#capabilities)). |
+| 36 | `PcInfo` | `name:str(64), app:str(32), language:str(35), os:u8, desktop:str(32)` | Part. The PC's name, app version, interface language, OS (`1` Linux, `2` Windows) and desktop (`KDE Plasma`, `Hyprland`). |
+| 37 | `HostCaps` | `features:list<u16>(max 65535)` | Part, in `Snapshot`, and again when a right given or taken changes it. What the host can do (see [Capabilities](#capabilities)). |
 | 16 | `Focus` | `display:opt<DisplayId>` | Part. The display the mouse is on; none: none of them. |
 | 23 | `SoundFrom` | `display:opt<DisplayId>` | Part, while `Prefs.sound_from_screen` is on. The display whose window plays the sound; none: not known. |
 | 40 | `UpWanted` | `kind:UpKind, on:bool` | Part, one per kind. A program on the PC records from the headset's microphone now: the headset streams it while its own switch is on. |
@@ -1118,9 +1201,9 @@ are marked as such (their bytes never change). "Part" marks a part of the state 
 | 30 | `Command` | `req:u32, kind:u8, fields` | Something the PC asks the headset to do (see [Commands](#commands)). Only to a headset with feature 1. |
 | 38 | `Problem` | `error:ErrorCode, detail:str(512), display:opt<DisplayId>` | Something went wrong that nobody asked for and that does not last (what lasts is in the state: a display or the microphone `Failed`). |
 | 2 | `StreamStart` | `id:DisplayId, generation:u32, w:u32, h:u32, codec:Codec` | The stream of display `id` starts, or starts over: a new generation. In the stream's lane. |
-| 3 | `Frame` | `id:DisplayId, generation:u32, seq:u32, keyframe:bool, pts_us:u64, data:bytes*` | One encoded access unit, number `seq` of its generation from 0. In the stream's lane. |
+| 3 | `Frame` | `id:DisplayId, generation:u32, seq:u32, flags:u8, pts_us:u64, data:bytes*` | One encoded access unit, number `seq` of its generation from 0; `flags` bit 0: a keyframe (see [Frames](#frames)). In the stream's lane. |
 | 4 | `StreamEnd` | `id:DisplayId, generation:u32` | The stream of this generation stopped. Never "the display is gone": only `Displays` says that. |
-| 12 | `Audio` | `pcm:bytes*` | A slice of PC sound. Lane 1. |
+| 12 | `Audio` | `seq:u32, at:u64, pcm:bytes*` | A slice of PC sound, its number and its first sample's (see [Sound](#sound)). Lane 1. |
 | 20 | `Notice` | `text:str(8192)` | A desktop notification of the PC, while `Prefs.notifications` is on and the headset has the private right. |
 | 41 | `FindSecret` | `secret:[u8; 32]` | Right after `Snapshot` in every session: the PC's find secret, which the headset makes its discovery tags for this PC with (see [Discovery](#discovery)); kept with the PC's key, replacing the one before. |
 | 25 | `Ping` | `seq:u32` | Every second in the session; answer with `Pong` at once. |
@@ -1145,9 +1228,9 @@ are marked as such (their bytes never change). "Part" marks a part of the state 
 | 119 | `Battery` | `percent:u8, charging:bool` | Part. For the PC's tray. |
 | 135 | `Volume` | `level:u8, muted:bool, seq:u32, ask:u32` | Part. The headset's volume (see [Volume](#volume)). |
 | 136 | `UpState` | `kind:UpKind, switch:bool, permission:u8` | Part, one per kind. The headset's switch for its microphone, and whether the system lets it record: `0` not known, `1` yes, `2` no, `3` the system is asking the user now. |
-| 143 | `Profiles` | `list:list<ProfileName>(max 32), active:opt<u8>` | Part (from 0.2.0 step 7.10; an older host skips it). The profiles saved in the headset, in the order its menu lists them, each `ProfileName` a `name:str(64)`, empty for one the menu calls by its number ("Profile 2"); `active`: the one in use (switched to or saved last, until something is changed by hand), by its place in `list`. Commands name a profile by its name or by its number from 1 in this order. |
+| 143 | `Profiles` | `list:list<ProfileName>(max 255), active:opt<u8>` | Part (from 0.2.0 step 7.10; an older host skips it). The profiles saved in the headset, in the order its menu lists them, each `ProfileName` a `name:str(64)`, empty for one the menu calls by its number ("Profile 2"); `active`: the one in use (switched to or saved last, until something is changed by hand), by its place in `list`. Commands name a profile by its name or by its number from 1 in this order. |
 | 139 | `UpStart` | `up:u8, kind:UpKind, format:UpFormat` | Up stream `up` starts. Lane 1. |
-| 140 | `Up` | `up:u8, data:bytes*` | A piece of up stream `up`. Lane 1. |
+| 140 | `Up` | `up:u8, seq:u32, at:u64, data:bytes*` | A piece of up stream `up`, its number and its first frame's (see [Up streams](#up-streams-the-microphone)). Lane 1. |
 | 141 | `UpEnd` | `up:u8` | Up stream `up` ended. Lane 1. |
 | 133 | `Arrange` | `rows:list<Row>(max 32)` | How the displays stand around the user (see [Layout](#7-layout)). |
 | 137 | `Gaze` | `display:opt<DisplayId>, u:u16, v:u16` | The display the user looks at, and where on it (0 to 65535 from the top left); none (with `u` and `v` 0): none of this host's displays. The headset sends it only to a host that listed feature 14, only when the display looked at has changed and rested a moment (not for a move across one display), and at most four times a second (see [Gaze](#gaze)). The current host gives the display looked at more frames. |
@@ -1181,14 +1264,14 @@ are marked as such (their bytes never change). "Part" marks a part of the state 
 | `Button` | `0 Left`, `1 Right`, `2 Middle`, `3 Back`, `4 Forward` | A mouse button. |
 | `TouchPhase` | `0 Down`, `1 Move`, `2 Up`, `3 Cancel` | `Up`: the finger lifted, and what it did counts; `Cancel`: gone without counting (the hand lost, the finger through the display). |
 | `MicDevice` | `0 Off`, `1 Ready`, `2 Failed{error:ErrorCode, detail:str(512)}` | The virtual microphone programs on the PC record from. |
-| `UpKind` | `0 Mic`, `1 Camera`, `2 Poses` | |
-| `UpFormat` | `0 Pcm16{rate:u32, channels:u8}`, `1 Video{codec:Codec, w:u32, h:u32}`, `2 Poses{hz:u8}` | The microphone: 48000 Hz, 1 or 2 channels. |
+| `UpKind` | `0 Mic` | 1 and 2 reserved. |
+| `UpFormat` | `0 Pcm16{rate:u32, channels:u8}` | The microphone: 48000 Hz, 1 or 2 channels. 1 and 2 reserved. |
 | `Decoder` | `codec:u8, max_w:u32, max_h:u32` | The codec as `Codec`'s number, kept raw so a codec the host does not know simply does not match; the widest and the tallest picture. |
 | `PixelBudget` | `codec:u8, max_pixels:u32` | The codec as in `Decoder`; the most pixels of a picture its decoder takes at 60 frames a second. |
 | `Row` | `entries:list<Placed>(max 32)` | |
 | `Placed` | `id:DisplayId, center:opt<i32>, middle:opt<i32>` | See [Layout](#7-layout). |
 | `Primary` | `0 Index{index:u8}`, `1 Display{id:DisplayId}` | The monitor made for `modes[index]`, or a display of the PC itself. |
-| `Outcome` | `0 Done`, `1 Added{id:DisplayId}`, `2 Ids{ids:list<DisplayId>(max 32)}`, `3 Saved{path:str(1024)}`, `4 Pointer{id:DisplayId, u:u16, v:u16}`, `5 Failed{error:ErrorCode, detail:str(512)}` | |
+| `Outcome` | `0 Done`, `1 Added{id:DisplayId}`, `2 Ids{ids:list<DisplayId>(max 32)}`, `3 Saved{path:str(4096)}`, `4 Pointer{id:DisplayId, u:u16, v:u16}`, `5 Failed{error:ErrorCode, detail:str(512)}` | |
 | `part` | `tag:u8, body:list<u8>(max 65535)` | See [State](#state). |
 
 ### Displays
@@ -1392,7 +1475,11 @@ in either order.
   length prefixes).
 - Keyframes carry the parameter sets in-band: SPS and PPS for H.264, VPS, SPS and PPS
   for H.265, in front of the IDR picture.
-- `keyframe` is `1` for frames that can be decoded on their own.
+- `flags` (the byte after `seq`): bit 0 set for frames that can be decoded on their
+  own, keyframes. A reader skips the other bits; a writer of this version sets none
+  of them (so a frame's bytes are those of the `keyframe:bool` the field was before).
+  A bit that changes how a frame is decoded goes only to a headset that names the
+  capability for it.
 - No B-frames: decode order is display order.
 - Rows go top first, except to a headset that names capability 9: its compositor shows
   a stream's rows bottom first (an Android surface without a way to turn a layer
@@ -1469,7 +1556,8 @@ not for pacing to starve. Nothing is paced over USB. It keeps little unsent data
 kernel (`TCP_NOTSENT_LOWAT` 32 KiB) for the same reason.
 
 These values are implementation-defined; the rule a client can rely on is that
-**after a gap in a stream, the next frame it gets for that stream is a keyframe**.
+**after a gap in a stream, the next frame it gets for that stream on this connection
+is a keyframe**.
 
 ### The mouse pointer
 
@@ -1562,30 +1650,57 @@ that host goes nowhere, and where it is given (implementation-defined).
 ### Sound
 
 PC sound (`Audio`, lane 1) is 48 kHz (`AUDIO_RATE`), 2 channels (`AUDIO_CHANNELS`),
-interleaved signed 16-bit little-endian, with no header or timestamp: each message is a
-whole number of sample frames, to be played in arrival order. Slices are 10 ms in the
-current host (1920 bytes), but the size is implementation-defined and a receiver must
-accept any length. It flows while the headset is worn and `Sound.to_headset` is on,
-and while there is sound: after 200 ms of slices that are all zero (the PC plays
-nothing) the current host sends no more until a slice is not silent, and that one goes
-at once, after two slices of silence (20 ms) that fill the player's empty buffer, so
-the sound does not start with a click. A gap in `Audio` is silence to play, not a
-fault; the receiver needs no notice of it (the current client's player counts the
-gap as one underrun in its log, which it is not). Clients from 0.1 on behave so already: the player
-waits for the next slice, and its device plays nothing meanwhile.
+interleaved signed 16-bit little-endian: each message is a whole number of sample
+frames, from 4 to 19200 bytes (100 ms), to be played in order. A slice of another
+length ends the session, as a message that does not parse. Slices are 10 ms in the
+current host (1920 bytes); a longer piece of the PC's sound goes in several. It flows
+while the headset is worn and `Sound.to_headset` is on, and while there is sound:
+after 200 ms of slices that are all zero (the PC plays nothing) the current host sends
+no more until a slice is not silent, and that one goes at once, after two slices of
+silence (20 ms) that fill the player's empty buffer, so the sound does not start with
+a click.
+
+Each slice says where it is:
+
+- `seq`: its number, from 0 in the session, one more for each slice the host made for
+  this headset, also one its own queue dropped. A gap in `seq` is sound lost on the way.
+- `at`: the number of its first sample (one for both channels) at 48 kHz, from 0 in
+  the session. It goes on while the host sends nothing (the silence above): `seq` in a
+  row with a jump in `at` is silence to play, not a fault. The two slices that prime
+  the player carry the `at` of the silence they stand for, right before the sound.
+- An `at` that goes back, or a `seq` again, does not end the session: the receiver
+  takes it as a new start of its buffer and logs it.
+
+The current client counts lost slices, silence and slices out of step for its log, and
+its player plays them as before (the buffer that follows `at` comes later). Clients
+from 0.1 on play a gap as silence already: the player waits for the next slice, and its
+device plays nothing meanwhile.
 
 ### Up streams: the microphone
 
-What goes from the headset to the PC as a stream (the microphone now; the camera and
-poses later) is an **up stream**: `UpStart{up, kind, format}`, then `Up{up, data}`
-pieces, then `UpEnd{up}`, all in lane 1 so that none overtakes another. `up` is the
+What goes from the headset to the PC as a stream (the microphone; other kinds later,
+each with a capability) is an **up stream**: `UpStart{up, kind, format}`, then
+`Up{up, seq, at, data}` pieces, then `UpEnd{up}`, all in lane 1 so that none overtakes
+another. `up` is the
 headset's number for the stream: the current client gives each recording a new one
 (counting up, round after 255), and the host takes a new `UpStart` of a kind as the
 one stream of that kind, so the `UpEnd` of a recording before it ends nothing. The
 microphone is `Pcm16` at 48000 Hz with 1 channel (`MIC_CHANNELS`) or 2, interleaved
-signed 16-bit little-endian, 10 ms in a piece in the current client. The current host
-feeds its end of the microphone in mono: 2 channels become their mean; another format
-is not taken (the stream is dropped and logged).
+signed 16-bit little-endian, 10 ms in a piece in the current client. A piece is 2 to
+19200 bytes of whole samples (another length ends the session); the host also takes
+only whole frames of the stream's channels (a piece that is not drops the stream, and
+is logged). The current host feeds its end of the microphone in mono: 2 channels
+become their mean; another format is not taken (the stream is dropped and logged).
+
+- `seq`: the piece's number, from 0 after its `UpStart`, one more for each piece the
+  headset made, also one its queue dropped. A gap is pieces lost on the way.
+- `at`: the number of the piece's first frame at the stream's rate, from 0 after its
+  `UpStart`, going on while nothing is sent (the current client, while it opens its
+  microphone again after the system's sound changed).
+- The current host plays a jump in `at` of up to 500 ms as silence before the piece,
+  so the PC's microphone keeps the headset's time; a longer one starts the stream over
+  from that piece. An `at` back in time, or a `seq` again, starts it over too, logged.
+  The pieces lost are counted in the log when the stream ends.
 
 - The headset tells its switch and whether the system lets it record in `UpState`
   (a part, in `Open` and on every change). The host makes its end of the microphone

@@ -396,7 +396,7 @@ fn a_fresh_pairing_clicks_only_once_allowed() {
     headset.wait(SOON, "the input right", may_click).unwrap();
     pc.wait_log(SOON, "the mouse and keyboard allowed");
     let key = prostir_proto::secure::to_hex(&keys.identity.public);
-    let line = format!("access {key} main input mic camera changes private\n");
+    let line = format!("access {key} main input mic changes private\n");
     let saved = (0..50).find_map(|_| {
         let text = dir.saved("settings.txt");
         if text.contains(&line) {

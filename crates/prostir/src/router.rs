@@ -24,7 +24,7 @@ use std::time::{Duration, Instant};
 use log::{debug, error, info, warn};
 use prostir_proto::state::{self, Gen};
 use prostir_proto::stats::{Histogram, Period};
-use prostir_proto::{Codec, HostMsg};
+use prostir_proto::{AUDIO_CHANNELS, Codec, HostMsg, MAX_SOUND_PIECE};
 
 use crate::cursor::{self, At, Pointer, Told};
 use crate::encoder::{EncoderEvent, FrameTiming, Gate, Level};
@@ -507,9 +507,21 @@ struct Receiver {
     streams: BTreeMap<ScreenId, Delivery>,
     /// What it was sent of the mouse pointer.
     cursor: Told,
+    /// The number of the next slice of sound made for it (`Audio.seq`).
+    audio_seq: u32,
+    /// [`RouterInner::audio_at`] when it came: its slices' `at` counts from there.
+    audio_from: u64,
 }
 
 impl Receiver {
+    /// A slice of sound whose first sample is `at` in this session: numbered before it
+    /// goes into the queue, so one the queue drops leaves a gap in the numbers.
+    fn send_audio(&mut self, at: u64, pcm: Vec<u8>) {
+        let seq = self.audio_seq;
+        self.audio_seq = self.audio_seq.wrapping_add(1);
+        self.tx.audio(HostMsg::Audio { seq, at, pcm });
+    }
+
     /// Whether the picture of `slot` is larger than this headset decodes.
     fn too_big(&self, slot: &StreamSlot) -> bool {
         slot.size
@@ -524,6 +536,9 @@ struct RouterInner {
     report: Period,
     /// The PC's sound, held back while silent.
     quiet: Quiet,
+    /// Samples (one for both channels) of the PC's sound so far, sent or held back:
+    /// the clock of the slices' `at`.
+    audio_at: u64,
     /// The mouse pointer as the desktop said it last.
     pointer: Pointer,
     /// The pointer goes to the headsets apart from the pictures: every one of them
@@ -716,6 +731,7 @@ impl Router {
                 receivers: BTreeMap::new(),
                 report: Period::new(REPORT_EVERY),
                 quiet: Quiet::default(),
+                audio_at: 0,
                 pointer: Pointer::default(),
                 cursor_apart: false,
                 cursor_source: false,
@@ -757,6 +773,8 @@ impl Router {
             published: BTreeSet::new(),
             streams: BTreeMap::new(),
             cursor: Told::default(),
+            audio_seq: 0,
+            audio_from: inner.audio_at,
         };
         let now = Instant::now();
         for (id, s) in &inner.streams {
@@ -1587,22 +1605,43 @@ impl Router {
 
     /// Forwards a slice of PC sound to every headset on the head; dropped for one
     /// whose network is backed up (a tiny gap in sound beats growing latency). After
-    /// 200 ms of silence nothing goes until there is sound again.
-    pub fn send_audio(&self, pcm: Vec<u8>) {
+    /// 200 ms of silence nothing goes until there is sound again. Each slice says its
+    /// number and its first sample's (`Audio.seq`, `Audio.at`), counted also through
+    /// what is held back or dropped, so the headset tells silence from loss. A slice
+    /// longer than a message holds goes in several; a half sample at its end is left
+    /// out.
+    pub fn send_audio(&self, mut pcm: Vec<u8>) {
+        let frame = 2 * AUDIO_CHANNELS as usize;
+        pcm.truncate(pcm.len() - pcm.len() % frame);
+        if pcm.is_empty() {
+            return;
+        }
+        if pcm.len() > MAX_SOUND_PIECE {
+            for piece in pcm.chunks(MAX_SOUND_PIECE) {
+                self.send_audio(piece.to_vec());
+            }
+            return;
+        }
         let mut inner = self.inner.lock().unwrap();
+        let samples = (pcm.len() / frame) as u64;
+        let at = inner.audio_at;
+        inner.audio_at += samples;
         let primed = match inner.quiet.pass(&pcm) {
             Pass::Hold => return,
             Pass::Send => 0,
             Pass::AfterSilence(n) => n,
         };
-        for r in inner.receivers.values().filter(|r| r.worn) {
-            for _ in 0..primed {
-                r.tx.audio(HostMsg::Audio {
-                    pcm: vec![0; pcm.len()],
-                });
+        // The silence that primes a headset's player is the slices held back right
+        // before: as far back as it got sound.
+        for r in inner.receivers.values_mut().filter(|r| r.worn) {
+            let since = at - r.audio_from;
+            for i in (1..=u64::from(primed)).rev() {
+                if let Some(back) = since.checked_sub(i * samples) {
+                    r.send_audio(back, vec![0; pcm.len()]);
+                }
             }
         }
-        let mut worn = inner.receivers.values().filter(|r| r.worn).peekable();
+        let mut worn = inner.receivers.values_mut().filter(|r| r.worn).peekable();
         let mut pcm = Some(pcm);
         while let Some(r) = worn.next() {
             let pcm = if worn.peek().is_some() {
@@ -1611,7 +1650,8 @@ impl Router {
                 pcm.take()
             };
             if let Some(pcm) = pcm {
-                r.tx.audio(HostMsg::Audio { pcm });
+                let since = at - r.audio_from;
+                r.send_audio(since, pcm);
             }
         }
     }
