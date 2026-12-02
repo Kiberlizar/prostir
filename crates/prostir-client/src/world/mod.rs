@@ -2511,7 +2511,7 @@ impl World {
     // ---- Hands ----
 
     /// Whether the whole arrangement goes along with monitor `id` in a hand, as one
-    /// piece ("Move all together": monitors and the laptop screen, not window panels).
+    /// piece ("All together": monitors and the laptop screen, not window panels).
     fn carries_all(&self, s: &Settings, id: DisplayKey) -> bool {
         s.drag == Drag::All && !self.cinema && !self.is_window(id) && self.streams.contains_key(&id)
     }
