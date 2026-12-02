@@ -195,7 +195,9 @@ impl Wire for bool {
 
 impl<T: Wire> Wire for Option<T> {
     fn put(&self, out: &mut Vec<u8>) -> Result<(), WireError> {
-        const { assert!(!T::HAS_LATE, "a value with late fields inside an Option") };
+        const {
+            assert!(!T::HAS_LATE, "a value with late fields inside an Option");
+        }
         match self {
             None => {
                 out.push(0);
@@ -208,7 +210,9 @@ impl<T: Wire> Wire for Option<T> {
         }
     }
     fn get(r: &mut Reader<'_>) -> Result<Self, WireError> {
-        const { assert!(!T::HAS_LATE, "a value with late fields inside an Option") };
+        const {
+            assert!(!T::HAS_LATE, "a value with late fields inside an Option");
+        }
         match u8::get(r)? {
             0 => Ok(None),
             1 => Ok(Some(T::get(r)?)),
@@ -236,8 +240,8 @@ impl<A: Wire, B: Wire> Wire for (A, B) {
             assert!(
                 !A::HAS_LATE && !B::HAS_LATE,
                 "a value with late fields in a pair"
-            )
-        };
+            );
+        }
         self.0.put(out)?;
         self.1.put(out)
     }
@@ -246,8 +250,8 @@ impl<A: Wire, B: Wire> Wire for (A, B) {
             assert!(
                 !A::HAS_LATE && !B::HAS_LATE,
                 "a value with late fields in a pair"
-            )
-        };
+            );
+        }
         Ok((A::get(r)?, B::get(r)?))
     }
 }
@@ -283,12 +287,16 @@ impl Limited for String {
 
 impl<T: Wire> Limited for Vec<T> {
     fn put(&self, out: &mut Vec<u8>, max: usize) -> Result<(), WireError> {
-        const { assert!(!T::HAS_LATE, "a value with late fields in a list") };
+        const {
+            assert!(!T::HAS_LATE, "a value with late fields in a list");
+        }
         put_count(out, self.len(), max)?;
         self.iter().try_for_each(|item| item.put(out))
     }
     fn get(r: &mut Reader<'_>, max: usize) -> Result<Self, WireError> {
-        const { assert!(!T::HAS_LATE, "a value with late fields in a list") };
+        const {
+            assert!(!T::HAS_LATE, "a value with late fields in a list");
+        }
         let len = get_count(r, max)?;
         // Every item takes at least a byte: a count the bytes cannot back allocates
         // no more than what is there.
@@ -915,12 +923,14 @@ mod tests {
     /// Which values may end early is known to the compiler: only those may end a
     /// message (a list, an `Option` or a pair of them, or one before another field,
     /// does not compile).
-    #[test]
-    fn values_that_may_end_early_are_known() {
-        assert!(!V1::HAS_LATE && V2::HAS_LATE && Holds::HAS_LATE);
-        assert!(!Sample::HAS_LATE && !Shape::HAS_LATE);
-        assert!(Kind::HAS_LATE_FIELDS);
-    }
+    const _: () = assert!(
+        !V1::HAS_LATE
+            && V2::HAS_LATE
+            && Holds::HAS_LATE
+            && !Sample::HAS_LATE
+            && !Shape::HAS_LATE
+            && Kind::HAS_LATE_FIELDS
+    );
 
     /// A late field of a kind (a request's, a command's): its bytes from an older
     /// writer read with the default, a newer writer's whole, and both written back as
