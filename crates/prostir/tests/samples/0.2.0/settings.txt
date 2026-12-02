@@ -1,0 +1,15 @@
+version 4
+codec av1
+software on
+audio off
+mirror off
+count yes
+bitrate 60
+sharp off
+autostart off
+window-theme dark
+window-palette graphite
+window-language pt-BR-u-ca-gregory-x-private-use
+access 0a0a0a0a0a0a0a0a0a0a0a0a0a0a0a0a0a0a0a0a0a0a0a0a0a0a0a0a0a0a0a0a main input mic clipboard changes private
+access 5c5c5c5c5c5c5c5c5c5c5c5c5c5c5c5c5c5c5c5c5c5c5c5c5c5c5c5c5c5c5c5c guest mic
+access f1f1f1f1f1f1f1f1f1f1f1f1f1f1f1f1f1f1f1f1f1f1f1f1f1f1f1f1f1f1f1f1 main input clipboard

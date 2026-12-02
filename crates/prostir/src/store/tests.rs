@@ -710,3 +710,213 @@ fn the_input_right_is_saved() {
     again.close();
     let _ = std::fs::remove_dir_all(dir);
 }
+
+// The files of version 0.2.0, frozen in `tests/samples/0.2.0/`: what its code writes
+// from a full state, every kind of line and values that are not the usual ones. A
+// version that reads them reads them whole, whatever it has grown to (the file's own
+// `version` line says which version wrote it: see `Kept`).
+
+const SETTINGS_0_2_0: &str = include_str!("../../tests/samples/0.2.0/settings.txt");
+const SCREENS_0_2_0: &str = include_str!("../../tests/samples/0.2.0/screens.txt");
+
+/// The settings `settings.txt` of 0.2.0 was written from: none of them the usual one,
+/// a headset of each kind, the longest word a `window-language` line holds.
+fn full_settings() -> Settings {
+    let access = |role, perms| Access { role, perms };
+    Settings {
+        bitrate: 60,
+        bitrate_chosen: true,
+        sharp: Some(false),
+        codec: Codec::Av1,
+        software: true,
+        audio: false,
+        mirror: false,
+        count: Counting::Yes,
+        autostart: Some(false),
+        window: prostir_api::WindowLook {
+            theme: prostir_api::ThemeMode::Dark,
+            palette: "graphite".into(),
+            language: Some("pt-BR-u-ca-gregory-x-private-use".into()),
+        },
+        access: BTreeMap::from([
+            (
+                "0a".repeat(32),
+                access(
+                    role::MAIN,
+                    perms::INPUT | perms::MIC | perms::CLIPBOARD | perms::CHANGES | perms::PRIVATE,
+                ),
+            ),
+            ("5c".repeat(32), access(role::GUEST, perms::MIC)),
+            (
+                "f1".repeat(32),
+                access(role::MAIN, perms::INPUT | perms::CLIPBOARD),
+            ),
+        ]),
+    }
+}
+
+/// The counter `screens.txt` of 0.2.0 was written with.
+const SCREENS_NEXT: u32 = 133;
+
+/// The screens `screens.txt` of 0.2.0 was written from: monitors with a scale, in Auto
+/// and not, where each was seen (both ways, one way, not at all), the primary one,
+/// displays of the PC (with and without an EDID, shown and not, placed and not).
+fn full_screens() -> SavedScreens {
+    let at = |n: u32, center: Option<i32>, middle: Option<i32>| Entry {
+        id: ScreenId::saved(n),
+        center,
+        middle,
+    };
+    let physical = |edid: Option<&str>, connector: &str, builtin, shown, seen| Physical {
+        key: PhysicalKey {
+            edid: edid.map(str::to_owned),
+            connector: connector.into(),
+        },
+        builtin,
+        shown,
+        seen,
+    };
+    SavedScreens {
+        specs: BTreeMap::from([
+            (ScreenId::saved(0), spec("2560x1440")),
+            (ScreenId::saved(1), spec("1440x2560@1.25")),
+            (ScreenId::saved(2), spec("1920x1080@1.5")),
+        ]),
+        physical: BTreeMap::from([
+            (
+                ScreenId::saved(100),
+                physical(Some("BOE 0x0a1c 0"), "eDP-1", true, true, 1_795_000_000),
+            ),
+            (
+                ScreenId::saved(117),
+                physical(None, "HDMI-A-1", false, false, 0),
+            ),
+            (
+                ScreenId::saved(118),
+                physical(Some("DEL 0xa0b9 4C5H2"), "DP-2", false, true, 1_794_000_000),
+            ),
+        ]),
+        rows: vec![
+            vec![at(0, Some(-1300), Some(200)), at(1, Some(720), Some(-40))],
+            vec![at(2, None, Some(-40)), at(100, Some(40), None)],
+            vec![at(118, None, None)],
+        ],
+        primary: Some(ScreenId::saved(1)),
+        auto: [ScreenId::saved(1), ScreenId::saved(2)].into(),
+    }
+}
+
+/// The version line the files of 0.2.0 start with, as `parse_*` reads it: nothing
+/// else in them is unknown, nothing mistyped.
+fn kept_of_0_2_0() -> Kept {
+    Kept {
+        version: 4,
+        ..Kept::default()
+    }
+}
+
+/// Each sample is read whole: into the values written here, no line unknown, none
+/// mistyped, the counter there. Whatever version this one has grown to (`VERSION`),
+/// this holds: it is what "a new version reads the old one" says of 0.2.0's files.
+#[test]
+fn the_samples_of_0_2_0_are_read_whole() {
+    let (s, kept) = parse_settings(SETTINGS_0_2_0);
+    assert_eq!(s, full_settings());
+    assert_eq!(kept, kept_of_0_2_0());
+    let (set, kept, next) = parse_screens(SCREENS_0_2_0);
+    assert_eq!(set, full_screens());
+    assert_eq!(kept, kept_of_0_2_0());
+    assert_eq!(next, Some(SCREENS_NEXT));
+    // Every kind of line is in them: the rights of each kind of headset and the
+    // longest word of a window language, a monitor with and without a place, a
+    // display of the PC with and without its EDID.
+    assert_eq!(s.access.len(), 3);
+    assert_eq!(s.window.language.as_deref().map(str::len), Some(32));
+    assert!(set.physical.values().any(|p| p.key.edid.is_none()));
+    assert!(set.rows.iter().flatten().any(|e| e.center.is_none()));
+}
+
+/// What 0.2.0 wrote is what this version writes from the same state, byte for byte
+/// (so the files in the folder are the ones its code writes from a full state). Only
+/// while the version is 4: a later one reads these files and writes them as its own.
+#[test]
+fn the_samples_are_what_0_2_0_writes() {
+    if VERSION != 4 {
+        return;
+    }
+    let kept = kept_of_0_2_0();
+    assert_eq!(settings_text(&full_settings(), &kept), SETTINGS_0_2_0);
+    assert_eq!(
+        screens_text(&full_screens(), &kept, SCREENS_NEXT),
+        SCREENS_0_2_0
+    );
+    // Read and written again, nothing changes.
+    let (s, kept) = parse_settings(SETTINGS_0_2_0);
+    assert_eq!(settings_text(&s, &kept), SETTINGS_0_2_0);
+    let (set, kept, next) = parse_screens(SCREENS_0_2_0);
+    assert_eq!(screens_text(&set, &kept, next.unwrap()), SCREENS_0_2_0);
+}
+
+/// A newer version's files are written back with everything they hold: its version
+/// number (never lowered) and the lines this version does not know, once, whatever
+/// else changes.
+#[test]
+fn a_newer_versions_files_lose_nothing() {
+    let settings = SETTINGS_0_2_0.replacen("version 4\n", "version 5\nlens 2\n", 1);
+    let screens = SCREENS_0_2_0.replacen("version 4\n", "version 5\nlens 2\nbend 3 1.2\n", 1);
+    let (s, kept) = parse_settings(&settings);
+    assert_eq!((s.clone(), kept.version), (full_settings(), 5));
+    assert_eq!(kept.unknown, ["lens 2"]);
+    assert_eq!(settings_text(&s, &kept), settings);
+    let (set, kept, next) = parse_screens(&screens);
+    assert_eq!(set, full_screens());
+    assert_eq!(kept.unknown, ["lens 2", "bend 3 1.2"]);
+    assert_eq!(screens_text(&set, &kept, next.unwrap()), screens);
+    // Through the store: a change is written, and they are still there.
+    let dir = temp_dir("newer-0.2.0");
+    std::fs::write(dir.join("settings.txt"), &settings).unwrap();
+    std::fs::write(dir.join("screens.txt"), &screens).unwrap();
+    let mut store = Store::open(Some(dir.clone()), Run::default());
+    store.change(|s| s.audio = true);
+    store.close();
+    let text = std::fs::read_to_string(dir.join("settings.txt")).unwrap();
+    assert_eq!(text, settings.replacen("audio off\n", "audio on\n", 1));
+    assert_eq!(
+        std::fs::read_to_string(dir.join("screens.txt")).unwrap(),
+        screens,
+        "not changed, not written"
+    );
+    let _ = std::fs::remove_dir_all(dir);
+}
+
+/// The store opens the samples of 0.2.0 whole, writes nothing while nothing changes,
+/// and a change is written with everything else as it was.
+#[test]
+fn the_store_keeps_the_samples_of_0_2_0() {
+    let dir = temp_dir("samples-0.2.0");
+    std::fs::write(dir.join("settings.txt"), SETTINGS_0_2_0).unwrap();
+    std::fs::write(dir.join("screens.txt"), SCREENS_0_2_0).unwrap();
+    let store = Store::open(Some(dir.clone()), Run::default());
+    assert_eq!(store.wanted(), full_settings());
+    assert_eq!(store.screens(), &full_screens());
+    store.close();
+    let read = |name: &str| std::fs::read_to_string(dir.join(name)).unwrap();
+    assert_eq!(read("settings.txt"), SETTINGS_0_2_0);
+    assert_eq!(read("screens.txt"), SCREENS_0_2_0);
+    // A setting changed, a monitor moved.
+    let mut store = Store::open(Some(dir.clone()), Run::default());
+    store.change(|s| s.bitrate = 40);
+    let mut moved = full_screens();
+    moved.rows[0][0].center = Some(-1200);
+    store.set_screens(moved, true);
+    store.close();
+    assert_eq!(
+        read("settings.txt"),
+        SETTINGS_0_2_0.replacen("bitrate 60\n", "bitrate 40\n", 1)
+    );
+    assert_eq!(
+        read("screens.txt"),
+        SCREENS_0_2_0.replacen("at -1300 200", "at -1200 200", 1)
+    );
+    let _ = std::fs::remove_dir_all(dir);
+}
