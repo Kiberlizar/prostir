@@ -62,6 +62,10 @@ const HALVINGS: u32 = 10;
 /// [`GAP`] to spare.
 const APART: f64 = 3.0 * GAP;
 
+/// How much higher than the middle of each monitor seen over it (radians, about 3°)
+/// the middle of a group is that goes up out of their way rather than down.
+const OVER: f64 = 0.05;
+
 /// How bad a cut is, past any depth seen (a sine, no more than 1).
 const CUT: f64 = 2.0;
 
@@ -165,6 +169,8 @@ struct Search<'a, K> {
     axis: Vec3,
     top: Vec3,
     bottom: Vec3,
+    /// The middle of the group's box, in the frame.
+    middle: Vec3,
     /// How many looks one judgement takes at most.
     per: usize,
 }
@@ -224,6 +230,7 @@ impl<'a, K: Key> Search<'a, K> {
             axis: c.frame.turn * ahead.cross(Vec3::Y),
             top: on(hi.y),
             bottom: on(lo.y),
+            middle,
             per: c.group.len() * c.others.len() * eyes.len(),
         })
     }
@@ -248,18 +255,13 @@ impl<K: Key> Search<'_, K> {
         // Up only for a group over the monitors seen over it: under them it would go
         // through them, a jump nobody expects.
         let middle = |p: &Placement| elevation(self.c.frame.to_local(p.position).as_dvec3());
-        let group_up = self
-            .c
-            .group
-            .iter()
-            .map(|g| middle(&g.1))
-            .fold(f64::MIN, f64::max);
+        let group_up = elevation(self.middle.as_dvec3());
         let over = !now.over.is_empty()
             && now.over.iter().all(|&i| {
                 self.c
                     .others
                     .get(i)
-                    .is_some_and(|o| middle(&o.1) < group_up)
+                    .is_some_and(|o| middle(&o.1) + OVER < group_up)
             });
         // The places tried at the group's size, for the least bad one.
         let mut tried: Vec<(Turn, Judged<K>)> = Vec::new();
@@ -331,15 +333,20 @@ impl<K: Key> Search<'_, K> {
             return Cleared::Least(t, j.depths);
         }
         // Monitors never cut into each other: where every place within those bounds
-        // cuts, further, down as low as a hand may put a monitor (70° below eye level,
-        // or the floor where it is known) or up as high as the view goes, the least
-        // turn to a place clear as seen, or else to one that cuts into none.
+        // cuts, further down, as low as a hand may put a monitor (70° below eye level,
+        // or the floor where it is known), the least turn to a place clear as seen, or
+        // else to one that cuts into none; only where there is none, up as high as the
+        // view goes.
         let mut clear: Option<Found<K>> = None;
         let mut uncut: Option<Found<K>> = None;
         // Last, where even that cuts, wherever it cuts into none (as far as a quarter
         // of a turn each way), out of the bounds too.
         let mut out: Option<Found<K>> = None;
         for down in [true, false] {
+            // Lower first: up only where down finds nothing within the bounds.
+            if !down && (clear.is_some() || uncut.is_some()) {
+                break;
+            }
             let mut bounded = true;
             for i in 1..=90 {
                 let angle = i as f32 * STEP;
