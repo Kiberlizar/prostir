@@ -47,6 +47,16 @@
 
 ### Monitors and the desktop
 
+- Sway is supported (1.10 and newer; 1.9 should work too): virtual monitors (headless
+  outputs Sway makes, placed and scaled over its IPC), the PC's own displays, window
+  panels, the mouse and keyboard from the headset (Sway's virtual pointer and keyboard),
+  and on Sway 1.11 and newer the pointer drawn by the headset. A config reload keeps the
+  monitors where they were; monitors left by a crash go at the next start, other
+  programs' headless outputs stay; when Sway quits, Prostir quits too. To start with the
+  session, the user's systemd needs Sway's variables (the `50-systemd-user.conf` most
+  distributions ship); otherwise Prostir says which line to add to the Sway config
+  (`exec prostir serve`). Where the mouse is cannot be found on Sway yet. Wayfire and
+  labwc are named as not supported yet instead of being tried as KDE Plasma.
 - A monitor's scale now changes in place on KDE Plasma and Hyprland: the monitor stays,
   its windows stay where they are and its picture goes on, instead of the monitor being
   made anew. The PC offers 100, 125, 150, 175 and 200 %; on Hyprland only the scales
