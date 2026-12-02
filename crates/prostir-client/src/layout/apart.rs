@@ -94,7 +94,7 @@ pub enum Rule {
 /// A face as the eye sees it: the ways to its corners, and the planes through the eye
 /// and each edge (their normals point out of the face), all of length 1.
 #[derive(Debug, Clone, Copy, Default)]
-struct Look {
+pub(super) struct Look {
     corners: [DVec3; 4],
     edges: [DVec3; 4],
     /// The way to its middle, and how far from it its furthest corner is (radians).
@@ -103,7 +103,7 @@ struct Look {
 }
 
 impl Look {
-    fn new(p: &Placement, height: f32, eye: Vec3) -> Self {
+    pub(super) fn new(p: &Placement, height: f32, eye: Vec3) -> Self {
         let eye = eye.as_dvec3();
         let corners = p
             .corners(height)
@@ -199,8 +199,22 @@ impl Look {
     }
 
     /// [`Look::meet`] without the edge.
-    fn depth(&self, other: &Look) -> f64 {
+    pub(super) fn depth(&self, other: &Look) -> f64 {
         self.meet(other).0
+    }
+
+    /// Whether this and `other` are seen further apart than `margin` (radians): the
+    /// circles round their corners are. For two rectangles seen nearly square on, an
+    /// edge of one lies between them with about `margin / 1.4` to spare (across a
+    /// corner, the diagonal's way). Only where each is less than a quarter of a turn
+    /// wide, as [`Look::apart`].
+    pub(super) fn apart_by(&self, other: &Look, margin: f64) -> bool {
+        const WIDEST: f64 = std::f64::consts::FRAC_PI_2 - 0.01;
+        let reach = self.reach + other.reach + margin;
+        self.reach < WIDEST
+            && other.reach < WIDEST
+            && reach < std::f64::consts::PI
+            && self.middle.dot(other.middle) < reach.cos()
     }
 }
 

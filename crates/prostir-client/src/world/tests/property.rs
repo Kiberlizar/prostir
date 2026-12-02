@@ -1064,7 +1064,7 @@ impl Trial {
     /// leaning 10 cm away (a display hung from a monitor's edge, which no lean shows
     /// otherwise, is looked at from the eye only). Each: the display, the monitor, the
     /// share.
-    fn pc_hidden(&self) -> (Vec<(u32, u32, f32)>, Vec<(u32, u32, f32)>) {
+    fn pc_hidden(&self) -> (Vec<Hid>, Vec<Hid>) {
         let eyes = self.eyes();
         let all = self.shown_displays();
         let ms = self.monitors();
@@ -1090,6 +1090,9 @@ impl Trial {
         (center, leaning)
     }
 }
+
+/// One of the PC's displays a monitor hides: the display, the monitor, the share.
+type Hid = (u32, u32, f32);
 
 /// A step of an arrangement the desks go through.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
