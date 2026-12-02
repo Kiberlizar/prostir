@@ -76,6 +76,40 @@ pub enum DateStyle {
     Numbers,
 }
 
+/// How a hand moves monitors (the menu's "Drag"; "Locked" is [`Settings::locked`], which
+/// leaves the way chosen here to come back to).
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
+pub enum Drag {
+    /// The monitor taken, and no other.
+    #[default]
+    One,
+    /// The monitor taken; and when it is the main one of a row of monitors stuck
+    /// together (see `World::take_group`), the whole row with it.
+    Row,
+    /// The whole arrangement, as one piece.
+    All,
+}
+
+impl Drag {
+    /// How `settings.txt` writes it.
+    fn word(self) -> &'static str {
+        match self {
+            Drag::One => "one",
+            Drag::Row => "row",
+            Drag::All => "all",
+        }
+    }
+
+    fn from_word(word: &str) -> Option<Self> {
+        match word {
+            "one" => Some(Drag::One),
+            "row" => Some(Drag::Row),
+            "all" => Some(Drag::All),
+            _ => None,
+        }
+    }
+}
+
 /// What tracked hands do in the headset.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum HandMode {
@@ -111,10 +145,11 @@ pub struct Settings {
     pub follow: bool,
     /// A monitor let go almost against another sticks to it.
     pub magnet: bool,
-    /// Dragging one monitor moves the whole arrangement.
-    pub move_all: bool,
+    /// How a hand moves monitors, when they are not locked.
+    pub drag: Drag,
     /// "Locked": the monitors stay where they are, a hand or a controller takes none
-    /// (the menu's own arranging, and the PC's, still move them).
+    /// (the menu's own arranging, and the PC's, still move them). The way in `drag` is
+    /// kept under it, for the PC's "lock off" to come back to.
     pub locked: bool,
     /// Sound placed on the side of the monitor whose window plays it.
     pub sound_from_screen: bool,
@@ -161,7 +196,7 @@ impl Default for Settings {
             last_tab: 0,
             follow: false,
             magnet: true,
-            move_all: false,
+            drag: Drag::One,
             locked: false,
             sound_from_screen: false,
             clock_12h: false,
@@ -185,6 +220,10 @@ impl Settings {
     /// Reads `key value` lines; unknown keys are ignored and missing ones default.
     pub fn parse(text: &str) -> Self {
         let mut s = Self::default();
+        // How a hand moves monitors: `drag` says it; a file from before it (and one
+        // from a newer version whose word is not known here) has `move-all`, which is
+        // "all together" when on and one monitor otherwise.
+        let (mut drag, mut move_all) = (None, false);
         for line in text.lines() {
             match line.split_once(' ') {
                 Some(("preset", v)) => {
@@ -209,7 +248,8 @@ impl Settings {
                 Some(("tab", v)) => s.last_tab = v.trim().parse().unwrap_or(0),
                 Some(("follow", v)) => s.follow = v == "on",
                 Some(("magnet", v)) => s.magnet = v != "off",
-                Some(("move-all", v)) => s.move_all = v == "on",
+                Some(("drag", v)) => drag = Drag::from_word(v),
+                Some(("move-all", v)) => move_all = v == "on",
                 Some(("locked", v)) => s.locked = v == "on",
                 Some(("sound-from-screen", v)) => s.sound_from_screen = v == "on",
                 Some(("clock", v)) => s.clock_12h = v == "12h",
@@ -262,6 +302,7 @@ impl Settings {
                 _ => {}
             }
         }
+        s.drag = drag.unwrap_or(if move_all { Drag::All } else { Drag::One });
         s
     }
 
@@ -305,7 +346,7 @@ impl Settings {
             out,
             "preset {preset}\ncurve {curve}\nbackground {background}\nhands {hands}\n\
              focus {}\ncinema {}\nlanguage {}\npc-language {}\nintro {}\nkeyboard-window {}\nmic {}\ntab {}\nfollow {}\n\
-             gaze-mouse {}\nlarge-menu {}\nleft-handed {}\nbattery-saver {}\nnotifications {}\nrest-every {}\nmagnet {}\nmove-all {}\nlocked {}\nsound-from-screen {}\nclock {}\ndate {}\nmenu-button {}\nbrightness {}\nno-limits {}\n",
+             gaze-mouse {}\nlarge-menu {}\nleft-handed {}\nbattery-saver {}\nnotifications {}\nrest-every {}\nmagnet {}\ndrag {}\nmove-all {}\nlocked {}\nsound-from-screen {}\nclock {}\ndate {}\nmenu-button {}\nbrightness {}\nno-limits {}\n",
             on(self.focus),
             on(self.cinema),
             match &self.language {
@@ -326,7 +367,10 @@ impl Settings {
             on(self.notifications),
             self.rest_every,
             on(self.magnet),
-            on(self.move_all),
+            self.drag.word(),
+            // For a version before `drag`: it has "all together" or one monitor (which
+            // carried the row, as Row does here).
+            on(self.drag == Drag::All),
             on(self.locked),
             on(self.sound_from_screen),
             if self.clock_12h { "12h" } else { "24h" },
@@ -362,7 +406,7 @@ mod tests {
             last_tab: 2,
             follow: true,
             magnet: false,
-            move_all: true,
+            drag: Drag::Row,
             locked: true,
             sound_from_screen: true,
             clock_12h: true,
@@ -390,6 +434,65 @@ mod tests {
         let older = format!("cinema-screen 2\n{}", s.to_text());
         assert_eq!(Settings::parse(&older), s);
         assert!(!s.to_text().contains("cinema-screen"));
+    }
+
+    /// How a hand moves monitors: one monitor unless chosen otherwise; each way is kept
+    /// and read back, with Locked besides; a file from before the four ways (it has
+    /// `move-all` and `locked`) is read as before: locked stays locked, all together
+    /// stays all together, anything else is one monitor; the new line wins where both
+    /// are there, and a word this version does not know leaves the old line to say.
+    #[test]
+    fn dragging() {
+        assert_eq!(Settings::default().drag, Drag::One);
+        assert!(!Settings::default().locked);
+        for drag in [Drag::One, Drag::Row, Drag::All] {
+            for locked in [false, true] {
+                let s = Settings {
+                    drag,
+                    locked,
+                    ..Settings::default()
+                };
+                let text = s.to_text();
+                let back = Settings::parse(&text);
+                assert_eq!((back.drag, back.locked), (drag, locked), "{text}");
+            }
+        }
+        let read = |lines: &str| {
+            let s = Settings::parse(lines);
+            (s.drag, s.locked)
+        };
+        // A file of an earlier version.
+        assert_eq!(read(""), (Drag::One, false));
+        assert_eq!(read("move-all off\nlocked off\n"), (Drag::One, false));
+        assert_eq!(read("move-all on\nlocked off\n"), (Drag::All, false));
+        assert_eq!(read("move-all off\nlocked on\n"), (Drag::One, true));
+        assert_eq!(read("move-all on\nlocked on\n"), (Drag::All, true));
+        // Both: the new line wins.
+        assert_eq!(read("move-all on\ndrag row\n"), (Drag::Row, false));
+        assert_eq!(read("drag one\nmove-all on\n"), (Drag::One, false));
+        // A way of a newer version: what the old line says.
+        assert_eq!(read("drag circle\nmove-all on\n"), (Drag::All, false));
+        assert_eq!(read("drag circle\n"), (Drag::One, false));
+        // What is written holds for a version before it: all together is `move-all on`
+        // there, locked is `locked on`, and one monitor and a row are its one monitor.
+        for (drag, locked, move_all) in [
+            (Drag::One, false, "off"),
+            (Drag::Row, false, "off"),
+            (Drag::All, false, "on"),
+            (Drag::Row, true, "off"),
+        ] {
+            let text = Settings {
+                drag,
+                locked,
+                ..Settings::default()
+            }
+            .to_text();
+            assert!(text.contains(&format!("\nmove-all {move_all}\n")), "{text}");
+            assert!(
+                text.contains(&format!("\nlocked {}\n", if locked { "on" } else { "off" })),
+                "{text}"
+            );
+        }
     }
 
     /// Any language code is kept, and the two "like" choices; what is not a code is

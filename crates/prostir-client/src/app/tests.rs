@@ -453,7 +453,7 @@ fn locked_from_the_pc_and_the_menu() {
     );
     assert!(sim.m.hold(Thing::Menu).is_some(), "the menu is taken");
     sim.m.let_go(sim.now, Thing::Menu);
-    sim.menu(Action::MoveAll(false));
+    sim.menu(Action::Drag(crate::settings::Drag::One));
     assert!(!sim.m.settings().locked, "unlocked by the menu");
     assert!(sim.m.hold(thing).is_some(), "taken again");
     sim.m.let_go(sim.now, thing);
@@ -462,6 +462,46 @@ fn locked_from_the_pc_and_the_menu() {
     let fx = sim.take();
     assert_eq!(reply_of(&fx, 18), Some(&Outcome::Done));
     assert!(!sim.m.settings().locked);
+}
+
+/// How a hand moves monitors: one monitor at first; "Row", "All together" and "One
+/// monitor" are chosen in the menu and kept in the settings (with the lock, which
+/// they unlock); the PC's lock on and off leaves the way chosen as it was, and
+/// "Locked" in the menu is the PC's lock; the settings of a version before these four
+/// ways (`move-all`) read as they did.
+#[test]
+fn the_way_a_hand_moves_monitors_is_chosen_and_kept() {
+    use crate::settings::Drag;
+    let mut sim = Sim::new();
+    sim.connect(&[1, 2]);
+    assert_eq!(sim.m.settings().drag, Drag::One, "one monitor at first");
+    let kept = |sim: &mut Sim| {
+        let mut text = String::new();
+        sim.m.write_file(persist::File::Settings, &mut text);
+        text
+    };
+    for (drag, word) in [(Drag::Row, "row"), (Drag::All, "all"), (Drag::One, "one")] {
+        sim.menu(Action::Drag(drag));
+        assert_eq!(sim.m.settings().drag, drag);
+        assert!(!sim.m.settings().locked);
+        assert!(kept(&mut sim).contains(&format!("drag {word}\n")));
+    }
+    // Locked from the PC, and not any more: the way chosen before is the way again.
+    sim.menu(Action::Drag(Drag::Row));
+    sim.command(30, Command::Lock { on: true });
+    assert!(sim.m.settings().locked);
+    assert_eq!(sim.m.settings().drag, Drag::Row, "kept under the lock");
+    sim.command(31, Command::Lock { on: false });
+    assert!(!sim.m.settings().locked);
+    assert_eq!(sim.m.settings().drag, Drag::Row);
+    // "Locked" in the menu is the same lock; a way chosen after it unlocks.
+    sim.menu(Action::Lock(true));
+    assert!(sim.m.settings().locked);
+    sim.menu(Action::Drag(Drag::All));
+    assert!(!sim.m.settings().locked && sim.m.settings().drag == Drag::All);
+    // A file from before the four ways.
+    let old = Settings::parse("move-all on\nlocked off\n");
+    assert_eq!((old.drag, old.locked), (Drag::All, false));
 }
 
 /// Scenario 9: a hundred changes in a pass are one save of each file changed, said at

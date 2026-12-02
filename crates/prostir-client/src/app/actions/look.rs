@@ -38,9 +38,9 @@ impl Model {
                 self.settings.menu_button = on;
                 self.saves.mark(persist::File::Settings);
             }
-            Action::MoveAll(on) => {
+            Action::Drag(drag) => {
                 // A choice of how a hand moves monitors: they are not locked then.
-                self.settings.move_all = on;
+                self.settings.drag = drag;
                 self.settings.locked = false;
                 self.saves.mark(persist::File::Settings);
             }

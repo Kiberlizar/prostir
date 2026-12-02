@@ -824,6 +824,7 @@ headset-follow-head = Слідом за головою
 headset-magnet = Прилипання
 headset-drag = Тягнути
 headset-drag-one = Один монітор
+headset-drag-row = Ряд
 headset-drag-all = Усі разом
 headset-drag-locked = Заблоковано
 headset-cinema-screen = Екран для кінотеатру

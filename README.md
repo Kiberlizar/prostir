@@ -499,7 +499,7 @@ allows, the others say so. Then "Line up: close the seams (A button)". Next to t
 add a monitor in one of the sizes the PC offers (1920×1080, 2560×1440, 3840×2160,
 3440×1440, 1440×2560, and 5120×1440 when the headset decodes HEVC), at the scale chosen
 beside it, up to six monitors and three windows, the layout (around me, wall, lying
-down), the curve, follow my head, stick together, drag (one monitor or all together)
+down), the curve, follow my head, stick together, drag (one monitor, a row, all together or locked)
 and the cinema screen. Cinema itself is a tile in Quick and a sector of the palm menu.
 
 **Profiles** lists every profile, ten to a page: its name to switch to it, "Save here"

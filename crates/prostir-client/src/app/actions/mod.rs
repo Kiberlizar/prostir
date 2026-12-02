@@ -74,7 +74,7 @@ impl Model {
             | Action::Focus(_)
             | Action::MenuButton(_)
             | Action::Follow(_)
-            | Action::MoveAll(_)
+            | Action::Drag(_)
             | Action::Magnet(_)
             | Action::Lock(_) => self.act_look(action),
             Action::ConnectTo(_)

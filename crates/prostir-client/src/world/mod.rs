@@ -35,7 +35,7 @@ use crate::layout::{self, Desk, Desktop, DesktopMemo, Hit, PixelSize, Placement,
 use crate::pending::{Made, ProfileSwitch};
 use crate::persist::{Dirty, File};
 use crate::profiles::{self, Profile};
-use crate::settings::{Preset, Settings};
+use crate::settings::{Drag, Preset, Settings};
 use crate::{physical, ui};
 
 /// The menu's width in the room (see [`panel_width`]).
@@ -2513,7 +2513,7 @@ impl World {
     /// Whether the whole arrangement goes along with monitor `id` in a hand, as one
     /// piece ("Move all together": monitors and the laptop screen, not window panels).
     fn carries_all(&self, s: &Settings, id: DisplayKey) -> bool {
-        s.move_all && !self.cinema && !self.is_window(id) && self.streams.contains_key(&id)
+        s.drag == Drag::All && !self.cinema && !self.is_window(id) && self.streams.contains_key(&id)
     }
 
     /// `after`, where monitor `id` goes from `before` in a hand, at a size what goes
@@ -2689,16 +2689,24 @@ impl World {
             .map(|(_, id)| id)
     }
 
-    /// Hand `slot` takes monitor `id`: the rest of the group glued to it goes along
-    /// when it is the group's anchor (see [`World::anchor_of`]); another monitor of a
-    /// group goes alone, and what the other hand carries is not of its group. Groups
-    /// only with the magnet on, without "move all together", not in cinema.
+    /// Hand `slot` takes monitor `id`. With "Row" the rest of the group glued to it goes
+    /// along when it is the group's anchor (see [`World::anchor_of`]); another monitor
+    /// of a group goes alone, and what the other hand carries is not of its group. With
+    /// "One monitor" it is always alone: the group it is glued to is only worked out for
+    /// what the magnet must not do to it (resize it to the size of a neighbour it came
+    /// out of the row of), and none of it moves. Groups only with the magnet on, without
+    /// "All together", not in cinema.
     fn take_group(&mut self, s: &Settings, id: DisplayKey, slot: usize) {
         let mut group = std::mem::take(&mut self.groups[slot]);
         group.clear();
         let mut same = std::mem::take(&mut self.same_size[slot]);
         same.clear();
-        if s.magnet && !s.move_all && !self.cinema && !self.is_window(id) && self.streams(id) {
+        if s.magnet
+            && s.drag != Drag::All
+            && !self.cinema
+            && !self.is_window(id)
+            && self.streams(id)
+        {
             layout::glued_group(
                 &self.placements,
                 &self.sizes,
@@ -2717,7 +2725,7 @@ impl World {
                     && !window(&self.listed, *f)
                     && self.streams.contains_key(f)
             });
-            if self.anchor_of(&group) == Some(id) {
+            if s.drag == Drag::Row && self.anchor_of(&group) == Some(id) {
                 group.retain(|f| *f != id);
             } else {
                 group.clear();
@@ -2774,7 +2782,7 @@ impl World {
         if self.in_resize() {
             self.moving.extend(self.apart.moved());
         }
-        let carrying = s.move_all
+        let carrying = s.drag == Drag::All
             && !self.cinema
             && self
                 .moving
@@ -2831,7 +2839,7 @@ impl World {
         // panels float on their own.
         if self.cinema
             || !s.magnet
-            || s.move_all
+            || s.drag == Drag::All
             || self.tilt != 0.0
             || self.is_window(id)
             || !self.streams.contains_key(&id)
