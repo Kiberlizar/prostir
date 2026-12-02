@@ -110,7 +110,7 @@ fn writes_output_commands() {
     let nested = Rule {
         name: "WL-2".into(),
         refresh: 0.0,
-        ..r.clone()
+        ..r
     };
     assert_eq!(
         rule_command(&nested, true),
