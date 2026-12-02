@@ -360,7 +360,7 @@ fn a_paused_output_is_listed_paused_and_comes_back() {
             .map(|(id, s)| (*id, s.generation))
             .collect::<Vec<_>>()
     };
-    let before = generations(&headset.view());
+    let before = generations(headset.view());
     pc.desktop("pause Fake-1 locked");
     headset
         .wait(SOON, "one monitor paused", |v| paused(v).len() == 1)
@@ -373,5 +373,5 @@ fn a_paused_output_is_listed_paused_and_comes_back() {
         })
         .unwrap();
     pc.wait_log(SOON, " sends pictures again");
-    assert_eq!(generations(&headset.view()), before, "the same streams");
+    assert_eq!(generations(headset.view()), before, "the same streams");
 }
