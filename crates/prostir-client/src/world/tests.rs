@@ -3212,9 +3212,7 @@ fn a_display_shown_later_goes_down_with_its_group() {
     let mirrors: Vec<(DisplayKey, Placement)> =
         [101, 102, 103].map(|n| (k(n), saved[&k(n)])).to_vec();
     let over = up_its_own(&mirror, height - 0.05);
-    for n in [103] {
-        sim.world.stream_ended(k(n));
-    }
+    sim.world.stream_ended(k(103));
     sim.world.switch_to(Some((
         PC,
         ProfileSwitch {

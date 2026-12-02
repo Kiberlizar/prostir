@@ -1917,7 +1917,9 @@ impl World {
                 self.save_layout();
             }
             (None, _) => {
-                warn!("the PC's own displays stand in a monitor, and no place below is clear: left")
+                warn!(
+                    "the PC's own displays stand in a monitor, and no place below is clear: left"
+                );
             }
             _ => {}
         }
