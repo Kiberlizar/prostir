@@ -45,6 +45,26 @@ const FAR: f32 = 20.0;
 /// How many pushes from the resized monitor one is that was not pushed.
 const STANDS: u32 = u32::MAX;
 
+/// Where those that make room begin a step.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Begin {
+    /// At their homes.
+    Home,
+    /// Where the last step that fitted left them; then each goes back towards its home
+    /// as far as it can (see [`Apart::back_home`]). For a monitor made smaller, where a
+    /// step from the homes finds no way (one pushed both ways by two): it gets smaller
+    /// all the same, and none of the others gets further from home.
+    Now,
+}
+
+/// Which ways one goes back towards where it goes (see [`Apart::back_home`]).
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum Ways {
+    Both,
+    Across,
+    Up,
+}
+
 /// What a monitor does in a step.
 #[derive(Debug, Clone, Copy, PartialEq)]
 pub enum Role {
@@ -239,6 +259,8 @@ struct Part<K> {
     moved: bool,
     /// Among those that stand now (see [`Apart::sync`]).
     here: bool,
+    /// Where it stood before it was tried nearer home (see [`Apart::back_home`]).
+    back: Placement,
 }
 
 impl<K> Part<K> {
@@ -381,6 +403,7 @@ impl<K: Key> Apart<K> {
                     check: false,
                     moved: false,
                     here: true,
+                    back: p,
                 });
                 joined = true;
                 continue;
@@ -455,15 +478,17 @@ impl<K: Key> Apart<K> {
     /// as one piece go together, but when one of them is resized itself or held. What may
     /// stay as it is, `rule` says. Whether all that fits, each one pushed where `fits`
     /// (its home, where it goes, its height over its width) lets it stand, with no more
-    /// work than allowed; where not, nothing changed.
+    /// work than allowed; where not, nothing changed. Where those that make room begin,
+    /// `begin` says.
     pub fn step(
         &mut self,
         rule: Rule,
         role: impl Fn(K, &Placement) -> Role,
         fits: impl Fn(&Placement, &Placement, f32) -> bool,
+        begin: Begin,
     ) -> bool {
         let known = self.contacts.len();
-        let done = self.work_out(rule, &role, &fits);
+        let done = self.work_out(rule, &role, &fits, begin);
         if done {
             for a in &mut self.parts {
                 a.now = a.at;
@@ -484,12 +509,14 @@ impl<K: Key> Apart<K> {
         rule: Rule,
         role: &impl Fn(K, &Placement) -> Role,
         fits: &impl Fn(&Placement, &Placement, f32) -> bool,
+        begin: Begin,
     ) -> bool {
         let (eye, mut pieces) = (self.frame.eye, true);
         let mut holding = false;
         for a in &mut self.parts {
             let role = role(a.id, &a.home);
             let to = match role {
+                Role::Free if begin == Begin::Now => a.now,
                 Role::Free => a.home,
                 Role::Goes(to) => to,
                 Role::Held { .. } => a.now,
@@ -538,7 +565,14 @@ impl<K: Key> Apart<K> {
                 continue;
             }
             let Some((by, gives)) = self.found(pieces, rule) else {
-                return self.work.get() <= self.allowed;
+                if self.work.get() > self.allowed {
+                    return false;
+                }
+                // It fits: what follows only takes them nearer home, within the work.
+                if begin == Begin::Now {
+                    self.back_home(pieces, rule, fits);
+                }
+                return true;
             };
             // Neither of two that stay where the hands have them gives way.
             if left == 0 || self.parts[gives].depth == 0 {
@@ -556,6 +590,107 @@ impl<K: Key> Apart<K> {
                 used: true,
             });
         }
+    }
+
+    /// Those that make room and stand away from their homes go back towards them as a
+    /// push would (round the eye, on a wall along it, and up or down): all of them
+    /// together, all the way, half of it, a quarter or an eighth; where none of those
+    /// fits, each with the piece it is of, the same, both ways at once, else only across
+    /// or only up or down. The first of those that puts none into anything it may not be
+    /// in and each within where it may stand. A try the work left cannot cover is not
+    /// begun.
+    fn back_home(
+        &mut self,
+        pieces: bool,
+        rule: Rule,
+        fits: &impl Fn(&Placement, &Placement, f32) -> bool,
+    ) {
+        let n = self.parts.len();
+        let free = |a: &Part<K>| !a.goes && !a.held;
+        if self.back_by(|parts, j| free(&parts[j]), rule, &[Ways::Both], fits) {
+            return;
+        }
+        for i in 0..n {
+            let a = &self.parts[i];
+            let piece = pieces && a.piece;
+            // A piece goes as one, with the first of it.
+            if !free(a) || (piece && self.parts[..i].iter().any(|b| b.piece)) {
+                continue;
+            }
+            let of = |parts: &[Part<K>], j: usize| j == i || (piece && parts[j].piece);
+            self.back_by(of, rule, &[Ways::Both, Ways::Across, Ways::Up], fits);
+        }
+    }
+
+    /// Those `of` says go back home together (see [`Apart::back_home`]), the ways
+    /// `ways` says. Whether they went.
+    fn back_by(
+        &mut self,
+        of: impl Fn(&[Part<K>], usize) -> bool,
+        rule: Rule,
+        ways: &[Ways],
+        fits: &impl Fn(&Placement, &Placement, f32) -> bool,
+    ) -> bool {
+        let (eye, n) = (self.frame.eye, self.parts.len());
+        let members = (0..n).filter(|&j| of(&self.parts, j)).count();
+        let away = |a: &Part<K>| a.at != a.home;
+        if !(0..n).any(|j| of(&self.parts, j) && away(&self.parts[j])) {
+            return false;
+        }
+        // Each pair they are looked at with, and what is seen of both.
+        let cost = members * n * 5;
+        for t in [1.0, 0.5, 0.25, 0.125] {
+            for &ways in ways {
+                if self.work.get() + cost > self.allowed {
+                    return false;
+                }
+                for j in 0..n {
+                    if of(&self.parts, j) {
+                        let (at, home) = (self.parts[j].at, self.parts[j].home);
+                        self.parts[j].back = at;
+                        let to = self.toward(at, home, t, ways);
+                        self.parts[j].put(to, eye);
+                    }
+                }
+                let fine = (0..n).filter(|&j| of(&self.parts, j)).all(|j| {
+                    let a = &self.parts[j];
+                    fits(&a.home, &a.at, a.px.aspect())
+                        && (0..n).all(|o| o == j || !self.trouble(j, o, rule, false))
+                });
+                if fine {
+                    return true;
+                }
+                for j in 0..n {
+                    if of(&self.parts, j) {
+                        let back = self.parts[j].back;
+                        self.parts[j].put(back, eye);
+                    }
+                }
+            }
+        }
+        false
+    }
+
+    /// `p` moved `t` of the way to `to` as pushes move one, the ways `ways` says: round
+    /// the eye (on a wall along it), and up or down; all the way both ways, just there.
+    fn toward(&self, p: Placement, to: Placement, t: f32, ways: Ways) -> Placement {
+        if t >= 1.0 && ways == Ways::Both {
+            return to;
+        }
+        let (a, b) = (
+            self.frame.to_local(p.position),
+            self.frame.to_local(to.position),
+        );
+        let across = if ways == Ways::Up {
+            0.0
+        } else if self.wall {
+            b.x - a.x
+        } else {
+            unwrap(azimuth(b.as_dvec3()) - azimuth(a.as_dvec3()), 0.0) as f32
+        };
+        let up = if ways == Ways::Across { 0.0 } else { b.y - a.y };
+        let p = along_row(p, &self.frame, self.wall, across * t, across * t);
+        lifted(p, &self.frame, up * t)
     }
 
     /// Two in each other's way, the one that gives way second: looked for from those

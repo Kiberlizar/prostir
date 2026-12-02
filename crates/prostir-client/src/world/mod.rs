@@ -33,7 +33,9 @@ use prostir_proto::state::{
 
 use crate::clarity::{self, Dev, Quality};
 use crate::ids::{DisplayKey, PcId, Target, Thing};
-use crate::layout::{self, Desk, Desktop, DesktopMemo, Hit, PixelSize, Placement, Ray, Role, Rule};
+use crate::layout::{
+    self, Begin, Desk, Desktop, DesktopMemo, Hit, PixelSize, Placement, Ray, Role, Rule,
+};
 use crate::pending::{Made, ProfileSwitch};
 use crate::persist::{Dirty, File};
 use crate::profiles::{self, Profile};
@@ -2546,6 +2548,7 @@ impl World {
         );
         // Of the group or held: those go along or are the hand's.
         let along = |k: DisplayKey| k == id || group.contains(&k) || self.slot_of(k).is_some();
+        let own = self.physical();
         seen && group.iter().all(|f| {
             let Some(was) = self.placements.get(f) else {
                 return true;
@@ -2554,6 +2557,19 @@ impl World {
             let bounds = self.bounds.loosened_for(was, aspect, head);
             let p = moved_along(was, before, after, scale);
             let at_first = moved_along(was, before, &taken, back);
+            // The PC's own displays go along as one piece however far away or wide they
+            // look, as the hand could take the row back: one of them far out of reach
+            // does not keep the row where it is. Not too near, nor too low, nor into
+            // another or over one all the same.
+            let bounds = if own.iter().any(|o| o.0 == *f) {
+                layout::Bounds {
+                    far_m: f32::INFINITY,
+                    angle: std::f32::consts::PI,
+                    ..bounds
+                }
+            } else {
+                bounds
+            };
             layout::within(&p, aspect, head, self.floor, &bounds)
                 && !self.worse_for(*f, (&at_first, &p), aspect, head, along)
         })
@@ -2645,6 +2661,21 @@ impl World {
             });
             if s.drag == Drag::Row && self.anchor_of(&group) == Some(id) {
                 group.retain(|f| *f != id);
+                // The PC's own displays go as one piece: one of them glued to the row
+                // takes the others along, glued to it or not, and those whose picture
+                // is away for now too (they come back where they stand).
+                let own = self.physical();
+                if group.iter().any(|f| own.iter().any(|p| p.0 == *f)) {
+                    for &(p, _) in own {
+                        if p != id
+                            && !group.contains(&p)
+                            && Some(p) != held
+                            && !self.groups[other].contains(&p)
+                        {
+                            group.push(p);
+                        }
+                    }
+                }
             } else {
                 group.clear();
             }
@@ -2961,7 +2992,7 @@ impl World {
                 };
                 let both = self.resizing == Some(id);
                 let wanted = self.wanted.filter(|_| both).unwrap_or(p.width);
-                if resized && p.width < before.width && self.resize_to(s, id, slot, p) {
+                if resized && p.width < before.width && self.shrink_to(s, id, slot, p) {
                     self.full = None;
                 } else if self.resize_to(s, id, slot, bounded(before.width, p)) {
                     // Moved, then as large as there is room for.
@@ -3097,6 +3128,18 @@ impl World {
     /// (or no further out of them than at home). `rule`: see `layout::Rule`.
     /// Whether it fits; where not, nothing moves.
     fn step(&mut self, id: DisplayKey, slot: Option<usize>, to: Placement, rule: Rule) -> bool {
+        self.step_from(id, slot, to, rule, Begin::Home)
+    }
+
+    /// [`World::step`], the others beginning where `begin` says.
+    fn step_from(
+        &mut self,
+        id: DisplayKey,
+        slot: Option<usize>,
+        to: Placement,
+        rule: Rule,
+        begin: Begin,
+    ) -> bool {
         let mut apart = std::mem::take(&mut self.apart);
         let group = slot.map_or(&[][..], |i| &self.groups[i]);
         let eye = self.center.0;
@@ -3120,6 +3163,7 @@ impl World {
                     let bounds = self.bounds.loosened_for(home, aspect, eye);
                     layout::within(p, aspect, eye, self.floor, &bounds)
                 },
+                begin,
             )
         });
         if fits {
@@ -3151,11 +3195,30 @@ impl World {
         self.step(id, slot, to, Rule::NoWorse)
     }
 
+    /// [`World::resize_to`] `to`, smaller than it stands. Where the others find no way
+    /// to that from their homes (one pushed both ways by two), they begin where they
+    /// stand and go as far back home as they can: a monitor made smaller is never kept
+    /// as large, and the others get no further from home. Two steps at most.
+    fn shrink_to(
+        &mut self,
+        s: &Settings,
+        id: DisplayKey,
+        slot: Option<usize>,
+        to: Placement,
+    ) -> bool {
+        if self.resize_to(s, id, slot, to) {
+            return true;
+        }
+        self.apart.allow(STEP_WORK);
+        self.step_from(id, slot, to, Rule::NoWorse, Begin::Now)
+    }
+
     /// [`World::resize_to`] `to`, larger than `from` where it stands; where there is no
     /// room for all of it, half the way from there to the size there was no room for,
     /// and so on in the next frames, until it is as large as there is room for. At a
     /// place where that is known nothing is tried, until it is moved or something else
-    /// is; two steps at most.
+    /// is; two steps at most. Smaller than `from`, it is tried every time, as
+    /// [`World::shrink_to`] does: what had no room once may have it as it gets smaller.
     fn grow(
         &mut self,
         s: &Settings,
@@ -3169,6 +3232,12 @@ impl World {
         const NEAR: f32 = 1e-5;
         const CLOSE: f32 = 0.0005;
         self.look_round(s, slot);
+        if to.width < from.width {
+            if self.shrink_to(s, id, slot, to) {
+                self.full = None;
+            }
+            return;
+        }
         let other = (0..2).any(|i| Some(i) != slot && self.held[i].is_some());
         let known = self.full.filter(|f| {
             !other
@@ -3428,6 +3497,14 @@ impl World {
                     }
                     stuck = true;
                 }
+                if let Some(i) = slot
+                    && !resized
+                    && !self.carries_all(s, id)
+                    && !self.in_resize()
+                    && let Some((taken, _)) = self.taken[i]
+                {
+                    moved |= self.clear_dropped(s, id, i, &taken);
+                }
                 if let Some(i) = slot {
                     self.groups[i].clear();
                     self.taken[i] = None;
@@ -3449,6 +3526,115 @@ impl World {
             self.taken[i] = None;
         }
         stuck
+    }
+
+    /// Monitor `id`, let go by hand `slot` (taken at `taken`) with the group it carries,
+    /// where one of them cuts into a display not of it that it did not cut into there,
+    /// the magnet having nowhere for it: monitors never cut into each other. Alone, it
+    /// is pushed just clear of what it is in, the others staying where they are; else
+    /// it goes back where it was taken, with its group, where nothing is in the way
+    /// there; else the others make room for it, as for one resized. Whether it moved;
+    /// where none of that can be, it stays cut (said in the log).
+    fn clear_dropped(
+        &mut self,
+        s: &Settings,
+        id: DisplayKey,
+        slot: usize,
+        taken: &Placement,
+    ) -> bool {
+        use prostir_layout::space::cuts;
+        let Some(now) = self.placements.get(&id).copied() else {
+            return false;
+        };
+        let group = self.groups[slot].clone();
+        // Where one of it stands, and how high, with `id` at `at`.
+        let member = |w: &Self, m: DisplayKey, at: &Placement| {
+            let p = if m == id {
+                *at
+            } else {
+                let scale = at.width / now.width.max(1e-3);
+                moved_along(w.placements.get(&m)?, &now, at, scale)
+            };
+            Some((p, p.width * w.aspect_of(m)))
+        };
+        // Whether, with `id` at `at`, one of it cuts into a display not of it (with
+        // `new`, one it did not cut into where taken).
+        let cutting = |w: &Self, at: &Placement, new: bool| {
+            w.sizes.iter().any(|&(other, pw, ph)| {
+                let Some(q) = w.placements.get(&other) else {
+                    return false;
+                };
+                if other == id || group.contains(&other) {
+                    return false;
+                }
+                let qh = q.width * ph as f32 / pw.max(1) as f32;
+                std::iter::once(id).chain(group.iter().copied()).any(|m| {
+                    let (Some((p, h)), Some((t, th))) = (member(w, m, at), member(w, m, taken))
+                    else {
+                        return false;
+                    };
+                    cuts(&p, h, q, qh) && !(new && cuts(&t, th, q, qh))
+                })
+            })
+        };
+        if !cutting(self, &now, true) {
+            return false;
+        }
+        self.apart.end();
+        if group.is_empty() && self.pushed_clear(s, id) {
+            return true;
+        }
+        if !cutting(self, taken, false) {
+            for m in &group {
+                if let Some((p, _)) = member(self, *m, taken) {
+                    self.placements.insert(*m, p);
+                }
+            }
+            self.placements.insert(id, *taken);
+            return true;
+        }
+        self.look_round(s, Some(slot));
+        self.apart.allow(4 * STEP_WORK);
+        let room = self.step(id, Some(slot), now, Rule::NoneCut);
+        self.apart.end();
+        if !room {
+            log::warn!("{id:?} let go cutting into another, with no room to put it apart");
+        }
+        room
+    }
+
+    /// Monitor `id` pushed just clear of what it cuts into, the others staying where
+    /// they are (see [`World::clear_dropped`]). Whether it could be.
+    fn pushed_clear(&mut self, s: &Settings, id: DisplayKey) -> bool {
+        self.look_round(s, None);
+        self.apart.allow(4 * STEP_WORK);
+        let mut apart = std::mem::take(&mut self.apart);
+        let eye = self.center.0;
+        let clear = apart.step(
+            Rule::NoneCut,
+            |k, home| {
+                if k == id {
+                    Role::Free
+                } else {
+                    Role::Goes(*home)
+                }
+            },
+            |home, p, aspect| {
+                let bounds = self.bounds.loosened_for(home, aspect, eye);
+                layout::within(p, aspect, eye, self.floor, &bounds)
+            },
+            Begin::Home,
+        );
+        if clear {
+            for (k, _, _, p) in apart.all() {
+                if let Some(at) = self.placements.get_mut(&k) {
+                    *at = p;
+                }
+            }
+        }
+        apart.end();
+        self.apart = apart;
+        clear
     }
 
     /// Every monitor the hands hold is let go (see [`World::let_go`]): the hands then
