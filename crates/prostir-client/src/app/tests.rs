@@ -453,7 +453,7 @@ fn locked_from_the_pc_and_the_menu() {
     );
     assert!(sim.m.hold(Thing::Menu).is_some(), "the menu is taken");
     sim.m.let_go(sim.now, Thing::Menu);
-    sim.menu(Action::MoveAll(false));
+    sim.menu(Action::Drag(crate::settings::Drag::One));
     assert!(!sim.m.settings().locked, "unlocked by the menu");
     assert!(sim.m.hold(thing).is_some(), "taken again");
     sim.m.let_go(sim.now, thing);
@@ -462,6 +462,46 @@ fn locked_from_the_pc_and_the_menu() {
     let fx = sim.take();
     assert_eq!(reply_of(&fx, 18), Some(&Outcome::Done));
     assert!(!sim.m.settings().locked);
+}
+
+/// How a hand moves monitors: one monitor at first; "Row", "All together" and "One
+/// monitor" are chosen in the menu and kept in the settings (with the lock, which
+/// they unlock); the PC's lock on and off leaves the way chosen as it was, and
+/// "Locked" in the menu is the PC's lock; the settings of a version before these four
+/// ways (`move-all`) read as they did.
+#[test]
+fn the_way_a_hand_moves_monitors_is_chosen_and_kept() {
+    use crate::settings::Drag;
+    let mut sim = Sim::new();
+    sim.connect(&[1, 2]);
+    assert_eq!(sim.m.settings().drag, Drag::One, "one monitor at first");
+    let kept = |sim: &mut Sim| {
+        let mut text = String::new();
+        sim.m.write_file(persist::File::Settings, &mut text);
+        text
+    };
+    for (drag, word) in [(Drag::Row, "row"), (Drag::All, "all"), (Drag::One, "one")] {
+        sim.menu(Action::Drag(drag));
+        assert_eq!(sim.m.settings().drag, drag);
+        assert!(!sim.m.settings().locked);
+        assert!(kept(&mut sim).contains(&format!("drag {word}\n")));
+    }
+    // Locked from the PC, and not any more: the way chosen before is the way again.
+    sim.menu(Action::Drag(Drag::Row));
+    sim.command(30, Command::Lock { on: true });
+    assert!(sim.m.settings().locked);
+    assert_eq!(sim.m.settings().drag, Drag::Row, "kept under the lock");
+    sim.command(31, Command::Lock { on: false });
+    assert!(!sim.m.settings().locked);
+    assert_eq!(sim.m.settings().drag, Drag::Row);
+    // "Locked" in the menu is the same lock; a way chosen after it unlocks.
+    sim.menu(Action::Lock(true));
+    assert!(sim.m.settings().locked);
+    sim.menu(Action::Drag(Drag::All));
+    assert!(!sim.m.settings().locked && sim.m.settings().drag == Drag::All);
+    // A file from before the four ways.
+    let old = Settings::parse("move-all on\nlocked off\n");
+    assert_eq!((old.drag, old.locked), (Drag::All, false));
 }
 
 /// Scenario 9: a hundred changes in a pass are one save of each file changed, said at
@@ -3305,6 +3345,98 @@ fn auto_in_profiles_and_new_monitors() {
     assert!(
         matches!(&asked[..], [(_, Request::AddDisplay { mode })] if mode.scale == want),
         "{want}: {asked:?}"
+    );
+}
+
+/// 2026-12-02, the owner (in the headset): the mirror of the PC's HDMI display stood
+/// where it was when another profile was switched to, while the monitors moved. A
+/// profile saved with the mirror shown keeps its place, as the monitors' (in the same
+/// frame), and a switch puts it back; one saved before (no place for it) leaves it
+/// where it is; a display of the profile the PC does not have is skipped, and the
+/// profile keeps the place it has for it.
+#[test]
+fn a_profile_switch_puts_the_mirror_where_it_was_saved() {
+    use crate::interaction::Scene as _;
+    let mut sim = Sim::new();
+    sim.connect(&[1]);
+    sim.limits(2, false);
+    let hdmi = physical(117, "HDMI-A-1", false, true, [0, 0, 1920, 1080]);
+    sim.list_with(vec![hdmi]);
+    sim.stream(117, Gen(1), (1920, 1080));
+    sim.frames(Duration::from_secs(1));
+    sim.take();
+    let mirror = Thing::Display(k(117));
+    let move_by = |sim: &mut Sim, by: Vec3| {
+        let at = sim.m.hold(mirror).expect("taken");
+        sim.m.drag(
+            mirror,
+            Placement {
+                position: at.position + by,
+                ..at
+            },
+            Vec3::ZERO,
+        );
+        sim.m.let_go(sim.now, mirror);
+        sim.frames(Duration::from_secs(1));
+    };
+    // Put to the right, and saved so.
+    move_by(&mut sim, Vec3::new(0.7, 0.0, 0.0));
+    let saved_at = *sim.m.world().placement(k(117)).expect("placed");
+    sim.menu(Action::NewProfile);
+    let profile = sim.m.profiles()[0].clone();
+    assert_eq!(profile.shown, [k(117)]);
+    assert_eq!(profile.shown_places.len(), 1, "its place is kept");
+    // Then to the left, and the profile switched to: the PC makes monitor 5 again.
+    move_by(&mut sim, Vec3::new(-1.5, 0.0, 0.0));
+    let left = *sim.m.world().placement(k(117)).expect("placed");
+    assert!(left.position.distance(saved_at.position) > 1.0);
+    let switch = |sim: &mut Sim, id: u32| {
+        sim.take();
+        sim.menu(Action::ApplyProfile(0));
+        let asked = requests(&sim.take());
+        let [(req, Request::SetDisplays { shown_physical, .. })] = asked.as_slice() else {
+            panic!("{asked:?}")
+        };
+        assert_eq!(*shown_physical, [DisplayId(117)]);
+        sim.reply(
+            *req,
+            Outcome::Ids {
+                ids: vec![DisplayId(id)],
+            },
+        );
+        sim.frames(Duration::from_secs(1));
+    };
+    switch(&mut sim, 5);
+    let back = *sim.m.world().placement(k(117)).expect("placed");
+    assert!(
+        back.position.distance(saved_at.position) < 1e-4,
+        "where it was saved"
+    );
+
+    // An older profile has no place for it: the mirror stays where it is.
+    sim.m.profiles[0].shown_places.clear();
+    move_by(&mut sim, Vec3::new(-0.4, 0.0, 0.0));
+    let here = *sim.m.world().placement(k(117)).expect("placed");
+    switch(&mut sim, 6);
+    let after = *sim.m.world().placement(k(117)).expect("placed");
+    assert!(
+        after.position.distance(here.position) < 1e-4,
+        "left where it is"
+    );
+
+    // A display the PC does not have (any more): skipped, its place kept.
+    let gone = k(150);
+    sim.m.profiles[0].shown.push(gone);
+    sim.m.profiles[0].shown_places.push((gone, saved_at));
+    sim.m.profiles[0].shown_places.push((k(117), saved_at));
+    switch(&mut sim, 7);
+    assert!(sim.m.world().placement(gone).is_none(), "skipped");
+    let back = *sim.m.world().placement(k(117)).expect("placed");
+    assert!(back.position.distance(saved_at.position) < 1e-4);
+    assert_eq!(
+        sim.m.profiles()[0].shown_places.len(),
+        2,
+        "kept in the profile"
     );
 }
 

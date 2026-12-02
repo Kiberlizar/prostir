@@ -5,6 +5,7 @@ use prostir_proto::request::{Primary, Request};
 use prostir_proto::state::{self, DisplayId};
 
 use super::super::{CONFIRM_FOR, Model};
+use crate::ids::DisplayKey;
 use crate::note::Note;
 use crate::pending::ProfileSwitch;
 use crate::persist;
@@ -21,12 +22,13 @@ impl Model {
                     return;
                 };
                 // The PC's own displays the profile showed that this PC has.
-                let shown_physical: Vec<DisplayId> = p
+                let shown_here: Vec<DisplayKey> = p
                     .shown
                     .iter()
-                    .filter(|k| self.display(**k).is_some_and(state::Display::is_physical))
-                    .map(|k| k.id)
+                    .copied()
+                    .filter(|k| self.display(*k).is_some_and(state::Display::is_physical))
                     .collect();
+                let shown_physical: Vec<DisplayId> = shown_here.iter().map(|k| k.id).collect();
                 let req = self.request(
                     Request::SetDisplays {
                         modes: p.monitors.clone(),
@@ -39,9 +41,16 @@ impl Model {
                 // background, the curve and the preset are not the profile's: they stay.
                 let pc = self.session.main();
                 self.world.switch_to(pc.zip(req).map(|(pc, req)| {
+                    // Only the displays that are shown again have a place to take.
+                    let shown_places = p
+                        .shown_places
+                        .into_iter()
+                        .filter(|(k, _)| shown_here.contains(k))
+                        .collect();
                     let switch = ProfileSwitch {
                         frame: p.frame,
                         rows: p.rows,
+                        shown_places,
                         ..ProfileSwitch::new(req, p.places)
                     };
                     (pc, switch)

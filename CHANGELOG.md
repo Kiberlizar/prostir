@@ -114,6 +114,11 @@
   build has its monitors where they were in the room, as before, and its rows start
   afresh instead of following the profile before: save it again once it stands as you
   like.
+- A profile also keeps where the PC's own displays it shows (the mirror of a monitor
+  or the laptop's panel) stood, so switching to it brings them back with the monitors
+  instead of leaving them behind. A display the PC no longer has is skipped, and one
+  shown only later takes its place when it appears. A profile saved before leaves them
+  where they are.
 - The PC desktop matches the headset in every direction: the mouse, and a window you
   drag across, go from one monitor to the next where the two meet in the headset,
   sideways and up or down. A monitor you hung higher on purpose is just as much higher
@@ -288,16 +293,22 @@
 - "Reset" beside "Layout" on the Monitors page (press twice) and `prostir ctl reset`
   put the monitors back as the layout places them, in front of you, at their standard
   size.
-- With "Stick together" on, monitors that stick together are a group. Taking the
-  group's main monitor (the PC's main display, else the one nearest the middle) carries
-  the whole group around you as you see it, its seams kept; taking another monitor of
-  it takes that one alone, and the other hand can take one out of a group the first
-  hand carries. A group let go next to another monitor sticks to it as one piece,
-  never into or over a monitor.
+- With "Stick together" on and Drag set to Row, monitors that stick together are a
+  group. Taking the group's main monitor (the PC's main display, else the one nearest
+  the middle) carries the whole group around you as you see it, its seams kept; taking
+  another monitor of it takes that one alone, and the other hand can take one out of a
+  group the first hand carries. A group let go next to another monitor sticks to it as
+  one piece, never into or over a monitor.
 - A monitor you carry to one of nearly its size (less than 15 % apart) takes its
   height, or above or below it its width; while you carry it, its outline at that size
   shows where it goes. A monitor you resized, took and let go where it stands, or moved
   along those it was glued to keeps its size, and so do the PC's own displays.
+- Drag on the Monitors page has four choices: One monitor takes only the monitor you
+  grab, even when it is the main one of a row (before, the main monitor took the whole
+  row with it); Row does what One monitor did before; All together; and Locked. One
+  monitor is the default. Settings of earlier versions keep their meaning (Locked and
+  All together stay), and the rest become One monitor. Nothing ever cuts into another
+  monitor, whichever you choose.
 - "Drag: Locked" on the Monitors page, `prostir ctl lock on|off` (the D-Bus `Lock` and
   the MCP `lock`) keep the monitors where they are: no hand or controller moves one, a
   monitor in a hand is let go, and the headset says so. The menu and the keyboard window

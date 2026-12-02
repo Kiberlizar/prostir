@@ -35,7 +35,7 @@ use crate::layout::{self, Desk, Desktop, DesktopMemo, Hit, PixelSize, Placement,
 use crate::pending::{Made, ProfileSwitch};
 use crate::persist::{Dirty, File};
 use crate::profiles::{self, Profile};
-use crate::settings::{Preset, Settings};
+use crate::settings::{Drag, Preset, Settings};
 use crate::{physical, ui};
 
 /// The menu's width in the room (see [`panel_width`]).
@@ -1747,12 +1747,19 @@ impl World {
                 )
             })
             .collect();
+        let desk = self.cinema.then(|| self.desk.arrangement());
+        // The PC's own displays stand in the same arrangement as the monitors.
+        let kept = desk.unwrap_or(&live);
+        let shown = shown
+            .into_iter()
+            .map(|k| (k, kept.placements.get(&k).copied()))
+            .collect();
         Profile::of(
             &monitors,
             self.primary(),
             shown,
             &live,
-            self.cinema.then(|| self.desk.arrangement()),
+            desk,
             self.sent_rows(),
         )
     }
@@ -1764,6 +1771,26 @@ impl World {
         let (pc, switch) = switch.unzip();
         self.switch = switch;
         self.switch_pc = pc;
+    }
+
+    /// The PC's own displays a profile put in their places (`shown`, as saved around its
+    /// `frame`) that PC `pc` lists as its own now, around the center `at`. A display it
+    /// does not have (unplugged for good, forgotten by the PC) is skipped: the profile
+    /// keeps its place, the arrangement has none for it.
+    fn displays_standing(
+        &self,
+        pc: Option<PcId>,
+        shown: &[(DisplayKey, Placement)],
+        frame: Option<profiles::ProfileFrame>,
+        at: (Vec3, f32),
+    ) -> Vec<(DisplayKey, Placement)> {
+        shown
+            .iter()
+            .filter(|(k, _)| {
+                Some(k.pc) == pc && self.listed.get(k).is_some_and(|l| l.kind == Kind::Physical)
+            })
+            .map(|&(k, p)| (k, profiles::stand(p, frame, at)))
+            .collect()
     }
 
     /// A profile is being switched to.
@@ -1778,14 +1805,19 @@ impl World {
     }
 
     /// The PC made a profile's monitors (`ids`, in the order of its monitors): they
-    /// take the profile's places, or, for a profile without places, the layout of the
-    /// preset once all of them stream. In cinema the profile's places become the desk
-    /// arrangement under the cinema view, shown once cinema ends.
+    /// take the profile's places, and with them the PC's own displays the profile
+    /// shows, at the places it kept for them (a display it did not keep one for stays
+    /// where it is, and a display it has no place for any more is skipped). A profile
+    /// without places gets the layout of the preset once all monitors stream. In
+    /// cinema the profile's places become the desk arrangement under the cinema view,
+    /// shown once cinema ends.
     pub fn profile_made(&mut self, ids: Vec<DisplayKey>, s: &Settings, gaze: Vec3, now: Instant) {
+        let pc = self.switch_pc;
         let Some(switch) = &mut self.switch else {
             return;
         };
         let (frame, rows) = (switch.frame, switch.rows.clone());
+        let shown = std::mem::take(&mut switch.shown_places);
         let radius = frame.map_or(layout::RADIUS, |f| f.radius);
         match switch.made(ids, now) {
             Made::Places(made) if self.cinema => {
@@ -1796,6 +1828,9 @@ impl World {
                 for (id, p) in placed {
                     desk.placements.insert(id, p);
                     desk.sizes.remove(&id);
+                }
+                for (id, p) in self.displays_standing(pc, &shown, frame, at) {
+                    desk.placements.insert(id, p);
                 }
                 let tilt = frame.map_or(desk.tilt, |f| f.tilt);
                 self.desk
@@ -1811,6 +1846,12 @@ impl World {
                 for (id, p) in placed {
                     self.placements.insert(id, p);
                     self.placed_for.remove(&id);
+                }
+                // The PC's own displays too, by the same center: one snapshot with the
+                // monitors. One shown only now (its stream not started) keeps its place
+                // until it does.
+                for (id, p) in self.displays_standing(pc, &shown, frame, self.center) {
+                    self.placements.insert(id, p);
                 }
                 self.radius = radius;
                 // The profile's arrangement is seen as it was, whatever the preset.
@@ -2366,9 +2407,9 @@ impl World {
     // ---- Hands ----
 
     /// Whether the whole arrangement goes along with monitor `id` in a hand, as one
-    /// piece ("Move all together": monitors and the laptop screen, not window panels).
+    /// piece ("All together": monitors and the laptop screen, not window panels).
     fn carries_all(&self, s: &Settings, id: DisplayKey) -> bool {
-        s.move_all && !self.cinema && !self.is_window(id) && self.streams.contains_key(&id)
+        s.drag == Drag::All && !self.cinema && !self.is_window(id) && self.streams.contains_key(&id)
     }
 
     /// `after`, where monitor `id` goes from `before` in a hand, at a size what goes
@@ -2544,16 +2585,24 @@ impl World {
             .map(|(_, id)| id)
     }
 
-    /// Hand `slot` takes monitor `id`: the rest of the group glued to it goes along
-    /// when it is the group's anchor (see [`World::anchor_of`]); another monitor of a
-    /// group goes alone, and what the other hand carries is not of its group. Groups
-    /// only with the magnet on, without "move all together", not in cinema.
+    /// Hand `slot` takes monitor `id`. With "Row" the rest of the group glued to it goes
+    /// along when it is the group's anchor (see [`World::anchor_of`]); another monitor
+    /// of a group goes alone, and what the other hand carries is not of its group. With
+    /// "One monitor" it is always alone: the group it is glued to is only worked out for
+    /// what the magnet must not do to it (resize it to the size of a neighbour it came
+    /// out of the row of), and none of it moves. Groups only with the magnet on, without
+    /// "All together", not in cinema.
     fn take_group(&mut self, s: &Settings, id: DisplayKey, slot: usize) {
         let mut group = std::mem::take(&mut self.groups[slot]);
         group.clear();
         let mut same = std::mem::take(&mut self.same_size[slot]);
         same.clear();
-        if s.magnet && !s.move_all && !self.cinema && !self.is_window(id) && self.streams(id) {
+        if s.magnet
+            && s.drag != Drag::All
+            && !self.cinema
+            && !self.is_window(id)
+            && self.streams(id)
+        {
             layout::glued_group(
                 &self.placements,
                 &self.sizes,
@@ -2572,7 +2621,7 @@ impl World {
                     && !window(&self.listed, *f)
                     && self.streams.contains_key(f)
             });
-            if self.anchor_of(&group) == Some(id) {
+            if s.drag == Drag::Row && self.anchor_of(&group) == Some(id) {
                 group.retain(|f| *f != id);
             } else {
                 group.clear();
@@ -2629,7 +2678,7 @@ impl World {
         if self.in_resize() {
             self.moving.extend(self.apart.moved());
         }
-        let carrying = s.move_all
+        let carrying = s.drag == Drag::All
             && !self.cinema
             && self
                 .moving
@@ -2686,7 +2735,7 @@ impl World {
         // panels float on their own.
         if self.cinema
             || !s.magnet
-            || s.move_all
+            || s.drag == Drag::All
             || self.tilt != 0.0
             || self.is_window(id)
             || !self.streams.contains_key(&id)

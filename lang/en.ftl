@@ -851,6 +851,7 @@ headset-follow-head = Follow my head
 headset-magnet = Stick together
 headset-drag = Drag
 headset-drag-one = One monitor
+headset-drag-row = Row
 headset-drag-all = All together
 headset-drag-locked = Locked
 headset-cinema-screen = Cinema screen

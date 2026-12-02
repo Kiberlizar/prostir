@@ -41,7 +41,7 @@ use prostir::net::NetEvent;
 use prostir::outbox::{Lanes, Outbox};
 use prostir::platform::store::Store as _;
 use prostir::session::NetCmd;
-use prostir::settings::Settings;
+use prostir::settings::{Drag, Settings};
 use prostir::ui::Action;
 use prostir::view::View;
 use prostir::view::fx::{Effects, Loaded};
@@ -541,7 +541,8 @@ fn connected_with(layers_max: u8, change: impl FnOnce(&mut Start)) -> Loop {
 /// One test, so nothing else runs on this thread between the counts.
 #[test]
 fn a_frame_takes_no_memory() {
-    let mut l = connected(16);
+    // The way that carries a row along with its main monitor.
+    let mut l = connected_with(16, |start| start.settings.drag = Drag::Row);
     let target =
         l.m.world()
             .shown(DisplayKey::new(PC, DisplayId(1)))

@@ -356,7 +356,7 @@ impl Trial {
     /// cuts into nothing as dropped: what it came to. The anchor of a group carries the
     /// group (step 8.5): then the group as dropped cuts into nothing, and the monitor
     /// it is dropped by is not of it.
-    fn drop_near(&mut self, rng: &mut Lcg) -> Option<String> {
+    fn drop_near(&mut self, rng: &mut Lcg, drag: Drag) -> Option<String> {
         let ms = self.monitors();
         if ms.len() < 2 {
             return None;
@@ -392,11 +392,15 @@ impl Trial {
             rotation: (turn * op.rotation).normalize(),
             width: mp.width,
         };
+        let before = self.sim.world.placements.clone();
         let sim = &mut self.sim;
         sim.s.magnet = true;
-        sim.s.move_all = false;
+        sim.s.drag = drag;
         sim.world.hold(Thing::Display(k(m)), &sim.s)?;
         let group: Vec<u32> = sim.world.groups.iter().flatten().map(|f| f.id.0).collect();
+        if drag == Drag::One {
+            assert!(group.is_empty(), "taken alone, with {group:?}");
+        }
         // Carrying a group, it turns round the eye as it goes.
         let p = if group.is_empty() {
             p
@@ -438,10 +442,35 @@ impl Trial {
         let sim = &mut self.sim;
         sim.world.drag(&sim.s, Thing::Display(k(m)), p, sim.head.0);
         let stuck = sim.world.let_go(Thing::Display(k(m)), &sim.s, sim.now);
+        if drag == Drag::One {
+            self.others_stayed(m, &before);
+        }
         Some(format!(
             "drop {m} by {o} with {group:?} (side {side}, along {along:.2}, gap {gap:.3}, \
              stuck {stuck})"
         ))
+    }
+
+    /// Monitor `m` was carried alone (one monitor): none of the others moved from where
+    /// they were (`before`), the rest of its row included. What moved goes into `torn`.
+    fn others_stayed(&mut self, m: u32, before: &HashMap<DisplayKey, Placement>) {
+        for (key, was) in before {
+            let Some(now) = self.sim.world.placement(*key).filter(|_| key.id.0 != m) else {
+                continue;
+            };
+            // The turn as how far its sides went (acos of a dot near 1 is all noise).
+            let turned = (now.rotation * Vec3::X)
+                .distance(was.rotation * Vec3::X)
+                .max((now.rotation * Vec3::Y).distance(was.rotation * Vec3::Y));
+            let apart = now
+                .position
+                .distance(was.position)
+                .max(turned)
+                .max((now.width - was.width).abs());
+            if apart > 1e-4 {
+                self.torn.push((m, key.id.0, apart));
+            }
+        }
     }
 
     /// Monitors added: `twice`, a second asked before the first one's picture comes.
@@ -549,17 +578,20 @@ impl Trial {
     /// it, each of it standing to the anchor as it stood, through the drag and the
     /// magnet (its seams kept; what is not kept goes into `torn`). A carry whose anchor
     /// cuts into or hides another as dragged is put back: where a hand puts it is its own.
-    fn carry(&mut self, rng: &mut Lcg) -> Option<String> {
+    fn carry(&mut self, rng: &mut Lcg, drag: Drag) -> Option<String> {
         let ms = self.monitors();
         let m = ms[rng.below(ms.len())];
         let before = self.sim.world.placements.clone();
         let sim = &mut self.sim;
         sim.s.magnet = true;
-        sim.s.move_all = false;
+        sim.s.drag = drag;
         let from = sim.world.hold(Thing::Display(k(m)), &sim.s)?;
         // As taken (a monitor still easing goes on from where it is drawn).
         let held_at = sim.world.placements.clone();
         let group: Vec<u32> = sim.world.groups.iter().flatten().map(|f| f.id.0).collect();
+        if drag == Drag::One {
+            assert!(group.is_empty(), "taken alone, with {group:?}");
+        }
         let eye = sim.head.0;
         let (yaw, pitch) = ((rng.f() - 0.5) * 1.2, (rng.f() - 0.5) * 0.5);
         let reach = 1.0 + (rng.f() - 0.5) * 0.3;
@@ -584,21 +616,23 @@ impl Trial {
             Some((q, self.height(n, &q)))
         };
         // Only where the hand put the anchor: what it carries along is the app's.
-        let troubles = moved
-            .iter()
-            .take(1)
-            .filter_map(|&a| shown(a, &self.sim.world))
-            .any(|(p, ph)| {
-                self.list
-                    .iter()
-                    .filter(|d| !moved.contains(&d.id.0))
-                    .filter_map(|d| shown(d.id.0, &self.sim.world))
-                    .any(|(q, qh)| {
-                        cut(&p, ph, &q, qh)
-                            || hidden_by(eye, (&p, ph), (&q, qh)) > HIDDEN
-                            || hidden_by(eye, (&q, qh), (&p, ph)) > HIDDEN
-                    })
-            });
+        // (With all together, the rest goes along: nothing stays to be in its way.)
+        let troubles = drag != Drag::All
+            && moved
+                .iter()
+                .take(1)
+                .filter_map(|&a| shown(a, &self.sim.world))
+                .any(|(p, ph)| {
+                    self.list
+                        .iter()
+                        .filter(|d| !moved.contains(&d.id.0))
+                        .filter_map(|d| shown(d.id.0, &self.sim.world))
+                        .any(|(q, qh)| {
+                            cut(&p, ph, &q, qh)
+                                || hidden_by(eye, (&p, ph), (&q, qh)) > HIDDEN
+                                || hidden_by(eye, (&q, qh), (&p, ph)) > HIDDEN
+                        })
+                });
         if troubles {
             self.sim.world.placements = before;
             self.sim.world.cancel_holds(&self.sim.s);
@@ -607,6 +641,9 @@ impl Trial {
         self.dropped = moved;
         let sim = &mut self.sim;
         let stuck = sim.world.let_go(Thing::Display(k(m)), &sim.s, sim.now);
+        if drag == Drag::One {
+            self.others_stayed(m, &before);
+        }
         // Each of the group as it stood to the anchor, in the anchor's own terms.
         let to_anchor = |a: &Placement, f: &Placement| {
             let inv = a.rotation.inverse();
@@ -665,7 +702,12 @@ impl Trial {
         };
         let both = rng.f() < 0.7;
         self.sim.s.magnet = rng.f() < 0.5;
-        self.sim.s.move_all = rng.f() < 0.1;
+        // All together now and then; else a row carried or one monitor alone.
+        self.sim.s.drag = match rng.f() {
+            f if f < 0.1 => Drag::All,
+            f if f < 0.5 => Drag::One,
+            _ => Drag::Row,
+        };
         let (eye, thing) = (self.sim.head.0, Thing::Display(k(m)));
         let from = self.sim.world.hold(thing, &self.sim.s)?;
         let group: Vec<u32> = self
@@ -686,7 +728,7 @@ impl Trial {
         let (mut begun, mut carried) = (both, false);
         let was_larger = self.larger;
         self.one_resized |= m > 100 || group.iter().any(|f| *f > 100);
-        let whole = self.sim.s.move_all || !group.is_empty();
+        let whole = self.sim.s.drag == Drag::All || !group.is_empty();
         let mut seen_before = resize::depths(self);
         let mut targets: Vec<(f32, (f32, f32))> = (0..3)
             .map(|_| {
@@ -799,8 +841,8 @@ impl Trial {
         }
         if !self.resized.is_empty() {
             return Some(format!(
-                "resize {m} (both {both}, all {}, group {group:?}): {done:?}",
-                self.sim.s.move_all
+                "resize {m} (both {both}, drag {:?}, group {group:?}): {done:?}",
+                self.sim.s.drag
             ));
         }
         let hidden = hid(self);
@@ -823,8 +865,9 @@ impl Trial {
         self.new_cuts(&cut_before, "let go");
         let sim = &self.sim;
         Some(format!(
-            "resize {m} (both {both}, group {group:?}, magnet {}, all {}, stuck {stuck}): {done:?}",
-            sim.s.magnet, sim.s.move_all
+            "resize {m} (both {both}, group {group:?}, magnet {}, drag {:?}, stuck {stuck}): \
+             {done:?}",
+            sim.s.magnet, sim.s.drag
         ))
     }
 
@@ -866,6 +909,8 @@ impl Trial {
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 enum Step {
     Drop,
+    /// The same with "One monitor": the monitor alone, even the anchor of a row.
+    DropOne,
     Add,
     AddTwice,
     Swap,
@@ -873,6 +918,9 @@ enum Step {
     LineUp,
     PcDisplays,
     Carry,
+    CarryOne,
+    /// The same with "All together": the whole arrangement goes with the monitor.
+    CarryAll,
     Resize,
     /// Laid out on a wall, or lying down (overhead).
     Wall,
@@ -909,18 +957,32 @@ fn holds_through_on(ppd: Option<f32>, sizes: &'static [(u32, u32)], steps: &[Ste
         }
         for _ in 0..6 {
             let kind = steps[rng.below(steps.len())];
-            let dropped = matches!(kind, Step::Drop | Step::Carry);
-            let looked = matches!(kind, Step::Drop | Step::Add | Step::AddTwice | Step::Carry);
+            let dropped = matches!(
+                kind,
+                Step::Drop | Step::DropOne | Step::Carry | Step::CarryOne
+            );
+            let looked = matches!(
+                kind,
+                Step::Drop
+                    | Step::DropOne
+                    | Step::Add
+                    | Step::AddTwice
+                    | Step::Carry
+                    | Step::CarryOne
+            );
             let hidden_before = if looked { desk.hiding() } else { Vec::new() };
             let step = match kind {
-                Step::Drop => desk.drop_near(&mut rng),
+                Step::Drop => desk.drop_near(&mut rng, Drag::Row),
+                Step::DropOne => desk.drop_near(&mut rng, Drag::One),
                 Step::Add => desk.add(&mut rng, false),
                 Step::AddTwice => desk.add(&mut rng, true),
                 Step::Swap => desk.swap(&mut rng),
                 Step::Refit => desk.refit(&mut rng),
                 Step::LineUp => desk.line_up(),
                 Step::PcDisplays => desk.show_pc_displays(&mut rng),
-                Step::Carry => desk.carry(&mut rng),
+                Step::Carry => desk.carry(&mut rng, Drag::Row),
+                Step::CarryOne => desk.carry(&mut rng, Drag::One),
+                Step::CarryAll => desk.carry(&mut rng, Drag::All),
                 Step::Resize => desk.resize(&mut rng),
                 Step::Wall => desk.preset(Preset::Wall),
                 Step::Overhead => desk.preset(Preset::Overhead),
@@ -1013,6 +1075,37 @@ fn groups_carried_keep_their_seams_on_many_desks() {
     for preset in [Step::Wall, Step::Overhead] {
         holds_through(&[preset, Step::Carry, Step::Carry], 200);
     }
+}
+
+/// "One monitor" takes the monitor alone, the anchor of a row (the main monitor) too:
+/// carried round the eye and let go with the magnet, or dropped next to another, on many
+/// desks (rows, stacks, wide monitors, the PC's own displays shown, a wall, lying
+/// down, and a headset of 25 pixels a degree), no other monitor moves at all, the rest of
+/// its row stays, and none cuts into another or hides one it did not.
+#[test]
+fn one_monitor_taken_alone_moves_nothing_else_on_many_desks() {
+    for ppd in [None, Some(25.0)] {
+        holds_through_on(ppd, &SIZES, &[Step::CarryOne, Step::DropOne], 500);
+        holds_through_on(ppd, &WIDE, &[Step::CarryOne, Step::DropOne], 200);
+    }
+    holds_through(&[Step::PcDisplays, Step::CarryOne, Step::DropOne], 300);
+    // Mixed with the row's way: the one takes none of the other's choices along.
+    holds_through(
+        &[Step::Carry, Step::CarryOne, Step::Drop, Step::DropOne],
+        300,
+    );
+    for preset in [Step::Wall, Step::Overhead] {
+        holds_through(&[preset, Step::CarryOne, Step::CarryOne], 200);
+    }
+}
+
+/// "All together" carries the whole arrangement as one piece, so nothing in it cuts into
+/// another: monitors and the PC's own displays, on many desks, round the eye, nearer and
+/// further, as the others are not touched by anything else.
+#[test]
+fn all_together_cuts_into_nothing_on_many_desks() {
+    holds_through(&[Step::CarryAll], 300);
+    holds_through(&[Step::CarryAll, Step::PcDisplays], 200);
 }
 
 /// Monitors arriving one by one each go next to the others, and none goes through
@@ -1656,7 +1749,7 @@ fn reset_size_cuts_into_nothing_on_many_desks() {
                 2 => desk.resize(&mut rng),
                 _ => desk.refit(&mut rng),
             });
-            desk.sim.s.move_all = false;
+            desk.sim.s.drag = Drag::Row;
             desk.sim.after(1000);
         }
         let sim = &mut desk.sim;

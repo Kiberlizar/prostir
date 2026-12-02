@@ -19,7 +19,7 @@ use crate::ids::DisplayKey;
 use crate::lang::{Language, Moment, Texts};
 use crate::note::{Kind, Note};
 use crate::platform::store::UpdateHint;
-use crate::settings::{Background, Curve, HandMode, Preset, Settings, Sky};
+use crate::settings::{Background, Curve, Drag, HandMode, Preset, Settings, Sky};
 
 pub const WIDTH: u32 = 1280;
 pub const HEIGHT: u32 = 960;
@@ -497,8 +497,8 @@ pub enum Action {
     Follow(bool),
     /// A monitor let go almost against another sticks to it.
     Magnet(bool),
-    /// Dragging one monitor moves the whole arrangement.
-    MoveAll(bool),
+    /// How a hand moves monitors (and they are not locked then).
+    Drag(Drag),
     /// "Locked": the monitors stay where they are, no hand takes one.
     Lock(bool),
     /// Put the PC's active window on a panel of its own.
@@ -2128,7 +2128,7 @@ impl Panel {
                 monitor_list(s, items, lx, lw, top - 12.0);
                 in_column(&mut items[at..], lx, lw);
                 let right = items.len();
-                build_monitor_options(s, items, rx, rw, top);
+                build_monitor_options(s, items, rx, rw, top, &|t| self.measured(t, 19.0, true));
                 in_column(&mut items[right..], rx, rw);
             }
             Tab::Profiles => {
@@ -3432,6 +3432,20 @@ fn segmented(
     title: &str,
     options: Vec<(&str, Action, bool, bool)>,
 ) {
+    segmented_by(items, x, w, y, title, options, None);
+}
+
+/// [`segmented`] with the buttons as wide as `wanted` (one width each) say, in
+/// proportion, where labels of very different lengths share a row.
+fn segmented_by(
+    items: &mut Vec<Item>,
+    x: f32,
+    w: f32,
+    y: &mut f32,
+    title: &str,
+    options: Vec<(&str, Action, bool, bool)>,
+    wanted: Option<&[f32]>,
+) {
     if !title.is_empty() {
         items.push(text_in(w, text(x, *y, 21.0, true, SECTION, title)));
         *y += 18.0;
@@ -3439,9 +3453,17 @@ fn segmented(
         *y -= 30.0;
     }
     let n = options.len() as f32;
-    let bw = (w - 10.0 * (n - 1.0)) / n;
-    for (i, (label, action, selected, enabled)) in options.into_iter().enumerate() {
-        let r = rect(x + i as f32 * (bw + 10.0), *y, bw, 48.0);
+    let room = w - 10.0 * (n - 1.0);
+    let wanted: Vec<f32> = match wanted {
+        Some(wanted) if wanted.len() == options.len() => wanted.to_vec(),
+        _ => vec![1.0; options.len()],
+    };
+    let total: f32 = wanted.iter().sum();
+    let mut at = x;
+    for ((label, action, selected, enabled), want) in options.into_iter().zip(wanted) {
+        let bw = room * want / total;
+        let r = rect(at, *y, bw, 48.0);
+        at += bw + 10.0;
         let style = match (enabled, selected) {
             (false, _) => Style::Disabled,
             (true, true) => Style::Selected,
@@ -3484,7 +3506,14 @@ fn segmented_rows(
 }
 
 /// Add a monitor, layout, curve.
-fn build_monitor_options(s: &UiState, items: &mut Vec<Item>, rx: f32, rw: f32, mut y: f32) -> f32 {
+fn build_monitor_options(
+    s: &UiState,
+    items: &mut Vec<Item>,
+    rx: f32,
+    rw: f32,
+    mut y: f32,
+    measure: &dyn Fn(&str) -> f32,
+) -> f32 {
     let l = &s.texts;
     let scales = scales_of(s);
     // The scale the new monitor gets, beside the title: small choices on its right,
@@ -3729,34 +3758,37 @@ fn build_monitor_options(s: &UiState, items: &mut Vec<Item>, rx: f32, rw: f32, m
         ],
     );
     y = y.max(y2);
-    // How a hand moves monitors: one (with the group it carries), all together, or
-    // none ("Locked").
-    segmented(
+    // How a hand moves monitors: the one taken, the row it is the main monitor of, the
+    // whole arrangement, or none ("Locked"). Four in a row, each as wide as its label
+    // wants: four equal buttons are too narrow for the longest labels in some
+    // languages, and a two by two grid does not fit under the other controls.
+    let drag = [
+        (
+            l.t("headset-drag-one"),
+            Action::Drag(Drag::One),
+            !st.locked && st.drag == Drag::One,
+        ),
+        (
+            l.t("headset-drag-row"),
+            Action::Drag(Drag::Row),
+            !st.locked && st.drag == Drag::Row,
+        ),
+        (
+            l.t("headset-drag-all"),
+            Action::Drag(Drag::All),
+            !st.locked && st.drag == Drag::All,
+        ),
+        (l.t("headset-drag-locked"), Action::Lock(true), st.locked),
+    ];
+    let wanted: Vec<f32> = drag.iter().map(|d| measure(d.0) + 28.0).collect();
+    segmented_by(
         items,
         rx,
         rw,
         &mut y,
         l.t("headset-drag"),
-        vec![
-            (
-                l.t("headset-drag-one"),
-                Action::MoveAll(false),
-                !st.locked && !st.move_all,
-                true,
-            ),
-            (
-                l.t("headset-drag-all"),
-                Action::MoveAll(true),
-                !st.locked && st.move_all,
-                true,
-            ),
-            (
-                l.t("headset-drag-locked"),
-                Action::Lock(true),
-                st.locked,
-                true,
-            ),
-        ],
+        drag.iter().map(|&(t, a, on)| (t, a, on, true)).collect(),
+        Some(&wanted),
     );
     // The cinema screen can be picked before switching to cinema.
     if s.monitors.len() > 1 {
@@ -6564,6 +6596,58 @@ mod tests {
                 .collect();
             assert_eq!(presets.len(), 3, "{preset:?}");
             assert!(presets.contains(&(Action::Preset(preset), Style::Selected)));
+        }
+    }
+
+    /// Drag has four choices in this order, one monitor, a row, all together and locked
+    /// (the PC's lock and the menu's "Locked" are the same), the one in use selected and
+    /// the other three pressable; locked, the way kept under it is not selected.
+    #[test]
+    fn drag_has_its_four_choices() {
+        let ways = [
+            Action::Drag(Drag::One),
+            Action::Drag(Drag::Row),
+            Action::Drag(Drag::All),
+            Action::Lock(true),
+        ];
+        for (drag, locked, selected) in [
+            (Drag::One, false, 0),
+            (Drag::Row, false, 1),
+            (Drag::All, false, 2),
+            (Drag::One, true, 3),
+            (Drag::All, true, 3),
+        ] {
+            let mut st = sample_state();
+            st.tab = Tab::Monitors;
+            st.settings.drag = drag;
+            st.settings.locked = locked;
+            let buttons: Vec<(Action, Style, Option<Action>)> = Panel::new()
+                .build(&st)
+                .into_iter()
+                .filter_map(|i| match i {
+                    Item::Button {
+                        key: Some(k),
+                        style,
+                        action,
+                        ..
+                    } if ways.contains(&k) => Some((k, style, action)),
+                    _ => None,
+                })
+                .collect();
+            assert_eq!(
+                buttons.iter().map(|b| b.0).collect::<Vec<_>>(),
+                ways,
+                "in this order"
+            );
+            for (i, (key, style, action)) in buttons.iter().enumerate() {
+                let on = i == selected;
+                assert_eq!(*style == Style::Selected, on, "{drag:?} {locked}: {key:?}");
+                assert_eq!(
+                    action.is_some(),
+                    !on,
+                    "{drag:?} {locked}: {key:?} pressable"
+                );
+            }
         }
     }
 
