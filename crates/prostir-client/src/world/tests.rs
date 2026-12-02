@@ -2619,7 +2619,7 @@ fn a_profile_puts_the_mirror_where_it_was_saved() {
         ProfileSwitch {
             frame: saved.frame,
             rows: saved.rows.clone(),
-            ..ProfileSwitch::new(ReqId(4), saved.places.clone())
+            ..ProfileSwitch::new(ReqId(4), saved.places)
         },
     )));
     sim.world
@@ -2697,7 +2697,7 @@ fn a_display_shown_only_later_takes_its_place_when_it_appears() {
             frame: saved.frame,
             rows: saved.rows.clone(),
             shown_places: saved.shown_places.clone(),
-            ..ProfileSwitch::new(ReqId(3), saved.places.clone())
+            ..ProfileSwitch::new(ReqId(3), saved.places)
         },
     )));
     let mut displays: Vec<Display> = (11..=13).map(|n| monitor(n, QHD)).collect();
@@ -2872,7 +2872,7 @@ fn the_mirror_is_kept_for_the_desk_when_a_profile_is_switched_to_in_cinema() {
             frame: saved.frame,
             rows: saved.rows.clone(),
             shown_places: saved.shown_places.clone(),
-            ..ProfileSwitch::new(ReqId(3), saved.places.clone())
+            ..ProfileSwitch::new(ReqId(3), saved.places)
         },
     )));
     let sizes = made_again(&mut sim, true);

@@ -616,21 +616,23 @@ impl Trial {
             Some((q, self.height(n, &q)))
         };
         // Only where the hand put the anchor: what it carries along is the app's.
-        let troubles = moved
-            .iter()
-            .take(1)
-            .filter_map(|&a| shown(a, &self.sim.world))
-            .any(|(p, ph)| {
-                self.list
-                    .iter()
-                    .filter(|d| !moved.contains(&d.id.0))
-                    .filter_map(|d| shown(d.id.0, &self.sim.world))
-                    .any(|(q, qh)| {
-                        cut(&p, ph, &q, qh)
-                            || hidden_by(eye, (&p, ph), (&q, qh)) > HIDDEN
-                            || hidden_by(eye, (&q, qh), (&p, ph)) > HIDDEN
-                    })
-            });
+        // (With all together, the rest goes along: nothing stays to be in its way.)
+        let troubles = drag != Drag::All
+            && moved
+                .iter()
+                .take(1)
+                .filter_map(|&a| shown(a, &self.sim.world))
+                .any(|(p, ph)| {
+                    self.list
+                        .iter()
+                        .filter(|d| !moved.contains(&d.id.0))
+                        .filter_map(|d| shown(d.id.0, &self.sim.world))
+                        .any(|(q, qh)| {
+                            cut(&p, ph, &q, qh)
+                                || hidden_by(eye, (&p, ph), (&q, qh)) > HIDDEN
+                                || hidden_by(eye, (&q, qh), (&p, ph)) > HIDDEN
+                        })
+                });
         if troubles {
             self.sim.world.placements = before;
             self.sim.world.cancel_holds(&self.sim.s);
@@ -917,6 +919,8 @@ enum Step {
     PcDisplays,
     Carry,
     CarryOne,
+    /// The same with "All together": the whole arrangement goes with the monitor.
+    CarryAll,
     Resize,
     /// Laid out on a wall, or lying down (overhead).
     Wall,
@@ -978,6 +982,7 @@ fn holds_through_on(ppd: Option<f32>, sizes: &'static [(u32, u32)], steps: &[Ste
                 Step::PcDisplays => desk.show_pc_displays(&mut rng),
                 Step::Carry => desk.carry(&mut rng, Drag::Row),
                 Step::CarryOne => desk.carry(&mut rng, Drag::One),
+                Step::CarryAll => desk.carry(&mut rng, Drag::All),
                 Step::Resize => desk.resize(&mut rng),
                 Step::Wall => desk.preset(Preset::Wall),
                 Step::Overhead => desk.preset(Preset::Overhead),
@@ -1092,6 +1097,15 @@ fn one_monitor_taken_alone_moves_nothing_else_on_many_desks() {
     for preset in [Step::Wall, Step::Overhead] {
         holds_through(&[preset, Step::CarryOne, Step::CarryOne], 200);
     }
+}
+
+/// "All together" carries the whole arrangement as one piece, so nothing in it cuts into
+/// another: monitors and the PC's own displays, on many desks, round the eye, nearer and
+/// further, as the others are not touched by anything else.
+#[test]
+fn all_together_cuts_into_nothing_on_many_desks() {
+    holds_through(&[Step::CarryAll], 300);
+    holds_through(&[Step::CarryAll, Step::PcDisplays], 200);
 }
 
 /// Monitors arriving one by one each go next to the others, and none goes through

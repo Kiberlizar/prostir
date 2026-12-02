@@ -872,7 +872,7 @@ mod tests {
             ..place(0.0)
         };
         let live = Arrangement {
-            placements: [(7, place(0.0))].into_iter().collect(),
+            placements: std::iter::once((7, place(0.0))).collect(),
             sizes: std::collections::HashMap::new(),
             center: Some(saved_at),
             radius: Some(1.4),
