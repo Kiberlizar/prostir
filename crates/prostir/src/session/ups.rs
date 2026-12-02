@@ -145,7 +145,8 @@ impl Ups {
 
     /// The headset ended up stream `up`.
     pub fn end(&self, up: u8) {
-        if let Some(s) = self.streams.lock().unwrap().remove(&up) {
+        let ended = self.streams.lock().unwrap().remove(&up);
+        if let Some(s) = ended {
             let filled_ms = s.filled * 1000 / u64::from(prostir_proto::AUDIO_RATE);
             info!(
                 "the headset's microphone stopped (up stream {up}); {} pieces lost on the way, \

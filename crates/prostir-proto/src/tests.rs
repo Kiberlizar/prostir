@@ -212,14 +212,14 @@ pub(crate) fn headset_state() -> HeadsetState {
             seq: 3,
             ask: 0,
         }),
-        up: [UpState {
-            kind: UpKind::Mic,
-            switch: true,
-            permission: state::permission::DENIED,
-        }]
-        .into_iter()
-        .map(|u| (u.kind, u))
-        .collect(),
+        up: std::collections::BTreeMap::from([(
+            UpKind::Mic,
+            UpState {
+                kind: UpKind::Mic,
+                switch: true,
+                permission: state::permission::DENIED,
+            },
+        )]),
         profiles: Some(Profiles {
             list: vec![
                 ProfileName::default(),

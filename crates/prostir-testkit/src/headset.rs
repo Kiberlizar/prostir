@@ -808,7 +808,7 @@ impl FakeHeadset {
             packets: &mut packets,
         };
         let (version, language, pc) =
-            open(&mut ends, keys, &peer, addr, &mut pairing, app, opening)?;
+            open(&mut ends, keys, &peer, addr, &mut pairing, app, &opening)?;
         receiver.set_idle_limit(Some(SILENCE));
         let writer = Arc::new(Mutex::new(sender));
         let shared = Arc::new(Shared::default());
@@ -1168,7 +1168,7 @@ fn open(
     addr: SocketAddr,
     pairing: &mut Option<&mut dyn FnMut() -> String>,
     app: &str,
-    open: ClientMsg,
+    open: &ClientMsg,
 ) -> Result<(u32, String, PcState), ConnectError> {
     // Versions first, before pairing.
     handshake::send_hello(ends.tx, app)?;

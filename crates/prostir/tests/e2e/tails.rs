@@ -39,7 +39,7 @@ fn a_newer_headsets_tails_are_skipped() {
     assert_eq!(headset.reply(ReqId(77), SOON).unwrap(), Outcome::Done);
     headset
         .wait(SOON, "the sound in the headset", |v| {
-            v.pc.sound.is_some_and(|s| s.to_headset)
+            v.pc.sound.as_ref().is_some_and(|s| s.to_headset)
         })
         .unwrap();
     headset.reply_with_tail(&[5; 7]);
