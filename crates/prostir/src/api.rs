@@ -185,7 +185,7 @@ mod tests {
             CtlReply::of_outcome(&failed),
             CtlReply::failed(ApiError::NoSuchProfile, "Work")
         );
-        assert_eq!(of_code(ErrorCode::from_code(200)), ApiError::Other);
+        assert_eq!(of_code(ErrorCode::from_code(250)), ApiError::Other);
         for n in [1, 2, 3, 4, 100, 101, 102, 103, 104, 105, 200, 300, 400, 500] {
             assert_ne!(of_code(ErrorCode::from_code(n)), ApiError::Other, "{n}");
         }
