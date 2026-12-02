@@ -200,10 +200,6 @@ fn connection(d: Dial, stream: TcpStream) {
             let pc = PcId::of(&wire.peer.key);
             conn.pc = Some(pc);
             let shared = conn.d.shared.clone();
-            shared.note(Inbox::Linked {
-                step: conn.d.step,
-                pc,
-            });
             shared.tell(NetEvent::Reached {
                 step: conn.d.step,
                 pc,
@@ -257,7 +253,7 @@ fn before_trust(conn: &mut Conn, stream: TcpStream) -> io::Result<Option<(Wire, 
         noise_closer.close();
         return Ok(None);
     }
-    if !shared.claim(pc) {
+    if !shared.claim(pc, &conn.current) {
         info!(
             "PC {pc} at {} has a connection already: this one closes",
             conn.addr
@@ -266,10 +262,10 @@ fn before_trust(conn: &mut Conn, stream: TcpStream) -> io::Result<Option<(Wire, 
         return Ok(None);
     }
     conn.claimed = Some(pc);
-    conn.current.took(pc);
     // Trusted as the network thread's file has it now, not as it was when the dial
-    // began: a PC forgotten meanwhile is a stranger (and should Forget come after this
-    // look, it leaves this connection, which it knows as the PC's from `took`).
+    // began: a PC forgotten meanwhile is a stranger. Looked up only after the claim
+    // above: a Forget that comes after this look finds this connection by its claim
+    // and leaves it, even before the network thread has heard of it.
     let trusted = shared.trusts(&peer.key);
     // Versions first, before pairing: this exchange is the same in every version, so
     // a PC of any version says which side to update.

@@ -422,6 +422,68 @@ fn forgetting_during_a_dial_opens_no_session() {
     let _ = std::fs::remove_dir_all(&dir);
 }
 
+/// Forgotten after its dial found it trusted, but before the network thread heard of
+/// that dial (its news still queued behind the Forget): the connection is left all the
+/// same, and the PC is a new one for the next dial.
+///
+/// The network thread is held (`Net::hold`) with the Forget queued, and the dial is
+/// started by the test after that, so its news of the connection comes after the
+/// Forget; the hold ends only once the dial has reached its trusted PC. That order is
+/// certain, whatever the machine is doing.
+#[test]
+fn forgetting_a_dial_the_network_thread_has_not_heard_of_leaves_it() {
+    let dir = temp_dir("forget-unheard");
+    let (pc, mut net, rx, _) = start(&dir, false, false);
+    let id = PcId::of(&pc.key());
+    wait(&rx, |e| matches!(e, NetEvent::Paired(_)).then_some(()));
+    let go = net.hold();
+    net.send(NetCmd::Forget(id));
+    // The dial the network thread would start for `dial(&net, 1, ..)`.
+    let dialing = {
+        let d = link::Dial {
+            step: StepId(1),
+            to: Dest::Addr(pc.addr()),
+            last: None,
+            pair: None,
+            takes: Takes::Any,
+            pc_shows_code: false,
+            host_file: None,
+            busy: Vec::new(),
+            shared: net.shared.clone(),
+        };
+        std::thread::spawn(move || link::dial(d))
+    };
+    // Trusted: the Forget has not been handled.
+    let mut seen = until(&rx, "the dial did not reach its PC", |e| {
+        matches!(
+            e,
+            NetEvent::Reached {
+                step: StepId(1),
+                ..
+            }
+        )
+    });
+    drop(go);
+    seen.extend(until_ended(&rx, 1));
+    assert!(
+        seen.iter()
+            .any(|e| matches!(e, NetEvent::Paired(list) if list.iter().all(|p| p.pc != id))),
+        "the Forget was handled"
+    );
+    dialing.join().unwrap();
+    // Not trusted any more: dialed again, it is offered to the user.
+    dial(&net, 2, pc.addr());
+    let why = wait(&rx, |e| match e {
+        NetEvent::PairOffer { why, .. } => Some(why),
+        NetEvent::Connected { .. } => panic!("a session with the PC forgotten"),
+        _ => None,
+    });
+    assert_eq!(why, OfferWhy::New);
+    assert!(net.stop(Duration::from_secs(2)));
+    pc.stop();
+    let _ = std::fs::remove_dir_all(&dir);
+}
+
 /// Forgetting a PC whose file cannot be written changes nothing: it is still trusted
 /// (the list says so), and its session goes on.
 #[test]
