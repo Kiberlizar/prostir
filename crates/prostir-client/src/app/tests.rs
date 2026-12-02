@@ -1553,6 +1553,43 @@ fn the_lines_a_newer_version_gave_a_profile_follow_it() {
     assert_eq!(count(&sim, "lens 2"), 0);
 }
 
+/// A file the app leaves as it is (a newer version's, or one it cannot read) says so
+/// once, the first time a change of it is not saved, in the words of a save that
+/// failed; said again for the same file in this start, nothing; for another, it is;
+/// and several together are one message.
+#[test]
+fn a_file_left_as_it_is_is_said_once() {
+    let mut sim = Sim::new();
+    let said = |sim: &Sim| crate::view::build(&sim.m).error;
+    sim.handle(Event::Persist(PersistEvent::Left {
+        file: persist::File::Desk,
+    }));
+    sim.after(MS);
+    let texts = sim.m.texts().clone();
+    let why = texts.t("headset-save-left").to_owned();
+    assert_eq!(
+        said(&sim),
+        Some(texts.f("headset-error-save-desk", &[("error", why.clone().into())]))
+    );
+    assert!(why.len() > 20 && !why.contains('\u{2014}') && !why.contains('\u{2013}'));
+    sim.after(ERROR_SHOWN_FOR);
+    assert_eq!(said(&sim), None);
+    sim.handle(Event::Persist(PersistEvent::Left {
+        file: persist::File::Desk,
+    }));
+    sim.after(MS);
+    assert_eq!(said(&sim), None, "once in this start");
+    // Two others together: one message for the changes.
+    for file in [persist::File::Profiles, persist::File::Keyboard] {
+        sim.handle(Event::Persist(PersistEvent::Left { file }));
+    }
+    sim.after(MS);
+    assert_eq!(
+        said(&sim),
+        Some(texts.f("headset-error-save-files", &[("error", why.into())]))
+    );
+}
+
 /// A headset with every optional extension: the cameras, their window onto the
 /// keyboard, hands, two display rates.
 fn full_caps() -> Caps {

@@ -1015,6 +1015,8 @@ headset-error-save-desk = Не вдалося зберегти розстано�
 headset-error-save-profiles = Не вдалося зберегти профілі: { $error }
 headset-error-save-keyboard = Не вдалося зберегти місце вікна на клавіатуру: { $error }
 headset-error-save-files = Не вдалося зберегти зміни: { $error }
+# Після «Не вдалося зберегти ...: », коли файл лишається як є (від новішої версії застосунку або нечитаний)
+headset-save-left = файл від іншої версії або нечитаний, лишається як є
 headset-pc-usb = ПК (USB)
 headset-bye-pc-quit = Програму на ПК закрито
 headset-bye-forgotten = ПК більше не знає цей шолом. Сполучіть знову

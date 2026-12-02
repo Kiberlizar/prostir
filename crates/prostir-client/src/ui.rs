@@ -6960,12 +6960,20 @@ mod tests {
             .iter()
             .filter(|st| st.error.is_none())
             .flat_map(|st| {
+                let left = |id: &str| {
+                    let why = st.texts.t("headset-save-left");
+                    st.texts.f(id, &[("error", why.into())])
+                };
                 [
-                    "headset-error-cameras-lost",
-                    "headset-error-keyboard-window",
+                    st.texts.t("headset-error-cameras-lost").to_owned(),
+                    st.texts.t("headset-error-keyboard-window").to_owned(),
+                    // A file the app leaves as it is: the longest of the lines that
+                    // say so, and the one for several files.
+                    left("headset-error-save-keyboard"),
+                    left("headset-error-save-files"),
                 ]
-                .map(|id| UiState {
-                    error: Some(st.texts.t(id).to_owned()),
+                .map(|error| UiState {
+                    error: Some(error),
                     ..st.clone()
                 })
             })

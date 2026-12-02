@@ -1,7 +1,7 @@
 //! The files of version 0.2.0, frozen: what its code wrote from a full state (every
 //! kind of line, values that are not the usual ones), kept in
 //! `tests/samples/0.2.0/`. A new format always reads the old one: whatever
-//! [`FORMAT_NOW`] grows to, these files are read, whole, into the values the tests
+//! the format of a file grows to, these files are read, whole, into the values the tests
 //! below spell out, and a file is never written over what a newer version holds (see
 //! `persist`).
 //!
@@ -13,7 +13,7 @@ use std::collections::HashMap;
 use glam::{Quat, Vec3};
 use prostir_proto::state::{DisplayId, Mode};
 
-use super::{FORMAT_NOW, File, LoadError};
+use super::{File, LoadError};
 use crate::ids::{DisplayKey, PcId};
 use crate::lang::{Lang, Language};
 use crate::layout::{self, Desk, Placement};
@@ -105,6 +105,7 @@ fn profiles() -> Slots {
         }),
         rows: vec![vec![0, 1, 2]],
         extra: Vec::new(),
+        tails: std::collections::BTreeMap::new(),
     };
     let bare = Profile {
         name: None,
@@ -117,6 +118,7 @@ fn profiles() -> Slots {
         frame: None,
         rows: Vec::new(),
         extra: Vec::new(),
+        tails: std::collections::BTreeMap::new(),
     };
     vec![work, bare]
 }
@@ -165,7 +167,7 @@ fn settings() -> Settings {
 /// writes them. `Err` where the file is not read.
 fn rewrite(file: File, text: &str) -> Result<String, LoadError> {
     let mut out = String::new();
-    let kept = match file {
+    let mut kept = match file {
         File::Desk => {
             let (desk, skipped) = Desk::parse(text)?;
             desk.write_text(&mut out);
@@ -189,7 +191,7 @@ fn rewrite(file: File, text: &str) -> Result<String, LoadError> {
             kept
         }
     };
-    kept.append_to(&mut out);
+    kept.apply(&mut out);
     Ok(out)
 }
 
@@ -279,7 +281,10 @@ fn the_samples_say_every_kind_of_line() {
 /// the test above and the one below say.
 #[test]
 fn the_samples_are_what_0_2_0_writes() {
-    if FORMAT_NOW != 2 {
+    if File::ALL
+        .into_iter()
+        .any(|f| f.formats().is_some_and(|f| f.now != 2))
+    {
         return;
     }
     let mut text = String::new();
@@ -301,10 +306,10 @@ fn the_samples_are_what_0_2_0_writes() {
 /// A file read is written in the newest format, whatever its own was.
 #[test]
 fn what_is_written_is_in_the_newest_format() {
-    let first = format!("format {FORMAT_NOW}");
     for (file, sample) in SAMPLES {
         let again = rewrite(file, sample).unwrap();
-        if file != File::Settings {
+        if let Some(formats) = file.formats() {
+            let first = format!("format {}", formats.now);
             assert_eq!(again.lines().next(), Some(first.as_str()), "{file:?}");
         }
     }
@@ -450,7 +455,7 @@ impl Rng {
 
 /// Pieces of lines a file could hold, and the words and numbers inside them: what a
 /// mix of them can make is never read as a panic.
-const PIECES: [&str; 40] = [
+const PIECES: [&str; 44] = [
     "format 2",
     "format 3",
     "format 1",
@@ -489,6 +494,10 @@ const PIECES: [&str; 40] = [
     "bend",
     "lens 2",
     "mic off",
+    "preset dome",
+    "drag circle",
+    "hands on",
+    "roll 0.2",
     "language uk",
     "\u{202E}",
 ];
@@ -551,12 +560,27 @@ fn whatever_the_files_hold_is_read_and_settles() {
         if once.is_empty() {
             continue;
         }
-        let twice = rewrite(file, &once)
-            .unwrap_or_else(|e| panic!("case {case}: {file:?} not read again ({e}):\n{once}"));
-        assert!(
-            same_model(&twice, &once),
-            "case {case}: {file:?}\nfrom:\n{text}\nonce:\n{once}\ntwice:\n{twice}"
-        );
+        settles(file, &once)
+            .unwrap_or_else(|e| panic!("case {case}: {file:?}: {e}\nfrom:\n{text}"));
+    }
+}
+
+/// What is written of a file (`once`) is read as itself: written again it is the same
+/// model. Only `profiles.txt` may take one more round: a section that was passed over
+/// for a number a section before it had is a profile once the numbers after the
+/// profiles written are free of it.
+fn settles(file: File, once: &str) -> Result<(), String> {
+    let again =
+        |text: &str| rewrite(file, text).map_err(|e| format!("not read again ({e}):\n{text}"));
+    let twice = again(once)?;
+    if file != File::Profiles && !same_model(&twice, once) {
+        return Err(format!("once:\n{once}\ntwice:\n{twice}"));
+    }
+    let thrice = again(&twice)?;
+    if same_model(&thrice, &twice) {
+        Ok(())
+    } else {
+        Err(format!("twice:\n{twice}\nthrice:\n{thrice}"))
     }
 }
 
@@ -579,11 +603,7 @@ fn text_made_of_pieces_is_read_without_a_panic() {
             if let Ok(once) = rewrite(file, &text)
                 && !once.is_empty()
             {
-                let twice = rewrite(file, &once).unwrap();
-                assert!(
-                    same_model(&twice, &once),
-                    "{text}\nonce:\n{once}\ntwice:\n{twice}"
-                );
+                settles(file, &once).unwrap_or_else(|e| panic!("{file:?}: {e}\nfrom:\n{text}"));
             }
         }
     }

@@ -42,8 +42,46 @@ const KEYS: [&str; 29] = [
 
 /// Keys of earlier versions that were taken away on purpose: read as no key at all and
 /// not written again, where an unknown key is kept. `cinema-screen`: the screen cinema
-/// shows is `layout.txt`'s now.
+/// shows is `layout.txt`'s now. A key listed here is never given a new meaning: a file
+/// of an older version still has it, and would read the new one as the old.
 const RETIRED_KEYS: [&str; 1] = ["cinema-screen"];
+
+/// Whether `value` is one this version reads for `key`: a key whose line says
+/// something else (a way a newer version has) is not read, and its line is kept until
+/// the key is changed (see [`Settings::read`]).
+fn value_is_known(key: &str, value: &str) -> bool {
+    let on_off = matches!(value, "on" | "off");
+    match key {
+        "preset" => matches!(value, "arc" | "wall" | "overhead"),
+        "curve" => matches!(value, "flat" | "gentle" | "strong"),
+        "background" => matches!(
+            value,
+            "black"
+                | "room"
+                | "room-dim"
+                | "custom"
+                | "panorama"
+                | "sky-night"
+                | "sky-sunset"
+                | "sky-space"
+                | "sky-aurora"
+        ),
+        "hands" => matches!(value, "hidden" | "visible" | "on" | "control"),
+        "date" => matches!(value, "like-menu" | "uk" | "en" | "numbers"),
+        "drag" => Drag::from_word(value).is_some(),
+        "clock" => matches!(value, "12h" | "24h"),
+        "intro" => matches!(value, "seen" | "new"),
+        "language" => matches!(value, "like-pc" | "like-system") || Lang::new(value).is_some(),
+        "pc-language" => value.is_empty() || Lang::from_tag(value).is_some(),
+        "tab" => value.trim().parse::<u8>().is_ok(),
+        "brightness" => value.trim().parse::<u8>().is_ok(),
+        "rest-every" => value.trim().parse::<u16>().is_ok(),
+        "focus" | "cinema" | "keyboard-window" | "mic" | "follow" | "magnet" | "move-all"
+        | "locked" | "sound-from-screen" | "menu-button" | "gaze-mouse" | "large-menu"
+        | "left-handed" | "battery-saver" | "notifications" | "no-limits" => on_off,
+        _ => true,
+    }
+}
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Preset {
@@ -262,17 +300,30 @@ impl Settings {
         Self::read(text).0
     }
 
-    /// [`Settings::parse`], and the lines whose key this version does not know (a newer
-    /// version's), kept as they were to be written after its own, except those of
-    /// keys taken away on purpose.
+    /// [`Settings::parse`], and what a newer version's file has that this version does
+    /// not read, kept (see [`Kept`]): the lines whose key it does not know, to be
+    /// written after its own, except those of keys taken away on purpose; and a line
+    /// of a key it knows with a value it does not (`preset dome`: read as the usual
+    /// one), which stands in place of the line written for that key until the key is
+    /// changed.
     pub fn read(text: &str) -> (Self, Kept) {
         let mut kept = Kept::default();
+        // The last line of each known key whose value is not read.
+        let mut unread: Vec<(&str, &str)> = Vec::new();
         let mut s = Self::default();
         // How a hand moves monitors: `drag` says it; a file from before it (and one
         // from a newer version whose word is not known here) has `move-all`, which is
         // "all together" when on and one monitor otherwise.
         let (mut drag, mut move_all) = (None, false);
         for line in text.lines() {
+            if let Some((key, value)) = line.split_once(' ')
+                && KEYS.contains(&key)
+            {
+                unread.retain(|(k, _)| *k != key);
+                if !value_is_known(key, value) {
+                    unread.push((key, line));
+                }
+            }
             match line.split_once(' ') {
                 Some(("preset", v)) => {
                     s.preset = match v {
@@ -359,6 +410,16 @@ impl Settings {
             }
         }
         s.drag = drag.unwrap_or(if move_all { Drag::All } else { Drag::One });
+        if !unread.is_empty() {
+            let written = s.to_text();
+            for (key, original) in unread {
+                let line = written
+                    .lines()
+                    .find(|l| l.split(' ').next() == Some(key))
+                    .unwrap_or_default();
+                kept.unread(key, line, original);
+            }
+        }
         (s, kept)
     }
 
@@ -506,7 +567,8 @@ mod tests {
         assert_eq!(Settings::parse(text), s);
         // Written back, once, after the rest, and read again as it was.
         let mut out = s.to_text();
-        kept.append_to(&mut out);
+        let mut kept = kept;
+        kept.apply(&mut out);
         assert!(
             out.ends_with("no-limits off\nlens 2\nfuture-key a b\n"),
             "{out}"
@@ -514,6 +576,73 @@ mod tests {
         let (again, kept_again) = Settings::read(&out);
         assert_eq!((again, kept_again.as_str()), (s, kept.as_str()));
         assert!(Settings::read("").1.is_empty());
+    }
+
+    /// A value this version does not read for a key it knows (`preset dome`, a way a newer
+    /// version has) is read as the usual one, and its line stands in place of the line
+    /// written for that key until the key is changed: then it is the user's, and the old
+    /// line does not come back, not even when the key goes back to the usual value. The
+    /// other keys are written as always.
+    #[test]
+    fn a_value_not_read_stays_until_the_key_is_changed() {
+        let text = "preset dome\ncurve gentle\nbrightness 70\nlanguage a-very-long-language-code\n\
+                    drag circle\nmove-all on\nmic maybe\nclock 12h\n";
+        let (s, mut kept) = Settings::read(text);
+        assert_eq!(s.preset, Preset::Arc, "the usual one");
+        assert_eq!(
+            (s.curve, s.brightness, s.clock_12h),
+            (Curve::Gentle, 70, true)
+        );
+        assert_eq!(s.language, Language::LikePc);
+        assert_eq!(s.drag, Drag::All, "what the old line says");
+        assert!(s.mic);
+        assert!(kept.as_str().is_empty(), "no line of an unknown key");
+        let write = |s: &Settings, kept: &mut Kept| {
+            let mut out = s.to_text();
+            kept.apply(&mut out);
+            out
+        };
+        let out = write(&s, &mut kept);
+        assert!(
+            out.starts_with("preset dome\ncurve gentle\nbackground black\n"),
+            "{out}"
+        );
+        for line in [
+            "language a-very-long-language-code",
+            "drag circle",
+            "mic maybe",
+            "clock 12h",
+            "move-all on",
+        ] {
+            assert!(out.contains(&format!("\n{line}\n")), "{line}: {out}");
+        }
+        for gone in ["preset arc", "language like-pc", "drag all", "mic on"] {
+            assert!(!out.contains(gone), "{gone}: {out}");
+        }
+        // Read again, it is the same, and written again, the same text.
+        let (again, mut kept_again) = Settings::read(&out);
+        assert_eq!(again, s);
+        assert_eq!(write(&again, &mut kept_again), out);
+        // Written again from the model, as the saver does it each time: the same.
+        assert_eq!(write(&s, &mut kept), out);
+        // The preset chosen: the user's line, and the others still stand.
+        let wall = Settings {
+            preset: Preset::Wall,
+            ..s
+        };
+        let out = write(&wall, &mut kept);
+        assert!(out.starts_with("preset wall\ncurve gentle\n"), "{out}");
+        assert!(!out.contains("dome") && out.contains("\nmic maybe\n"));
+        // Back to the usual one: it is the usual one, not the old line.
+        let out = write(&s, &mut kept);
+        assert!(
+            out.starts_with("preset arc\n") && !out.contains("dome"),
+            "{out}"
+        );
+        // A value that is read is no business of this: nothing is kept for it.
+        let (_, kept) =
+            Settings::read("preset wall\nhands on\nbackground panorama\nbrightness 150\n");
+        assert!(kept.is_empty(), "{kept:?}");
     }
 
     /// The keys this version writes are the ones it knows (so that none of its own is
@@ -529,10 +658,11 @@ mod tests {
         for key in RETIRED_KEYS {
             assert!(!KEYS.contains(&key), "{key}");
         }
-        // Every one reads, and none is kept, whatever its value or none.
+        // Every one reads, and none is kept as a key this version does not know,
+        // whatever its value or none.
         for key in KEYS {
             for line in [format!("{key} x\n"), format!("{key}\n")] {
-                assert!(Settings::read(&line).1.is_empty(), "{line:?}");
+                assert!(Settings::read(&line).1.as_str().is_empty(), "{line:?}");
             }
         }
     }

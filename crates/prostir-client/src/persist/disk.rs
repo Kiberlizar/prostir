@@ -29,7 +29,7 @@ use std::time::{Duration, Instant};
 
 use log::{info, warn};
 
-use super::{Dirty, FORMAT_NOW, File, Kept, LoadError, Skipped};
+use super::{Dirty, File, Kept, LoadError, Skipped};
 use crate::layout::{self, Desk, Placement};
 use crate::profiles::{self, Slots};
 use crate::settings::Settings;
@@ -130,7 +130,7 @@ impl Rest {
             info!(
                 "{}: {} lines this version does not know, kept as they are",
                 path.display(),
-                kept.as_str().lines().count()
+                kept.count()
             );
         }
         if let Some(slot) = self.kept.get_mut(file.index()) {
@@ -202,8 +202,9 @@ fn readable<T>(
                 return Some(read);
             }
             Err(LoadError::Newer(n)) => {
+                let now = file.formats().map_or(0, |f| f.now);
                 warn!(
-                    "{} is of format {n}, newer than this version's {FORMAT_NOW}: left as it \
+                    "{} is of format {n}, newer than this version's {now}: left as it \
                      is, not written in this start, the app starts without it",
                     path.display()
                 );
@@ -239,6 +240,9 @@ fn readable<T>(
 pub enum PersistEvent {
     /// `file` could not be written; the next save of it tries again.
     Failed { file: File, error: String },
+    /// A change of `file` is not saved in this start, because the file is left as it is
+    /// (see [`Loaded::untouched`]): said once for each file.
+    Left { file: File },
 }
 
 const FILES: usize = File::ALL.len();
@@ -347,7 +351,9 @@ pub struct Saver {
     to_app: Sender<PersistEvent>,
     /// Files this start does not write (see [`Loaded::untouched`]).
     untouched: Dirty,
-    /// The lines each file held that this version does not know: written after the
+    /// Files of those whose first change was said (see [`PersistEvent::Left`]).
+    left_told: Dirty,
+    /// What each file held that this version does not know: written after the
     /// file's own text each time.
     kept: [Kept; FILES],
     thread: Option<JoinHandle<()>>,
@@ -390,17 +396,23 @@ impl Saver {
             events,
             to_app,
             untouched,
+            left_told: Dirty::default(),
             kept,
             thread,
         }
     }
 
     /// Hands `file` to the thread, its text written by `write` into a buffer kept from
-    /// the last time, and the lines of it this version does not know after it. A text
-    /// of it still waiting is replaced. Without the thread (it could not start, or it
-    /// ended) the file is written in place.
+    /// the last time, with what this version did not read of the file put in (see
+    /// [`Kept`]). A text of it still waiting is replaced. Without the thread (it could
+    /// not start, or it ended) the file is written in place. A file this start does not
+    /// write is not, and the first time it is asked for, [`PersistEvent::Left`] says so.
     pub fn save(&mut self, file: File, write: impl FnOnce(&mut String)) {
         if self.untouched.has(file) {
+            if !self.left_told.has(file) {
+                self.left_told.mark(file);
+                let _ = self.to_app.send(PersistEvent::Left { file });
+            }
             return;
         }
         let i = file.index();
@@ -409,8 +421,8 @@ impl Saver {
         };
         draft.clear();
         write(draft);
-        if let Some(kept) = self.kept.get(i) {
-            kept.append_to(draft);
+        if let Some(kept) = self.kept.get_mut(i) {
+            kept.apply(draft);
         }
         let mut state = self.shared.lock();
         if !state.finished {
@@ -712,7 +724,7 @@ mod tests {
                     assert_eq!(file, File::Profiles);
                     assert!(!error.is_empty());
                 }
-                None => panic!("the failure is told"),
+                other => panic!("the failure is told: {other:?}"),
             }
         }
         std::fs::create_dir_all(&dir).unwrap();
@@ -849,6 +861,7 @@ mod tests {
             frame: None,
             rows: Vec::new(),
             extra: Vec::new(),
+            tails: std::collections::BTreeMap::new(),
         });
         saver.save(File::Profiles, |out| profiles::write_text(out, &profiles));
         let place = Placement {
@@ -1020,6 +1033,17 @@ mod tests {
             }
             saver.save(File::Settings, |out| out.push_str("mic off\n"));
             assert!(saver.flush(Duration::from_secs(10)));
+            // Said once for each file the app tried to change, not as a failure.
+            let mut said = Vec::new();
+            while let Some(event) = saver.try_recv() {
+                match event {
+                    PersistEvent::Left { file } => said.push(file),
+                    other @ PersistEvent::Failed { .. } => panic!("{other:?}"),
+                }
+            }
+            assert_eq!(said, [File::Desk, File::Profiles, File::Keyboard]);
+            // Again: nothing more is said.
+            saver.save(File::Desk, |out| out.push_str("format 2\nmore\n"));
             assert_eq!(saver.try_recv(), None);
             drop(saver);
             for (file, text) in NEWER {
@@ -1154,6 +1178,7 @@ mod tests {
                     } else {
                         Vec::new()
                     },
+                    tails: std::collections::BTreeMap::new(),
                 });
             }
             let mut text = String::new();
@@ -1190,6 +1215,137 @@ mod tests {
             assert!(!kept.contains(&"Profile 3".to_owned()));
             assert!(kept.contains(&"Profile 20".to_owned()));
         }
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    /// What a newer version put after the words of a line of fixed length (a place's
+    /// size, a keyboard, a frame, a display shown) is written back on that line, whatever
+    /// the app changes meanwhile: a place that moved keeps its field, one that is
+    /// gone does not come back with it.
+    #[test]
+    fn a_field_added_to_a_line_is_written_back() {
+        let dir = folder("fields");
+        let desk = "format 2\ncenter 0 1.6 0 0.25 up 1\nradius 1.3\n\
+                    0123456789abcdef:3 -0.6 1.6 -1.2 0 0 0 1 0.77 2560x1440 roll 0.2\n";
+        let keyboard = "format 2\nkeyboard 0 0.8 -0.4 -0.6 0 0 0.8 0.42 hand left\n";
+        let profiles = "format 2\n\n[0]\nmonitors *2560x1440\n\
+                        place 0 0 0 -1 0 0 0 1 0.77 roll 0.1\nframe 0 1.3 soft\n";
+        std::fs::write(dir.join(File::Desk.name()), desk).unwrap();
+        std::fs::write(dir.join(File::Keyboard.name()), keyboard).unwrap();
+        std::fs::write(dir.join(File::Profiles.name()), profiles).unwrap();
+        let (mut loaded, mut saver) = start_after(&dir, Duration::ZERO);
+        assert!(loaded.untouched.is_empty());
+        // The place of the display moves, the keyboard is put elsewhere.
+        let three = DisplayKey::new(
+            PcId([0x01, 0x23, 0x45, 0x67, 0x89, 0xab, 0xcd, 0xef]),
+            DisplayId(3),
+        );
+        let moved = Placement {
+            position: glam::Vec3::new(0.5, 1.6, -1.2),
+            ..loaded.desk.arrangement().placements[&three]
+        };
+        let sizes = std::collections::HashMap::from([(three, (2560, 1440))]);
+        let around = loaded.desk.arrangement().center.unwrap();
+        loaded
+            .desk
+            .keep([(three, moved)], &sizes, (around, 1.3, 0.0), false);
+        let keyboard_at = Placement {
+            position: glam::Vec3::new(0.0, 0.9, -0.4),
+            ..loaded.keyboard.unwrap()
+        };
+        for _ in 0..2 {
+            saver.save(File::Desk, |out| loaded.desk.write_text(out));
+            saver.save(File::Keyboard, |out| {
+                layout::write_keyboard(out, &keyboard_at);
+            });
+            saver.save(File::Profiles, |out| {
+                profiles::write_text(out, &loaded.profiles);
+            });
+            assert!(saver.flush(Duration::from_secs(10)));
+        }
+        drop(saver);
+        assert_eq!(
+            read(&dir, File::Desk),
+            "format 2\ncenter 0 1.6 0 0.25 up 1\nradius 1.3\ntilt 0\n\
+             0123456789abcdef:3 0.5 1.6 -1.2 0 0 0 1 0.77 2560x1440 roll 0.2\n"
+        );
+        assert_eq!(
+            read(&dir, File::Keyboard),
+            "format 2\nkeyboard 0 0.9 -0.4 -0.6 0 0 0.8 0.42 hand left\n"
+        );
+        assert_eq!(read(&dir, File::Profiles), profiles);
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    /// A value of a key it knows that this version does not read (`preset dome`) stays
+    /// in `settings.txt` for as long as the key is not changed: written again and
+    /// again, the same; changed in the menu, the user's line, and not the old one back.
+    #[test]
+    fn a_value_not_read_stays_in_the_file_until_changed() {
+        let dir = folder("unread");
+        std::fs::write(
+            dir.join(File::Settings.name()),
+            "preset dome\nmic off\nfuture-key 1\n",
+        )
+        .unwrap();
+        let (loaded, mut saver) = start_after(&dir, Duration::ZERO);
+        assert_eq!(loaded.settings.preset, crate::settings::Preset::Arc);
+        let mut now = loaded.settings;
+        for _ in 0..2 {
+            saver.save(File::Settings, |out| now.write_text(out));
+            assert!(saver.flush(Duration::from_secs(10)));
+            let text = read(&dir, File::Settings);
+            assert!(text.starts_with("preset dome\ncurve flat\n"), "{text}");
+            assert!(text.contains("\nmic off\n") && text.ends_with("\nfuture-key 1\n"));
+            assert!(!text.contains("preset arc"));
+        }
+        now.preset = crate::settings::Preset::Overhead;
+        saver.save(File::Settings, |out| now.write_text(out));
+        assert!(saver.flush(Duration::from_secs(10)));
+        let text = read(&dir, File::Settings);
+        assert!(text.starts_with("preset overhead\n") && !text.contains("dome"));
+        drop(saver);
+        let (loaded, saver) = start_after(&dir, Duration::ZERO);
+        drop(saver);
+        assert_eq!(loaded.settings.preset, crate::settings::Preset::Overhead);
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    /// Lines before the first section of `profiles.txt` and sections that are no
+    /// profile (a number that is not one, a number twice, a line it cannot read) are
+    /// written back as they were, whatever happens to the profiles: one deleted, one
+    /// added.
+    #[test]
+    fn what_is_no_profile_is_written_back() {
+        let dir = folder("sections");
+        let text = "format 2\nfirst 1\n\n[0]\nmonitors *2560x1440\n\
+                    \n[x]\nlens 3\n\n[1]\nmonitors *1x1\nmonitors *2x2\n\
+                    \n[2]\nmonitors *1920x1080\nbend 4\n";
+        std::fs::write(dir.join(File::Profiles.name()), text).unwrap();
+        let (mut loaded, mut saver) = start_after(&dir, Duration::ZERO);
+        assert_eq!(loaded.profiles.len(), 2);
+        let whole = "\n[x]\nlens 3\n\n[1]\nmonitors *1x1\nmonitors *2x2\n";
+        saver.save(File::Profiles, |out| {
+            profiles::write_text(out, &loaded.profiles);
+        });
+        assert!(saver.flush(Duration::from_secs(10)));
+        let first = read(&dir, File::Profiles);
+        assert_eq!(
+            first,
+            format!(
+                "format 2\nfirst 1\n\n[0]\nmonitors *2560x1440\n\n[1]\nmonitors *1920x1080\nbend 4\n{whole}"
+            )
+        );
+        // The first profile deleted: the other is `[0]` now, the rest as it was.
+        loaded.profiles.remove(0);
+        saver.save(File::Profiles, |out| {
+            profiles::write_text(out, &loaded.profiles);
+        });
+        assert!(saver.flush(Duration::from_secs(10)));
+        assert_eq!(
+            read(&dir, File::Profiles),
+            format!("format 2\nfirst 1\n\n[0]\nmonitors *1920x1080\nbend 4\n{whole}")
+        );
         let _ = std::fs::remove_dir_all(&dir);
     }
 }

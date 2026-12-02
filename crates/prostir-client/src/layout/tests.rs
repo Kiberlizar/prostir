@@ -1576,11 +1576,11 @@ fn desk_format_2() {
         "radius 0\n".to_owned(),
         "tilt 9\n".to_owned(),
         "cinema 12\n".to_owned(),
-        format!("0123456789abcdef:4 {place} 2560\n"),
         format!("0123456789abcdef:4 {place} 0x0\n"),
+        format!("0123456789abcdef:4 {place} 2560x0\n"),
+        format!("0123456789abcdef:4 {place} 99999999999x1\n"),
         "0123456789abcdef:4 0 0 -1 0 0 0 1 0\n".to_owned(),
         "0123456789abcdef:4 0 0 -1 0 0 0 0 1\n".to_owned(),
-        format!("0123456789abcdef:4 {place} 2560x1440 more\n"),
         "rows 12\n".to_owned(),
         "rows 0123456789abcdef:1 0123456789abcdef:1\n".to_owned(),
         "rows 0123456789abcdef:1 /\n".to_owned(),
@@ -1611,6 +1611,35 @@ fn desk_format_2() {
         assert_eq!(skipped.kept.as_str(), unknown);
         assert_eq!(desk.arrangement().placements.len(), 1);
     }
+    // What follows the words this version reads on a line of fixed length is a newer
+    // version's: not passed over, kept to be put back on that line.
+    let text = "format 2\ncenter 0 1.6 0 0.25 up 1\nradius 1.3 soft\ntilt 0.5 a b\n\
+                cinema 0123456789abcdef:12 big\n\
+                0123456789abcdef:3 -0.5 1.5 -0.9 0 0 0 1 1.38 2560x1440 roll 0.2\n\
+                0123456789abcdef:12 0.5 1.5 -0.9 0 0 0 1 1.03 roll 0.4 2560x1440\n";
+    let (desk, skipped) = Desk::parse(text).unwrap();
+    assert!(skipped.is_empty() && skipped.kept.as_str().is_empty());
+    let saved = desk.arrangement();
+    assert_eq!(saved.center, Some((Vec3::new(0.0, 1.6, 0.0), 0.25)));
+    assert_eq!((saved.radius, saved.tilt), (Some(1.3), 0.5));
+    assert_eq!(desk.cinema(), Some(twelve));
+    assert_eq!(saved.sizes.get(&three), Some(&(2560, 1440)));
+    assert_eq!(
+        saved.sizes.get(&twelve),
+        None,
+        "a size is not after a field"
+    );
+    let mut out = String::new();
+    desk.write_text(&mut out);
+    let mut kept = skipped.kept;
+    kept.apply(&mut out);
+    assert_eq!(
+        out,
+        "format 2\ncenter 0 1.6 0 0.25 up 1\nradius 1.3 soft\ntilt 0.5 a b\n\
+         cinema 0123456789abcdef:12 big\n\
+         0123456789abcdef:3 -0.5 1.5 -0.9 0 0 0 1 1.38 2560x1440 roll 0.2\n\
+         0123456789abcdef:12 0.5 1.5 -0.9 0 0 0 1 1.03 roll 0.4 2560x1440\n"
+    );
     // Nothing kept yet: only the format line.
     let mut empty = String::new();
     Desk::default().write_text(&mut empty);
