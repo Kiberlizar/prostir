@@ -194,12 +194,11 @@ impl Wire for ErrorCode {
 
 /// The capabilities each side names in its caps part ([`HostCaps`], [`HeadsetCaps`]).
 /// A value of an enum goes on the wire only when the other side named the capability
-/// it needs (see `PROTOCOL.md`, "Capabilities").
+/// it needs (see `PROTOCOL.md`, "Capabilities"). Numbers go by area, the same for both
+/// sides (see `PROTOCOL.md`, "Numbers"): 1..19 the session, 20..39 displays and video,
+/// 40..59 input, 60..79 sound, 80..99 the arrangement, 100..119 windows, 120..139
+/// several PCs, 140..159 diagnostics.
 pub mod caps {
-    //! Numbers go by area, the same for both sides (see `PROTOCOL.md`, "Numbers"):
-    //! 1..19 the session, 20..39 displays and video, 40..59 input, 60..79 sound,
-    //! 80..99 the arrangement, 100..119 windows, 120..139 several PCs, 140..159
-    //! diagnostics.
 
     /// What the PC can do.
     pub mod pc {
@@ -569,11 +568,9 @@ impl Limits {
     }
 }
 
-/// The rights a headset may have ([`Access::perms`]).
+/// The rights a headset may have ([`Access::perms`]): a byte of bits for each area,
+/// bits 0..7 common, 8..15 input, 16..23 sound, 24..31 several PCs.
 pub mod perms {
-    //! A byte of bits for each area: bits 0..7 common, 8..15 input, 16..23 sound,
-    //! 24..31 several PCs.
-
     /// Changes: monitors, the PC's settings.
     pub const CHANGES: u32 = 1;
     /// Private things: notifications, window titles, where screenshots go.
