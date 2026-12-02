@@ -21,6 +21,7 @@
 
 use std::path::{Path, PathBuf};
 use std::process::Command;
+use std::sync::OnceLock;
 use std::time::Duration;
 
 use log::{info, warn};
@@ -48,8 +49,8 @@ enum Session {
     /// One that runs XDG autostart (KDE Plasma, GNOME).
     Xdg,
     Hyprland,
-    /// Sway; whether the user's systemd has the session's variables (a Prostir its
-    /// socket starts finds the desktop).
+    /// Sway; whether the user's systemd has this Sway's session (a Prostir its socket
+    /// starts finds this Sway).
     Sway {
         imported: bool,
     },
@@ -67,18 +68,44 @@ fn pick(systemd: bool, units: bool, session: Session) -> Way {
     }
 }
 
-/// Whether the user's systemd has the session's Wayland display
-/// (`systemctl --user show-environment`).
-fn systemd_has_the_session() -> bool {
-    let shown = run(
-        Command::new("systemctl").args(["--user", "show-environment"]),
-        Duration::from_secs(5),
-    );
-    shown.is_ok_and(|out| {
-        String::from_utf8_lossy(&out.stdout)
-            .lines()
-            .any(|l| l.starts_with("WAYLAND_DISPLAY="))
+/// Whether the user's systemd has this Sway's session: asked once
+/// (`systemctl --user show-environment`), as the tray asks on every update.
+fn systemd_has_this_sway() -> bool {
+    static FOUND: OnceLock<bool> = OnceLock::new();
+    *FOUND.get_or_init(|| {
+        let shown = run(
+            Command::new("systemctl").args(["--user", "show-environment"]),
+            Duration::from_secs(5),
+        );
+        let shown = shown
+            .map(|out| String::from_utf8_lossy(&out.stdout).into_owned())
+            .unwrap_or_default();
+        has_this_sway(
+            &shown,
+            super::sway::socket().as_deref(),
+            std::env::var("WAYLAND_DISPLAY").ok().as_deref(),
+        )
     })
+}
+
+/// Whether the user's systemd environment `shown` is that of the Sway at `socket` on
+/// Wayland display `display`: its `SWAYSOCK`; or, without one, a session that says it
+/// is Sway on that display (a Prostir it starts finds Sway's socket by itself).
+fn has_this_sway(shown: &str, socket: Option<&Path>, display: Option<&str>) -> bool {
+    let var = |k: &str| {
+        shown
+            .lines()
+            .find_map(|l| l.strip_prefix(k)?.strip_prefix('='))
+    };
+    match var("SWAYSOCK") {
+        Some(sock) => socket.is_some_and(|ours| Path::new(sock) == ours),
+        None => {
+            var("XDG_CURRENT_DESKTOP")
+                .is_some_and(|d| d.split(':').any(|n| n.eq_ignore_ascii_case("sway")))
+                && display.is_some()
+                && var("WAYLAND_DISPLAY") == display
+        }
+    }
 }
 
 /// Where autostart lives on this PC (the tests make their own).
@@ -110,7 +137,7 @@ impl Places {
                 Session::Hyprland
             } else if super::sway::present() {
                 Session::Sway {
-                    imported: systemd_has_the_session(),
+                    imported: systemd_has_this_sway(),
                 }
             } else {
                 Session::Xdg
@@ -676,5 +703,27 @@ mod tests {
         let asked = std::fs::read_to_string(dir.join("asked")).unwrap();
         assert_eq!(asked, "--user enable prostir.socket\n");
         std::fs::remove_dir_all(&dir).unwrap();
+    }
+
+    /// systemd has this Sway's session: its socket, or (without one) a Sway session
+    /// on this display; another Sway's socket, or a stale one, is not.
+    #[test]
+    fn systemd_has_this_sway_or_not() {
+        let ours = Some(Path::new("/run/user/1000/sway-ipc.1000.42.sock"));
+        let shown = "HOME=/home/a\nSWAYSOCK=/run/user/1000/sway-ipc.1000.42.sock\n\
+                     WAYLAND_DISPLAY=wayland-1\n";
+        assert!(has_this_sway(shown, ours, Some("wayland-1")));
+        let stale = shown.replace(".42.", ".41.");
+        assert!(!has_this_sway(&stale, ours, Some("wayland-1")));
+        assert!(!has_this_sway(shown, None, Some("wayland-1")));
+        let no_sock = "XDG_CURRENT_DESKTOP=sway\nWAYLAND_DISPLAY=wayland-1\n";
+        assert!(has_this_sway(no_sock, ours, Some("wayland-1")));
+        assert!(!has_this_sway(no_sock, ours, Some("wayland-2")));
+        assert!(!has_this_sway(
+            "WAYLAND_DISPLAY=wayland-1\n",
+            ours,
+            Some("wayland-1")
+        ));
+        assert!(!has_this_sway("", ours, None));
     }
 }

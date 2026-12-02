@@ -35,9 +35,23 @@ use windows::HyprWindows;
 /// Names of Prostir's outputs; anything else is a real display.
 pub const PREFIX: &str = "Prostir-";
 
-/// Whether Prostir runs inside Hyprland.
+/// Whether Prostir runs inside Hyprland: its signature is in the environment and its
+/// socket answers (a signature of a Hyprland that is gone may be left in the user's
+/// systemd, which passes it on to a Prostir it starts in another desktop).
 pub fn running() -> bool {
-    std::env::var_os("HYPRLAND_INSTANCE_SIGNATURE").is_some()
+    let Some(path) = socket_path() else {
+        return false;
+    };
+    let Ok(mut socket) = UnixStream::connect(&path) else {
+        return false;
+    };
+    let limit = Some(Duration::from_millis(500));
+    let mut reply = String::new();
+    socket.set_read_timeout(limit).is_ok()
+        && socket.set_write_timeout(limit).is_ok()
+        && socket.write_all(b"j/version").is_ok()
+        && socket.read_to_string(&mut reply).is_ok()
+        && !reply.trim().is_empty()
 }
 
 fn socket_path() -> Option<PathBuf> {
