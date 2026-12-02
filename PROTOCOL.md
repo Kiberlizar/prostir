@@ -256,7 +256,7 @@ step instead of starting over at USB, so the PC is reached on Wi-Fi.
 else, and the PCs a session opened from a pick for are the only ones the search then
 connects to by itself (their answers, their last addresses, the cable when the
 handshake shows one of them), until the user picks again or forgets one. "Change PC"
-leaves the PC in use (goodbye `2` from the headset); nothing then connects on its own
+leaves the PC in use (goodbye `3` from the headset); nothing then connects on its own
 over the network until the user picks, but the cable is still tried (a cable is a
 choice of its own), except back to the PC just left on it. A PC the user forgot is not
 connected to on its own either.
@@ -901,14 +901,14 @@ Feature numbers go by area, the same for both sides (see [Numbers](#numbers)).
 | `Codec` | `H264` | nothing | |
 | | `H265`, `Av1` | the codec in the headset's `decoders` | not in `Encoding.choices`, no stream with it; `Encoding.wanted.codec` is none when the saved choice is a codec this headset does not decode |
 | `DisplayKind` | `Virtual` | nothing | |
-| | `Window` | headset 8 | panels are not in `Displays` and do not stream; `DetachWindow` fails `UNSUPPORTED` |
-| | `Physical` | headset 7 | displays of the PC are not in `Displays` and do not stream; `primary` is none when one of them is primary |
+| | `Window` | headset 100 | panels are not in `Displays` and do not stream; `DetachWindow` fails `UNSUPPORTED` |
+| | `Physical` | headset 20 | displays of the PC are not in `Displays` and do not stream; `primary` is none when one of them is primary |
 | `DisplayState` | `Absent` | headset 20 (only displays of the PC are absent) | displays of the PC are not in `Displays` |
 | `UpKind`, `UpFormat` | `Mic` / `Pcm16` | host 62 and headset 61 | no `UpWanted`, no microphone |
 | `Primary` | `Display` | headset 20 (it names a display of the PC) | not sent: no display of the PC is listed |
 | `Outcome` | all | the request's kind | |
 | `VolumeAsk` | | host 60 and headset 60, and only to the main headset | the PC's volume and the headset's are separate |
-| `Gaze` | | host 14 | the headset sends none |
+| `Gaze` | | host 41 | the headset sends none |
 | `Frame` rows | bottom first | headset 21, on every headset with a session | top first |
 | `Frame.flags` | a bit other than bit 0 that changes how a frame decodes | a capability of its own | not set (a reader skips the bits it does not know) |
 | `Command` | | headset 1 | no commands |
@@ -1136,7 +1136,7 @@ Without a goodbye, implementation-defined details of the current apps:
 - Host: TCP keepalive (idle 4 s, interval 2 s, 3 probes) and `TCP_USER_TIMEOUT` 10 s
   also notice a headset that vanished, already while pairing.
 - Host: a headset reported as not worn (`Presence{worn: false}`) for 5 s has its
-  session ended (with goodbye `2`). A headset that also said `Asleep` (and has not
+  session ended (with goodbye `10`). A headset that also said `Asleep` (and has not
   said `Presence{worn: true}` since) has it ended after 1 s instead. The host looks
   every 0.5 s, so either may take up to 0.5 s longer. The other sessions go on. When
   it was the last one, the host then removes its virtual monitors until a headset
@@ -1600,7 +1600,7 @@ A host that can tell the mouse pointer apart from the pictures (its desktop says
 it looks and where it is) names feature 43. The picture of a display is one for every
 headset, so the host leaves the pointer out of it only while **every** headset with a
 session names feature 41; otherwise the pointer is drawn into the pictures as in every
-older build, and no `CursorShape` or `CursorAt` goes to anyone. A headset without 10
+older build, and no `CursorShape` or `CursorAt` goes to anyone. A headset without 41
 coming in the middle of a session brings the pointer back into the pictures: the
 others get `CursorAt` with `display` none and `shape` 0 first. Desktops that choose
 this when a stream is made start their streams over (a new generation) to switch.
@@ -1896,9 +1896,10 @@ is only a label (the host shows it in its local API).
   the app's own layers (the background, the menu, its button, the hands, the dots of
   the two pointing rays and the toast), so pointing or a message never pushes a monitor
   out. The host does not use `layers_max`; it counts streams by `streams_max`.
-- Features 1 (commands), 3 (microphone), 6 (gaze), 7 (displays of the PC), 8 (window
-  panels) and 10 (draws the PC's pointer itself) always; 2 (volume) where the system lets the app set the media volume; 9
-  (rows bottom first) where the compositor cannot turn a layer over.
+- Features 1 (commands), 61 (microphone), 40 (gaze), 20 (displays of the PC), 100
+  (window panels) and 41 (draws the PC's pointer itself) always; 60 (volume) where the
+  system lets the app set the media volume; 21 (rows bottom first) where the
+  compositor cannot turn a layer over.
 
 **What it shows.** Each stream is a layer of its own, with the room and the menu around
 it. When the compositor takes fewer layers than the headset would draw, it leaves out,
