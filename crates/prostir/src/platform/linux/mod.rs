@@ -13,6 +13,7 @@ pub mod sound_source;
 mod system;
 pub mod tray;
 mod usb;
+mod wlroots;
 
 pub use desktop::connect;
 pub use screenshot::{has_picture, screenshot_dir, screenshot_path};
