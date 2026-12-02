@@ -158,6 +158,11 @@ pc-kde-not-offered = KWin does not offer its screencast interface to Prostir. If
 
 pc-sway-no-screencopy = Sway does not let Prostir capture its outputs (wlr-screencopy), so no virtual monitors can be added. The displays of this PC can still be shown.
 
+## src/platform/linux/desktop.rs
+
+# $desktop: the name of the desktop, like Wayfire
+pc-desktop-not-supported-yet = Prostir does not support { $desktop } yet. It works on KDE Plasma, Hyprland and Sway.
+
 ## src/platform/linux/dialogs.rs
 
 pc-dialogs-a-headset-wants-to-connect-type =
@@ -169,6 +174,8 @@ pc-dialogs-code-from-the-headset = { "Code from the headset: " }
 
 pc-autostart-starting-with-hyprland = Starting with Hyprland
 pc-autostart-for-prostir-to-wait-for-the = For Prostir to wait for the headset after login, add this line to the Hyprland config: exec-once = prostir serve
+pc-autostart-starting-with-sway = Starting with Sway
+pc-autostart-add-to-the-sway-config = For Prostir to wait for the headset after login, add this line to the Sway config: exec prostir serve
 
 ## src/platform/local_api.rs
 

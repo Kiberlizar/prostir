@@ -149,6 +149,11 @@ pc-kde-not-offered = KWin не пропонує Prostir свій інтерфе�
 
 pc-sway-no-screencopy = Sway не дає Prostir захоплювати свої виходи (wlr-screencopy), тож віртуальні монітори додати не можна. Дисплеї цього ПК показувати можна.
 
+## src/platform/linux/desktop.rs
+
+# $desktop: the name of the desktop, like Wayfire
+pc-desktop-not-supported-yet = Prostir ще не підтримує { $desktop }. Він працює в KDE Plasma, Hyprland і Sway.
+
 ## src/platform/linux/dialogs.rs
 
 pc-dialogs-a-headset-wants-to-connect-type =
@@ -160,6 +165,8 @@ pc-dialogs-code-from-the-headset = { "Код із шолома: " }
 
 pc-autostart-starting-with-hyprland = Запуск разом із Hyprland
 pc-autostart-for-prostir-to-wait-for-the = Щоб Prostir чекав на шолом після входу, додайте в конфіг Hyprland рядок: exec-once = prostir serve
+pc-autostart-starting-with-sway = Запуск разом зі Sway
+pc-autostart-add-to-the-sway-config = Щоб Prostir чекав на шолом після входу, додайте в конфіг Sway рядок: exec prostir serve
 
 ## src/platform/local_api.rs
 

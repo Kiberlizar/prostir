@@ -37,11 +37,40 @@ const MOST: u32 = 64 << 20;
 /// How long a request may take to be written and answered.
 pub const TIMEOUT: Duration = Duration::from_secs(2);
 
-/// Sway's socket, from the environment Sway gives its programs.
+/// Sway's socket, from the environment Sway gives its programs; else, in a session
+/// that says it is Sway (`XDG_CURRENT_DESKTOP`) but whose `SWAYSOCK` did not reach
+/// this program (systemd started it without), the one of this user's running Sway.
 pub fn socket() -> Option<PathBuf> {
-    std::env::var_os("SWAYSOCK")
-        .filter(|s| !s.is_empty())
-        .map(PathBuf::from)
+    if let Some(s) = std::env::var_os("SWAYSOCK").filter(|s| !s.is_empty()) {
+        return Some(PathBuf::from(s));
+    }
+    let desktops = std::env::var("XDG_CURRENT_DESKTOP").unwrap_or_default();
+    if !desktops.split(':').any(|d| d.eq_ignore_ascii_case("sway")) {
+        return None;
+    }
+    let runtime = std::env::var_os("XDG_RUNTIME_DIR").filter(|d| !d.is_empty())?;
+    // SAFETY: plain libc call, no arguments.
+    let uid = unsafe { libc::getuid() };
+    find_socket(Path::new(&runtime), uid, &|pid| {
+        Path::new("/proc").join(pid.to_string()).exists()
+    })
+}
+
+/// The socket of a Sway of user `uid` in `dir` whose process is `alive`
+/// (`sway-ipc.<uid>.<pid>.sock`); of several, the newest process.
+fn find_socket(dir: &Path, uid: u32, alive: &dyn Fn(u32) -> bool) -> Option<PathBuf> {
+    let prefix = format!("sway-ipc.{uid}.");
+    std::fs::read_dir(dir)
+        .ok()?
+        .flatten()
+        .filter_map(|e| {
+            let name = e.file_name().into_string().ok()?;
+            let pid = name.strip_prefix(&prefix)?.strip_suffix(".sock")?;
+            let pid: u32 = pid.parse().ok()?;
+            alive(pid).then(|| (pid, e.path()))
+        })
+        .max_by_key(|(pid, _)| *pid)
+        .map(|(_, path)| path)
 }
 
 /// A message of type `kind` with `payload`.
@@ -268,6 +297,28 @@ pub mod tests {
         fn drop(&mut self) {
             let _ = std::fs::remove_dir_all(&self.dir);
         }
+    }
+
+    #[test]
+    fn finds_the_socket_of_a_running_sway() {
+        let dir = std::env::temp_dir().join(format!("prostir-swaysock-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        std::fs::create_dir_all(&dir).unwrap();
+        for name in [
+            "sway-ipc.1000.40.sock",
+            "sway-ipc.1000.77.sock",
+            "sway-ipc.1000.90.sock",
+            "sway-ipc.1001.95.sock",
+            "wayland-1",
+        ] {
+            std::fs::write(dir.join(name), "").unwrap();
+        }
+        // 90 is gone, 95 is another user's: the newest running one is 77.
+        let alive = |pid| pid != 90;
+        let found = find_socket(&dir, 1000, &alive).unwrap();
+        assert!(found.ends_with("sway-ipc.1000.77.sock"), "{found:?}");
+        assert!(find_socket(&dir, 1002, &alive).is_none());
+        std::fs::remove_dir_all(&dir).unwrap();
     }
 
     #[test]
