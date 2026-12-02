@@ -3252,3 +3252,128 @@ fn a_row_takes_the_pcs_displays_no_lower_than_the_bounds() {
     sim.settled();
     none_cut(&sim, &sizes);
 }
+
+// ---- The PC's displays seen whole (plans/pc-display-placement.md) ----
+
+/// How much of each of the PC's displays `pcs` (number, pixels) the monitors `monitors`
+/// hide from the eye: the largest share any one of them hides (rays from the eye to a
+/// grid on it, worked out apart from the code under test).
+fn pcs_hidden(
+    sim: &Sim,
+    pcs: &[(u32, (u32, u32))],
+    monitors: &[(u32, (u32, u32))],
+) -> Vec<(u32, f32)> {
+    let eye = sim.world.center.0;
+    let height = |p: &Placement, (w, h): (u32, u32)| p.width * h as f32 / w as f32;
+    pcs.iter()
+        .map(|&(n, px)| {
+            let p = sim.place(k(n));
+            let share = monitors
+                .iter()
+                .map(|&(m, mpx)| {
+                    let q = sim.place(k(m));
+                    property::hidden_by(eye, (&p, height(&p, px)), (&q, height(&q, mpx)))
+                })
+                .fold(0.0, f32::max);
+            (n, share)
+        })
+        .collect()
+}
+
+/// The PC's three displays as `with_three_pc_displays` lays them out: no monitor hides
+/// any bit of any of them from the eye.
+#[test]
+#[ignore = "known: the PC's displays are laid out one by one as their streams come"]
+fn the_pcs_displays_are_seen_whole() {
+    let (sim, sizes) = with_three_pc_displays();
+    let (monitors, pcs) = sizes.split_at(3);
+    let hidden = pcs_hidden(&sim, pcs, monitors);
+    assert!(
+        hidden.iter().all(|h| h.1 == 0.0),
+        "hidden from the eye (display, share): {hidden:?}"
+    );
+}
+
+/// The PC's displays shown together come at one scale, the group's, whichever of their
+/// streams comes first: the first one is as large as when all are laid out at once, and
+/// the others do not grow by the factor `kept_to` takes from it.
+#[test]
+#[ignore = "known: the PC's displays are laid out one by one as their streams come"]
+fn each_of_the_pcs_displays_comes_at_the_groups_scale() {
+    let (mut sim, sizes) = with_three_pc_displays();
+    let pcs = &sizes[3..];
+    // As streams came: each placed one by one.
+    let one_by_one: Vec<f32> = pcs.iter().map(|&(n, _)| sim.place(k(n)).width).collect();
+    sim.world.arrange_all(&sim.s, sim.now);
+    sim.settled();
+    let at_once: Vec<f32> = pcs.iter().map(|&(n, _)| sim.place(k(n)).width).collect();
+    let factors: Vec<f32> = one_by_one
+        .iter()
+        .zip(&at_once)
+        .map(|(a, b)| a / b)
+        .collect();
+    assert!(
+        factors.iter().all(|f| (f - 1.0).abs() < 1e-3),
+        "as large one by one as all at once, times: {factors:?}"
+    );
+}
+
+/// The streams of the PC's three displays in each of the six orders: the same places
+/// (to a millimetre), and none hidden from the eye.
+#[test]
+#[ignore = "known: the PC's displays are laid out one by one as their streams come"]
+fn the_pcs_displays_stand_the_same_in_every_order_of_their_streams() {
+    let orders = [
+        [101, 102, 103],
+        [101, 103, 102],
+        [102, 101, 103],
+        [102, 103, 101],
+        [103, 101, 102],
+        [103, 102, 101],
+    ];
+    let mut first: Option<HashMap<DisplayKey, Placement>> = None;
+    for order in orders {
+        let mut sim = Sim::new(None);
+        sim.connect(PC);
+        let mut displays = three();
+        displays.extend(
+            pc_displays()
+                .iter()
+                .map(|&(n, size, desk)| pc_display(n, size, desk)),
+        );
+        sim.list(displays);
+        for n in 1..=3 {
+            sim.stream(n, QHD);
+        }
+        for n in order {
+            let size = pc_displays()
+                .iter()
+                .find(|d| d.0 == n)
+                .expect("one of them")
+                .1;
+            sim.stream(n, size);
+            sim.after(100);
+        }
+        sim.settled();
+        let monitors: Sized = (1..=3).map(|n| (n, QHD)).collect();
+        let pcs: Sized = pc_displays().iter().map(|d| (d.0, d.1)).collect();
+        let hidden = pcs_hidden(&sim, &pcs, &monitors);
+        assert!(
+            hidden.iter().all(|h| h.1 == 0.0),
+            "{order:?}: hidden {hidden:?}"
+        );
+        let places = sim.places();
+        match &first {
+            None => first = Some(places),
+            Some(was) => {
+                for (n, _) in &pcs {
+                    let (a, b) = (was[&k(*n)], places[&k(*n)]);
+                    assert!(
+                        a.position.distance(b.position) < 1e-3 && (a.width - b.width).abs() < 1e-3,
+                        "{order:?}: {n} at {b:?}, not {a:?}"
+                    );
+                }
+            }
+        }
+    }
+}
