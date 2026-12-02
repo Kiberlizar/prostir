@@ -355,7 +355,8 @@ impl Kept {
         }
     }
 
-    fn stopped(&self) -> bool {
+    /// Whether the desktop is gone ([`Kept::stop_watching`]).
+    pub fn stopped(&self) -> bool {
         self.watch.lock().unwrap().stopped
     }
 }

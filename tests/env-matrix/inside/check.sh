@@ -160,12 +160,15 @@ EOF
             --wayland-display "$WAYLAND_DISPLAY"
         ;;
     sway)
-        echo 'output HEADLESS-1 resolution 1920x1080' >"$T/sway.conf"
+        echo 'output HEADLESS-1 resolution 1920x1080 position 0 0' >"$T/sway.conf"
         export WLR_BACKENDS=headless WLR_LIBINPUT_NO_DEVICES=1 WLR_RENDERER=pixman
+        export XDG_CURRENT_DESKTOP=sway
         bg compositor sway -c "$T/sway.conf"
-        wait_for "$WAIT_SECONDS" bash -c "ls $XDG_RUNTIME_DIR/wayland-*"
+        wait_for "$WAIT_SECONDS" bash -c "ls $XDG_RUNTIME_DIR/sway-ipc.*.sock"
         wsock="$(ls "$XDG_RUNTIME_DIR" | grep -m1 '^wayland-[0-9]*$')"
         export WAYLAND_DISPLAY="${wsock:-wayland-1}"
+        SWAYSOCK="$(ls "$XDG_RUNTIME_DIR"/sway-ipc.*.sock | head -1)"
+        export SWAYSOCK
         ;;
     esac
 }
@@ -204,7 +207,7 @@ fi
 
 # A window that keeps moving, so the monitors have something new to send every frame
 # (a still desktop sends almost nothing).
-if [ "$COMP" != mutter ] && [ "$COMP" != sway ] && command -v gst-launch-1.0 >/dev/null; then
+if [ "$COMP" != mutter ] && command -v gst-launch-1.0 >/dev/null; then
     bg painter gst-launch-1.0 -q videotestsrc is-live=true pattern=ball ! video/x-raw,width=640,height=360,framerate=30/1 ! videoconvert ! waylandsink
 fi
 
@@ -213,7 +216,7 @@ if [ "$COMP" = mutter ]; then
     # GNOME's way to a virtual monitor (Breezy Desktop uses it): Mutter's ScreenCast.
     python3 /inside/mutter_screencast.py 2>&1 | tee -a "$REPORT"
 fi
-[ "$COMP" = mutter ] || [ "$COMP" = sway ] && {
+[ "$COMP" = mutter ] && {
     rep prostir_run skipped_no_backend
     exit 0
 }
@@ -232,7 +235,25 @@ sleep 8
 case "$COMP" in
 kwin|kwin-nested) kscreen-doctor -o >"$OUT/outputs.txt" 2>&1 ;;
 hyprland) hyprctl monitors >"$OUT/outputs.txt" 2>&1 ;;
+sway) swaymsg -p -t get_outputs >"$OUT/outputs.txt" 2>&1 ;;
 esac
+# Sway: Prostir's outputs are those its list names; a config reload drops their
+# settings, which Prostir gives again.
+OWNED="$XDG_RUNTIME_DIR/prostir/sway-outputs"
+ours() { tail -n +2 "$OWNED" 2>/dev/null; }
+rect_of() { swaymsg -p -t get_outputs | awk -v n="$1" '$1 == "Output" { on = ($2 == n) }
+    on && /Current mode|Position|Scale factor/ { sub(/^ */, ""); printf "%s; ", $0 }'; }
+if [ "$COMP" = sway ]; then
+    mine="$(ours | head -1)"
+    rep sway_owned "$(ours | tr '\n' ' ')"
+    before="$(rect_of "$mine")"
+    swaymsg reload >/dev/null 2>&1
+    sleep 2
+    after="$(rect_of "$mine")"
+    rep sway_rect_before_reload "$before"
+    rep sway_rect_after_reload "$after"
+    [ -n "$mine" ] && [ "$before" = "$after" ] && rep sway_reload_kept yes || rep sway_reload_kept no
+fi
 pw-cli ls Node >"$OUT/pw-nodes.txt" 2>&1
 wait "$PID_probe"
 rep probe_exit $?
@@ -240,7 +261,11 @@ kill -0 "$PID_prostir" 2>/dev/null && rep prostir_alive_at_end yes || rep prosti
 
 # The results.
 grep -q "zkde_screencast_unstable_v1" "$OUT/prostir.log" && grep -m1 "zkde_screencast" "$OUT/prostir.log" | sed 's/^/prostir_log_zkde: /' >>"$REPORT"
-rep outputs_with_prostir_name "$(grep -a 'Output:' "$OUT/outputs.txt" 2>/dev/null | grep -c Prostir)"
+if [ "$COMP" = sway ]; then
+    rep outputs_with_prostir_name "$(grep -c "$(ours | head -1 || echo none)" "$OUT/outputs.txt")"
+else
+    rep outputs_with_prostir_name "$(grep -a 'Output:' "$OUT/outputs.txt" 2>/dev/null | grep -c Prostir)"
+fi
 rep prostir_pw_node "$(grep -oP 'PipeWire node \K[0-9]+' "$OUT/prostir.log" | head -1)"
 rep compositor_video_stream_nodes "$(grep -c 'Stream/Output/Video' "$OUT/pw-nodes.txt")"
 rep prostir_video_stream_nodes "$(grep -c 'Stream/Input/Video' "$OUT/pw-nodes.txt")"
@@ -253,4 +278,53 @@ rep probe_connected "$(grep -c '^connected' "$OUT/probe.log")"
 rep probe_stream_lines "$(grep '^stream ' "$OUT/probe.log" | tr '\n' ';')"
 frames="$(grep -oP '^stream \d+: \K\d+(?= frames)' "$OUT/probe.log" | head -1)"
 rep frames "${frames:-0}"
-if [ "${frames:-0}" -gt 0 ]; then rep RESULT pass; else rep RESULT fail; fi
+sway_ok=yes
+if [ "$COMP" = sway ]; then
+    # A crash leaves Prostir's outputs; the next start removes them, and only them.
+    left="$(ours)"
+    swaymsg create_output >/dev/null 2>&1
+    sleep 0.5
+    other="$(swaymsg -p -t get_outputs | awk '$1 == "Output" { n = $2 } END { print n }')"
+    kill -9 "$PID_prostir" 2>/dev/null
+    sleep 1
+    still=0
+    for n in $left; do swaymsg -p -t get_outputs | grep -q "Output $n " && still=$((still + 1)); done
+    rep sway_left_after_kill "$still"
+    "${pc_env[@]}" bash -c "exec '$BIN/prostir' serve --port 47930 --no-adb --no-discovery --stay --software" \
+        >"$OUT/prostir-again.log" 2>&1 &
+    PIDS+=($!)
+    PID_again=$!
+    wait_for 15 bash -c "ss -ltn | grep -q 47930"
+    gone=yes
+    for n in $left; do
+        wait_for 10 bash -c "! swaymsg -p -t get_outputs | grep -q 'Output $n '" || gone=no
+    done
+    rep sway_leftovers_removed "$gone"
+    swaymsg -p -t get_outputs | grep -q "Output $other " && rep sway_others_kept yes || rep sway_others_kept no
+    # Quitting: nothing of Prostir's stays.
+    kill -TERM "$PID_again"
+    wait_for 15 bash -c "! kill -0 $PID_again"
+    [ -s "$OWNED" ] && rep sway_list_after_quit kept || rep sway_list_after_quit empty
+    [ "$gone" = yes ] && [ "$still" -gt 0 ] && swaymsg -p -t get_outputs | grep -q "Output $other " || sway_ok=no
+    # Sway quitting (the session ends) while a headset is connected: Prostir quits
+    # with it.
+    "${pc_env[@]}" bash -c "exec '$BIN/prostir' serve --port 47930 --no-adb --no-discovery --stay --software -m 1920x1080" \
+        >"$OUT/prostir-exit.log" 2>&1 &
+    PID_exit=$!
+    wait_for 15 bash -c "ss -ltn | grep -q 47930"
+    HOME="$T/headhome" "$BIN/prostir-probe" 127.0.0.1:47930 20 "$T" >"$OUT/probe-exit.log" 2>&1 &
+    PIDS+=($!)
+    wait_for 15 grep -q "^stream" "$OUT/probe-exit.log"
+    sleep 3
+    swaymsg exit >/dev/null 2>&1
+    if wait_for 15 bash -c "! kill -0 $PID_exit"; then
+        wait "$PID_exit"
+        rep sway_exit_quits "yes, code $?"
+        rep sway_exit_headset_told "$(grep -m1 '^PC ends the session' "$OUT/probe-exit.log")"
+    else
+        rep sway_exit_quits no
+        sway_ok=no
+    fi
+    grep -q '^sway_reload_kept=yes' "$REPORT" || sway_ok=no
+fi
+if [ "${frames:-0}" -gt 0 ] && [ "$sway_ok" = yes ]; then rep RESULT pass; else rep RESULT fail; fi

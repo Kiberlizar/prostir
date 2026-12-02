@@ -367,7 +367,7 @@ impl State {
     }
 
     /// Hears Sway's events: puts the layout back after a config reload, quits with
-    /// Sway.
+    /// Sway (it said so, or its events ended and it no longer answers).
     fn watch_events(self: &Arc<Self>) {
         wlroots::watch_events(
             self,
@@ -398,6 +398,18 @@ impl State {
                         }
                         Heard::Other => {}
                     }
+                }
+                // Sway often ends before it sends `shutdown`: the events stop, and
+                // its socket is gone. Not so when the desktop let go of them.
+                let Some(alive) = state.upgrade() else {
+                    return;
+                };
+                if alive.kept.stopped() {
+                    return;
+                }
+                std::thread::sleep(Duration::from_millis(500));
+                if !alive.kept.stopped() && alive.client.request(GET_VERSION, "").is_err() {
+                    quit_with_sway();
                 }
             },
         );
