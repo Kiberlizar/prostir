@@ -86,6 +86,9 @@ struct Kept {
     allocations: crate::alloc_count::Tally,
     /// The person's keyboard as the runtime tracks it (step 8.7).
     keyboard: meta::keyboard::Tracker,
+    /// The floor is to be found (again) in the room's space: at the start, and after
+    /// the runtime moved a space.
+    floor_due: bool,
 }
 
 #[unsafe(no_mangle)]
@@ -181,6 +184,7 @@ fn run(app: &AndroidApp, mut test: Option<&mut Selftest>) -> Result<()> {
         selftest_act: Act::Nothing,
         allocations: crate::alloc_count::Tally::default(),
         keyboard: meta::keyboard::Tracker::new(shell.session),
+        floor_due: true,
     };
 
     'main: loop {

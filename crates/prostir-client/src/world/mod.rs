@@ -394,6 +394,13 @@ pub struct World {
     saves: Dirty,
 }
 
+/// The floor's height in the room's space as the runtime found it (`y`, metres from
+/// the room's origin, which is at the eyes), where it can be one: 0.5 to 2.2 m under
+/// the origin (plans/pc-display-placement.md, section 7). Else not known.
+pub fn floor_height(y: f32) -> Option<f32> {
+    (-2.2..=-0.5).contains(&y).then_some(y)
+}
+
 /// A window panel, as `listed` says.
 fn window(listed: &HashMap<DisplayKey, Listed>, id: DisplayKey) -> bool {
     listed.get(&id).is_some_and(|l| l.kind == Kind::Window)
