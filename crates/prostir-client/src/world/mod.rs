@@ -627,13 +627,31 @@ impl World {
         self.listed.get(&id).and_then(|l| l.paused)
     }
 
-    /// The main PC's own displays shown whose streams show, with their stream sizes
-    /// and where each is on its desktop.
-    fn physical_sizes(&self) -> Vec<layout::Physical<DisplayKey>> {
+    /// The main PC's own displays shown, whether their streams show yet or not, with
+    /// their sizes (the stream's, else the list's) and where each is on its desktop:
+    /// the group they make is one whichever of their streams came first
+    /// (plans/pc-display-placement.md, section 4).
+    fn physical_shown(&self) -> Vec<layout::Physical<DisplayKey>> {
         self.physical()
             .iter()
-            .filter_map(|&(id, desk)| self.streams.get(&id).map(|&(w, h)| (id, w, h, desk)))
+            .filter_map(|&(id, desk)| {
+                let (w, h) = self
+                    .streams
+                    .get(&id)
+                    .copied()
+                    .or_else(|| self.listed.get(&id).map(|l| l.size))?;
+                Some((id, w, h, desk))
+            })
             .collect()
+    }
+
+    /// Of the main PC's own displays shown, those whose streams do not show yet: they
+    /// take their places in the group once they do.
+    fn physical_waiting(&self) -> impl Iterator<Item = DisplayKey> + '_ {
+        self.physical()
+            .iter()
+            .map(|p| p.0)
+            .filter(|id| !self.streams.contains_key(id))
     }
 
     /// The monitors and the PC's own displays kept left to right again, after what they
@@ -769,6 +787,11 @@ impl World {
             );
         }
         let view = self.pcs.entry(pc).or_default();
+        // Shown only now, within the session: of the group as it stands, not where it
+        // stood when last shown (plans/pc-display-placement.md, section 4).
+        let was_shown: Option<Vec<DisplayKey>> = view
+            .has_list
+            .then(|| view.physical.iter().map(|p| p.0).collect());
         view.has_list = true;
         view.physical.clear();
         view.physical.extend(
@@ -802,6 +825,24 @@ impl World {
         if primary != view.primary {
             info!("primary display: {primary:?}");
             view.primary = primary;
+        }
+        let now_shown: Vec<DisplayKey> = view.physical.iter().map(|p| p.0).collect();
+        if let Some(was) = was_shown
+            && Some(pc) == self.pc()
+        {
+            let new: Vec<DisplayKey> = now_shown
+                .iter()
+                .filter(|id| !was.contains(id))
+                .copied()
+                .collect();
+            let others_placed = now_shown
+                .iter()
+                .any(|id| !new.contains(id) && self.placements.contains_key(id));
+            if others_placed {
+                for id in &new {
+                    self.placements.remove(id);
+                }
+            }
         }
         self.relist();
         if !self.gone.is_empty() {
@@ -1218,12 +1259,23 @@ impl World {
     fn place_physical(&mut self, s: &Settings) {
         let laid = self.physical_laid(s);
         self.placements.extend(laid);
+        self.drop_waiting_places();
     }
 
-    /// The PC's own displays that show, laid out as one group under the primary
-    /// monitor (see `layout::arrange`).
+    /// Those of the PC's own displays shown whose streams do not show yet have no place:
+    /// they take theirs in the group as it stands once they do.
+    fn drop_waiting_places(&mut self) {
+        let waiting: Vec<DisplayKey> = self.physical_waiting().collect();
+        for id in waiting {
+            self.placements.remove(&id);
+        }
+    }
+
+    /// The PC's own displays shown, laid out as one group under the primary monitor
+    /// (see `layout::arrange`): those whose streams do not show yet too, so the group is
+    /// the same whichever came first.
     fn physical_laid(&self, s: &Settings) -> Vec<(DisplayKey, Placement)> {
-        let physical = self.physical_sizes();
+        let physical = self.physical_shown();
         let laid = self.around_user(layout::arrange_sized(
             s.preset,
             &self.lineup,
@@ -1241,12 +1293,17 @@ impl World {
     /// The PC's own displays that show and have no place yet get one in the group: all
     /// of them where none has one (under the primary monitor, and further down if a
     /// monitor stands there: they go through none); else each where the group puts it
-    /// next to one placed already, wherever the person moved that one (see
-    /// `layout::kept_to`). Those placed stay where they are.
+    /// next to one placed already, wherever the person moved that one, at its scale
+    /// (see `layout::kept_to`: the group is laid out with every display shown, so one
+    /// whose stream comes later is as large as it is in the group). Those placed stay
+    /// where they are.
     fn place_new_physical(&mut self, s: &Settings) {
         let mut laid = self.physical_laid(s);
+        // One that shows first: one without a stream may stand where it stood long ago.
         let placed = laid
             .iter()
+            .filter(|(id, _)| self.streams.contains_key(id))
+            .chain(laid.iter())
             .find_map(|(id, at)| Some((*id, *at, *self.placements.get(id)?)));
         let anchor = placed.map(|(_, from, to)| (from, to));
         let frame = layout::frame(self.center, self.tilt);
@@ -1266,7 +1323,7 @@ impl World {
             }
         }
         for (id, at) in laid {
-            if self.placements.contains_key(&id) {
+            if self.placements.contains_key(&id) || !self.streams.contains_key(&id) {
                 continue;
             }
             let mut p = anchor.map_or(at, |(from, to)| layout::kept_to(at, from, to));
@@ -1325,7 +1382,7 @@ impl World {
         if self.lineup.is_empty() {
             return;
         }
-        let physical = self.physical_sizes();
+        let physical = self.physical_shown();
         let (primary, curve) = (self.primary(), self.curve_factor(s));
         self.sized = clarity::preset_sizes(self.ppd, self.dev.size, |sized| {
             layout::largest_scale(s.preset, &self.lineup, primary, &physical, curve, sized)
@@ -1341,6 +1398,7 @@ impl World {
             self.sized,
         ));
         self.placements.extend(laid);
+        self.drop_waiting_places();
         self.drop_holds();
         self.save_layout();
         self.send_layout(now);
@@ -1872,10 +1930,22 @@ impl World {
                     self.placed_for.remove(&id);
                 }
                 // The PC's own displays too, by the same center: one snapshot with the
-                // monitors. One shown only now (its stream not started) keeps its place
-                // until it does.
-                for (id, p) in self.displays_standing(pc, &shown, frame, self.center) {
-                    self.placements.insert(id, p);
+                // monitors. One shown only now (its stream not started) takes its place
+                // in the group once it does, where one of the group streams; where none
+                // does, each keeps the profile's place until its stream starts.
+                let standing = self.displays_standing(pc, &shown, frame, self.center);
+                let streams = |id: &DisplayKey| self.streams.contains_key(id);
+                let any_streams = standing.iter().any(|(id, _)| streams(id));
+                let waiting: Vec<DisplayKey> = self.physical_waiting().collect();
+                for (id, p) in standing {
+                    if !any_streams || self.streams.contains_key(&id) {
+                        self.placements.insert(id, p);
+                    }
+                }
+                if any_streams {
+                    for id in waiting {
+                        self.placements.remove(&id);
+                    }
                 }
                 self.radius = radius;
                 // The profile's arrangement is seen as it was, whatever the preset.
