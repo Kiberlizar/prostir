@@ -235,7 +235,7 @@ impl Count {
     /// Counts the record numbered `self.next`; whether the key changes now.
     fn advance(&mut self) -> bool {
         self.next += 1;
-        self.next % self.every == 0
+        self.next.is_multiple_of(self.every)
     }
 }
 
