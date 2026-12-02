@@ -1003,15 +1003,28 @@ fn requests_commands_and_replies_with_a_tail() {
 }
 
 /// Inside a value without a length nothing may be added: a byte between the list of
-/// displays and the primary one breaks what follows.
+/// displays and the primary one makes what follows misread, possibly silently.
 #[test]
 fn bytes_inside_a_message_are_not_a_tail() {
     let displays = pc_state().displays.unwrap();
-    let mut payload = Vec::new();
-    wire::Limited::put(&displays.displays, &mut payload, MAX_DISPLAYS).unwrap();
-    payload.push(7);
-    displays.primary.put(&mut payload).unwrap();
-    assert!(read_host(&framed(31, &payload)).is_err());
+    assert!(displays.primary.is_some());
+    let inserted = |byte: u8| {
+        let mut payload = Vec::new();
+        wire::Limited::put(&displays.displays, &mut payload, MAX_DISPLAYS).unwrap();
+        payload.push(byte);
+        displays.primary.put(&mut payload).unwrap();
+        read_host(&framed(31, &payload))
+    };
+    assert!(inserted(7).is_err());
+    // Worse: a 0 reads as no primary display, and the primary one becomes a tail. So
+    // nothing is ever put inside a message, only after its fields.
+    let misread = HostMsg::Displays {
+        part: Displays {
+            primary: None,
+            ..displays.clone()
+        },
+    };
+    assert_eq!(inserted(0).unwrap(), misread);
 }
 
 /// A request of a kind this build does not know reads with its number, so it can be
@@ -2037,6 +2050,49 @@ fn damaged_messages_never_panic_and_read_back_exactly() {
         same > 5000 && damaged > 1000,
         "{same} same, {damaged} damaged"
     );
+
+    // Tails inside the parts of `Snapshot` and `Open` (each part's body longer by up to
+    // 512 random bytes), and after the list: the state is the same.
+    let pc = pc_state();
+    let headset = headset_state();
+    let HostMsg::Snapshot { parts: pc_parts } = pc.snapshot().unwrap() else {
+        panic!("not a snapshot")
+    };
+    let ClientMsg::Open {
+        parts: headset_parts,
+    } = headset.open().unwrap()
+    else {
+        panic!("not Open")
+    };
+    let random_tail =
+        |rng: &mut Seeded| -> Vec<u8> { (0..rng.below(513)).map(|_| rng.next() as u8).collect() };
+    for _ in 0..2_000 {
+        let mut parts = pc_parts.clone();
+        for part in &mut parts {
+            if rng.below(2) == 0 {
+                part.body.extend(random_tail(&mut rng));
+            }
+        }
+        let after = random_tail(&mut rng);
+        let bytes = with_tail(&host_bytes(&HostMsg::Snapshot { parts }), &after);
+        let HostMsg::Snapshot { parts } = read_host(&bytes).unwrap() else {
+            panic!("not a snapshot")
+        };
+        assert_eq!(PcState::from_snapshot(&parts).unwrap(), pc);
+
+        let mut parts = headset_parts.clone();
+        for part in &mut parts {
+            if rng.below(2) == 0 {
+                part.body.extend(random_tail(&mut rng));
+            }
+        }
+        let after = random_tail(&mut rng);
+        let bytes = with_tail(&client_bytes(&ClientMsg::Open { parts }), &after);
+        let ClientMsg::Open { parts } = read_client(&bytes).unwrap() else {
+            panic!("not Open")
+        };
+        assert_eq!(HeadsetState::from_open(&parts).unwrap(), headset);
+    }
 }
 
 /// A stream fits a headset within its decoder for the codec; H.264 without a decoder

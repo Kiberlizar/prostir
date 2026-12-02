@@ -267,10 +267,11 @@ fn a_quick_off_and_on_keeps_the_new_recording() {
 }
 
 /// Pieces of the microphone lost on the way (a gap in their numbers, with their time
-/// gone by): the PC's microphone gets that time as silence, so it gets exactly as
-/// many samples as went by on the headset, and the log counts the pieces lost.
+/// gone by): the PC's microphone gets exactly the pieces that came, nothing put in
+/// their place (the gap's time has passed on a live sink), and the log counts the
+/// pieces lost and the time missing.
 #[test]
-fn microphone_pieces_lost_are_played_as_silence() {
+fn microphone_pieces_lost_are_counted() {
     use prostir_proto::state::UpFormat;
     let (_dir, mut pc, _keys, mut headset) = session("mic-gap", &Options::default());
     pc.desktop("record on");
@@ -287,9 +288,9 @@ fn microphone_pieces_lost_are_played_as_silence() {
             },
         })
         .unwrap();
-    // 10 ms each, mono: a second is 100 of them, 96000 bytes, after which the fake
-    // microphone says how many bytes it got. Pieces 40 to 44 never come.
-    for seq in (0..100u32).filter(|s| !(40..45).contains(s)) {
+    // 10 ms each, mono: 100 of them are 96000 bytes, after which the fake microphone
+    // says how many bytes it got. Pieces 40 to 44 never come.
+    for seq in (0..105u32).filter(|s| !(40..45).contains(s)) {
         let piece = ClientMsg::Up {
             up: 3,
             seq,
@@ -303,7 +304,7 @@ fn microphone_pieces_lost_are_played_as_silence() {
     headset.send(&ClientMsg::UpEnd { up: 3 }).unwrap();
     let ended = pc.wait_log(SOON, "the headset's microphone stopped (up stream 3)");
     assert!(
-        ended.contains("5 pieces lost on the way, 50 ms of gaps played as silence"),
+        ended.contains("5 pieces lost on the way, 50 ms missing between pieces"),
         "{ended}"
     );
 }

@@ -74,10 +74,12 @@ impl Quiet {
     fn pass(&mut self, pcm: &[u8]) -> Pass {
         // No early exit: the whole slice is looked at in wide steps, about 100 ns.
         if pcm.iter().fold(0, |a, b| a | b) != 0 {
-            let gap = self.zeros > SILENT_SLICES;
+            // The slices held back: priming stands for no more of them than there were,
+            // so each priming slice has a time of its own.
+            let held = self.zeros.saturating_sub(SILENT_SLICES);
             self.zeros = 0;
-            return if gap {
-                Pass::AfterSilence(PRIME_SLICES)
+            return if held > 0 {
+                Pass::AfterSilence(held.min(PRIME_SLICES))
             } else {
                 Pass::Send
             };

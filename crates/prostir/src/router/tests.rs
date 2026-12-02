@@ -855,6 +855,17 @@ fn sound_slices_say_their_number_and_time() {
     // Half a sample alone is nothing.
     router.send_audio(vec![1, 2, 3]);
     assert!(audio(&first).is_empty());
+    // One slice held back: one slice primes, at its place, never a time twice.
+    let at = 33 * 480 + 4800 + 2400;
+    for _ in 0..21 {
+        router.send_audio(vec![0; 1920]);
+        let _ = (sent(&first), sent(&second));
+    }
+    router.send_audio(sound);
+    assert_eq!(
+        audio(&first),
+        [(47, at + 20 * 480, 1920), (48, at + 21 * 480, 1920)]
+    );
 }
 
 /// A headset that draws the pointer itself.

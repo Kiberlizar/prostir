@@ -626,7 +626,10 @@ the message is read. Where the tail starts:
 
 There is no tail inside a value without a length: an item of a list (`Display`,
 `Placed`, `Decoder`, `Mode`, ...), the fields of an enum's variant, the value of an
-`opt`. Bytes put in there break what follows, as before. The frozen messages and the
+`opt`. Bytes put in there make what follows misread, possibly silently (a `0` put
+before an `opt` reads as none, and what the `opt` held becomes a tail), so nothing is
+ever added there. The code refuses a late field anywhere but at the end of a
+message. The frozen messages and the
 media messages (`Frame`, `Audio`, `Up`, `CursorShape`) end in `str*` or `bytes*`, so
 they have no tail: more bytes are more of their text or data (and must still be a
 valid one: whole samples of sound, a pointer's picture of its size).
@@ -1664,10 +1667,13 @@ Each slice says where it is:
 
 - `seq`: its number, from 0 in the session, one more for each slice the host made for
   this headset, also one its own queue dropped. A gap in `seq` is sound lost on the way.
+  It wraps round modulo 2^32 (after 4294967295 comes 0): a reader compares two numbers
+  by their difference modulo 2^32, a number less than 2^31 on being ahead.
 - `at`: the number of its first sample (one for both channels) at 48 kHz, from 0 in
   the session. It goes on while the host sends nothing (the silence above): `seq` in a
-  row with a jump in `at` is silence to play, not a fault. The two slices that prime
-  the player carry the `at` of the silence they stand for, right before the sound.
+  row with a jump in `at` is silence to play, not a fault. The slices that prime the
+  player (two, or as many as were held back if fewer) carry the `at` of the silence
+  they stand for, right before the sound.
 - An `at` that goes back, or a `seq` again, does not end the session: the receiver
   takes it as a new start of its buffer and logs it.
 
@@ -1693,14 +1699,15 @@ is logged). The current host feeds its end of the microphone in mono: 2 channels
 become their mean; another format is not taken (the stream is dropped and logged).
 
 - `seq`: the piece's number, from 0 after its `UpStart`, one more for each piece the
-  headset made, also one its queue dropped. A gap is pieces lost on the way.
+  headset made, also one its queue dropped. A gap is pieces lost on the way. It wraps
+  round modulo 2^32, as `Audio.seq` does.
 - `at`: the number of the piece's first frame at the stream's rate, from 0 after its
   `UpStart`, going on while nothing is sent (the current client, while it opens its
   microphone again after the system's sound changed).
-- The current host plays a jump in `at` of up to 500 ms as silence before the piece,
-  so the PC's microphone keeps the headset's time; a longer one starts the stream over
-  from that piece. An `at` back in time, or a `seq` again, starts it over too, logged.
-  The pieces lost are counted in the log when the stream ends.
+- The current host counts the pieces lost and the time missing between pieces, and
+  logs them when the stream ends; it puts nothing in their place, since its end of the
+  microphone is a live sink where that time has passed already. An `at` back in time,
+  or a `seq` again, is counted on from, logged.
 
 - The headset tells its switch and whether the system lets it record in `UpState`
   (a part, in `Open` and on every change). The host makes its end of the microphone

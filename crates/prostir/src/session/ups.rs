@@ -5,9 +5,11 @@
 //! are, and says whether this session's microphone is the PC's.
 //!
 //! Each piece says its number and its first frame's (`Up.seq`, `Up.at`): a gap in
-//! `at` of up to [`MAX_FILL`] is played as silence, so what reaches the PC keeps the
-//! headset's time; a longer one starts the stream anew from that piece. A gap in
-//! `seq` is pieces lost on the way, counted for the log.
+//! `seq` is pieces lost on the way, a jump in `at` time the headset sent nothing. Both
+//! are counted for the log, and nothing is put in their place: the PC's end of the
+//! microphone is a live sink, where the time of a gap has already passed (it ran dry
+//! then), so silence pushed now would only delay or crowd out the sound after it. The
+//! buffer that keeps the headset's time with `at` comes with step 10.
 
 use std::collections::BTreeMap;
 use std::sync::Mutex;
@@ -15,15 +17,9 @@ use std::sync::atomic::{AtomicBool, Ordering};
 
 use log::{info, warn};
 use prostir_proto::state::{UpFormat, UpKind};
+use prostir_proto::stats::not_behind;
 
 use crate::displays::MicTap;
-
-/// The longest gap between pieces of the microphone played as silence, in frames:
-/// 500 ms. A longer one starts anew.
-pub const MAX_FILL: u64 = prostir_proto::AUDIO_RATE as u64 / 2;
-
-/// Silence, for gaps: pushed in pieces of this.
-const ZEROS: [u8; 4096] = [0; 4096];
 
 /// An up stream as the PC follows it.
 #[derive(Debug)]
@@ -34,8 +30,8 @@ struct Stream {
     next: Option<(u32, u64)>,
     /// Pieces lost on the way (gaps in their numbers).
     lost: u64,
-    /// Frames of silence played for gaps.
-    filled: u64,
+    /// Frames missing between pieces (lost, or not sent).
+    missing: u64,
 }
 
 impl Stream {
@@ -45,42 +41,31 @@ impl Stream {
             channels,
             next: None,
             lost: 0,
-            filled: 0,
+            missing: 0,
         }
     }
 
-    /// Piece `seq`, whose first frame is `at`, of `frames` frames: how many frames of
-    /// silence go before it.
+    /// Piece `seq`, whose first frame is `at`, of `frames` frames: how many frames are
+    /// missing before it (counted, not filled).
     fn place(&mut self, seq: u32, at: u64, frames: u64) -> u64 {
-        let silence = match self.next {
+        let missing = match self.next {
             None => 0,
-            // Back in time, or a number again: the stream starts over from here.
-            Some((next_seq, next_at)) if seq < next_seq || at < next_at => {
+            Some((next_seq, next_at)) if not_behind(seq, next_seq) && at >= next_at => {
+                self.lost += u64::from(seq.wrapping_sub(next_seq));
+                at - next_at
+            }
+            // Back in time, or a number again: counted on from here.
+            Some((next_seq, next_at)) => {
                 info!(
                     "the headset's microphone: piece {seq} at frame {at} where {next_seq} at \
                      {next_at} was due: in step again from it"
                 );
                 0
             }
-            Some((next_seq, next_at)) => {
-                let lost = u64::from(seq - next_seq);
-                self.lost += lost;
-                match at - next_at {
-                    gap if gap > MAX_FILL => {
-                        info!(
-                            "the headset's microphone: {} ms missing ({lost} pieces lost): \
-                             starts anew",
-                            gap * 1000 / u64::from(prostir_proto::AUDIO_RATE)
-                        );
-                        0
-                    }
-                    gap => gap,
-                }
-            }
         };
-        self.filled += silence;
+        self.missing += missing;
         self.next = Some((seq.wrapping_add(1), at.saturating_add(frames)));
-        silence
+        missing
     }
 }
 
@@ -147,10 +132,10 @@ impl Ups {
     pub fn end(&self, up: u8) {
         let ended = self.streams.lock().unwrap().remove(&up);
         if let Some(s) = ended {
-            let filled_ms = s.filled * 1000 / u64::from(prostir_proto::AUDIO_RATE);
+            let missing_ms = s.missing * 1000 / u64::from(prostir_proto::AUDIO_RATE);
             info!(
                 "the headset's microphone stopped (up stream {up}); {} pieces lost on the way, \
-                 {filled_ms} ms of gaps played as silence",
+                 {missing_ms} ms missing between pieces",
                 s.lost
             );
         }
@@ -158,7 +143,7 @@ impl Ups {
 
     /// Piece `seq` of up stream `up`, whose first frame is `at`: the microphone of the
     /// session that has it goes to the PC's end (`tap`), in mono, through `mono` (kept
-    /// by the reader between pieces), after the silence of a gap before it. A piece
+    /// by the reader between pieces). A gap before it is counted, not filled. A piece
     /// not of whole frames ends the stream.
     pub fn piece(
         &self,
@@ -168,7 +153,7 @@ impl Ups {
         tap: &MicTap,
         mono: &mut Vec<u8>,
     ) {
-        let (channels, silence) = {
+        let channels = {
             let mut streams = self.streams.lock().unwrap();
             let Some(s) = streams.get_mut(&up).filter(|s| s.kind == UpKind::Mic) else {
                 return;
@@ -186,17 +171,11 @@ impl Ups {
             }
             // Followed also while it is not the PC's microphone, so a gap is only ever
             // the headset's.
-            (s.channels, s.place(seq, at, (data.len() / frame) as u64))
+            s.place(seq, at, (data.len() / frame) as u64);
+            s.channels
         };
         if !self.mic.load(Ordering::Relaxed) {
             return;
-        }
-        // In mono, as the PC's end takes it.
-        let mut zeros = silence * 2;
-        while zeros > 0 {
-            let n = zeros.min(ZEROS.len() as u64);
-            tap.push(&ZEROS[..n as usize]);
-            zeros -= n;
         }
         if channels == 2 {
             to_mono(data, mono);
@@ -280,11 +259,11 @@ mod tests {
         assert!(!ups.mic_streams());
     }
 
-    /// A gap in `at` up to 500 ms is that much silence before the piece, whether pieces
-    /// were lost (a gap in `seq`) or the headset sent nothing; a longer one, or a piece
-    /// back in time, starts anew without silence. Lost pieces are counted.
+    /// Gaps are counted, never filled: pieces lost (a gap in `seq`, numbers wrapping
+    /// round at 2^32) and time not sent (a jump in `at`); a piece back in time, or a
+    /// number again, is counted on from.
     #[test]
-    fn gaps_are_played_as_silence() {
+    fn gaps_are_counted() {
         let mut s = Stream::new(UpKind::Mic, 1);
         assert_eq!(s.place(0, 0, 480), 0, "the first piece");
         assert_eq!(s.place(1, 480, 480), 0, "in a row");
@@ -294,19 +273,20 @@ mod tests {
         // Nothing sent for 100 ms, no piece lost.
         assert_eq!(s.place(5, 5 * 480 + 4800, 480), 4800);
         assert_eq!(s.lost, 2);
-        // Exactly 500 ms, then a second more.
         let at = 6 * 480 + 4800;
-        assert_eq!(s.place(6, at + MAX_FILL, 480), MAX_FILL);
-        let at = at + MAX_FILL + 480;
-        assert_eq!(s.place(7, at + MAX_FILL + 1, 480), 0);
-        let at = at + MAX_FILL + 1 + 480;
         // Back in time: in step again from it.
-        assert_eq!(s.place(8, at - 960, 480), 0);
-        assert_eq!(s.place(9, at - 480, 480), 0);
+        assert_eq!(s.place(6, at - 960, 480), 0);
+        assert_eq!(s.place(7, at - 480, 480), 0);
         // A number again.
-        assert_eq!(s.place(9, at, 480), 0);
-        assert_eq!(s.place(10, at + 480, 480), 0);
-        assert_eq!(s.filled, 2 * 480 + 4800 + MAX_FILL);
+        assert_eq!(s.place(7, at, 480), 0);
+        assert_eq!(s.place(8, at + 480, 480), 0);
+        assert_eq!((s.lost, s.missing), (2, 2 * 480 + 4800));
+        // Round the end of the numbers: in a row, then one lost across it.
+        let mut w = Stream::new(UpKind::Mic, 1);
+        w.place(u32::MAX - 1, 0, 480);
+        assert_eq!(w.place(u32::MAX, 480, 480), 0);
+        assert_eq!(w.place(1, 3 * 480, 480), 480);
+        assert_eq!(w.lost, 1);
     }
 
     /// A piece that is not of whole frames of its stream's channels ends the stream.

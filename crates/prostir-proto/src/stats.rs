@@ -227,14 +227,21 @@ pub struct SoundGaps {
     pub out_of_step: u32,
 }
 
+/// Whether number `seq` (of a slice of sound, a piece of an up stream) is the one
+/// numbered `next` or after it: the numbers wrap round modulo 2^32, so the one ahead is
+/// less than 2^31 numbers on.
+pub fn not_behind(seq: u32, next: u32) -> bool {
+    seq.wrapping_sub(next) < 1 << 31
+}
+
 impl SoundGaps {
     /// Slice `seq`, whose first sample is `at`, of `samples` samples.
     pub fn slice(&mut self, seq: u32, at: u64, samples: u64) {
         if let Some((next_seq, next_at)) = self.next {
-            if seq < next_seq || at < next_at {
+            if !not_behind(seq, next_seq) || at < next_at {
                 self.out_of_step += 1;
             } else {
-                let lost = seq - next_seq;
+                let lost = seq.wrapping_sub(next_seq);
                 self.lost += u64::from(lost);
                 // What the lost slices held is not silence: the PC made a slice of the
                 // same length each time.
@@ -278,6 +285,14 @@ mod tests {
         g.slice(6, 480, 480);
         g.slice(7, 960, 480);
         assert_eq!(g.take(), (0, 0, 2));
+        // Round the end of the numbers: in a row, then one lost across it.
+        let mut w = SoundGaps::default();
+        w.slice(u32::MAX - 1, 0, 480);
+        w.slice(u32::MAX, 480, 480);
+        w.slice(1, 3 * 480, 480);
+        assert_eq!(w.take(), (1, 0, 0));
+        assert!(not_behind(0, u32::MAX) && !not_behind(u32::MAX, 0));
+        assert!(not_behind(5, 5) && !not_behind(4, 5));
     }
 
     fn ms(v: u64) -> Duration {
