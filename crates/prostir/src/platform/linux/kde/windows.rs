@@ -96,7 +96,7 @@ impl Pointer for KdeWindows {
 
 /// Every window, asked of KWin from any thread.
 impl WindowList for Scripts {
-    fn all(&self) -> Vec<AppWindow> {
+    fn all(&self) -> Option<Vec<AppWindow>> {
         self.all_windows()
     }
 }
@@ -126,7 +126,7 @@ enum Report {
     Cursor(i32, i32),
     /// A window on a panel output closed or left it: the output name.
     Left(String),
-    /// Every window: process id, class and output, one per line, tab-separated.
+    /// Every window, topmost first, one per line, tab-separated (see [`windows_script`]).
     Windows(String),
 }
 
@@ -163,34 +163,12 @@ impl Scripts {
         })
     }
 
-    /// Every normal window.
-    fn all_windows(&self) -> Vec<AppWindow> {
-        let script = format!(
-            "var lines = [];
-         workspace.windowList().forEach(function (w) {{
-           if (w.normalWindow && w.output) {{
-             lines.push(w.pid + '\\t' + w.resourceClass + '\\t' + w.output.name);
-           }}
-         }});
-         callDBus('{BUS}', '{PATH}', '{BUS}', 'Windows', lines.join('\\n'));"
-        );
-        self.ask_kwin(&script, |r| match r {
-            Report::Windows(list) => Some(list.clone()),
+    /// Every normal window, topmost first; `None` when KWin did not answer.
+    fn all_windows(&self) -> Option<Vec<AppWindow>> {
+        self.ask_kwin(&windows_script(), |r| match r {
+            Report::Windows(list) => Some(parse_windows(list)),
             _ => None,
         })
-        .map(|list| {
-            list.lines()
-                .filter_map(|l| {
-                    let mut f = l.split('\t');
-                    Some(AppWindow {
-                        pid: f.next()?.parse().ok()?,
-                        class: f.next()?.to_owned(),
-                        output: OutputKey::new(f.next()?),
-                    })
-                })
-                .collect()
-        })
-        .unwrap_or_default()
     }
 
     /// Panel outputs whose window closed or left since the last call (KWin reports by
@@ -286,6 +264,60 @@ impl Scripts {
     }
 }
 
+/// The KWin script that reports every normal window, topmost first, as lines of
+/// `id`, `pid`, `class`, `output`, `fullscreen` (1 or 0) and `minimised` (1 or 0)
+/// separated by tabs. It never reports a window's title.
+fn windows_script() -> String {
+    format!(
+        "var lines = [];
+         var seen = {{}};
+         function add(w) {{
+           if (!w || !w.normalWindow || !w.output) return;
+           // KWin gives every window an internalId; empty only keeps a window that has
+           // none from being left out.
+           var id = w.internalId ? w.internalId.toString() : '';
+           if (id !== '') {{
+             if (seen[id]) return;
+             seen[id] = true;
+           }}
+           // A property KWin does not have reads as false (and an empty one is empty).
+           lines.push([id, w.pid, w.resourceClass, w.output.name,
+                       w.fullScreen ? 1 : 0, w.minimized ? 1 : 0].join('\\t'));
+         }}
+         // The stacking order has the bottom window first. A window it leaves out goes
+         // last, so that none is lost.
+         var order = workspace.stackingOrder || [];
+         for (var i = order.length - 1; i >= 0; i--) add(order[i]);
+         workspace.windowList().forEach(function (w) {{ add(w); }});
+         callDBus('{BUS}', '{PATH}', '{BUS}', 'Windows', lines.join('\\n'));"
+    )
+}
+
+/// The windows of a report of [`windows_script`], in its order. A line that cannot be
+/// read is skipped; a flag that is not there is false.
+fn parse_windows(list: &str) -> Vec<AppWindow> {
+    list.lines()
+        .filter_map(|l| {
+            let mut f = l.split('\t');
+            let id = f.next()?.to_owned();
+            let pid = f.next()?.parse().ok()?;
+            let class = f.next()?.to_owned();
+            let output = OutputKey::new(f.next()?);
+            let flag = |v: Option<&str>| v == Some("1");
+            let fullscreen = flag(f.next());
+            let minimised = flag(f.next());
+            Some(AppWindow {
+                id,
+                pid,
+                class,
+                output,
+                fullscreen,
+                minimised,
+            })
+        })
+        .collect()
+}
+
 /// Moves window `w` to `output`; `fill`: full screen there (a window panel).
 fn move_to(w: &ActiveWindow, output: &str, fill: bool) -> Result<()> {
     let script = move_script(&w.id, output, fill);
@@ -377,7 +409,7 @@ impl Host {
         let _ = self.0.try_send(Report::Window(w));
     }
 
-    /// Every window, one per line: pid, class, output (tab-separated).
+    /// Every window, topmost first, one per line (see [`windows_script`]).
     fn windows(&self, list: String) {
         let _ = self.0.try_send(Report::Windows(list));
     }
@@ -466,6 +498,111 @@ mod tests {
             }
         }
         let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    /// The windows script is valid JavaScript (checked with Node, if present).
+    #[test]
+    fn windows_script_parses() {
+        let dir = scratch("parse");
+        let path = dir.join("windows.js");
+        std::fs::write(&path, windows_script()).unwrap();
+        if let Ok(status) = std::process::Command::new("node")
+            .arg("--check")
+            .arg(&path)
+            .status()
+        {
+            assert!(
+                status.success(),
+                "invalid JavaScript:\n{}",
+                windows_script()
+            );
+        }
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    /// The windows script, run by Node against a pretend KWin: the topmost window comes
+    /// first, a window the stacking order leaves out comes last, windows that are not
+    /// normal are left out, and a property that is missing reads as false.
+    #[test]
+    fn windows_script_lists_the_top_window_first() {
+        let dir = scratch("order");
+        let path = dir.join("windows.js");
+        // Bottom first, as `workspace.stackingOrder` has them.
+        let pretend = "
+            function win(id, pid, cls, out, extra) {
+              var w = { internalId: { toString: function () { return id; } },
+                        pid: pid, resourceClass: cls, output: { name: out },
+                        normalWindow: true, caption: 'a secret title' };
+              for (var k in extra) w[k] = extra[k];
+              return w;
+            }
+            var bottom = win('{b}', 10, 'bottom', 'DP-1', { minimized: true });
+            var middle = win('{m}', 20, 'middle', 'DP-2', { fullScreen: true });
+            var top = win('{t}', 30, 'top', 'DP-1', {});
+            var dialog = win('{d}', 40, 'dialog', 'DP-1', { normalWindow: false });
+            var loose = win('{l}', 50, 'loose', 'DP-2', {});
+            var workspace = {
+              stackingOrder: [bottom, middle, dialog, top],
+              windowList: function () { return [bottom, loose, top, dialog, middle]; },
+            };
+            function callDBus(bus, path, iface, method, list) {
+              process.stdout.write(list);
+            }
+        ";
+        std::fs::write(&path, format!("{pretend}\n{}", windows_script())).unwrap();
+        // No Node: nothing to run it with.
+        let Ok(out) = std::process::Command::new("node").arg(&path).output() else {
+            return;
+        };
+        assert!(
+            out.status.success(),
+            "{}",
+            String::from_utf8_lossy(&out.stderr)
+        );
+        let report = String::from_utf8(out.stdout).unwrap();
+        assert!(!report.contains("secret"), "a title was reported");
+        let listed: Vec<_> = parse_windows(&report)
+            .into_iter()
+            .map(|w| (w.id, w.fullscreen, w.minimised))
+            .collect();
+        let expected: Vec<(String, bool, bool)> = [
+            ("{t}", false, false),
+            ("{m}", true, false),
+            ("{b}", false, true),
+            ("{l}", false, false),
+        ]
+        .map(|(id, f, m)| (id.to_owned(), f, m))
+        .to_vec();
+        assert_eq!(listed, expected);
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn a_report_is_read_in_its_order_and_unreadable_lines_are_skipped() {
+        let report = "{a}\t100\ttelegram\tVirtual-Prostir-1\t1\t0\n\
+                      garbage\n\
+                      {b}\tnot-a-pid\tfirefox\tDP-1\t0\t0\n\
+                      {c}\t200\tfirefox\tDP-1\t0\t1\n\
+                      {d}\t300\tmpv\n\
+                      {e}\t400\tkate\tDP-2";
+        let windows = parse_windows(report);
+        let ids: Vec<_> = windows.iter().map(|w| w.id.as_str()).collect();
+        // The line of the garbage, the bad pid and the missing output are gone; a
+        // report without the flags (an older script) reads them as false.
+        assert_eq!(ids, ["{a}", "{c}", "{e}"]);
+        assert_eq!(windows[0].pid, 100);
+        assert_eq!(windows[0].output.as_str(), "Virtual-Prostir-1");
+        assert!(windows[0].fullscreen && !windows[0].minimised);
+        assert!(!windows[1].fullscreen && windows[1].minimised);
+        assert!(!windows[2].fullscreen && !windows[2].minimised);
+        assert!(parse_windows("").is_empty());
+    }
+
+    /// A directory of this test's own.
+    fn scratch(name: &str) -> PathBuf {
+        let dir = std::env::temp_dir().join(format!("prostir-js-{name}-{}", std::process::id()));
+        std::fs::create_dir_all(&dir).unwrap();
+        dir
     }
 
     #[test]

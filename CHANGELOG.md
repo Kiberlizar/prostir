@@ -446,6 +446,8 @@
   change of 1 % still changes it, and a slow drag no longer jumps between two steps.
   Mute and unmute on either side apply on both. Only the main headset's volume is
   shared.
+- Sound from the screen picks the right window of an app that has several (full screen
+  first, then the top one), and of two apps playing, the one that started last.
 
 ### Connection
 

@@ -80,7 +80,7 @@ impl Pointer for HyprWindows {
 }
 
 impl WindowList for HyprWindowList {
-    fn all(&self) -> Vec<AppWindow> {
+    fn all(&self) -> Option<Vec<AppWindow>> {
         all_windows()
     }
 }
@@ -109,29 +109,68 @@ fn cursor() -> Option<(i32, i32)> {
     Some((v.get("x")?.as_i64()? as i32, v.get("y")?.as_i64()? as i32))
 }
 
-/// Every window.
-fn all_windows() -> Vec<AppWindow> {
-    let monitors = monitors();
-    let Ok(json) = request("j/clients") else {
-        return Vec::new();
-    };
+/// Every window, the most recently focused first (Hyprland has no order of layers);
+/// `None` when Hyprland did not answer.
+fn all_windows() -> Option<Vec<AppWindow>> {
+    let monitors = monitor_list()?;
+    let json = request("j/clients").ok()?;
     let Ok(Value::Array(clients)) = serde_json::from_str::<Value>(&json) else {
-        return Vec::new();
+        return None;
     };
-    clients
-        .iter()
-        .filter_map(|c| {
-            let pid = c.get("pid")?.as_i64()? as u32;
-            let class = c.get("class")?.as_str()?.to_owned();
-            let monitor = c.get("monitor")?.as_i64()?;
-            let output = monitors.iter().find(|m| m.0 == monitor)?.1.clone();
-            Some(AppWindow {
-                pid,
-                class,
-                output: OutputKey::new(output),
-            })
-        })
-        .collect()
+    Some(by_focus(&clients, &monitors))
+}
+
+/// The windows of `clients`, the most recently focused first. A window with no focus
+/// history (or a negative one) goes last; windows that tie keep Hyprland's order.
+fn by_focus(clients: &[Value], monitors: &[(i64, String, f64)]) -> Vec<AppWindow> {
+    let mut found: Vec<(i64, AppWindow)> =
+        clients.iter().filter_map(|c| client(c, monitors)).collect();
+    // A stable sort: that is what keeps Hyprland's order among ties.
+    found.sort_by_key(|(rank, _)| *rank);
+    found.into_iter().map(|(_, w)| w).collect()
+}
+
+/// One client of `j/clients` as a window, with its place in the focus history (0 is
+/// the most recently focused; `i64::MAX` where it has none or a negative one). `None`
+/// for a client that has no process, class or known monitor.
+fn client(c: &Value, monitors: &[(i64, String, f64)]) -> Option<(i64, AppWindow)> {
+    let pid = c.get("pid")?.as_i64()? as u32;
+    let class = c.get("class")?.as_str()?.to_owned();
+    let monitor = c.get("monitor")?.as_i64()?;
+    let output = monitors.iter().find(|m| m.0 == monitor)?.1.clone();
+    let rank = match c.get("focusHistoryID").and_then(Value::as_i64) {
+        Some(n) if n >= 0 => n,
+        _ => i64::MAX,
+    };
+    Some((
+        rank,
+        AppWindow {
+            // Hyprland gives every window an address; empty only keeps a client that
+            // has none from being skipped, as before.
+            id: c
+                .get("address")
+                .and_then(Value::as_str)
+                .unwrap_or_default()
+                .to_owned(),
+            pid,
+            class,
+            output: OutputKey::new(output),
+            fullscreen: fullscreen(c.get("fullscreen")),
+            // Hyprland has no minimised windows.
+            minimised: false,
+        },
+    ))
+}
+
+/// Whether a client's `fullscreen` says real full screen. Newer Hyprland sends a number
+/// with a bit for each kind (1: maximised, 2: full screen, so 2 and 3 count), older
+/// a boolean.
+fn fullscreen(v: Option<&Value>) -> bool {
+    match v {
+        Some(Value::Bool(on)) => *on,
+        Some(n) => n.as_i64().is_some_and(|n| n >= 0 && n & 2 != 0),
+        None => false,
+    }
 }
 
 /// Moves window `w` to `output`; `fill`: full screen there (a window panel).
@@ -183,21 +222,26 @@ fn vacated_panels(panels: &[String]) -> Vec<String> {
 
 /// (id, name, scale) of every Hyprland output.
 fn monitors() -> Vec<(i64, String, f64)> {
-    let Ok(json) = request("j/monitors all") else {
-        return Vec::new();
-    };
+    monitor_list().unwrap_or_default()
+}
+
+/// [`monitors`], `None` when Hyprland did not answer.
+fn monitor_list() -> Option<Vec<(i64, String, f64)>> {
+    let json = request("j/monitors all").ok()?;
     let Ok(Value::Array(all)) = serde_json::from_str::<Value>(&json) else {
-        return Vec::new();
+        return None;
     };
-    all.iter()
-        .filter_map(|m| {
-            Some((
-                m.get("id")?.as_i64()?,
-                m.get("name")?.as_str()?.to_owned(),
-                m.get("scale").and_then(Value::as_f64).unwrap_or(1.0),
-            ))
-        })
-        .collect()
+    Some(
+        all.iter()
+            .filter_map(|m| {
+                Some((
+                    m.get("id")?.as_i64()?,
+                    m.get("name")?.as_str()?.to_owned(),
+                    m.get("scale").and_then(Value::as_f64).unwrap_or(1.0),
+                ))
+            })
+            .collect(),
+    )
 }
 
 /// How Hyprland spells its dispatchers: the Lua config (0.55 and later) or the classic one.
@@ -343,6 +387,87 @@ mod tests {
             let ok = lua == (self.speaks == Dialect::Lua);
             Ok(if ok { "ok\n" } else { "unknown dispatcher" }.to_owned())
         }
+    }
+
+    fn monitors_of_test() -> Vec<(i64, String, f64)> {
+        vec![(0, "DP-1".into(), 1.0), (1, "HDMI-A-1".into(), 1.0)]
+    }
+
+    fn one(json: &str) -> Option<(i64, AppWindow)> {
+        client(&serde_json::from_str(json).unwrap(), &monitors_of_test())
+    }
+
+    #[test]
+    fn a_client_is_read_with_either_form_of_fullscreen() {
+        let (rank, w) = one(r#"{"address":"0xabc","pid":42,"class":"mpv","monitor":1,
+                "fullscreen":2,"focusHistoryID":3}"#)
+        .unwrap();
+        assert_eq!(rank, 3);
+        assert_eq!(
+            (w.id.as_str(), w.pid, w.class.as_str()),
+            ("0xabc", 42, "mpv")
+        );
+        assert_eq!(w.output.as_str(), "HDMI-A-1");
+        assert!(w.fullscreen && !w.minimised);
+        // Newer Hyprland: bit 2 is full screen, so 0 and 1 (maximised) are not, 2 and 3 are.
+        for (value, expected) in [(0, false), (1, false), (2, true), (3, true)] {
+            let json = format!(
+                r#"{{"address":"0x1","pid":1,"class":"a","monitor":0,"fullscreen":{value}}}"#
+            );
+            assert_eq!(one(&json).unwrap().1.fullscreen, expected, "{value}");
+        }
+        // Older Hyprland: a boolean.
+        for (value, expected) in [("true", true), ("false", false)] {
+            let json = format!(
+                r#"{{"address":"0x1","pid":1,"class":"a","monitor":0,"fullscreen":{value}}}"#
+            );
+            assert_eq!(one(&json).unwrap().1.fullscreen, expected, "{value}");
+        }
+        // Not there, or not a number: not full screen.
+        assert!(!fullscreen(None));
+        assert!(!fullscreen(Some(&Value::Null)));
+        assert!(!fullscreen(Some(&Value::String("2".into()))));
+    }
+
+    #[test]
+    fn a_client_with_a_missing_field_is_kept_or_skipped_as_before() {
+        // Without focusHistoryID, address and fullscreen it is still a window, last in
+        // line, with an empty id and not in full screen.
+        let (rank, w) = one(r#"{"pid":7,"class":"a","monitor":0}"#).unwrap();
+        assert_eq!(rank, i64::MAX);
+        assert_eq!(w.id, "");
+        assert!(!w.fullscreen);
+        // A negative focus history goes last too.
+        let (rank, _) = one(r#"{"pid":7,"class":"a","monitor":0,"focusHistoryID":-1}"#).unwrap();
+        assert_eq!(rank, i64::MAX);
+        // What was skipped before still is: no pid, no class, no monitor, a monitor
+        // that is not known.
+        assert!(one(r#"{"class":"a","monitor":0}"#).is_none());
+        assert!(one(r#"{"pid":7,"monitor":0}"#).is_none());
+        assert!(one(r#"{"pid":7,"class":"a"}"#).is_none());
+        assert!(one(r#"{"pid":7,"class":"a","monitor":9}"#).is_none());
+    }
+
+    #[test]
+    fn windows_come_most_recently_focused_first_and_ties_keep_their_order() {
+        let clients: Vec<Value> = serde_json::from_str(
+            r#"[
+              {"address":"0xa","pid":1,"class":"a","monitor":0},
+              {"address":"0xb","pid":2,"class":"b","monitor":0,"focusHistoryID":2},
+              {"address":"0xc","pid":3,"class":"c","monitor":1,"focusHistoryID":0},
+              {"address":"0xd","pid":4,"class":"d","monitor":1,"focusHistoryID":-1},
+              {"address":"0xe","pid":5,"class":"e","monitor":0,"focusHistoryID":1},
+              {"address":"0xf","pid":6,"class":"f","monitor":7,"focusHistoryID":0}
+            ]"#,
+        )
+        .unwrap();
+        let ids: Vec<_> = by_focus(&clients, &monitors_of_test())
+            .into_iter()
+            .map(|w| w.id)
+            .collect();
+        // 0xf is on a monitor nobody knows, so it is gone; 0xa and 0xd have no usable
+        // history and keep the order they came in.
+        assert_eq!(ids, ["0xc", "0xe", "0xb", "0xa", "0xd"]);
     }
 
     fn sig(name: &str) -> Option<OsString> {
