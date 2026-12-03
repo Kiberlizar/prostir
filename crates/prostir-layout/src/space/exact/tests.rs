@@ -92,7 +92,9 @@ fn monitor(rng: &mut Lcg, curved: bool, near: Option<Vec3>) -> Face {
 }
 
 /// How `cut` and the brute-force test differ on random pairs (`curved` of the second
-/// too): those not on the edge, and how many pairs cut.
+/// too): those not on the edge, and how many pairs cut. Where the two run alongside
+/// (see [`closest`]), `cut` says what that says; the brute-force test's lines lying on
+/// the other count only there. `cut` is the same both ways round everywhere.
 fn differences(cases: usize, seed: u64, curved: bool) -> (Vec<String>, usize) {
     let mut rng = Lcg(seed);
     let (mut out, mut cutting) = (Vec::new(), 0);
@@ -102,11 +104,15 @@ fn differences(cases: usize, seed: u64, curved: bool) -> (Vec<String>, usize) {
         if folded(&a, &b) {
             continue;
         }
-        let (exact, brute) = (cut(&a, &b), reference::cuts(&a, &b, f64::from(CUT_SLACK)));
-        cutting += usize::from(exact);
-        // Not on the edge, and not a piece the lines missed.
         let slack = f64::from(CUT_SLACK);
-        if exact != brute
+        let (exact, brute) = (cut(&a, &b), reference::cuts(&a, &b, slack));
+        cutting += usize::from(exact);
+        if exact != cut(&b, &a) {
+            out.push(format!("case {case}: not the same both ways: {a:?} {b:?}"));
+        }
+        let expected = expected(&a, &b, brute);
+        // Not on the edge, and not a piece the lines missed.
+        if expected.is_some_and(|e| e != exact)
             && reference::settled(&a, &b, slack, 5e-5)
             && reference::cuts_by_step(&a, &b, slack, reference::STEP / 10.0) != exact
         {
@@ -507,4 +513,333 @@ fn time_of_a_cut() {
         }
         println!("{name}: {best:.3} us a pair");
     }
+}
+
+/// A curved face `width` by `height` on the cylinder of radius `r` (no wider than its
+/// arc allows), the cylinder's axis level with its middle at `axis`, turned by
+/// `rotation`.
+fn round(axis: Vec3, rotation: Quat, width: f32, height: f32, r: f32) -> Face {
+    let c = (r * r - width * width / 4.0).sqrt();
+    let at = Placement {
+        position: axis - rotation * Vec3::Z * c,
+        rotation,
+        width,
+    };
+    Face::shown(at, height, Some(r))
+}
+
+/// Where the circles of two curved faces (made [`CUT_SLACK`] smaller) whose axes are
+/// within 1e-4 rad of parallel come closest, in the cut across them at the middle of
+/// the height both share, found by points round the first one's circle: the nearest and
+/// the farthest from the second one's axis. How far apart the circles are there, and
+/// whether the place is within both arcs, each `edge` (radians) longer at each end.
+/// None for other axes, or no shared height.
+fn closest(a: &Face, b: &Face, edge: f64) -> Option<(f64, bool)> {
+    use std::f64::consts::PI;
+    let slack = f64::from(CUT_SLACK);
+    let (x, y) = (super::Body::new(a, slack)?, super::Body::new(b, slack)?);
+    let (
+        super::Shape::Arc {
+            axis: pa,
+            r: ra,
+            a: ha,
+        },
+        super::Shape::Arc {
+            axis: pb,
+            r: rb,
+            a: hb,
+        },
+    ) = (x.shape, y.shape)
+    else {
+        return None;
+    };
+    if x.y.cross(y.y).length() >= 1e-4 {
+        return None;
+    }
+    let cos = x.y.dot(y.y);
+    let mid = (pb - pa).dot(x.y);
+    let (lo, hi) = (
+        (-x.hh).max(mid - y.hh * cos.abs()),
+        x.hh.min(mid + y.hh * cos.abs()),
+    );
+    if hi <= lo {
+        return None;
+    }
+    let at = pa + x.y * ((lo + hi) / 2.0);
+    let axis_b = pb + y.y * ((at - pb).dot(x.y) / cos);
+    let point = |t: f64| at + x.x * (ra * t.sin()) - x.z * (ra * t.cos());
+    let far = |t: f64| point(t).distance(axis_b);
+    // The nearest and the farthest: by steps of a thousandth, then narrowed.
+    let extreme = |sign: f64| {
+        let mut t = (0..6284)
+            .map(|i| -PI + f64::from(i) * 0.001)
+            .min_by(|&p, &q| (sign * far(p)).total_cmp(&(sign * far(q))))
+            .unwrap_or(0.0);
+        let mut step = 0.001;
+        while step > 1e-12 {
+            for next in [t - step, t + step] {
+                if sign * far(next) < sign * far(t) {
+                    t = next;
+                }
+            }
+            step /= 2.0;
+        }
+        t
+    };
+    [extreme(1.0), extreme(-1.0)]
+        .into_iter()
+        .map(|t| {
+            let p = point(t);
+            let w = (p - axis_b).normalize();
+            let within = t.abs() < ha + edge && w.dot(y.x).atan2(-w.dot(y.z)).abs() < hb + edge;
+            ((p.distance(axis_b) - rb).abs(), within)
+        })
+        .min_by(|p, q| p.0.total_cmp(&q.0))
+}
+
+/// Whether two curved faces run alongside within `within` of each other (see
+/// [`closest`]), each arc `edge` longer at each end.
+fn alongside(a: &Face, b: &Face, within: f64, edge: f64) -> bool {
+    closest(a, b, edge).is_some_and(|(gap, inside)| gap < within && inside)
+}
+
+/// What `cut` should say of `a` and `b`, given what the brute-force test says: where
+/// the two run alongside, that (none where that is on the edge, a hundredth of a
+/// millimetre or a thousandth of a radian either way); else the brute-force test,
+/// except that its lines lying on the other (within 0.05 mm) beyond the end of an arc,
+/// the circles coming closest there, are not a cut (none). The brute-force test counts
+/// a line lying on the other; `cut` counts only the strip where the two run alongside.
+fn expected(a: &Face, b: &Face, brute: bool) -> Option<bool> {
+    let slack = f64::from(CUT_SLACK);
+    let Some((gap, inside)) = closest(a, b, 0.0) else {
+        return Some(brute);
+    };
+    if gap < slack + 1e-5 {
+        let (inner, outer) = (
+            alongside(a, b, slack - 1e-5, -0.001),
+            alongside(a, b, slack + 1e-5, 0.001),
+        );
+        if inner != outer {
+            return None;
+        }
+        if inner {
+            return Some(true);
+        }
+        if brute && gap < 0.0001 && !inside {
+            return None;
+        }
+    }
+    Some(brute)
+}
+
+/// Two curved faces whose cylinders touch along a line within both (one inside the
+/// other, as two curves facing the eye): a 2560 px monitor (a millimetre a pixel) on
+/// Strong's 1.91 m and a 3840 one drawn on 2.22 m (its arc at 120 degrees), the
+/// cylinders `gap` apart where they come closest (across each other where it is less
+/// than 0), at `ta` round the wide one's axis and `tb` round the other's; the other's
+/// axis turned by `tilt` about the line between the axes.
+fn touching(gap: f32, ta: f32, tb: f32, tilt: f32) -> (Face, Face) {
+    let (ra, rb) = (2.22, 1.91);
+    let turn = facing(Vec3::new(0.3, 0.0, -2.0), Vec3::ZERO);
+    let axis = Vec3::new(0.0, 0.0, -0.1);
+    let wide = round(axis, turn, 3.84, 2.16, ra);
+    let way = turn * Vec3::new(ta.sin(), 0.0, -ta.cos());
+    let other = round(
+        axis + way * (ra - rb - gap),
+        (Quat::from_axis_angle(way, tilt) * turn * Quat::from_rotation_y(tb - ta)).normalize(),
+        2.56,
+        1.44,
+        rb,
+    );
+    (wide, other)
+}
+
+/// Nearly tangent cylinders, the place they come closest within both faces: the two
+/// lie within half a millimetre of each other along a strip some 23 cm across, one
+/// surface there, a cut, as two on one cylinder (the brute-force test finds them 0.72 m
+/// deep, half the smaller one high). Crossing by less than a micrometre or not at all,
+/// they used to be let be. The same with the axes off parallel by up to the 1e-4 rad of
+/// one surface; past that only a crossing.
+#[test]
+fn nearly_tangent_cylinders_cut() {
+    let slack = f64::from(CUT_SLACK);
+    let both = |a: &Face, b: &Face| {
+        let c = cut(a, b);
+        assert_eq!(c, cut(b, a), "not the same both ways: {a:?} {b:?}");
+        c
+    };
+    for (gap, cuts) in [
+        (-0.0004, true),
+        (-0.000_000_5, true),
+        (0.0, true),
+        (0.000_02, true),
+        (0.0003, true),
+        (0.001, false),
+        (0.01, false),
+    ] {
+        for (ta, tb) in [(0.0, 0.0), (0.4, -0.2), (-0.8, 0.5)] {
+            for tilt in [0.0, 1e-7, 1e-6, 2e-6, 1e-5, 5e-5, 9e-5] {
+                let (a, b) = touching(gap, ta, tb, tilt);
+                assert_eq!(both(&a, &b), cuts, "gap {gap} at {ta}, {tb}, tilt {tilt}");
+            }
+            let (a, b) = touching(gap, ta, tb, 0.0);
+            if gap.abs() < 0.00005 || gap > 0.0005 {
+                assert_eq!(
+                    reference::cuts(&a, &b, slack),
+                    cuts,
+                    "brute force: gap {gap} at {ta}, {tb}"
+                );
+            }
+        }
+    }
+    // Past one surface's tilt: only where they cross.
+    for tilt in [2e-4, 1e-3] {
+        assert!(!both(
+            &touching(0.0003, 0.0, 0.0, tilt).0,
+            &touching(0.0003, 0.0, 0.0, tilt).1
+        ));
+        assert!(both(
+            &touching(-0.002, 0.0, 0.0, tilt).0,
+            &touching(-0.002, 0.0, 0.0, tilt).1
+        ));
+    }
+    let (a, b) = touching(0.0, 0.0, 0.0, 0.0);
+    let deep = reference::depth(&a, &b, slack, reference::STEP);
+    assert!((deep - 0.72).abs() < 0.002, "{deep}");
+    // Coming closest beyond the end of either arc: nothing.
+    for (ta, tb) in [(1.3, 0.0), (0.0, 1.0)] {
+        let (a, b) = touching(0.0, ta, tb, 0.0);
+        assert!(!both(&a, &b), "{ta}, {tb}");
+    }
+}
+
+/// A face on the cylinder of radius `r` round an upright axis, `width` by `height`,
+/// with one side edge (its right one where `right`) at `at`, going into it the way
+/// `into` (level).
+fn from_edge(at: Vec3, into: Vec3, right: bool, width: f32, height: f32, r: f32) -> Face {
+    let half = (width / 2.0 / r).asin();
+    let e = if right { half } else { -half };
+    // Out of it along the arc at that edge, in its own axes: (cos e, sin e) for the
+    // right edge, the other way for the left.
+    let out = if right { -into } else { into };
+    let turn = e - (-out.z).atan2(-out.x) + PI;
+    let rotation = Quat::from_rotation_y(turn);
+    let axis = at - rotation * Vec3::new(r * e.sin(), 0.0, -r * e.cos());
+    let f = round(axis, rotation, width, height, r);
+    let edge = f.at.position + f.at.rotation * Vec3::new(width / 2.0 * e.signum(), 0.0, 0.0);
+    assert!(edge.distance(at) < 1e-5 && (f.at.position - at).dot(into) > 0.0);
+    f
+}
+
+/// Upright curved faces on Strong (parallel axes) meeting at a kink: the side edge of one
+/// on the middle of the other (a T, at 60 to 135 degrees), or glued edge to edge at 60
+/// to 90 degrees, a little over or apart. `cut` is the same both ways round, and edges
+/// that only touch do not cut.
+#[test]
+fn kinks_the_same_both_ways() {
+    let r = 1.91;
+    let mut rng = Lcg(23);
+    let a = round(Vec3::ZERO, Quat::IDENTITY, 1.2, 0.7, r);
+    let ea = (0.6f32 / r).asin();
+    let mut checked = 0;
+    for case in 0..2000 {
+        let t_junction = rng.f() < 0.5;
+        let (t, angle) = if t_junction {
+            (rng.within(-0.2, 0.2), rng.within(60.0, 135.0).to_radians())
+        } else {
+            (ea, rng.within(60.0, 90.0).to_radians())
+        };
+        let over = rng.within(-0.0006, 0.0006);
+        let tangent = Vec3::new(t.cos(), 0.0, t.sin());
+        let inward = Vec3::new(-t.sin(), 0.0, t.cos());
+        let side = if rng.f() < 0.5 { 1.0 } else { -1.0 };
+        // At a T, into the other a little; glued, back along it.
+        let (at, into) = if t_junction {
+            let into = tangent * angle.cos() + inward * side * angle.sin();
+            (
+                Vec3::new(r * t.sin(), 0.0, -r * t.cos()) - into * over,
+                into,
+            )
+        } else {
+            let t = t - over / r;
+            let into = tangent * angle.cos() + inward * side * angle.sin();
+            (Vec3::new(r * t.sin(), 0.0, -r * t.cos()), into)
+        };
+        let b = from_edge(at, into, rng.f() < 0.5, 1.2, 0.7, r);
+        let (ab, ba) = (cut(&a, &b), cut(&b, &a));
+        assert_eq!(ab, ba, "case {case}: not the same both ways: {a:?} {b:?}");
+        if over < 0.0 {
+            assert!(!ab, "case {case}: only touching: {a:?} {b:?}");
+            checked += 1;
+        }
+    }
+    assert!(checked > 500);
+}
+
+/// Pairs of curved faces near tangent cylinders: axes parallel (or off by a float's last
+/// bits), or off by a few thousandths of a radian, the cylinders from 3 mm apart to 3 mm
+/// across each other where they come closest, somewhere along both arcs or past their
+/// ends. `cut` is the same both ways round and says what [`expected`] says, wherever that
+/// is not on the edge.
+#[test]
+fn nearly_tangent_cylinders_as_the_brute_force_test_says() {
+    let mut rng = Lcg(17);
+    let slack = f64::from(CUT_SLACK);
+    let (mut wrong, mut cutting, mut alongside_only) = (Vec::new(), 0, 0);
+    for case in 0..600 {
+        let ra = rng.within(1.0, 3.0);
+        let rb = rng.within(0.8, ra - 0.05);
+        let wa = rng.within(0.5, 1.0) * ra * 3f32.sqrt();
+        let wb = rng.within(0.5, 1.0) * rb * 3f32.sqrt();
+        let (ha, hb) = (wa * ASPECTS[rng.below(4)], wb * ASPECTS[rng.below(4)]);
+        let turn = facing(
+            Vec3::new(rng.within(-1.0, 1.0), rng.within(-0.3, 0.3), -2.0),
+            Vec3::ZERO,
+        );
+        let axis = Vec3::new(rng.within(-0.2, 0.2), rng.within(-0.2, 0.2), -0.1);
+        let (ea, eb) = ((wa / 2.0 / ra).asin(), (wb / 2.0 / rb).asin());
+        let (ta, tb) = (rng.within(-1.2, 1.2) * ea, rng.within(-1.2, 1.2) * eb);
+        let gap = rng.within(-1.0, 1.0).powi(3) * 0.003;
+        let tilt = match rng.below(3) {
+            0 => 0.0,
+            1 => rng.within(0.0, 1e-7),
+            _ => rng.within(0.002, 0.02),
+        };
+        let way = turn * Vec3::new(ta.sin(), 0.0, -ta.cos());
+        let a = round(axis, turn, wa, ha, ra);
+        let b = round(
+            axis + way * (ra - rb - gap) + turn * Vec3::Y * rng.within(-0.6, 0.6) * hb,
+            (turn * Quat::from_rotation_y(tb - ta) * Quat::from_axis_angle(rng.way(), tilt))
+                .normalize(),
+            wb,
+            hb,
+            rb,
+        );
+        let exact = cut(&a, &b);
+        if exact != cut(&b, &a) {
+            wrong.push(format!("case {case}: not the same both ways: {a:?} {b:?}"));
+        }
+        cutting += usize::from(exact);
+        let brute = reference::cuts(&a, &b, slack);
+        alongside_only += usize::from(exact && !brute);
+        let expected = expected(&a, &b, brute);
+        if expected.is_some_and(|e| e != exact)
+            && reference::settled(&a, &b, slack, 5e-5)
+            && reference::cuts_by_step(&a, &b, slack, reference::STEP / 10.0) == brute
+        {
+            wrong.push(format!(
+                "case {case}: cut {exact}, brute {brute}, gap {gap}, tilt {tilt}: {a:?} {b:?}"
+            ));
+        }
+    }
+    assert!(
+        wrong.is_empty(),
+        "{} wrong:\n{}",
+        wrong.len(),
+        wrong.join("\n")
+    );
+    assert!(
+        cutting > 150 && alongside_only > 20,
+        "{cutting} cut, {alongside_only} only alongside"
+    );
 }

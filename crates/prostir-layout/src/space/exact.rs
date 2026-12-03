@@ -10,12 +10,14 @@
 //!   axis, in two lines). Along the ellipse every condition (within the curved one's
 //!   height, within the flat one) is `S sin t + K cos t + C < 0`: an interval of `t`, or
 //!   two. They cut when the intervals left share some length.
-//! - Curved and curved: on one cylinder, the arcs overlap; with parallel axes, two
-//!   circles meet in at most two points, each a line along the axes; else the curve
-//!   where the cylinders meet either reaches an edge of one (an edge of one through the
-//!   other's surface: a quadratic for a side edge, a quartic for a top or bottom one),
-//!   or is closed within both, and then the line of one's surface nearest the other's
-//!   axis goes through it.
+//! - Curved and curved: on one cylinder, the arcs overlap; on nearly tangent cylinders
+//!   with nearly parallel axes, where the circles come closest they are within
+//!   [`CUT_SLACK`] of each other (one surface along a strip), within both; with parallel
+//!   axes, two circles meet in at most two points, each a line along the axes; else the
+//!   curve where the cylinders meet either reaches an edge of one (an edge of one
+//!   through the other's surface: a quadratic for a side edge, a quartic for a top or
+//!   bottom one), or is closed within both, and then the line of one's surface nearest
+//!   the other's axis goes through it.
 //!
 //! Only quadratics, sinusoids and a quartic on an interval, in `f64`. A sphere and a box
 //! round each face first: most pairs are far apart.
@@ -608,6 +610,9 @@ fn arc_arc(a: &Body, b: &Body) -> bool {
             let up = a.hh.min(level + b.hh) - (-a.hh).max(level - b.hh);
             return round > 0.0 && up > 0.0;
         }
+        if alongside(a, b) {
+            return true;
+        }
     }
     let (Some(ab), Some(ba)) = (Seen::new(a, b), Seen::new(b, a)) else {
         return false;
@@ -654,6 +659,74 @@ fn closed(a: &Body, b: &Body, seen: &Seen, half: f64) -> bool {
         .filter(|t| t.is_finite())
         .map(wrap)
         .any(|t| t.abs() < half && line_through(a, b, seen, t))
+}
+
+/// Two curved bodies whose axes are within [`ONE_SURFACE`] of parallel, their cylinders
+/// nearly tangent: where the two circles of a cut across them come closest (on the line
+/// through both axes), they are within [`CUT_SLACK`] of each other, apart or across, and
+/// that place is within both arcs and both heights. There the two run alongside, one
+/// surface along a strip, as two on one cylinder are. Taken at the middle of the height
+/// both share (the axes' tilt moves the circles by less than a tenth of a millimetre
+/// along it). Steep contacts are not this, but crossings (see [`parallel`]). Worked out
+/// with the two in one order, whichever order they come in.
+fn alongside(a: &Body, b: &Body) -> bool {
+    let key = |x: &Body| match x.shape {
+        Shape::Arc { axis, r, a } => [r, axis.x, axis.y, axis.z, a, x.hh],
+        Shape::Flat { .. } => [0.0; 6],
+    };
+    let (ka, kb) = (key(a), key(b));
+    let first = ka
+        .iter()
+        .zip(&kb)
+        .map(|(p, q)| p.total_cmp(q))
+        .find(|o| o.is_ne())
+        .unwrap_or(std::cmp::Ordering::Equal);
+    let (a, b) = if first.is_gt() { (b, a) } else { (a, b) };
+    let (
+        Shape::Arc {
+            axis: pa,
+            r: ra,
+            a: ha,
+        },
+        Shape::Arc {
+            axis: pb,
+            r: rb,
+            a: hb,
+        },
+    ) = (a.shape, b.shape)
+    else {
+        return false;
+    };
+    // The height both share, along a's axis.
+    let cos = a.y.dot(b.y);
+    let (mid, half) = ((pb - pa).dot(a.y), b.hh * cos.abs());
+    let (lo, hi) = ((-a.hh).max(mid - half), a.hh.min(mid + half));
+    if hi - lo <= 0.0 {
+        return false;
+    }
+    // Both axes where they cross the plane square to a's axis there.
+    let at = pa + a.y * ((lo + hi) / 2.0);
+    let d = pb + b.y * ((at - pb).dot(a.y) / cos) - at;
+    let d = d - a.y * d.dot(a.y);
+    let dist = d.length();
+    if dist < 1e-12 {
+        return false;
+    }
+    let u = d / dist;
+    let slack = f64::from(CUT_SLACK);
+    // From each axis, the way to the place they come closest: one circle inside the
+    // other (the smaller one's way, away from the larger one's axis, for both), or the
+    // two side by side (each towards the other).
+    let ways = if (ra.max(rb) - ra.min(rb) - dist).abs() < slack {
+        let w = if ra >= rb { u } else { -u };
+        (w, w)
+    } else if (dist - ra - rb).abs() < slack {
+        (u, -u)
+    } else {
+        return false;
+    };
+    let within = |w: DVec3, x: DVec3, z: DVec3, half: f64| w.dot(x).atan2(-w.dot(z)).abs() < half;
+    within(ways.0, a.x, a.z, ha) && within(ways.1, b.x, b.z, hb)
 }
 
 /// Two curved bodies whose axes are parallel: in a cut across them, two circles, which
