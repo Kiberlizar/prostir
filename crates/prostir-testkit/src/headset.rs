@@ -829,6 +829,10 @@ impl Shared {
 struct SmallReceiveBuffer;
 
 impl SocketOptions for SmallReceiveBuffer {
+    #[cfg(not(unix))]
+    fn prepare(&self, _stream: &TcpStream) {}
+
+    #[cfg(unix)]
     fn prepare(&self, stream: &TcpStream) {
         use std::os::fd::AsRawFd;
         let size: libc::c_int = 64 * 1024;
@@ -848,6 +852,7 @@ impl SocketOptions for SmallReceiveBuffer {
 }
 
 /// `CLOCK_MONOTONIC` now, in nanoseconds (the clock the fake desktop stamps sound with).
+#[cfg(unix)]
 fn monotonic_ns() -> u64 {
     let mut ts = libc::timespec {
         tv_sec: 0,
@@ -856,6 +861,12 @@ fn monotonic_ns() -> u64 {
     // SAFETY: clock_gettime writes into the timespec it is given.
     unsafe { libc::clock_gettime(libc::CLOCK_MONOTONIC, &raw mut ts) };
     ts.tv_sec as u64 * 1_000_000_000 + ts.tv_nsec as u64
+}
+
+/// No fake desktop stamps sound outside Linux: no clock to compare with.
+#[cfg(not(unix))]
+fn monotonic_ns() -> u64 {
+    0
 }
 
 /// A connected fake headset. A reader thread takes everything the PC sends (so the
