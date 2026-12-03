@@ -473,6 +473,56 @@ fn the_panels_stop_ends_it() {
     assert!(g.make(&spec(2, 1920, 1080, 100)).is_err());
 }
 
+/// The panel's Stop: while why the streams closed is not known yet, no monitor or
+/// display is started (its session would not close with the others, and the Stop
+/// would look like each stream's end alone).
+#[test]
+fn nothing_new_is_started_while_a_closing_is_told_apart() {
+    let mutter = FakeMutter::new();
+    let mut g = gnome(&mutter);
+    let out = g.make(&spec(1, 1920, 1080, 100)).unwrap();
+    mutter.close_all();
+    assert!(g.make(&spec(2, 1920, 1080, 100)).is_err());
+    assert!(g.show(&OutputKey::new("DP-1")).is_err());
+    assert!(
+        mutter.sessions.lock().unwrap().is_empty(),
+        "no session started"
+    );
+    mutter.events.age_closings();
+    assert_eq!(out.health(), OutputHealth::Closed);
+    assert!(g.stopped_on_pc());
+}
+
+/// After the lock screen, a display not yet shown again waits while the panel's
+/// Stop closes the others: shown again meanwhile, its session would make the Stop
+/// look like their end alone.
+#[test]
+fn an_output_lost_to_the_lock_waits_while_a_closing_is_told_apart() {
+    let mutter = FakeMutter::new();
+    let mut g = gnome(&mutter);
+    let out = g.make(&spec(1, 1920, 1080, 100)).unwrap();
+    let shown = g.show(&OutputKey::new("DP-1")).unwrap();
+    mutter.locked.store(true, Ordering::Relaxed);
+    mutter.events.set_locked(true);
+    mutter.close_all();
+    assert!(matches!(out.health(), OutputHealth::Paused { .. }));
+    assert!(matches!(shown.health(), OutputHealth::Paused { .. }));
+    mutter.locked.store(false, Ordering::Relaxed);
+    mutter.events.set_locked(false);
+    assert_eq!(out.health(), OutputHealth::Live);
+    // The person stops it before the display is shown again.
+    mutter.close_all();
+    assert!(matches!(shown.health(), OutputHealth::Paused { .. }));
+    assert!(
+        mutter.sessions.lock().unwrap().is_empty(),
+        "not shown again"
+    );
+    mutter.events.age_closings();
+    assert_eq!(out.health(), OutputHealth::Closed);
+    assert!(g.stopped_on_pc());
+    assert_eq!(shown.health(), OutputHealth::Closed);
+}
+
 /// A display of the PC unplugged while shown: Mutter closes its session alone. Its
 /// output ends; nothing else does.
 #[test]

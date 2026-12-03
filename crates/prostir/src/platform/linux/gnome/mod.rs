@@ -186,7 +186,8 @@ impl Gnome {
         })
     }
 
-    /// Whether the person stopped Prostir's streams, or the screen is locked: no new
+    /// Whether the person stopped Prostir's streams, or the screen is locked, or
+    /// Mutter closed a stream of ours a moment ago for a reason not known yet: no new
     /// monitor then.
     fn refuse_new(&self) -> Result<()> {
         let events = self.mutter.events();
@@ -195,6 +196,9 @@ impl Gnome {
         }
         if events.locked() {
             return Err(anyhow!("the PC's screen is locked").context(UserError::Locked));
+        }
+        if events.deciding() {
+            bail!("Mutter closed a stream a moment ago; why is not known yet");
         }
         Ok(())
     }
@@ -700,7 +704,12 @@ impl GnomeOutput {
             live.feed = Some(own_feed(live)?);
             return Ok(());
         }
-        if live.other.is_none() {
+        if live.other.is_none() && self.mutter.events().deciding() {
+            debug!(
+                "{}: no second stream while a closing is told apart",
+                self.key
+            );
+        } else if live.other.is_none() {
             match self.mutter.record_monitor(&live.connector, wanted) {
                 Ok(cast) => {
                     info!(
@@ -881,7 +890,9 @@ impl Output for GnomeOutput {
             if events.stopped() {
                 return OutputHealth::Closed;
             }
-            if events.locked() || Instant::now() < live.next_try {
+            // Not while a closing is told apart: its session would turn the
+            // person's Stop into each stream's end alone.
+            if events.locked() || events.deciding() || Instant::now() < live.next_try {
                 return paused;
             }
             if let Err(e) = self.remake(live) {
