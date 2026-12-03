@@ -254,7 +254,7 @@ pub fn connection_or_wake(listener: &TcpListener, woken: &Woken) -> io::Result<b
 
 /// Whether the peer of `socket` closed its end, or the connection broke: looked at
 /// without waiting and without reading what it sent.
-pub fn hung_up(socket: &impl AsRawFd) -> bool {
+pub fn hung_up(socket: &std::net::TcpStream) -> bool {
     let mut polled = libc::pollfd {
         fd: socket.as_raw_fd(),
         events: libc::POLLRDHUP,

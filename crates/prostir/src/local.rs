@@ -506,14 +506,12 @@ impl Brain {
             .spawn(move || {
                 let mut pressed = false;
                 while let Some(left) = until.checked_duration_since(Instant::now()) {
-                    match platform::sockets::readable(&[notice.fd()], Some(left)) {
-                        Ok(ready) if ready[0] => {
-                            if let Some(said) = notice.check() {
-                                pressed = said == platform::Said::Button(0);
-                                break;
-                            }
-                        }
-                        _ => break,
+                    if !notice.wait(left) {
+                        break;
+                    }
+                    if let Some(said) = notice.check() {
+                        pressed = said == platform::Said::Button(0);
+                        break;
                     }
                 }
                 drop(notice);

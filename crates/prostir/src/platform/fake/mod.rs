@@ -1027,6 +1027,10 @@ pub mod dialogs {
             self.read.as_raw_fd()
         }
 
+        pub fn wait(&self, limit: std::time::Duration) -> bool {
+            crate::platform::sockets::readable(&[self.fd()], Some(limit)).is_ok_and(|r| r[0])
+        }
+
         pub fn check(&mut self) -> Option<crate::platform::Said> {
             use crate::platform::Said;
             use std::io::Read;
