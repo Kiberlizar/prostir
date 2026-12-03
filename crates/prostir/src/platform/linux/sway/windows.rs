@@ -175,6 +175,7 @@ pub fn active_of(tree: &Value) -> Option<ActiveWindow> {
         height: w.height,
         scale: w.scale,
         output: Some(OutputKey::new(w.output)),
+        fullscreen: w.fullscreen,
     })
 }
 
@@ -199,12 +200,17 @@ pub fn move_commands(id: &str, output: &str, fill: bool) -> String {
     c
 }
 
-/// The commands that put window `id` back on `output` as an ordinary window.
-pub fn put_back_commands(id: &str, output: &str) -> String {
-    format!(
+/// The commands that put window `id` back on `output` as an ordinary window, and with
+/// `fullscreen` full screen again there, as it was when taken.
+pub fn put_back_commands(id: &str, output: &str, fullscreen: bool) -> String {
+    let mut c = format!(
         "[con_id={id}] fullscreen disable; [con_id={id}] move container to output {}",
         quoted(output)
-    )
+    );
+    if fullscreen {
+        let _ = write!(c, "; [con_id={id}] fullscreen enable");
+    }
+    c
 }
 
 /// A container id as Sway's criteria take it: digits only.
@@ -259,8 +265,11 @@ impl Windows for SwayWindows {
     }
 
     fn put_back(&mut self, w: &ActiveWindow, output: &OutputKey) -> Result<()> {
-        self.client
-            .run(&put_back_commands(con_id(w)?, output.as_str()))
+        self.client.run(&put_back_commands(
+            con_id(w)?,
+            output.as_str(),
+            w.fullscreen,
+        ))
     }
 
     fn vacated(&mut self, panels: &[OutputKey]) -> Vec<OutputKey> {
@@ -325,6 +334,7 @@ mod tests {
         assert!(w.focused && !w.fullscreen && !w.hidden);
         let active = active_of(&fixture("1.11", "tree")).unwrap();
         assert_eq!(active.id, "7");
+        assert!(!active.fullscreen);
         assert_eq!((active.width, active.height), (2048, 1125));
         assert_eq!(active.output.unwrap().as_str(), "HEADLESS-2");
         let old = windows_of(&fixture("1.10.1", "tree"));
@@ -343,6 +353,9 @@ mod tests {
             // Hidden, it has not the keyboard, and shows again where the focus is.
             assert!(active_of(&fixture(v, "tree-scratchpad")).is_none(), "{v}");
         }
+        // The active window full screen: taken into a panel so, it is given back so.
+        let active = active_of(&fixture("1.11", "tree-fullscreen")).unwrap();
+        assert!(active.fullscreen);
         assert_eq!(
             windows_of(&fixture("1.11", "tree-scratchpad"))[0].output,
             "HEADLESS-2"
@@ -418,8 +431,14 @@ mod tests {
             r#"[con_id=7] move container to output "HEADLESS-2""#
         );
         assert_eq!(
-            put_back_commands("7", "DP-1"),
+            put_back_commands("7", "DP-1", false),
             r#"[con_id=7] fullscreen disable; [con_id=7] move container to output "DP-1""#
+        );
+        // Taken full screen, it goes back full screen.
+        assert_eq!(
+            put_back_commands("7", "DP-1", true),
+            "[con_id=7] fullscreen disable; [con_id=7] move container to output \"DP-1\"; \
+             [con_id=7] fullscreen enable"
         );
         let w = |id: &str| ActiveWindow {
             id: id.into(),
@@ -427,6 +446,7 @@ mod tests {
             height: 1,
             scale: 1.0,
             output: None,
+            fullscreen: false,
         };
         assert!(con_id(&w("42")).is_ok());
         assert!(con_id(&w("")).is_err());

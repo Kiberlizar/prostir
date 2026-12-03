@@ -29,6 +29,7 @@ mod tests {
             height: 100,
             scale: 1.5,
             output: None,
+            fullscreen: false,
         };
         assert_eq!(panel_size(&w), (1202, 300));
     }

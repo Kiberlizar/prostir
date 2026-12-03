@@ -132,19 +132,7 @@ enum Report {
 
 impl Scripts {
     fn active(&self) -> Option<ActiveWindow> {
-        let script = format!(
-            "const w = workspace.activeWindow;
-         if (w && w.normalWindow) {{
-           const g = w.frameGeometry;
-           callDBus('{BUS}', '{PATH}', '{BUS}', 'Window', w.internalId.toString(),
-                    Math.round(g.width), Math.round(g.height),
-                    Math.round((w.output ? w.output.devicePixelRatio : 1) * 1000),
-                    w.output ? w.output.name : '');
-         }} else {{
-           callDBus('{BUS}', '{PATH}', '{BUS}', 'Window', '', 0, 0, 1000, '');
-         }}"
-        );
-        self.ask_kwin(&script, |r| match r {
+        self.ask_kwin(&active_script(), |r| match r {
             Report::Window(w) => Some(w.clone()),
             _ => None,
         })
@@ -264,6 +252,22 @@ impl Scripts {
     }
 }
 
+/// The KWin script that reports the active window (see [`Host::window`]).
+fn active_script() -> String {
+    format!(
+        "const w = workspace.activeWindow;
+         if (w && w.normalWindow) {{
+           const g = w.frameGeometry;
+           callDBus('{BUS}', '{PATH}', '{BUS}', 'Window', w.internalId.toString(),
+                    Math.round(g.width), Math.round(g.height),
+                    Math.round((w.output ? w.output.devicePixelRatio : 1) * 1000),
+                    w.output ? w.output.name : '', w.fullScreen ? 1 : 0);
+         }} else {{
+           callDBus('{BUS}', '{PATH}', '{BUS}', 'Window', '', 0, 0, 1000, '', 0);
+         }}"
+    )
+}
+
 /// The KWin script that reports every normal window, topmost first, as lines of
 /// `id`, `pid`, `class`, `output`, `fullscreen` (1 or 0) and `minimised` (1 or 0)
 /// separated by tabs. It never reports a window's title.
@@ -371,9 +375,20 @@ fn move_script(id: &str, output: &str, fill: bool) -> String {
     )
 }
 
-/// Puts window `w` back on `output` as an ordinary window (out of full screen).
+/// Puts window `w` back on `output` as it was when taken: an ordinary window, or full
+/// screen where `w.fullscreen`.
 fn put_back(w: &ActiveWindow, output: &str) -> Result<()> {
-    let script = format!(
+    kwin_run(
+        "prostir-put-back",
+        &put_back_script(&w.id, output, w.fullscreen),
+        true,
+    )
+}
+
+/// The KWin script that puts window `id` back on `output`, out of the panel's full
+/// screen, and with `fullscreen` full screen again there.
+fn put_back_script(id: &str, output: &str, fullscreen: bool) -> String {
+    format!(
         "const win = workspace.windowList().find(function (w) {{
            return w.internalId.toString() === {id};
          }});
@@ -381,11 +396,11 @@ fn put_back(w: &ActiveWindow, output: &str) -> Result<()> {
          if (win) {{
            win.fullScreen = false;
            if (out) workspace.sendClientToScreen(win, out);
+           win.fullScreen = {fullscreen};
          }}",
-        id = js_string(&w.id),
+        id = js_string(id),
         output = js_string(output),
-    );
-    kwin_run("prostir-put-back", &script, true)
+    )
 }
 
 const BUS: &str = "io.github.prostir_app.Prostir.Host";
@@ -397,14 +412,23 @@ struct Host(SyncSender<Report>);
 impl Host {
     /// The active window: KWin id (empty: none), logical size, the output's scale in
     /// thousandths (a whole number: KWin sends a scale of 1 as an integer, which
-    /// would not match a `double`), output name.
-    fn window(&self, id: String, width: i32, height: i32, scale_milli: i32, output: String) {
+    /// would not match a `double`), output name, full screen (1 or 0).
+    fn window(
+        &self,
+        id: String,
+        width: i32,
+        height: i32,
+        scale_milli: i32,
+        output: String,
+        fullscreen: i32,
+    ) {
         let w = (!id.is_empty()).then_some(ActiveWindow {
             id,
             width,
             height,
             scale: f64::from(scale_milli.max(250)) / 1000.0,
             output: (!output.is_empty()).then(|| OutputKey::new(output)),
+            fullscreen: fullscreen != 0,
         });
         let _ = self.0.try_send(Report::Window(w));
     }
@@ -575,6 +599,78 @@ mod tests {
         .to_vec();
         assert_eq!(listed, expected);
         let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    /// Runs `script` with Node after `pretend` (a made-up KWin): what it printed, or
+    /// `None` without Node.
+    fn node_run(name: &str, pretend: &str, script: &str) -> Option<String> {
+        let dir = scratch(name);
+        let path = dir.join("script.js");
+        std::fs::write(&path, format!("{pretend}\n{script}")).unwrap();
+        let out = std::process::Command::new("node")
+            .arg(&path)
+            .output()
+            .ok()?;
+        let _ = std::fs::remove_dir_all(&dir);
+        assert!(
+            out.status.success(),
+            "{}",
+            String::from_utf8_lossy(&out.stderr)
+        );
+        Some(String::from_utf8(out.stdout).unwrap())
+    }
+
+    /// The active window says whether it is full screen, so a panel gives it back so.
+    #[test]
+    fn the_active_window_says_whether_it_is_full_screen() {
+        for (full, expected) in [("true", 1), ("false", 0), ("undefined", 0)] {
+            let pretend = format!(
+                "var workspace = {{ activeWindow: {{
+                   internalId: {{ toString: function () {{ return '{{w}}'; }} }},
+                   normalWindow: true, fullScreen: {full},
+                   frameGeometry: {{ width: 800, height: 600 }},
+                   output: {{ name: 'DP-1', devicePixelRatio: 1.5 }} }} }};
+                 function callDBus() {{
+                   process.stdout.write(JSON.stringify([].slice.call(arguments, 3)));
+                 }}"
+            );
+            let Some(out) = node_run("active", &pretend, &active_script()) else {
+                return;
+            };
+            let args: serde_json::Value = serde_json::from_str(&out).unwrap();
+            let want = serde_json::json!(["Window", "{w}", 800, 600, 1500, "DP-1", expected]);
+            assert_eq!(args, want, "{full}");
+        }
+    }
+
+    /// Put back, a window taken full screen is full screen again on its output, after
+    /// it was moved there; an ordinary one is not.
+    #[test]
+    fn a_window_goes_back_as_it_was_taken() {
+        let pretend = "
+            var steps = [];
+            var taken = { internalId: { toString: function () { return '{w}'; } } };
+            Object.defineProperty(taken, 'fullScreen', {
+              set: function (v) { steps.push('full ' + v); this.f = v; },
+              get: function () { return this.f; },
+            });
+            var workspace = {
+              windowList: function () { return [taken]; },
+              screens: [{ name: 'DP-1' }, { name: 'Virtual-Prostir-1' }],
+              sendClientToScreen: function (w, s) { steps.push('to ' + s.name); },
+            };
+            process.on('exit', function () { process.stdout.write(steps.join(', ')); });
+        ";
+        for (full, expected) in [
+            (true, "full false, to DP-1, full true"),
+            (false, "full false, to DP-1, full false"),
+        ] {
+            let Some(out) = node_run("put-back", pretend, &put_back_script("{w}", "DP-1", full))
+            else {
+                return;
+            };
+            assert_eq!(out, expected);
+        }
     }
 
     #[test]
