@@ -12,6 +12,16 @@ impl Model {
     pub(super) fn act_monitors(&mut self, action: Action) {
         match action {
             Action::Add { width, height } => {
+                // Not past what this headset shows at once of every PC together: a PC
+                // counts only its own (several PCs), so the headset says it.
+                let max = self.headset.caps.streams_max;
+                if self.world.streams_taken() >= usize::from(max) {
+                    let text = self
+                        .texts()
+                        .f("headset-add-streams-limit", &[("count", max.into())]);
+                    self.show_error(text);
+                    return;
+                }
                 // At the scale chosen, where the PC makes it; in Auto (the PC makes every
                 // new monitor so) at the one its place in the room wants, so it needs no
                 // second change once shown.

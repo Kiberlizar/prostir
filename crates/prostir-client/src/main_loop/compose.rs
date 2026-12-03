@@ -440,6 +440,7 @@ pub fn end(
     if let Some(hidden) = buffers.plan.news() {
         shell.handle(now, Event::Platform(PlatformEvent::LayersHidden(hidden)));
     }
+    shell.model.left_out(buffers.plan.hidden_ids());
     Ok(wanted)
 }
 

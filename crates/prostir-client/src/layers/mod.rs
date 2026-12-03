@@ -42,8 +42,9 @@
 //! PC's mouse pointer, and two for what comes and goes (the palm menu, "Attach", the
 //! keyboard's window, the placeholder, a second PC's pointer), so pointing, a message,
 //! the pointer or two of those never push a monitor out; only a third one at once can.
-//! The model hears which monitors are hidden when that changes (see [`Plan::news`]),
-//! shows it by each in the menu, and says how many once. That number is counted as if
+//! The model hears how many monitors are hidden when that changes (see [`Plan::news`])
+//! and says so once; it also hears which ones each frame (see [`Plan::hidden_ids`]) and
+//! the menu says so by each. That number is counted as if
 //! there were no toast and no pointers: the toast saying so never hides one more
 //! monitor and so says more, and a pointer that comes and goes says nothing.
 //!
@@ -210,9 +211,11 @@ pub struct Plan {
     stays: Vec<bool>,
     /// How many layers were wanted.
     wanted: usize,
-    /// The monitors hidden this frame, and as the model was last told.
+    /// The monitors hidden this frame, counted (see [`Plan::hidden`]), and as the model
+    /// was last told; and each one left out, by its key.
     hidden: usize,
     told: usize,
+    hidden_ids: Vec<DisplayKey>,
 }
 
 impl Plan {
@@ -236,6 +239,13 @@ impl Plan {
         self.hidden
     }
 
+    /// The monitors (or the reasons in their places) left out this frame, sorted:
+    /// each one, those the toast and the pointers push out too (for the model's
+    /// `Model::left_out`).
+    pub fn hidden_ids(&self) -> &[DisplayKey] {
+        &self.hidden_ids
+    }
+
     /// How many monitors are hidden, when that changed since the last time asked:
     /// for the model (`PlatformEvent::LayersHidden`).
     pub fn news(&mut self) -> Option<usize> {
@@ -250,6 +260,7 @@ impl Plan {
         self.ranks.clear();
         self.wanted = 0;
         self.hidden = 0;
+        self.hidden_ids.clear();
     }
 
     fn push(&mut self, layer: Layer, rank: Rank) {
@@ -309,6 +320,19 @@ impl Plan {
             .skip(max)
             .filter(|(rank, _)| matches!(rank, Rank::Monitor(_)))
             .count();
+        // Which ones are left out: a monitor, or the reason in its place.
+        for &(rank, at) in &self.ranks[max..] {
+            let i = usize::from(at);
+            let id = match self.layers[i] {
+                Layer::Monitor(Monitor { id, .. }) => id,
+                Layer::Trouble { id, .. } if matches!(rank, Rank::Monitor(_)) => id,
+                _ => continue,
+            };
+            if !self.stays[i] {
+                self.hidden_ids.push(id);
+            }
+        }
+        self.hidden_ids.sort_unstable();
         let mut i = 0;
         let stays = &self.stays;
         self.layers.retain(|_| {

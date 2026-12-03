@@ -132,6 +132,7 @@ fn the_farthest_monitors_go_next() {
     p.budget(5);
     assert_eq!(names(&p), ["bg", "m3", "m4", "button", "hands"]);
     assert_eq!(p.hidden(), 2);
+    assert_eq!(p.hidden_ids(), [k(1), k(2)]);
     assert_eq!(p.news(), Some(2));
     assert_eq!(p.news(), None, "said once");
 }
@@ -147,6 +148,7 @@ fn the_toast_is_not_counted() {
         ["bg", "m2", "m3", "m4", "button", "menu", "toast", "hands"]
     );
     assert_eq!(p.hidden(), 0, "without the toast all fit");
+    assert_eq!(p.hidden_ids(), [k(1)], "but the one left out is listed");
     let mut p = frame();
     p.budget(5);
     assert_eq!(names(&p), ["bg", "button", "menu", "toast", "hands"]);
@@ -222,6 +224,7 @@ fn two_things_that_come_and_go_hide_no_monitor() {
     assert!(!names.contains(&"m1".to_owned()), "{names:?}");
     assert!(names.contains(&"attach".to_owned()), "{names:?}");
     assert_eq!(names.len(), max);
+    assert_eq!(p.hidden_ids(), [k(1)]);
 }
 
 /// A small sign (the placeholder, "Attach", the toast) goes before the room and the
@@ -265,6 +268,7 @@ fn a_reason_in_a_monitors_place_counts_as_a_monitor() {
     p.budget(3);
     assert_eq!(names(&p), ["t2", "m3", "hands"]);
     assert_eq!(p.hidden(), 1);
+    assert_eq!(p.hidden_ids(), [k(1)]);
 }
 
 /// The monitor in a hand (drawn last, at -1 m) is the nearest of all.
@@ -287,11 +291,13 @@ fn each_frame_is_planned_anew() {
     fill(&mut p, false);
     p.budget(4);
     assert_eq!(p.news(), Some(3), "one more");
+    assert_eq!(p.hidden_ids(), [k(1), k(2), k(3)]);
     p.clear();
     fill(&mut p, false);
     p.budget(16);
     assert_eq!(p.layers().len(), 7);
     assert_eq!(p.news(), Some(0), "every monitor shows again");
+    assert!(p.hidden_ids().is_empty());
     assert_eq!(p.news(), None);
 }
 

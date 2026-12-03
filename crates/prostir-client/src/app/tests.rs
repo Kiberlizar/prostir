@@ -1378,6 +1378,42 @@ fn scales_from_the_menu() {
     assert_eq!(sim.m.menu().active_profile, None);
 }
 
+/// What this headset shows at once counts the streams of every PC together, the
+/// monitor being added too: at that, a monitor asked for anyway (a command) is not
+/// asked of the PC, and the person reads why.
+#[test]
+fn the_headsets_limit_of_streams() {
+    let mut sim = Sim::of(Caps {
+        streams_max: 2,
+        ..test_caps()
+    });
+    sim.connect(&[1]);
+    sim.limits(4, false);
+    let state = crate::view::build(&sim.m);
+    assert_eq!((state.streams, state.streams_max), (1, 2));
+    let add = Action::Add {
+        width: 1920,
+        height: 1080,
+    };
+    sim.menu(add);
+    let asked = requests(&sim.take());
+    assert!(
+        matches!(&asked[..], [(_, Request::AddDisplay { .. })]),
+        "{asked:?}"
+    );
+    assert_eq!(crate::view::build(&sim.m).streams, 2, "the one being added");
+    sim.menu(add);
+    assert!(
+        requests(&sim.take()).is_empty(),
+        "not past the headset's limit"
+    );
+    let why = sim
+        .m
+        .texts()
+        .f("headset-add-streams-limit", &[("count", 2.into())]);
+    assert_eq!(crate::view::build(&sim.m).error, Some(why));
+}
+
 /// "No limits" from the menu: the PC hears at once, the setting is kept, and the
 /// button says what it does.
 #[test]
@@ -3088,7 +3124,18 @@ fn monitors_that_do_not_fit_are_said_once() {
     ));
     let said = |sim: &Sim| sim.m.toast().map(|t| (t.n, t.text.clone()));
     let hidden = plan.news().expect("said");
+    assert_eq!(plan.hidden_ids(), [farthest]);
+    let rev = sim.m.rev();
     sim.handle(Event::Platform(PlatformEvent::LayersHidden(hidden)));
+    sim.m.left_out(plan.hidden_ids());
+    assert!(sim.m.rev() > rev, "the menu hears which");
+    assert_eq!(sim.m.hidden_monitors(), [farthest]);
+    let entry = crate::view::build(&sim.m)
+        .monitors
+        .into_iter()
+        .find(|m| m.id == farthest)
+        .expect("listed");
+    assert_eq!(entry.picture, ui::Picture::NoRoom);
     let told = said(&sim).expect("told");
     assert_eq!(
         told.1,
@@ -3098,6 +3145,7 @@ fn monitors_that_do_not_fit_are_said_once() {
     );
     assert_eq!(plan.news(), None);
     // The toast itself takes a layer once placed, but the count stays: no more said.
+    // The monitor it leaves out is listed all the same (the menu says so by it).
     sim.frames(Duration::from_millis(50));
     crate::layers::plan(&sim.m, &hands, &AllReady, &mut plan);
     assert!(
@@ -3107,6 +3155,7 @@ fn monitors_that_do_not_fit_are_said_once() {
     );
     assert_eq!(plan.hidden(), 1);
     assert_eq!(plan.news(), None);
+    assert_eq!(plan.hidden_ids().len(), 2, "one more left out, listed");
     // Shown again for a moment, and hidden again: not said again.
     sim.handle(Event::Platform(PlatformEvent::LayersHidden(0)));
     sim.after(Duration::from_secs(2));

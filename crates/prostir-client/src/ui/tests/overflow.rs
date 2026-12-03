@@ -68,6 +68,19 @@ pub(super) fn overflow_states() -> Vec<(String, UiState)> {
                     }
                 }
             }
+            // As many streams as the headset shows at once, and the monitor picked left
+            // out for want of layers.
+            if tab == Tab::Monitors {
+                let mut full = st.clone();
+                full.confirm_remove = None;
+                full.streams = usize::from(full.streams_max);
+                for m in &mut full.monitors {
+                    if Some(m.id) == full.selected {
+                        m.picture = Picture::NoRoom;
+                    }
+                }
+                states.push((format!("{at}/headset-full"), full));
+            }
             // Twenty languages, every page of them.
             if tab == Tab::Settings(Section::Language) {
                 for page in 0..3 {

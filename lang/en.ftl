@@ -995,6 +995,14 @@ headset-pc-sharp = Sharper text (+2 ms)
 headset-pc-notifications = PC notifications in the headset
 headset-no-limits = No limits
 headset-no-limits-note = More monitors and displays than Prostir advises. Frames may be skipped, and the headset may get warm and run down faster.
+headset-streams-at-most = { $count ->
+    [one] This headset shows at most { $count } display at once
+   *[other] This headset shows at most { $count } displays at once
+}
+headset-add-streams-limit = { $count ->
+    [one] At most { $count } display per headset
+   *[other] At most { $count } displays per headset
+}
 headset-paired-pcs = Paired PCs
 headset-paired-none = None
 headset-paired-forget-confirm = Forget? Again
@@ -1044,6 +1052,7 @@ headset-layers-hidden = { $count ->
 ## A monitor's picture, under its name in the menu
 headset-video-trouble = No picture, recovering…
 headset-display-paused = Paused
+headset-picture-no-room = Does not fit right now
 headset-display-paused-locked = Paused: the PC's screen is locked
 headset-display-paused-secure = Paused: the PC asks for permission on its own screen
 # $codec (String): the video's codec, H.264 or H.265

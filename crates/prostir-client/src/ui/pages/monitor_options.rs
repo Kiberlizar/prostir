@@ -10,6 +10,9 @@ use crate::ui::pages::monitors::{SCALES_SHOWN, scales_of};
 use crate::ui::state::UiState;
 use crate::ui::widgets::{segmented, segmented_by};
 
+/// The width of "Reset" beside the layout's title.
+const RESET_W: f32 = 220.0;
+
 /// The sizes shown before the PC says its own.
 const STANDARD_SIZES: [(u32, u32); 5] = [
     (1920, 1080),
@@ -104,8 +107,12 @@ pub(super) fn build_monitor_options(
     ));
     y += 18.0;
     // The sizes the PC offers (it says them when the headset connects), six at most.
+    // None past the PC's monitors, or past what this headset shows at once of every
+    // PC together.
     let max = s.limits.as_ref().map(|l| usize::from(l.virtual_max));
-    let full = s.host.is_none() || max.is_none_or(|max| s.monitors.len() >= max);
+    let pc_full = max.is_some_and(|max| s.monitors.len() >= max);
+    let headset_full = s.streams >= usize::from(s.streams_max);
+    let full = s.host.is_none() || max.is_none() || pc_full || headset_full;
     let sizes: Vec<(u32, u32)> = match &s.limits {
         Some(l) if !l.sizes.is_empty() => {
             let mut sizes: Vec<(u32, u32)> = Vec::new();
@@ -142,22 +149,42 @@ pub(super) fn build_monitor_options(
         items.push(button(r, &label, style, action));
     }
     y += sizes.len().div_ceil(3) as f32 * 58.0 + 40.0;
-    if let Some(max) = max.filter(|max| s.monitors.len() >= *max) {
-        items.push(text(
+    // Why none can be added, when it is a limit: the PC's, or this headset's (left of
+    // "Reset", which comes next).
+    let why = match max {
+        Some(max) if pc_full => Some(text(
             rx,
             y - 22.0,
             18.0,
             false,
             MUTED,
             &l.f("headset-monitors-at-most", &[("count", max.into())]),
-        ));
+        )),
+        _ if headset_full && s.host.is_some() => Some(text_in(
+            rw - RESET_W - 16.0,
+            text(
+                rx,
+                y - 22.0,
+                18.0,
+                false,
+                MUTED,
+                &l.f(
+                    "headset-add-streams-limit",
+                    &[("count", s.streams_max.into())],
+                ),
+            ),
+        )),
+        _ => None,
+    };
+    if let Some(why) = why {
+        items.push(why);
         y += 10.0;
     }
 
     let st = s.settings;
     // "Reset" beside the title: the arrangement as the layout makes it (asks again
     // first).
-    let reset_w = 220.0;
+    let reset_w = RESET_W;
     let (label, style) = if s.confirm_reset {
         (l.t("headset-layout-reset-confirm"), Style::Armed)
     } else {

@@ -208,6 +208,11 @@ fn main() {
         } else {
             Vec::new()
         },
+        streams: std::env::var("STREAMS")
+            .ok()
+            .and_then(|n| n.parse().ok())
+            .unwrap_or(3),
+        streams_max: 8,
         limits: Some(prostir_proto::state::Limits {
             virtual_max: 6,
             windows_max: 3,
