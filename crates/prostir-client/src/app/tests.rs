@@ -3172,6 +3172,43 @@ fn monitors_that_do_not_fit_are_said_once() {
     assert_ne!(said(&sim).map(|t| t.0), Some(more.0), "said again");
 }
 
+/// Monitors about as far from the head as each other (the row over the arc): a head
+/// swaying slowly by a few centimetres changes which one is the farthest over and over,
+/// but
+/// the one left out of the layers changes at most once (not blinking, and the menu not
+/// told again and again).
+#[test]
+fn a_swaying_head_does_not_flip_the_monitor_left_out() {
+    let mut sim = Sim::of(Caps {
+        layers_max: 7,
+        ..test_caps()
+    });
+    sim.connect(&[1, 2, 3, 4, 5]);
+    sim.menu(Action::Close);
+    sim.frames(Duration::from_secs(1));
+    let hands = Hands::new();
+    let mut plan = crate::layers::Plan::new();
+    let mut seen: Vec<Vec<DisplayKey>> = Vec::new();
+    for i in 0..600 {
+        sim.now += 11 * MS;
+        let sway = (i as f32 * 0.03).sin() * 0.06;
+        let mut input = frame(HandState::default());
+        input.head = Some(Head {
+            position: Vec3::new(sway, 0.0, sway.abs() * 0.5),
+            ..head()
+        });
+        sim.m.tick(sim.now, &input);
+        sim.m.animate(sim.now, &input);
+        crate::layers::plan(&sim.m, &hands, &AllReady, &mut plan);
+        let ids = plan.hidden_ids();
+        assert_eq!(ids.len(), 1, "one left out");
+        if seen.last().is_none_or(|last| last != ids) {
+            seen.push(ids.to_vec());
+        }
+    }
+    assert!(seen.len() <= 2, "{seen:?}");
+}
+
 /// The layers in their order: the background, the monitors, the menu's button, the
 /// menu, the toast and the palm menu, the hands with the dots.
 #[test]

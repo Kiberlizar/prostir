@@ -28,8 +28,10 @@
 //! **Over budget** (more wanted than the compositor takes), what goes first:
 //! 1. the numbers of "For development", then what is wrong with a monitor that still
 //!    shows its picture (the words over it);
-//! 2. the monitors, the farthest first (one that cannot be shown and has its reason in
-//!    its place counts as a monitor there; the one in a hand is the nearest);
+//! 2. the monitors, the farthest first by the draw list's order, which holds while
+//!    distances cross by less than `layout::DRAW_HOLD`, so the one left out does not
+//!    blink as the head sways (one that cannot be shown and has its reason in its place
+//!    counts as a monitor there; the one in a hand is the nearest);
 //! 3. the placeholder, "Attach", the toast: a small sign goes before the room;
 //! 4. the window onto the keyboard, then the background;
 //! 5. last, and with the compositor's least ([`crate::caps::LAYERS_AT_LEAST`]) never:
@@ -169,9 +171,9 @@ pub trait Ready {
 /// The variants go from what goes first to what goes last.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord)]
 enum Rank {
-    /// What is wrong with a monitor that still shows, by its monitor's nearness.
+    /// What is wrong with a monitor that still shows, by its monitor's [`nearness`].
     Over(u32),
-    /// A monitor, or the reason in its place, by nearness (the higher the nearer).
+    /// A monitor, or the reason in its place, by [`nearness`] (the higher the nearer).
     Monitor(u32),
     /// The placeholder (0), "Attach" (1), the toast ([`Rank::TOAST`]).
     Said(u8),
@@ -193,11 +195,13 @@ impl Rank {
     }
 }
 
-/// How near a monitor `distance` metres from the head is, for [`Rank`]: the nearer,
-/// the higher (the one in a hand, at -1, the highest).
-fn nearness(distance: f32) -> u32 {
-    // The bits of a float that is not negative grow as it does.
-    u32::MAX - distance.max(0.0).to_bits()
+/// How near the monitor at place `at` of `World::draw_list` (far to near, the one in a
+/// hand last) is, for [`Rank`]: the later, the higher. Not its distance itself: the
+/// draw list keeps two monitors in their order until one is further by more than
+/// `layout::DRAW_HOLD`, so of an arc or a row about as far as each other, the one left
+/// out stays the same while the head sways, rather than blinking from one to another.
+fn nearness(at: usize) -> u32 {
+    u32::try_from(at).unwrap_or(u32::MAX)
 }
 
 /// The frame's layers, kept from frame to frame (see [`plan`]).
@@ -358,7 +362,7 @@ pub fn plan(model: &Model, hands: &Hands, ready: &impl Ready, plan: &mut Plan) {
     // each group far to near.
     let curve = world.curve_radius(settings);
     for curved in [true, false] {
-        for &(distance, id) in world.draw_list() {
+        for (at, &(_, id)) in world.draw_list().iter().enumerate() {
             let on = curve.filter(|_| !world.is_window(id));
             if on.is_some() != curved {
                 continue;
@@ -383,7 +387,7 @@ pub fn plan(model: &Model, hands: &Hands, ready: &impl Ready, plan: &mut Plan) {
                     alpha: t,
                     quality: world.layer_quality(id),
                 }),
-                Rank::Monitor(nearness(distance)),
+                Rank::Monitor(nearness(at)),
             );
             // Its PC's pointer, if it is on it, right over it.
             if let Some(shown) = model.cursors().on(id, model.now())
@@ -401,7 +405,7 @@ pub fn plan(model: &Model, hands: &Hands, ready: &impl Ready, plan: &mut Plan) {
             }
         }
     }
-    for &(distance, id) in world.draw_list() {
+    for (at, &(_, id)) in world.draw_list().iter().enumerate() {
         if !ready.trouble(id) {
             continue;
         }
@@ -412,7 +416,7 @@ pub fn plan(model: &Model, hands: &Hands, ready: &impl Ready, plan: &mut Plan) {
             at: *p,
             height: world.height_of(id),
         };
-        let near = nearness(distance);
+        let near = nearness(at);
         // Over the picture it has, or in the place of the one it has not.
         let rank = if ready.picture(id).is_some() {
             Rank::Over(near)

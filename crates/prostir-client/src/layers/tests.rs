@@ -34,13 +34,13 @@ fn monitor(n: u32) -> Layer {
     })
 }
 
-/// The layers of a frame into `p`: the background, monitors 1 to 4 far to near (4 m to
-/// 1 m), the button and the hands; with `more`, also recovering words over monitor 2,
+/// The layers of a frame into `p`: the background, monitors 1 to 4 far to near (in the
+/// draw list's order), the button and the hands; with `more`, also recovering words over monitor 2,
 /// the menu and the toast.
 fn fill(p: &mut Plan, more: bool) {
     p.push(Layer::Background, Rank::Room(1));
     for n in 1..=4 {
-        p.push(monitor(n), Rank::Monitor(nearness(5.0 - n as f32)));
+        p.push(monitor(n), Rank::Monitor(nearness(n as usize)));
     }
     if more {
         p.push(
@@ -48,7 +48,7 @@ fn fill(p: &mut Plan, more: bool) {
                 id: k(2),
                 quad: quad(),
             },
-            Rank::Over(nearness(3.0)),
+            Rank::Over(nearness(2)),
         );
     }
     p.push(Layer::MenuButton(quad()), Rank::Own(1));
@@ -192,7 +192,7 @@ fn two_things_that_come_and_go_hide_no_monitor() {
         let mut p = Plan::new();
         p.push(Layer::Background, Rank::Room(1));
         for n in 1..=monitors as u32 {
-            p.push(monitor(n), Rank::Monitor(nearness(10.0 - n as f32)));
+            p.push(monitor(n), Rank::Monitor(nearness(n as usize)));
         }
         let pointer = Layer::PcCursor {
             pc: PcId([7; 8]),
@@ -234,7 +234,7 @@ fn signs_go_before_the_room() {
     let mut p = Plan::new();
     p.push(Layer::Background, Rank::Room(1));
     p.push(Layer::KeyboardWindow, Rank::Room(0));
-    p.push(monitor(1), Rank::Monitor(nearness(1.0)));
+    p.push(monitor(1), Rank::Monitor(nearness(0)));
     p.push(Layer::Placeholder(quad()), Rank::Said(0));
     p.push(Layer::Toast(quad()), Rank::TOAST);
     p.push(Layer::Attach(quad()), Rank::Said(1));
@@ -251,19 +251,19 @@ fn signs_go_before_the_room() {
 }
 
 /// The reason in the place of a monitor that cannot be shown counts as that monitor:
-/// by its distance, among the monitors.
+/// by its place in the draw list, among the monitors.
 #[test]
 fn a_reason_in_a_monitors_place_counts_as_a_monitor() {
     let mut p = Plan::new();
-    p.push(monitor(1), Rank::Monitor(nearness(3.0)));
+    p.push(monitor(1), Rank::Monitor(nearness(0)));
     p.push(
         Layer::Trouble {
             id: k(2),
             quad: quad(),
         },
-        Rank::Monitor(nearness(1.0)),
+        Rank::Monitor(nearness(2)),
     );
-    p.push(monitor(3), Rank::Monitor(nearness(2.0)));
+    p.push(monitor(3), Rank::Monitor(nearness(1)));
     p.push(Layer::Hands, Rank::Own(4));
     p.budget(3);
     assert_eq!(names(&p), ["t2", "m3", "hands"]);
@@ -271,12 +271,12 @@ fn a_reason_in_a_monitors_place_counts_as_a_monitor() {
     assert_eq!(p.hidden_ids(), [k(1)]);
 }
 
-/// The monitor in a hand (drawn last, at -1 m) is the nearest of all.
+/// The monitor in a hand (last in the draw list) is the nearest of all.
 #[test]
 fn the_monitor_in_a_hand_stays() {
     let mut p = Plan::new();
-    p.push(monitor(1), Rank::Monitor(nearness(1.0)));
-    p.push(monitor(2), Rank::Monitor(nearness(-1.0)));
+    p.push(monitor(1), Rank::Monitor(nearness(0)));
+    p.push(monitor(2), Rank::Monitor(nearness(1)));
     p.budget(1);
     assert_eq!(names(&p), ["m2"]);
 }
@@ -306,7 +306,7 @@ fn with_pointer(on: u32) -> Plan {
     let mut p = Plan::new();
     p.push(Layer::Background, Rank::Room(1));
     for n in 1..=4 {
-        p.push(monitor(n), Rank::Monitor(nearness(5.0 - n as f32)));
+        p.push(monitor(n), Rank::Monitor(nearness(n as usize)));
         if n == on {
             let pointer = Layer::PcCursor {
                 pc: PcId([7; 8]),
