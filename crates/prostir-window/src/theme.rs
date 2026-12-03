@@ -822,9 +822,12 @@ mod tests {
         std::fs::create_dir_all(&dir).unwrap();
         let text = dir.join("not-a-font.ttf");
         std::fs::write(&text, "hello, not a font").unwrap();
+        // A folder is not a regular file on every system. Literal TOML strings keep
+        // the backslashes of a Windows path as they are.
         let src = format!(
-            "[type]\nfont = \"{}\"\nfont_medium = \"/dev/zero\"\n",
-            text.display()
+            "[type]\nfont = '{}'\nfont_medium = '{}'\n",
+            text.display(),
+            dir.display()
         );
         let t = Theme::load(PaletteName::Ink, Some(&src));
         let base = Theme::builtin(PaletteName::Ink);
@@ -832,7 +835,7 @@ mod tests {
         assert_eq!(t.font_files, FontFiles::default());
         let kinds: Vec<_> = t.issues.iter().map(|i| (i.at.as_str(), &i.kind)).collect();
         assert!(
-            matches!(kinds[..], [("[type] font", IssueKind::Font(_)), ("[type] font_medium", IssueKind::Font(why))] if why.contains("regular")),
+            matches!(kinds[..], [("[type] font", IssueKind::Font(_)), ("[type] font_medium", IssueKind::Font(why))] if why.contains("regular") || cfg!(windows)),
             "{kinds:?}"
         );
         // A real font is read once and kept.
@@ -842,7 +845,7 @@ mod tests {
         );
         let t = Theme::load(
             PaletteName::Ink,
-            Some(&format!("[type]\nfont = \"{noto}\"\n")),
+            Some(&format!("[type]\nfont = '{noto}'\n")),
         );
         assert!(t.issues.is_empty(), "{:?}", t.issues);
         assert!(t.font_files.regular.is_some() && t.font_files.medium.is_none());
@@ -860,7 +863,8 @@ mod tests {
                 ..
             }]
         ));
-        let mut f = ThemeFile::new(Some(PathBuf::from("/dev/zero")));
+        // A folder: there, but not a file to read.
+        let mut f = ThemeFile::new(Some(std::env::temp_dir()));
         assert!(f.exists());
         assert!(matches!(f.content(), Some(Err(_))));
         assert!(!f.changed(0.0));

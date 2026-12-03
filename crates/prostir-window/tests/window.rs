@@ -402,8 +402,9 @@ fn a_theme_font_that_is_not_a_font_does_not_stop_the_window() {
     std::fs::write(
         &path,
         format!(
-            "[type]\nfont = \"{}\"\nfont_medium = \"/dev/zero\"\n",
-            text.display()
+            "[type]\nfont = '{}'\nfont_medium = '{}'\n",
+            text.display(),
+            dir.display()
         ),
     )
     .unwrap();
@@ -417,7 +418,7 @@ fn a_theme_font_that_is_not_a_font_does_not_stop_the_window() {
     open(&mut h, Page::Look);
     assert_eq!(h.get_all_by_label_contains("шрифт не читається").count(), 2);
     // The same when the file changes while the window is open.
-    std::fs::write(&path, "[type]\nfont = \"/dev/zero\"\n").unwrap();
+    std::fs::write(&path, format!("[type]\nfont = '{}'\n", dir.display())).unwrap();
     h.state_mut().ui.page = Page::Overview;
     h.run_steps(90);
     open(&mut h, Page::Look);
