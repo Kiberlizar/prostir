@@ -13,7 +13,7 @@ use crate::ui::widgets::{PAGER_W, pager};
 /// The virtual monitors with reorder / primary / remove, then the laptop screen.
 /// The monitors as seen from where the user sits, on a small map: press one to pick
 /// it, and its actions show underneath.
-pub(in crate::ui) fn monitor_list(
+pub(super) fn monitor_list(
     s: &UiState,
     items: &mut Vec<Item>,
     lx: f32,
@@ -303,9 +303,9 @@ pub(in crate::ui) fn monitor_list(
 }
 
 /// Scales a row of the menu offers at most (with "Auto": six buttons).
-pub(in crate::ui) const SCALES_SHOWN: usize = 5;
+pub(super) const SCALES_SHOWN: usize = 5;
 
-pub(in crate::ui) fn scales_of(s: &UiState) -> &[u16] {
+pub(super) fn scales_of(s: &UiState) -> &[u16] {
     match &s.limits {
         Some(l) if s.can_scale && l.scales.len() > 1 => &l.scales,
         _ => &[],

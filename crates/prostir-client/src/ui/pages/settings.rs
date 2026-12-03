@@ -18,7 +18,7 @@ use crate::ui::state::UiState;
 use crate::ui::widgets::{hints, segmented};
 
 /// Settings: the parts listed on the left, the chosen one on the right.
-pub(in crate::ui) fn build_settings(
+pub(super) fn build_settings(
     s: &UiState,
     section: Section,
     items: &mut Vec<Item>,

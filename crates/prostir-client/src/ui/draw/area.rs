@@ -136,7 +136,7 @@ impl Canvas<'_> {
         }
     }
 
-    pub(in crate::ui) fn transform(&self) -> Transform {
+    pub(super) fn transform(&self) -> Transform {
         Transform::from_translate(-self.at.0 as f32, -self.at.1 as f32)
     }
 

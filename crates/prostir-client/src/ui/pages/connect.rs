@@ -12,7 +12,7 @@ use crate::ui::state::{OfferWhy, PairingView, UiState};
 
 impl Panel {
     /// The code to type on the PC, or a keypad for the PC's code.
-    pub(in crate::ui) fn build_pairing(
+    pub(super) fn build_pairing(
         &mut self,
         l: &Texts,
         p: &PairingView,
@@ -120,7 +120,7 @@ impl Panel {
     }
 
     /// PCs found on the network and a keypad for typing an address.
-    pub(in crate::ui) fn build_connection(
+    pub(super) fn build_connection(
         &self,
         s: &UiState,
         items: &mut Vec<Item>,
@@ -273,7 +273,7 @@ impl Panel {
 
 /// A PC to pair with (a new one, or one that forgot this headset): pair only if the
 /// user says so.
-pub(in crate::ui) fn build_pair_offer(
+pub(super) fn build_pair_offer(
     l: &Texts,
     items: &mut Vec<Item>,
     x: f32,
@@ -335,7 +335,7 @@ pub(in crate::ui) fn build_pair_offer(
 
 /// The headset and the PC cannot talk: which one to update, and where (`headset`:
 /// where this build of the headset app is updated).
-pub(in crate::ui) fn build_update(
+pub(super) fn build_update(
     l: &Texts,
     items: &mut Vec<Item>,
     x: f32,
@@ -392,7 +392,7 @@ pub(in crate::ui) fn build_update(
 pub const SITE: &str = "prostir.ishawyha.dev";
 
 /// Before any PC is found: what Prostir needs and where to get the PC part.
-pub(in crate::ui) fn build_welcome(l: &Texts, items: &mut Vec<Item>, x: f32, w: f32, mut y: f32) {
+pub(super) fn build_welcome(l: &Texts, items: &mut Vec<Item>, x: f32, w: f32, mut y: f32) {
     items.push(text(
         x,
         y + 6.0,
@@ -461,7 +461,7 @@ pub(in crate::ui) fn build_welcome(l: &Texts, items: &mut Vec<Item>, x: f32, w: 
 
 /// The first-run page: how to reach the menu, move and line up monitors, and what
 /// happens when the headset comes off.
-pub(in crate::ui) fn build_intro(l: &Texts, items: &mut Vec<Item>, x: f32, w: f32) {
+pub(super) fn build_intro(l: &Texts, items: &mut Vec<Item>, x: f32, w: f32) {
     let mut y = 160.0;
     items.push(text(x, y, 28.0, true, TEXT, l.t("headset-intro-title")));
     y += 34.0;

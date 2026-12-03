@@ -41,7 +41,7 @@ pub enum Section {
 }
 
 impl Tab {
-    pub(in crate::ui) fn section(self) -> Option<Section> {
+    pub(super) fn section(self) -> Option<Section> {
         match self {
             Tab::Settings(s) => Some(s),
             _ => None,
@@ -49,7 +49,7 @@ impl Tab {
     }
 
     /// The same top-level tab (any section of Settings counts as Settings).
-    pub(in crate::ui) fn same_page(self, other: Tab) -> bool {
+    pub(super) fn same_page(self, other: Tab) -> bool {
         std::mem::discriminant(&self) == std::mem::discriminant(&other)
     }
 }

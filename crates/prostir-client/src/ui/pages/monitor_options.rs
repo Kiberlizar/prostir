@@ -20,7 +20,7 @@ const STANDARD_SIZES: [(u32, u32); 5] = [
 ];
 
 /// Add a monitor, layout, curve.
-pub(in crate::ui) fn build_monitor_options(
+pub(super) fn build_monitor_options(
     s: &UiState,
     items: &mut Vec<Item>,
     rx: f32,

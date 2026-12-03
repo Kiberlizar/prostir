@@ -31,7 +31,7 @@ mod sound;
 pub use connect::SITE;
 
 impl Panel {
-    pub(in crate::ui) fn build_page(&mut self, s: &UiState) -> Vec<Item> {
+    pub(super) fn build_page(&mut self, s: &UiState) -> Vec<Item> {
         let mut items = vec![Item::Panel(rect(0.0, 0.0, WIDTH as f32, HEIGHT as f32))];
         self.build_body(s, &mut items);
         // The error line, on every page (each leaves room for it): what went wrong
@@ -180,4 +180,4 @@ impl Panel {
 
 /// Splits a text at words into lines: `wrap(text, size, room)` (see
 /// [`Panel::wrapped`]), for the pages built without the fonts at hand.
-pub(in crate::ui) type Wrap<'a> = &'a dyn Fn(&str, f32, f32) -> Vec<String>;
+type Wrap<'a> = &'a dyn Fn(&str, f32, f32) -> Vec<String>;

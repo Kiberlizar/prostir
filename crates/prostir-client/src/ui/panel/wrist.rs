@@ -11,7 +11,7 @@ use crate::ui::{WRIST_HEIGHT, WRIST_WIDTH};
 impl Panel {
     /// The palm menu: a round menu of what is needed without opening the main one.
     /// Six sectors around a round button in the middle (clock, date, battery).
-    pub(in crate::ui) fn build_wrist(&mut self, s: &UiState) -> Vec<Item> {
+    pub(super) fn build_wrist(&mut self, s: &UiState) -> Vec<Item> {
         use std::f32::consts::TAU;
         let l = &s.texts;
         let st = s.settings;

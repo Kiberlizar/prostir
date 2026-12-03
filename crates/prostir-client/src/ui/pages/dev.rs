@@ -15,7 +15,7 @@ use crate::ui::widgets::{pager, segmented};
 
 /// "Hands (trial)" (the preview build): monitors touched and clicked and how a hand
 /// takes one, how the hands and the effects look, the input recorded, `feel.txt`.
-pub(in crate::ui) fn build_dev_hands(
+pub(super) fn build_dev_hands(
     s: &UiState,
     v: DevHands,
     items: &mut Vec<Item>,
@@ -251,7 +251,7 @@ fn dev_hands_look(
 /// "For development" (the preview build): how large the monitors are made and "Reset",
 /// the layers' filters, the numbers next to the monitor looked at, and the PC's
 /// settings that change how text looks, side by side.
-pub(in crate::ui) fn build_dev(
+pub(super) fn build_dev(
     s: &UiState,
     v: DevView,
     items: &mut Vec<Item>,

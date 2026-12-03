@@ -9,11 +9,11 @@ use crate::ui::draw::item::{Item, Style};
 use crate::ui::draw::shapes::{button, rect, text, text_in};
 
 /// How wide [`pager`] is.
-pub(in crate::ui) const PAGER_W: f32 = 250.0;
+pub(super) const PAGER_W: f32 = 250.0;
 
 /// "‹ Page 2 of 3 ›", its right edge at `right` and its middle at `mid` (x, y): the
 /// buttons turn to the page before and after (`turn` to it), round.
-pub(in crate::ui) fn pager(
+pub(super) fn pager(
     items: &mut Vec<Item>,
     l: &Texts,
     (right, mid): (f32, f32),
@@ -52,7 +52,7 @@ pub(in crate::ui) fn pager(
 }
 
 /// A row with a title, a muted note and one button on the right.
-pub(in crate::ui) fn hints(l: &Texts, items: &mut Vec<Item>, lx: f32, mut y: f32) {
+pub(super) fn hints(l: &Texts, items: &mut Vec<Item>, lx: f32, mut y: f32) {
     for line in [
         l.t("headset-hint-finger"),
         l.t("headset-hint-hand"),
@@ -66,7 +66,7 @@ pub(in crate::ui) fn hints(l: &Texts, items: &mut Vec<Item>, lx: f32, mut y: f32
 
 /// A titled group of buttons where one option is selected:
 /// `(label, action, selected, enabled)`. An empty title continues the previous group.
-pub(in crate::ui) fn segmented(
+pub(super) fn segmented(
     items: &mut Vec<Item>,
     x: f32,
     w: f32,
@@ -79,7 +79,7 @@ pub(in crate::ui) fn segmented(
 
 /// [`segmented`] with the buttons as wide as `wanted` (one width each) say, in
 /// proportion, where labels of very different lengths share a row.
-pub(in crate::ui) fn segmented_by(
+pub(super) fn segmented_by(
     items: &mut Vec<Item>,
     x: f32,
     w: f32,
@@ -123,7 +123,7 @@ pub(in crate::ui) fn segmented_by(
 /// [`segmented`] in rows of at most `per`, the buttons of a shorter last row as wide
 /// as those of a full one.
 #[cfg(feature = "preview")]
-pub(in crate::ui) fn segmented_rows(
+pub(super) fn segmented_rows(
     items: &mut Vec<Item>,
     x: f32,
     w: f32,
@@ -149,7 +149,7 @@ pub(in crate::ui) fn segmented_rows(
 
 /// A big square button with a title and its state underneath: what is on is lit.
 #[allow(clippy::too_many_arguments)]
-pub(in crate::ui) fn tile(
+pub(super) fn tile(
     items: &mut Vec<Item>,
     r: Rect,
     title: &str,
@@ -178,7 +178,7 @@ pub(in crate::ui) fn tile(
 /// The first title of a page of "Hands (trial)", left of its pager: a group of
 /// [`segmented`] with no title of its own goes on under it.
 #[cfg(feature = "preview")]
-pub(in crate::ui) fn beside_pager(items: &mut Vec<Item>, x: f32, w: f32, y: &mut f32, title: &str) {
+pub(super) fn beside_pager(items: &mut Vec<Item>, x: f32, w: f32, y: &mut f32, title: &str) {
     items.push(text_in(
         w - PAGER_W - 20.0,
         text(x, *y, 21.0, true, SECTION, title),

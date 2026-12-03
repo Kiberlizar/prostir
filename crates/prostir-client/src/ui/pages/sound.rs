@@ -8,7 +8,7 @@ use crate::ui::state::UiState;
 use crate::ui::widgets::segmented;
 
 /// PC sound and headset microphone.
-pub(in crate::ui) fn build_sound(s: &UiState, items: &mut Vec<Item>, lx: f32, lw: f32, mut y: f32) {
+pub(super) fn build_sound(s: &UiState, items: &mut Vec<Item>, lx: f32, lw: f32, mut y: f32) {
     let l = &s.texts;
     // The current state is the highlighted option, not a button label to decode.
     y += 18.0;

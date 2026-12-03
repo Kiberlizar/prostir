@@ -19,7 +19,7 @@ use crate::ui::{HEIGHT, WIDTH, WRIST_HEIGHT, WRIST_WIDTH};
 
 impl Panel {
     /// The whole picture drawn anew, nothing pointed at.
-    pub(in crate::ui) fn render(&mut self) {
+    pub(super) fn render(&mut self) {
         let mut pixmap = std::mem::replace(
             &mut self.pixmap,
             Pixmap::new(1, 1).expect("1x1 is a valid size"),
@@ -237,7 +237,7 @@ impl Panel {
     }
 
     /// Where [`Panel::draw_tip`] puts `text` for `over`, and its size.
-    pub(in crate::ui) fn tip_rect(&mut self, over: Rect, text: &str) -> (Rect, f32) {
+    pub(super) fn tip_rect(&mut self, over: Rect, text: &str) -> (Rect, f32) {
         let (pw, ph) = self.picture_size();
         let size = self.fitting(text, 20.0, true, pw - 64.0);
         let tw = self.text_width(text, size, true);
@@ -321,7 +321,7 @@ impl Panel {
         }
     }
 
-    pub(in crate::ui) fn glyph(&mut self, medium: bool, c: char, size: f32) -> &(Metrics, Vec<u8>) {
+    pub(super) fn glyph(&mut self, medium: bool, c: char, size: f32) -> &(Metrics, Vec<u8>) {
         let font = if medium { &self.medium } else { &self.regular };
         cached_glyph(&mut self.glyphs, font, medium, c, size)
     }

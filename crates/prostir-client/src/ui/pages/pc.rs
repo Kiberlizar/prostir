@@ -10,7 +10,7 @@ use crate::ui::state::{EncodingChange, UiState};
 use crate::ui::widgets::segmented;
 
 /// The PCs this headset is paired with, each with "Forget" (pressed twice).
-pub(in crate::ui) fn paired_pcs(s: &UiState, items: &mut Vec<Item>, x: f32, w: f32, mut y: f32) {
+pub(super) fn paired_pcs(s: &UiState, items: &mut Vec<Item>, x: f32, w: f32, mut y: f32) {
     let l = &s.texts;
     items.push(text(x, y, 21.0, true, SECTION, l.t("headset-paired-pcs")));
     y += 14.0;
@@ -68,13 +68,7 @@ pub(in crate::ui) fn paired_pcs(s: &UiState, items: &mut Vec<Item>, x: f32, w: f
 }
 
 /// How the PC encodes: quality, codec, graphics card or CPU, text preset.
-pub(in crate::ui) fn build_pc(
-    s: &UiState,
-    items: &mut Vec<Item>,
-    x: f32,
-    w: f32,
-    mut y: f32,
-) -> f32 {
+pub(super) fn build_pc(s: &UiState, items: &mut Vec<Item>, x: f32, w: f32, mut y: f32) -> f32 {
     let l = &s.texts;
     let Some(pc) = &s.pc else {
         items.push(text(

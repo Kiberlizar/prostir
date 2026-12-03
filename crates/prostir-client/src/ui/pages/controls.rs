@@ -9,13 +9,7 @@ use crate::ui::state::UiState;
 use crate::ui::widgets::segmented;
 
 /// Hands, the mouse, the menu's size and which hand does what.
-pub(in crate::ui) fn build_controls(
-    s: &UiState,
-    items: &mut Vec<Item>,
-    x: f32,
-    w: f32,
-    mut y: f32,
-) {
+pub(super) fn build_controls(s: &UiState, items: &mut Vec<Item>, x: f32, w: f32, mut y: f32) {
     let l = &s.texts;
     let st = s.settings;
     let (lx, lw) = (x, w);

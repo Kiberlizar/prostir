@@ -8,7 +8,7 @@ use crate::ui::state::UiState;
 use crate::ui::widgets::tile;
 
 /// Everyday things in one place: profiles to switch to, and toggles as tiles.
-pub(in crate::ui) fn build_quick(s: &UiState, items: &mut Vec<Item>, x: f32, w: f32, mut y: f32) {
+pub(super) fn build_quick(s: &UiState, items: &mut Vec<Item>, x: f32, w: f32, mut y: f32) {
     let l = &s.texts;
     let st = s.settings;
     let connected = s.host.is_some();

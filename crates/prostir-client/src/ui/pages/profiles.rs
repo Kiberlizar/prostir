@@ -14,12 +14,7 @@ use crate::ui::widgets::{PAGER_W, pager};
 /// "×" to delete it (each asks again first); "New profile" saves the setup as one
 /// more; with more than ten, the pages turn beside it. Under the list, how many there
 /// may be and where they are named.
-pub(in crate::ui) fn build_profiles(
-    s: &UiState,
-    items: &mut Vec<Item>,
-    mut y: f32,
-    wrap: Wrap<'_>,
-) {
+pub(super) fn build_profiles(s: &UiState, items: &mut Vec<Item>, mut y: f32, wrap: Wrap<'_>) {
     let l = &s.texts;
     let (x, w) = (44.0, WIDTH as f32 - 88.0);
     let at = items.len();

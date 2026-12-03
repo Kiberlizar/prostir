@@ -196,7 +196,7 @@ impl Panel {
     /// Texts and labels longer than their room (a language with longer words than
     /// those the layout was made with) drawn smaller, down to [`SMALLEST`], so they
     /// stay on their button and off their neighbours. What fits stays as it is.
-    pub(in crate::ui) fn fit(&mut self, items: &mut [Item]) {
+    pub(super) fn fit(&mut self, items: &mut [Item]) {
         let width = self.pixmap.width() as f32;
         for item in items.iter_mut() {
             match item {
@@ -253,7 +253,7 @@ impl Panel {
 
     /// The size up to `size` at which `s` is at most `room` wide, but not below
     /// [`SMALLEST`].
-    pub(in crate::ui) fn fitting(&mut self, s: &str, size: f32, medium: bool, room: f32) -> f32 {
+    pub(super) fn fitting(&mut self, s: &str, size: f32, medium: bool, room: f32) -> f32 {
         let mut size = size;
         while size > SMALLEST && self.text_width(s, size, medium) > room {
             size = (size - 1.0).max(SMALLEST);

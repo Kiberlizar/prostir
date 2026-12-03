@@ -810,7 +810,7 @@ crates/prostir-api/      типи локального API, спільні дл�
 crates/prostir-lang/     рушій перекладів (Fluent) і вбудовані файли мов
 crates/prostir/          програма для ПК: віртуальні виходи, кодери, звук, трей, пошук
 crates/prostir-window/   вікно налаштувань на ПК (бібліотека prostir: prostir window)
-crates/prostir-client/   застосунок для Quest: цикл OpenXR (app.rs), меню (ui.rs), розкладки (layout.rs), …
+crates/prostir-client/   застосунок для Quest: цикл OpenXR (app.rs), меню (ui/), розкладки (layout.rs), …
 crates/prostir-testkit/  фальшивий шолом і фальшивий ПК для тестів і для перевірки програм вручну
 lang/     тексти всіх трьох програм: один файл Fluent на мову (en.ftl, uk.ftl)
 scripts/  build-apk.sh, install.sh, install-kde-shortcut.sh, package-release.sh, third-party-licenses.py,

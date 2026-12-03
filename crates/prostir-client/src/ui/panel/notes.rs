@@ -15,7 +15,7 @@ pub(in crate::ui) const NOTE_SIZE: f32 = 19.0;
 
 const NOTE_DETAIL_SIZE: f32 = 15.0;
 
-pub(in crate::ui) const NOTE_PAD: f32 = 18.0;
+pub(super) const NOTE_PAD: f32 = 18.0;
 
 /// The gap between a button and its note, where the note's point is.
 pub(in crate::ui) const NOTE_GAP: f32 = 10.0;
@@ -24,7 +24,7 @@ pub(in crate::ui) const NOTE_GAP: f32 = 10.0;
 const NOTE_CLEAR: f32 = 6.0;
 
 /// Room on a note's right for its "×".
-pub(in crate::ui) const NOTE_CLOSE: f32 = 26.0;
+pub(super) const NOTE_CLOSE: f32 = 26.0;
 
 /// The highest a note reaches: under the tabs, which stay in view.
 pub(in crate::ui) const NOTE_TOP: f32 = 192.0;
@@ -63,7 +63,7 @@ impl Panel {
     /// button, within the panel under the tabs. Only on a page with no free space at
     /// all does it go over what lies there, grown over whatever it would cut through
     /// (see [`Panel::covering`]). Its texts are made to fit by [`Panel::fit`].
-    pub(in crate::ui) fn note_item(&mut self, note: &Note, items: &[Item], error: bool) -> Item {
+    pub(super) fn note_item(&mut self, note: &Note, items: &[Item], error: bool) -> Item {
         let (pw, ph) = (WIDTH as f32, HEIGHT as f32);
         let text_w = self.text_width(&note.text, NOTE_SIZE, true);
         let detail_w = note

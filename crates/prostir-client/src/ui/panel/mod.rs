@@ -17,7 +17,7 @@ use crate::ui::state::UiState;
 use crate::ui::{HEIGHT, WIDTH, WRIST_HEIGHT, WRIST_WIDTH};
 
 mod fit;
-pub(in crate::ui) mod notes;
+pub(super) mod notes;
 mod paint;
 mod wrist;
 
@@ -28,10 +28,10 @@ pub struct Panel {
     regular: Font,
     medium: Font,
     glyphs: HashMap<(bool, char, u32), (Metrics, Vec<u8>)>,
-    pub(in crate::ui) items: Vec<Item>,
+    pub(super) items: Vec<Item>,
     state: Option<UiState>,
-    pub(in crate::ui) hovered: Option<usize>,
-    pub(in crate::ui) pixmap: Pixmap,
+    pub(super) hovered: Option<usize>,
+    pub(super) pixmap: Pixmap,
     /// The items changed: the whole picture is drawn again.
     dirty: bool,
     /// The item drawn pointed at in `pixmap` now (the rest is drawn as not pointed at).
@@ -42,7 +42,7 @@ pub struct Panel {
     lit_parts: Vec<LitPart>,
     lit_pixels: Vec<u8>,
     /// Where a part is drawn before it is kept (its memory kept between parts).
-    pub(in crate::ui) scratch: Vec<u8>,
+    pub(super) scratch: Vec<u8>,
     /// What the last [`Panel::render_if_dirty`] changed: `None` for all of it.
     damage: Option<Area>,
     /// The wrist menu rather than the main one.
@@ -304,7 +304,7 @@ impl Panel {
     /// `area` of the picture drawn anew into `scratch` (its rows one after another),
     /// with item `lit` pointed at. Drawn a little larger and cut, so the edges of the
     /// part are what drawing the whole picture makes there.
-    pub(in crate::ui) fn draw_part(&mut self, area: Area, lit: Option<usize>) {
+    pub(super) fn draw_part(&mut self, area: Area, lit: Option<usize>) {
         let (pw, ph) = (self.pixmap.width(), self.pixmap.height());
         let outer = area.grown(PART_PAD, pw, ph);
         let mut scratch = std::mem::take(&mut self.scratch);
@@ -332,7 +332,7 @@ impl Panel {
     }
 
     /// The page `s` shows, and the note over it.
-    pub(in crate::ui) fn build(&mut self, s: &UiState) -> Vec<Item> {
+    pub(super) fn build(&mut self, s: &UiState) -> Vec<Item> {
         self.page = Page::of(s);
         let mut items = self.build_page(s);
         if let Some(note) = &s.note {

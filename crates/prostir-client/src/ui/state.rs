@@ -95,7 +95,7 @@ pub enum Place {
 
 impl Place {
     /// The message that names it; none where it is not known.
-    pub(in crate::ui) fn name(self) -> Option<&'static str> {
+    pub(super) fn name(self) -> Option<&'static str> {
         Some(match self {
             Place::Unknown => return None,
             Place::Left => "headset-place-left",

@@ -23,7 +23,7 @@ fn keyboard_note(s: &UiState) -> &'static str {
 }
 
 /// Background and hands on the left, focus mode on the right.
-pub(in crate::ui) fn build_look(
+pub(super) fn build_look(
     s: &UiState,
     items: &mut Vec<Item>,
     lx: f32,
