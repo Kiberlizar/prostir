@@ -535,3 +535,42 @@ fn a_fingertip_touches_a_pc_and_a_lost_hand_cancels() {
     sim.frames(Duration::from_secs(1));
     assert_eq!(phases(&sim.take()), [], "nothing held");
 }
+
+/// A button held down on monitor 1 while the ray carries the mouse onto monitor 2 of
+/// the same PC (a window dragged across): the move goes there, what stays pressed is
+/// said again there, and the button is let go there.
+#[test]
+fn a_held_button_goes_on_onto_another_monitor_of_the_pc() {
+    let mut sim = Sim::new();
+    sim.connect(&[1, 2]);
+    sim.menu(Action::Close);
+    sim.takes_input();
+    sim.take();
+    let uv = Vec2::new(0.9, 0.5);
+    let now = sim.now;
+    let button = |id, down| PcInput::Button {
+        id,
+        uv,
+        button: MouseButton::Left,
+        down,
+    };
+    Scene::pc(&mut sim.m, now, button(k(1), true));
+    Scene::pc(&mut sim.m, now, PcInput::Move { id: k(2), uv });
+    assert_eq!(mouse_tos(&sim.take()), [2]);
+    sim.frames(Duration::from_millis(600));
+    assert_eq!(mouse_tos(&sim.take()), [2], "said again where it is");
+    let now = sim.now;
+    Scene::pc(&mut sim.m, now, button(k(2), false));
+    let up: Vec<u32> = input_sent(&sim.take())
+        .into_iter()
+        .filter_map(|m| match m {
+            ClientMsg::MouseButton {
+                id, down: false, ..
+            } => Some(id.0),
+            _ => None,
+        })
+        .collect();
+    assert_eq!(up, [2]);
+    sim.frames(Duration::from_secs(1));
+    assert_eq!(input_sent(&sim.take()), [], "nothing held");
+}

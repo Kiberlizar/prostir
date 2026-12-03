@@ -381,6 +381,9 @@ impl Scene for Stage {
             _ => self.piece(thing).map(|p| p.place),
         }
     }
+    fn keyboard_window(&self) -> Option<Placement> {
+        self.place(Thing::Keyboard)
+    }
     fn holds(&self, thing: Thing) -> bool {
         self.held.contains(&thing)
     }

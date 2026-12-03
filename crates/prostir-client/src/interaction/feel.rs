@@ -220,8 +220,8 @@ feel! {
     rest_palm_down: 0.6, 0.0, 1.0;
     /// ...and goes on resting until it turns up past this.
     rest_palm_off: 0.4, 0.0, 1.0;
-    /// And it is on the keyboard window: over it, or no further than this beyond its
-    /// sides, and no higher than this above it...
+    /// And it is on the keyboard window (while it shows): over it, or no further than
+    /// this beyond its sides, and no higher than this above it...
     rest_keyboard_m: 0.15, 0.0, 0.5;
     /// ...and goes on resting until further than this.
     rest_keyboard_off_m: 0.22, 0.0, 0.8;

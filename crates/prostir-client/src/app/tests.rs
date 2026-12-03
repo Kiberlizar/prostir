@@ -1763,6 +1763,21 @@ fn the_rate_the_system_chose_shows() {
     assert_eq!(sim.m.headset().refresh_hz, Some(120.0));
 }
 
+/// The hands rest over the keyboard window only while it shows: turned off, it is no
+/// place to rest any more, though where it goes is kept for the next time.
+#[test]
+fn the_keyboard_window_off_is_no_place_to_rest() {
+    let mut sim = Sim::of(full_caps());
+    sim.menu(Action::KeyboardWindow(true));
+    sim.frames(Duration::from_millis(50));
+    let shown = crate::interaction::Scene::keyboard_window(&sim.m);
+    assert!(shown.is_some());
+    sim.menu(Action::KeyboardWindow(false));
+    sim.frames(Duration::from_millis(50));
+    assert_eq!(crate::interaction::Scene::keyboard_window(&sim.m), None);
+    assert!(sim.m.world().place(Thing::Keyboard).is_some(), "kept");
+}
+
 /// The cameras broke for good: the "Room" backgrounds and the window onto the keyboard
 /// go from the menu and the scene, said once; the setting chosen stays for the next
 /// start.

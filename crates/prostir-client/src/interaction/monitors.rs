@@ -37,6 +37,10 @@ use super::feel::ms;
 /// gesture of two fingers on the PC.
 pub const TOUCHES_AT_ONCE: usize = 1;
 
+/// How long the ray of a resting hand is drawn (metres): a short stub by the hand,
+/// reaching nothing (see [`Hands::ray_rests`]).
+const REST_RAY_M: f32 = 0.2;
+
 /// How a hand takes a monitor (with [`Modes::monitors`]).
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
 pub enum Take {
@@ -184,6 +188,8 @@ pub(super) struct Poke {
 /// A pinch or a trigger down on a monitor.
 #[derive(Debug, Clone, Copy)]
 pub(super) struct RayPress {
+    /// The monitor the pointer is on: where it pressed, or, dragging, another monitor
+    /// of the same PC the ray went onto (as a mouse crosses to the next screen).
     id: DisplayKey,
     since: Instant,
     dir0: Vec3,
@@ -239,6 +245,8 @@ pub(super) struct HandMonitors {
     stick_acc: f32,
     /// It rests on the keyboard, typing (see [`resting`]).
     resting: bool,
+    /// Its ray is drawn faded: it rests and points at nothing it could use.
+    ray_rests: bool,
     // ---- This frame ----
     /// Where it points or presses on a monitor (for the mouse): the ray's direction
     /// (none: not a ray).
@@ -269,9 +277,9 @@ impl Shared {
 }
 
 /// Whether a hand (`right` or the left) rests as it types (`was`: it did last frame):
-/// its palm turned down, on the keyboard window (`keyboard`, lying in its plane) or,
-/// with none, low below the eyes (see [`Feel::rest_palm_down`]). Each with a margin
-/// to come out of it, so it does not flicker.
+/// its palm turned down, on the keyboard window (`keyboard`, lying in its plane; only
+/// while it shows) or, with none, low below the eyes (see [`Feel::rest_palm_down`]).
+/// Each with a margin to come out of it, so it does not flicker.
 fn resting(
     was: bool,
     joints: Option<&Joints>,
@@ -335,6 +343,12 @@ impl Hands {
     /// touches).
     pub fn ray(&self, h: usize) -> Option<(Ray, f32)> {
         self.hands[h].m.ray
+    }
+
+    /// Hand `h` rests (typing, see [`resting`]) and its ray points at nothing it could
+    /// use: the ray is drawn short and faded, so it does not look like a pointer.
+    pub fn ray_rests(&self, h: usize) -> bool {
+        self.hands[h].m.ray_rests
     }
 
     /// Hand `h`'s fingertip near a monitor this frame.
@@ -637,11 +651,12 @@ impl Hands {
         }
         let f = self.feel;
         let hs = input.hands[h];
-        // The keyboard window as the headset tracks it, else as it was put.
+        // The keyboard window as the headset tracks it, else as it was put; none while
+        // it is not shown (no rest over a window that is not there).
         let keyboard = input
             .keyboard
             .map(|k| k.window().place)
-            .or_else(|| scene.place(Thing::Keyboard));
+            .or_else(|| scene.keyboard_window());
         let was = self.hands[h].m.resting;
         let resting =
             hs.is_hand && resting(was, input.joints[h].as_ref(), h == 1, head, keyboard, &f);
@@ -894,14 +909,17 @@ impl Hands {
         } else if !p.dragging && (held >= ms(f.freeze_ms) || turned > f.freeze_deg) {
             p.dragging = true;
         }
+        // Dragging, the pointer goes on onto another monitor of the same PC, as a mouse
+        // crosses to the next screen (a window carried there); never to another PC's.
         if p.dragging
             && let Some(Target {
                 thing: Thing::Display(id),
                 hit,
             }) = self.picks[h]
-            && id == p.id
+            && (id == p.id || (id.pc == p.id.pc && !scene.is_window(id)))
             && let Some(uv) = scene.monitor_uv(id, hit.local)
         {
+            p.id = id;
             p.uv = uv;
         }
         self.hands[h].m.point = Some((p.id, p.uv, Some(if p.dragging { ray.dir } else { p.dir0 })));
@@ -1144,6 +1162,7 @@ impl Hands {
             }
             self.hands[h].m.touch_mode = false;
             self.hands[h].m.last_z = None;
+            self.hands[h].m.resting = false;
         }
         self.m.mouse_hand = None;
         self.sync(scene);
@@ -1202,12 +1221,20 @@ impl Hands {
     /// it.
     pub(super) fn shown_rays(&mut self, input: &FrameInput, head: Head) {
         let f = self.feel;
+        let monitors = self.m.modes.monitors;
         for h in 0..2 {
             let hand = &mut self.hands[h];
+            // Resting, its ray moves no mouse and presses nothing (what is left, the
+            // menu, it still uses as before).
+            hand.m.ray_rests = monitors
+                && hand.m.resting
+                && matches!(hand.phase, Phase::Idle)
+                && self.picks[h].is_none();
             hand.m.ray = match hand.phase {
                 Phase::Carry(c) if c.palm.is_some() => input.joints[h]
                     .map(|j| (c.palm_ray(&j, head, h == 0, &f), c.grab.distance.min(4.0))),
                 _ if hand.m.touch_mode => None,
+                _ if hand.m.ray_rests => input.hands[h].ray.map(|r| (r, REST_RAY_M)),
                 _ => input.hands[h]
                     .ray
                     .map(|r| (r, self.picks[h].map_or(1.2, |p| p.hit.t).min(4.0))),

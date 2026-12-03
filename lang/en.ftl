@@ -1204,6 +1204,7 @@ headset-paired-more = And { $count }
 
 headset-hint-finger = Finger: touch a button, or drag the menu by an empty spot
 headset-hint-hand = Hand from afar: pinch to press, pinch and hold to move
+headset-hint-rest = Palm down: typing, the ray does nothing. Point with the palm sideways
 headset-hint-controller = Controller: trigger presses, grip moves
 headset-hint-stick = Stick while holding: distance and size. A: line up
 headset-help-show-tips = Show the tips again

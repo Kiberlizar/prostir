@@ -56,6 +56,7 @@ pub(super) fn hints(l: &Texts, items: &mut Vec<Item>, lx: f32, mut y: f32) {
     for line in [
         l.t("headset-hint-finger"),
         l.t("headset-hint-hand"),
+        l.t("headset-hint-rest"),
         l.t("headset-hint-controller"),
         l.t("headset-hint-stick"),
     ] {
