@@ -34,6 +34,10 @@ pub struct Setup {
     pub step: f32,
     /// The note the first time the window closes.
     pub close_note: Option<CloseNote>,
+    /// The window's size; the smallest it can be by default.
+    pub size: egui::Vec2,
+    /// The service is talked to on a thread of its own, as the window does.
+    pub threaded: bool,
 }
 
 impl Default for Setup {
@@ -46,6 +50,8 @@ impl Default for Setup {
             pictures: false,
             step: 1.0 / 60.0,
             close_note: None,
+            size: SIZE,
+            threaded: false,
         }
     }
 }
@@ -55,7 +61,7 @@ pub fn window(mock: Mock, setup: Setup) -> (Harness<'static, App>, MockHandle) {
     let starts = setup.starts.clone();
     let started = setup.started;
     let mut builder = Harness::builder()
-        .with_size(SIZE)
+        .with_size(setup.size)
         .with_pixels_per_point(1.0)
         .with_render_cursor(false)
         .with_step_dt(setup.step);
@@ -67,7 +73,7 @@ pub fn window(mock: Mock, setup: Setup) -> (Harness<'static, App>, MockHandle) {
             &cc.egui_ctx,
             Options {
                 client: Box::new(mock),
-                threaded: false,
+                threaded: setup.threaded,
                 theme_file: Some(setup.theme_file),
                 lang_dirs: Some(Vec::new()),
                 language: Some(setup.language.into()),
@@ -124,5 +130,31 @@ pub fn press_as(h: &mut Harness<'static, App>, role: Option<Role>, label: &str) 
         pressed: false,
         modifiers: egui::Modifiers::NONE,
     });
+    h.run_steps(3);
+}
+
+/// Lets go of the primary button where the pointer is at `at` (the pointer stays: a
+/// slider takes its value from it).
+pub fn release_at(h: &mut Harness<'static, App>, at: egui::Pos2) {
+    h.event(egui::Event::PointerButton {
+        pos: at,
+        button: egui::PointerButton::Primary,
+        pressed: false,
+        modifiers: egui::Modifiers::NONE,
+    });
+    h.run_steps(3);
+}
+
+/// Drags from `from` to `to` with the primary button, in a few steps, as a hand would.
+pub fn drag(h: &mut Harness<'static, App>, from: egui::Pos2, to: egui::Pos2) {
+    h.hover_at(from);
+    h.run_steps(2);
+    h.drag_at(from);
+    h.run_steps(1);
+    for i in 1..=6 {
+        h.hover_at(from + (to - from) * (i as f32 / 6.0));
+        h.run_steps(1);
+    }
+    h.drop_at(to);
     h.run_steps(3);
 }

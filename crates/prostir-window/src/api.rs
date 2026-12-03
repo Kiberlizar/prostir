@@ -6,9 +6,10 @@
 
 pub use prostir_api::{
     Answer, ApiError, BUS_NAME, Battery, CALL_SECONDS, Codec, CodecChoice, Counting, DeskRect,
-    Display, DisplayKind, DisplayState, ERROR_PREFIX, Encoding, Headset, INTERFACE, Limits,
-    MicState, Mode, OBJECT_PATH, OutputEncoding, PairResult, Pairing, Pc, Phase, Problem, Request,
-    Role, STATE_VERSION, Session, Sound, State, ThemeMode, Using, Via, Volume, WindowLook,
+    Display, DisplayKind, DisplayState, ERROR_PREFIX, Edges, Encoding, Headset, INTERFACE, Limits,
+    MicState, Mode, OBJECT_PATH, OtherMonitor, OutputEncoding, PairResult, Pairing, Pc, Phase,
+    Problem, Request, Role, STATE_VERSION, Scene, SceneCurve, SceneMode, SceneMonitor, ScenePc,
+    Session, Sound, State, ThemeMode, Using, Via, Volume, WindowLook,
 };
 
 /// A state and its number: a newer state has a larger revision (counted from 1 each

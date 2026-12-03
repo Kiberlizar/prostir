@@ -12,6 +12,7 @@ use eframe::egui::{
 use prostir_lang::{Catalog, Language, Strings};
 
 use crate::api::*;
+use crate::edit::{Capability, EditNote, Key, NEED_A_SCENE, Placements, Tuning};
 use crate::instance::Presented;
 use crate::link::{Link, Update};
 use crate::map::MapState;
@@ -129,6 +130,24 @@ pub struct UiState {
     /// A monitor moved here, shown so until the state with the move is in: the
     /// answer's revision (none while the answer is awaited).
     pub pending_place: Option<(u32, i32, i32, Option<u32>)>,
+    /// What the editor asked of the headset's arrangement, and what waits to be sent.
+    pub edit: Placements,
+    /// Why the editor's last request was refused, under the map until the next.
+    pub edit_note: Option<EditNote>,
+    /// The monitor selected on the editor that is of another PC: its PC and number.
+    pub selected_other: Option<Key>,
+    /// A slider of the editor held: which, and where the pointer has it.
+    pub slider: Option<(Tuning, f64)>,
+    /// The distance of the whole arrangement asked for, shown until the state with it
+    /// is in: the value, and the answer's revision (none while the answer is awaited).
+    pub whole_distance: Option<(f64, Option<u32>)>,
+    /// "Reset" asked "Reset the arrangement?".
+    pub reset_ask: bool,
+    /// The question is new: its button takes the keyboard.
+    pub reset_focus: bool,
+    /// How the headset stood when it said an editor's request is not done: that
+    /// request is tried again once it stands otherwise.
+    pub unsupported_at: Option<Capability>,
     /// Requests (by name) the service does not do yet: their controls are disabled
     /// with a reason, never reported as a failure.
     pub unsupported: BTreeSet<String>,
@@ -228,6 +247,14 @@ impl App {
                 arc_view: false,
                 selected: None,
                 pending_place: None,
+                edit: Placements::default(),
+                edit_note: None,
+                selected_other: None,
+                slider: None,
+                whole_distance: None,
+                reset_ask: false,
+                reset_focus: false,
+                unsupported_at: None,
                 unsupported: BTreeSet::new(),
                 volume_drag: None,
                 forget_ask: None,
@@ -307,11 +334,38 @@ impl App {
                 {
                     self.ui.pending_place = None;
                 }
+                if self
+                    .ui
+                    .whole_distance
+                    .is_some_and(|(_, until)| until.is_some_and(|r| snap.revision >= r))
+                {
+                    self.ui.whole_distance = None;
+                }
+                self.ui.edit.state(snap.revision);
+                if self
+                    .ui
+                    .unsupported_at
+                    .is_some_and(|at| at != Capability::of(snap.state.scene.as_ref()))
+                {
+                    // Another scene or another headset: the editor tries again.
+                    for name in NEED_A_SCENE {
+                        self.ui.unsupported.remove(name);
+                    }
+                    self.ui.unsupported_at = None;
+                }
+                if !snap.state.scene.as_ref().is_some_and(|s| s.live) {
+                    // The headset is gone: nothing asked of it is shown or sent.
+                    self.ui.edit.lost();
+                    self.ui.whole_distance = None;
+                }
                 if !self.ui.opened {
                     self.ui.opened = true;
                     if snap.state.headsets.is_empty() {
                         self.ui.page = Page::FirstRun;
                     }
+                    // The arrangement of the headset is the first thing to see of the
+                    // monitors, when there is one to show.
+                    self.ui.arc_view = snap.state.scene.is_some();
                 }
                 if self
                     .ui
@@ -319,6 +373,15 @@ impl App {
                     .is_some_and(|id| snap.state.display(id).is_none())
                 {
                     self.ui.selected = None;
+                }
+                if self.ui.selected_other.is_some_and(|(pc, id)| {
+                    !snap
+                        .state
+                        .scene
+                        .as_ref()
+                        .is_some_and(|s| s.others.iter().any(|o| (o.pc, o.monitor.id) == (pc, id)))
+                }) {
+                    self.ui.selected_other = None;
                 }
                 self.conn = Conn::Live { snap, at: now };
             }
@@ -334,10 +397,22 @@ impl App {
                 request,
                 result: Err(e),
             } => {
+                let now_rev = self.revision();
+                if let Some(next) = self.ui.edit.replied(&request, None, now_rev, now) {
+                    self.link.send(next);
+                }
                 if e.unsupported() {
                     // Not done by this Prostir (yet): the control says so itself.
-                    self.ui.unsupported.insert(kind(&request));
+                    let name = kind(&request);
+                    if NEED_A_SCENE.contains(&name.as_str()) {
+                        self.ui.unsupported_at =
+                            Some(Capability::of(self.state().and_then(|s| s.scene.as_ref())));
+                    }
+                    self.ui.unsupported.insert(name);
                     self.ui.volume_drag = None;
+                } else if let Some(note) = EditNote::of(&e) {
+                    // The headset's own answer to the editor: said under the map.
+                    self.ui.edit_note = Some(note);
                 } else if !(matches!(request, Request::WindowLook { .. })
                     && matches!(e, ClientError::NotRunning | ClientError::TooOld))
                 {
@@ -347,6 +422,7 @@ impl App {
                 }
                 match request {
                     Request::Place { .. } => self.ui.pending_place = None,
+                    Request::Distance { .. } => self.ui.whole_distance = None,
                     Request::PairingCode { .. } => self.ui.submitted = None,
                     Request::WindowLook {
                         theme,
@@ -366,17 +442,28 @@ impl App {
                 request,
                 result: Ok(answer),
             } => {
-                let now_rev = match &self.conn {
-                    Conn::Live { snap, .. } => snap.revision,
-                    _ => 0,
-                };
+                let now_rev = self.revision();
                 let done = now_rev >= answer.revision;
+                if let Some(next) =
+                    self.ui
+                        .edit
+                        .replied(&request, Some(answer.revision), now_rev, now)
+                {
+                    self.link.send(next);
+                }
                 match request {
                     Request::Place { .. } => {
                         if done {
                             self.ui.pending_place = None;
                         } else if let Some(p) = &mut self.ui.pending_place {
                             p.3 = Some(answer.revision);
+                        }
+                    }
+                    Request::Distance { .. } => {
+                        if done {
+                            self.ui.whole_distance = None;
+                        } else if let Some(d) = &mut self.ui.whole_distance {
+                            d.1 = Some(answer.revision);
                         }
                     }
                     Request::PairingCode { .. } => {
@@ -387,6 +474,14 @@ impl App {
                     _ => {}
                 }
             }
+        }
+    }
+
+    /// The revision of the state shown now.
+    fn revision(&self) -> u32 {
+        match &self.conn {
+            Conn::Live { snap, .. } => snap.revision,
+            _ => 0,
         }
     }
 
@@ -458,6 +553,19 @@ impl App {
                 if let Request::Place { id, x, y } = r {
                     self.ui.pending_place = Some((id, x, y, None));
                 }
+                if let Request::Distance { distance_m } = r {
+                    self.ui.whole_distance = Some((distance_m, None));
+                }
+                if matches!(r, Request::PlaceAround { .. } | Request::Distance { .. }) {
+                    self.ui.edit_note = None;
+                }
+                if matches!(r, Request::PlaceAround { .. }) {
+                    // One in flight: a newer one waits, or replaces the one that waits.
+                    if let Some(r) = self.ui.edit.ask(r, now) {
+                        self.link.send(r);
+                    }
+                    return;
+                }
                 if let Request::PairingCode { code } = &r {
                     self.ui.submitted = Some((code.clone(), None));
                 }
@@ -466,6 +574,7 @@ impl App {
             Action::Go(page) => {
                 self.ui.page = page;
                 self.ui.forget_ask = None;
+                self.ui.reset_ask = false;
             }
             Action::Look(look) => {
                 // Chosen now: one chosen before Prostir ran is not sent after it.
@@ -644,6 +753,8 @@ impl App {
         if ctx.input(|i| i.key_pressed(egui::Key::Escape)) {
             self.ui.notice = None;
             self.ui.forget_ask = None;
+            self.ui.edit_note = None;
+            self.ui.reset_ask = false;
         }
         if ctx.input(|i| i.viewport().close_requested()) {
             self.window_closes();

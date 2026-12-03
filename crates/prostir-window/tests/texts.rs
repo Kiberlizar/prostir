@@ -14,6 +14,7 @@ const SOURCES: &[(&str, &str)] = &[
         "pages/monitors.rs",
         include_str!("../src/pages/monitors.rs"),
     ),
+    ("pages/arrange.rs", include_str!("../src/pages/arrange.rs")),
     (
         "pages/headsets.rs",
         include_str!("../src/pages/headsets.rs"),
@@ -32,6 +33,7 @@ const SOURCES: &[(&str, &str)] = &[
 const ALL_CODE: &[(&str, &str)] = &[
     ("api.rs", include_str!("../src/api.rs")),
     ("dbus.rs", include_str!("../src/dbus.rs")),
+    ("edit.rs", include_str!("../src/edit.rs")),
     ("fonts.rs", include_str!("../src/fonts.rs")),
     ("instance.rs", include_str!("../src/instance.rs")),
     ("launch.rs", include_str!("../src/launch.rs")),
