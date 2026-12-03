@@ -244,3 +244,34 @@ fn curved_desks_cut_into_nothing() {
         }
     }
 }
+
+/// Two flat monitors standing clear, one 10 cm behind the other's chord and half
+/// behind it: turned curved ("Strong"), the bow of the one in front goes into the one
+/// behind, and the two are put apart once, as after a resize, the one behind a little
+/// further, nothing else.
+#[test]
+fn turning_the_curve_on_puts_apart_what_its_bow_cuts() {
+    const QHD: (u32, u32) = (2560, 1440);
+    let mut desk = Trial::of(&[QHD, QHD], &SIZES);
+    let front = desk.sim.place(k(1));
+    let behind = Placement {
+        position: front.position - front.normal() * 0.10 + front.rotation * Vec3::X * 0.9,
+        ..front
+    };
+    desk.sim.world.placements.insert(k(2), behind);
+    desk.sim.after(1000);
+    assert_eq!(desk.sim.place(k(2)), behind, "flat, it stays");
+    desk.exact = true;
+    assert_eq!(desk.cutting(), [], "flat");
+    desk.sim.s.curve = Curve::Strong;
+    desk.sim.world.curve_chosen(&desk.sim.s);
+    desk.sim.after(1000);
+    assert_eq!(desk.cutting(), [], "curved, put apart");
+    assert_eq!(
+        desk.sim.place(k(1)),
+        front,
+        "the wider (the first of two) stays"
+    );
+    let moved = desk.sim.place(k(2)).position.distance(behind.position);
+    assert!(moved > 0.001 && moved < 0.5, "moved {moved}");
+}

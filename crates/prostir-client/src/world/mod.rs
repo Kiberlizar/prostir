@@ -378,6 +378,9 @@ pub struct World {
     /// Something happened that may have covered the PC's own displays: they are put
     /// clear of the monitors once nothing is in a hand (see `clear_pc_group`).
     pc_clear_due: bool,
+    /// The radius of the cylinder the monitors were last put apart for as drawn (see
+    /// [`World::apart_as_curved`]).
+    curved_for: Option<f32>,
     /// The pairs (one of the PC's own displays, a monitor) that may stay seen into each
     /// other this deep (radians): the group put so by hand, or with no room for it.
     pc_base: Vec<layout::Allowed<DisplayKey>>,
@@ -564,6 +567,7 @@ impl World {
             bounds: layout::Bounds::default(),
             floor: None,
             pc_clear_due: false,
+            curved_for: None,
             pc_base: Vec::new(),
             pc_limits: layout::Limits::default(),
             pc_by_hand: false,
@@ -1229,12 +1233,12 @@ impl World {
             // What was resized is gone, so nothing let it go.
             self.end_resize(s);
         }
-        if self.pc_clear_due
-            && !self.holding()
-            && !self.in_resize()
-            && !self.cinema
-            && !self.switching()
-        {
+        let still = !self.holding() && !self.in_resize() && !self.cinema && !self.switching();
+        if still && self.curve_radius(s) != self.curved_for {
+            self.curved_for = self.curve_radius(s);
+            self.apart_as_curved(s);
+        }
+        if self.pc_clear_due && still {
             self.pc_clear_due = false;
             self.clear_pc_group(s);
         }
@@ -3687,6 +3691,51 @@ impl World {
         }
         self.save_layout();
         stuck
+    }
+
+    /// The curve was turned on, or the cylinder it is drawn on changed: the bow behind
+    /// each chord may now go into a monitor that stood clear of it. Each pair that cuts
+    /// into each other as drawn is put apart once, as after a resize (see
+    /// [`World::put_apart`]): the narrower one (of two as wide, the later) makes room,
+    /// as little as it takes, no deeper into anything as seen than it was.
+    fn apart_as_curved(&mut self, s: &Settings) {
+        if self.curve_radius(s).is_none() {
+            return;
+        }
+        let eye = self.center.0;
+        let shown: Vec<(DisplayKey, Placement, f32)> = self
+            .sizes
+            .iter()
+            .filter_map(|&(id, w, h)| {
+                let p = *self.placements.get(&id)?;
+                Some((id, p, p.width * h as f32 / w.max(1) as f32))
+            })
+            .collect();
+        let mut owed = Vec::new();
+        for (i, a) in shown.iter().enumerate() {
+            for b in &shown[i + 1..] {
+                if !space::cut(&self.face(s, a.0, &a.1, a.2), &self.face(s, b.0, &b.1, b.2)) {
+                    continue;
+                }
+                let (mine, other) = if b.1.width > a.1.width {
+                    (b.0, a.0)
+                } else {
+                    (a.0, b.0)
+                };
+                let depth = layout::seen_depth((&a.1, a.2), (&b.1, b.2), eye).max(0.0);
+                owed.push(Owed { mine, other, depth });
+            }
+        }
+        if owed.is_empty() {
+            return;
+        }
+        info!(
+            "curved: {} pairs cut into each other, put apart",
+            owed.len()
+        );
+        self.owed.extend(owed);
+        self.put_apart(s);
+        self.pc_clear_due = true;
     }
 
     /// The hands let go of what they resized, unless one still holds such a monitor:
