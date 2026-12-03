@@ -92,7 +92,8 @@ fn monitor(rng: &mut Lcg, curved: bool, near: Option<Vec3>) -> Face {
 }
 
 /// How `cut` and the brute-force test differ on random pairs (`curved` of the second
-/// too): those not on the edge, and how many pairs cut.
+/// too), with parallel axes also lying within [`CUT_SLACK`] of each other (see
+/// [`lie_on_each_other`]): those not on the edge, and how many pairs cut.
 fn differences(cases: usize, seed: u64, curved: bool) -> (Vec<String>, usize) {
     let mut rng = Lcg(seed);
     let (mut out, mut cutting) = (Vec::new(), 0);
@@ -102,13 +103,16 @@ fn differences(cases: usize, seed: u64, curved: bool) -> (Vec<String>, usize) {
         if folded(&a, &b) {
             continue;
         }
-        let (exact, brute) = (cut(&a, &b), reference::cuts(&a, &b, f64::from(CUT_SLACK)));
-        cutting += usize::from(exact);
-        // Not on the edge, and not a piece the lines missed.
         let slack = f64::from(CUT_SLACK);
-        if exact != brute
+        let (exact, brute) = (cut(&a, &b), reference::cuts(&a, &b, slack));
+        cutting += usize::from(exact);
+        // Or, with parallel axes, within the slack of each other.
+        let on = !brute && lie_on_each_other(&a, &b, slack);
+        // Not on the edge, and not a piece the lines missed.
+        if exact != (brute || on)
             && reference::settled(&a, &b, slack, 5e-5)
             && reference::cuts_by_step(&a, &b, slack, reference::STEP / 10.0) != exact
+            && lie_on_each_other(&a, &b, slack - 5e-5) == lie_on_each_other(&a, &b, slack + 5e-5)
         {
             out.push(format!(
                 "case {case}: cut {exact}, brute {brute}: {a:?} {b:?}"
@@ -507,4 +511,182 @@ fn time_of_a_cut() {
         }
         println!("{name}: {best:.3} us a pair");
     }
+}
+
+/// A curved face `width` by `height` on the cylinder of radius `r` (no wider than its
+/// arc allows), the cylinder's axis level with its middle at `axis`, turned by
+/// `rotation`.
+fn round(axis: Vec3, rotation: Quat, width: f32, height: f32, r: f32) -> Face {
+    let c = (r * r - width * width / 4.0).sqrt();
+    let at = Placement {
+        position: axis - rotation * Vec3::Z * c,
+        rotation,
+        width,
+    };
+    Face::shown(at, height, Some(r))
+}
+
+/// Two faces with parallel axes whose cylinders touch along a line within both (one
+/// inside the other, as two curves facing the eye): a 2560 px monitor (a millimetre a
+/// pixel) on Strong's 1.91 m and a 3840 one drawn on 2.22 m (its arc at 120 degrees),
+/// the cylinders `gap` apart where they come closest (crossing where it is less than
+/// 0), at `ta` round the wide one's axis and `tb` round the other's.
+fn touching(gap: f32, ta: f32, tb: f32) -> (Face, Face) {
+    let (ra, rb) = (2.22, 1.91);
+    let turn = facing(Vec3::new(0.3, 0.0, -2.0), Vec3::ZERO);
+    let axis = Vec3::new(0.0, 0.0, -0.1);
+    let wide = round(axis, turn, 3.84, 2.16, ra);
+    let way = turn * Vec3::new(ta.sin(), 0.0, -ta.cos());
+    let other = round(
+        axis + way * (ra - rb - gap),
+        turn * Quat::from_rotation_y(tb - ta),
+        2.56,
+        1.44,
+        rb,
+    );
+    (wide, other)
+}
+
+/// Cylinders with parallel axes that touch within both faces lie one on the other along a
+/// strip (within half a millimetre for some 23 cm across here): one surface there, a cut,
+/// as two on one cylinder; the brute-force test finds them 0.72 m deep, half the smaller one
+/// high. Crossing by less than a micrometre or not at all, they used to be let be.
+#[test]
+fn nearly_tangent_cylinders_cut() {
+    let slack = f64::from(CUT_SLACK);
+    for (gap, cuts) in [
+        (-0.0005, true),
+        (-0.000_000_5, true),
+        (0.0, true),
+        (0.000_02, true),
+        (0.0003, true),
+        (0.001, false),
+        (0.01, false),
+    ] {
+        for (ta, tb) in [(0.0, 0.0), (0.4, -0.2), (-0.8, 0.5)] {
+            let (a, b) = touching(gap, ta, tb);
+            assert_eq!(cut(&a, &b), cuts, "gap {gap} at {ta}, {tb}");
+            assert_eq!(cut(&b, &a), cuts, "gap {gap} at {ta}, {tb}, the other way");
+            if gap.abs() < 0.00005 || gap > 0.0005 {
+                assert_eq!(
+                    reference::cuts(&a, &b, slack),
+                    cuts,
+                    "brute force: gap {gap} at {ta}, {tb}"
+                );
+            }
+        }
+    }
+    // The smaller one 0.72 m deep into the wide one, by the brute-force test.
+    let (a, b) = touching(0.0, 0.0, 0.0);
+    let deep = reference::depth(&a, &b, slack, reference::STEP);
+    assert!((deep - 0.72).abs() < 0.002, "{deep}");
+    // Touching beyond the end of either arc: nothing.
+    assert!(!cut(&touching(0.0, 1.3, 0.0).0, &touching(0.0, 1.3, 0.0).1));
+    assert!(!cut(&touching(0.0, 0.0, 1.0).0, &touching(0.0, 0.0, 1.0).1));
+}
+
+/// Whether some point of curved `a`'s arc (both made [`CUT_SLACK`] smaller) lies
+/// within `within` of curved `b`'s cylinder, the nearest point of it within `b`'s arc,
+/// the two sharing some height: one surface there. By points a tenth of a millimetre
+/// apart along the arc; none unless the axes are parallel (within 1e-6 rad).
+fn lie_on_each_other(a: &Face, b: &Face, within: f64) -> bool {
+    let slack = f64::from(CUT_SLACK);
+    let (Some(x), Some(y)) = (super::Body::new(a, slack), super::Body::new(b, slack)) else {
+        return false;
+    };
+    let (
+        super::Shape::Arc {
+            axis: pa,
+            r: ra,
+            a: ha,
+        },
+        super::Shape::Arc {
+            axis: pb,
+            r: rb,
+            a: hb,
+        },
+    ) = (x.shape, y.shape)
+    else {
+        return false;
+    };
+    if x.y.cross(y.y).length() >= 1e-6 {
+        return false;
+    }
+    let n = (2.0 * ha * ra / 0.0001).ceil() as usize;
+    (0..=n).any(|i| {
+        let t = -ha + 2.0 * ha * i as f64 / n as f64;
+        let d = pa + x.x * (ra * t.sin()) - x.z * (ra * t.cos()) - pb;
+        let (u, w, level) = (d.dot(y.x), -d.dot(y.z), d.dot(y.y));
+        let reach = x.hh * x.y.dot(y.y).abs();
+        (u.hypot(w) - rb).abs() < within
+            && u.atan2(w).abs() < hb
+            && y.hh.min(level + reach) - (-y.hh).max(level - reach) > 0.0
+    })
+}
+
+/// Pairs of curved faces near tangent cylinders: axes parallel (or off by a float's last
+/// bits), or off by a few thousandths of a radian, the cylinders from 3 mm apart to 3 mm
+/// across each other where they come closest, somewhere along both arcs or past their
+/// ends. `cut` says what the brute-force test says, or, with parallel axes, cuts where
+/// the two lie within [`CUT_SLACK`] of each other; wherever that is not on the edge.
+#[test]
+fn nearly_tangent_cylinders_as_the_brute_force_test_says() {
+    let mut rng = Lcg(17);
+    let slack = f64::from(CUT_SLACK);
+    let (mut wrong, mut cutting, mut lying) = (Vec::new(), 0, 0);
+    for case in 0..600 {
+        let ra = rng.within(1.0, 3.0);
+        let rb = rng.within(0.8, ra - 0.05);
+        let wa = rng.within(0.5, 1.0) * ra * 3f32.sqrt();
+        let wb = rng.within(0.5, 1.0) * rb * 3f32.sqrt();
+        let (ha, hb) = (wa * ASPECTS[rng.below(4)], wb * ASPECTS[rng.below(4)]);
+        let turn = facing(
+            Vec3::new(rng.within(-1.0, 1.0), rng.within(-0.3, 0.3), -2.0),
+            Vec3::ZERO,
+        );
+        let axis = Vec3::new(rng.within(-0.2, 0.2), rng.within(-0.2, 0.2), -0.1);
+        let (ea, eb) = ((wa / 2.0 / ra).asin(), (wb / 2.0 / rb).asin());
+        let (ta, tb) = (rng.within(-1.2, 1.2) * ea, rng.within(-1.2, 1.2) * eb);
+        let gap = rng.within(-1.0, 1.0).powi(3) * 0.003;
+        let tilt = match rng.below(3) {
+            0 => 0.0,
+            1 => rng.within(0.0, 1e-7),
+            _ => rng.within(0.002, 0.02),
+        };
+        let way = turn * Vec3::new(ta.sin(), 0.0, -ta.cos());
+        let a = round(axis, turn, wa, ha, ra);
+        let b = round(
+            axis + way * (ra - rb - gap) + turn * Vec3::Y * rng.within(-0.6, 0.6) * hb,
+            (turn * Quat::from_rotation_y(tb - ta) * Quat::from_axis_angle(rng.way(), tilt))
+                .normalize(),
+            wb,
+            hb,
+            rb,
+        );
+        let exact = cut(&a, &b);
+        assert_eq!(exact, cut(&b, &a), "case {case}: not the same both ways");
+        cutting += usize::from(exact);
+        let brute = reference::cuts(&a, &b, slack);
+        let on = lie_on_each_other(&a, &b, slack);
+        lying += usize::from(on && !brute);
+        let settled = reference::settled(&a, &b, slack, 5e-5)
+            && reference::cuts_by_step(&a, &b, slack, reference::STEP / 10.0) == brute
+            && lie_on_each_other(&a, &b, slack - 5e-5) == lie_on_each_other(&a, &b, slack + 5e-5);
+        if settled && exact != (brute || on) {
+            wrong.push(format!(
+                "case {case}: cut {exact}, brute {brute}, within the slack {on}, gap {gap}, \
+                 tilt {tilt}: {a:?} {b:?}"
+            ));
+        }
+    }
+    assert!(
+        wrong.is_empty(),
+        "{} wrong:\n{}",
+        wrong.len(),
+        wrong.join("\n")
+    );
+    assert!(
+        cutting > 150 && lying > 20,
+        "{cutting} cut, {lying} only within the slack"
+    );
 }

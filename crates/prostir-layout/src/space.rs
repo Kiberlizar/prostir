@@ -912,9 +912,11 @@ impl Face {
 /// Whether faces `a` and `b` cut into each other by more than [`CUT_SLACK`] (see
 /// [`cuts`] for flat ones, which this is for two of them). Curved ones as drawn: the
 /// two, made [`CUT_SLACK`] smaller on every side, share a curve of some length, or are
-/// one surface (on one cylinder, within [`CUT_SLACK`]) that overlaps; or, hung from one
-/// side edge to the same side, they are folded one over the other. Exact (see
-/// `exact.rs`); the only test in the room.
+/// one surface (on one cylinder, within [`CUT_SLACK`]) that overlaps, or, on cylinders
+/// with parallel axes, lie within [`CUT_SLACK`] of each other somewhere within both
+/// (nearly tangent cylinders, one surface along a strip); or, hung from one side edge
+/// to the same side, they are folded one over the other. Exact (see `exact.rs`); the
+/// only test in the room.
 pub fn cut(a: &Face, b: &Face) -> bool {
     match (a.radius, b.radius) {
         (None, None) => cuts(&a.at, a.height, &b.at, b.height),

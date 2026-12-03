@@ -10,8 +10,9 @@
 //!   axis, in two lines). Along the ellipse every condition (within the curved one's
 //!   height, within the flat one) is `S sin t + K cos t + C < 0`: an interval of `t`, or
 //!   two. They cut when the intervals left share some length.
-//! - Curved and curved: on one cylinder, the arcs overlap; with parallel axes, two
-//!   circles meet in at most two points, each a line along the axes; else the curve
+//! - Curved and curved: on one cylinder, the arcs overlap; with parallel axes, the two
+//!   circles in a cut across them cross, or come within [`CUT_SLACK`] of each other (one
+//!   surface there), somewhere within both arcs; else the curve
 //!   where the cylinders meet either reaches an edge of one (an edge of one through the
 //!   other's surface: a quadratic for a side edge, a quartic for a top or bottom one),
 //!   or is closed within both, and then the line of one's surface nearest the other's
@@ -613,7 +614,7 @@ fn arc_arc(a: &Body, b: &Body) -> bool {
         return false;
     };
     if ab.kappa() < PARALLEL * PARALLEL {
-        return parallel(a, b, ra, rb, ha, hb);
+        return parallel(a, b);
     }
     // An edge of one through the other: the side edges, then the curve closed within
     // both (the line of a nearest b's axis), then the top and bottom edges.
@@ -656,35 +657,57 @@ fn closed(a: &Body, b: &Body, seen: &Seen, half: f64) -> bool {
         .any(|t| t.abs() < half && line_through(a, b, seen, t))
 }
 
-/// Two curved bodies whose axes are parallel: in a cut across them, two circles, which
-/// meet in at most two points; each a line along the axes, within both arcs and sharing
-/// some height.
-fn parallel(a: &Body, b: &Body, ra: f64, rb: f64, ha: f64, hb: f64) -> bool {
-    let (Shape::Arc { axis: pa, .. }, Shape::Arc { axis: pb, .. }) = (a.shape, b.shape) else {
+/// Two curved bodies whose axes are parallel: in a cut across them, two circles. They
+/// cut where a point of `a`'s arc lies within [`CUT_SLACK`] of `b`'s circle, the point of
+/// `b`'s circle nearest it within `b`'s arc, and the two share some height: where the
+/// circles cross, and also where they only come that close (nearly tangent cylinders lie
+/// one on the other along a strip, one surface there, as on one cylinder). Each condition
+/// is `S sin t + K cos t + C < 0` in the angle `t` round `a`'s axis.
+fn parallel(a: &Body, b: &Body) -> bool {
+    let (
+        Shape::Arc {
+            axis: pa,
+            r: ra,
+            a: ha,
+        },
+        Shape::Arc {
+            axis: pb,
+            r: rb,
+            a: hb,
+        },
+    ) = (a.shape, b.shape)
+    else {
         return false;
     };
-    let d = pb - pa;
-    let (cx, cz) = (d.dot(a.x), d.dot(a.z));
-    let dist = cx.hypot(cz);
-    if dist < 1e-12 || dist >= ra + rb - TOUCH || dist <= (ra - rb).abs() + TOUCH {
+    let (level, way) = ((pa - pb).dot(b.y), a.y.dot(b.y).abs());
+    let reach = a.hh * way;
+    if b.hh.min(level + reach) - (-b.hh).max(level - reach) <= 0.0 {
         return false;
     }
-    let along = (dist * dist + ra * ra - rb * rb) / (2.0 * dist);
-    let off = (ra * ra - along * along).max(0.0).sqrt();
-    let (ux, uz) = (cx / dist, cz / dist);
-    [1.0, -1.0].into_iter().any(|side| {
-        let (px, pz) = (along * ux - side * off * uz, along * uz + side * off * ux);
-        if px.atan2(-pz).abs() >= ha {
+    // From b's axis to a's point at t, across the axes: `d + r_a (x_a sin t - z_a cos t)`,
+    // its square `|d|^2 + r_a^2 + 2 r_a (d.x_a sin t - d.z_a cos t)`.
+    let d = pa - pb;
+    let d = d - b.y * d.dot(b.y);
+    let (s, k, c) = (
+        2.0 * ra * d.dot(a.x),
+        -2.0 * ra * d.dot(a.z),
+        d.dot(d) + ra * ra,
+    );
+    let slack = f64::from(CUT_SLACK);
+    let mut spans = Spans::one(-ha, ha).keep(s, k, c - (rb + slack) * (rb + slack));
+    if rb > slack {
+        spans = spans.keep(-s, -k, (rb - slack) * (rb - slack) - c);
+    }
+    // Within b's arc (under 90 degrees each way): on the inner side of both its ends.
+    let (sin, cos) = hb.sin_cos();
+    for n in [b.x * cos + b.z * sin, -b.x * cos + b.z * sin] {
+        if spans.n == 0 {
             return false;
         }
-        let at = pa + a.x * px + a.z * pz - pb;
-        if at.dot(b.x).atan2(-at.dot(b.z)).abs() >= hb {
-            return false;
-        }
-        let (level, way) = (at.dot(b.y), a.y.dot(b.y).abs());
-        let reach = a.hh * way;
-        b.hh.min(level + reach) - (-b.hh).max(level - reach) > 0.0
-    })
+        let [p, q, _, e] = linear(a, n, pb);
+        spans = spans.keep(p, q, e);
+    }
+    spans.any()
 }
 
 /// Whether `a` and `b`, one of them curved, are hung from one side edge to the same
