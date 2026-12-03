@@ -493,6 +493,9 @@ pub enum Source {
         stream: Stream,
         /// How many frames with new content the capture gave.
         new_frames: Arc<AtomicU32>,
+        /// For the shared video: how many programs the capture leaves out (all of
+        /// them).
+        excluded_apps: Option<usize>,
         _display: VirtualDisplay,
     },
     Made(Vec<CFRetained<CVPixelBuffer>>),
@@ -508,16 +511,18 @@ impl Source {
 }
 
 /// A virtual display being captured, its latest frame kept for the encoder.
-/// With `save_video` the pointer is left out of the frames: the video is shared.
+/// With `save_video` the pointer and every program are left out of the frames: the
+/// video is shared.
 fn captured_source(save_video: bool) -> Result<(Source, (usize, usize)), String> {
     capture_display(VirtualDisplay::ready(Spec::hidpi_1080(51))?, save_video)
 }
 
-/// `display` being captured, its latest frame kept for the encoder; with
-/// `hide_cursor` the pointer is left out of the frames. The size is in pixels.
+/// `display` being captured, its latest frame kept for the encoder; `for_video`
+/// leaves the pointer and every program (their windows) out of the frames, so only
+/// the bare desktop is recorded. The size is in pixels.
 pub fn capture_display(
     display: VirtualDisplay,
-    hide_cursor: bool,
+    for_video: bool,
 ) -> Result<(Source, (usize, usize)), String> {
     let sc_display = find_display(display.id, Duration::from_secs(5))?;
     let size = pixel_size(display.id).unwrap_or((3840, 2160));
@@ -526,24 +531,31 @@ pub fn capture_display(
     let new_frames = Arc::new(AtomicU32::new(0));
     let counter = Arc::clone(&new_frames);
     let config = video_config(display.id);
-    if hide_cursor {
+    if for_video {
         // SAFETY: a plain setter.
         unsafe { config.setShowsCursor(false) };
     }
-    let stream = Stream::start(
-        &sc_display,
-        &config,
-        SCStreamOutputType::Screen,
-        Box::new(move |sample, _kind| {
-            if frame_status(sample) != Some(SCFrameStatus::Complete) {
-                return;
-            }
-            counter.fetch_add(1, Ordering::Relaxed);
-            if let (Some(image), Ok(mut slot)) = (frame_image(sample), sink.lock()) {
-                *slot = Some(SendBox(image));
-            }
-        }),
-    )?;
+    let on_sample: super::capture::OnSample = Box::new(move |sample, _kind| {
+        if frame_status(sample) != Some(SCFrameStatus::Complete) {
+            return;
+        }
+        counter.fetch_add(1, Ordering::Relaxed);
+        if let (Some(image), Ok(mut slot)) = (frame_image(sample), sink.lock()) {
+            *slot = Some(SendBox(image));
+        }
+    });
+    let (stream, excluded_apps) = if for_video {
+        let (stream, count) = Stream::start_without_apps(
+            &sc_display,
+            &config,
+            SCStreamOutputType::Screen,
+            on_sample,
+        )?;
+        (stream, Some(count))
+    } else {
+        let stream = Stream::start(&sc_display, &config, SCStreamOutputType::Screen, on_sample)?;
+        (stream, None)
+    };
     // The first frame, so encoding does not start with nothing.
     let start = Instant::now();
     while latest.lock().is_ok_and(|l| l.is_none()) && start.elapsed() < Duration::from_secs(2) {
@@ -554,6 +566,7 @@ pub fn capture_display(
             latest,
             stream,
             new_frames,
+            excluded_apps,
             _display: display,
         },
         size,
@@ -663,7 +676,7 @@ pub fn feed(encoder: &mut Encoder, source: &Source, seconds: f64) -> Option<Stri
 }
 
 /// One run: a session for `codec`, fed for `seconds`, and its lines in the report.
-/// Whether the hardware encoder worked; the Annex B stream when `keep` asked for it.
+/// Whether the hardware encoder worked; the encoded frames when `keep` asked for them.
 fn run(
     out: &Outcome,
     label: &str,
@@ -672,7 +685,7 @@ fn run(
     size: (usize, usize),
     seconds: f64,
     keep: bool,
-) -> (bool, Option<Vec<u8>>) {
+) -> (bool, Option<mp4::Video>) {
     let Some(mut encoder) = open(out, label, codec, size, keep) else {
         return (false, None);
     };
@@ -684,11 +697,7 @@ fn run(
     }
     let ok = report(out, label, &s, size, seconds);
     alone(out, label, &mut encoder, source);
-    let video = s
-        .video
-        .as_ref()
-        .and_then(|v| mp4::file(v, size, FPS.unsigned_abs()));
-    (ok, video)
+    (ok, s.video)
 }
 
 /// A few frames encoded one at a time, each out before the next goes in: the
@@ -864,15 +873,36 @@ pub fn check(ctx: &Ctx, out: &Outcome) {
         );
         hevc_ok |= ok;
         if ctx.save_video {
-            match video {
-                Some(bytes) => match super::write_output(&ctx.out_dir, VIDEO_FILE, &bytes) {
+            if let Source::Captured {
+                excluded_apps: Some(count),
+                ..
+            } = source
+            {
+                out.info(
+                    "Video capture filter",
+                    format!(
+                        "the virtual display with all {count} programs left out (their \
+                         windows too) and the pointer hidden: only the bare desktop"
+                    ),
+                );
+            }
+            let bytes = video
+                .as_ref()
+                .filter(|v| !v.sizes.is_empty())
+                .ok_or("no frames came out")
+                .and_then(|v| {
+                    mp4::file(v, *size, FPS.unsigned_abs())
+                        .ok_or("no hvcC parameter sets from VideoToolbox")
+                });
+            match bytes {
+                Ok(bytes) => match super::write_output(&ctx.out_dir, VIDEO_FILE, &bytes) {
                     Ok(_) => out.yes(
                         "Video saved",
                         format!("{VIDEO_FILE}, {} KB", bytes.len() / 1024),
                     ),
                     Err(e) => out.error("Video saved", e.to_string()),
                 },
-                None => out.no("Video saved", "no frames came out"),
+                Err(e) => out.no("Video saved", e),
             }
         }
         h264_ok |= run(
