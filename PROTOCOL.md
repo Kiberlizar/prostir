@@ -750,7 +750,11 @@ in the session, longer limits of `PcInfo.language` (35), `Profiles.list` (255) a
 `Outcome::Saved.path` (4096), and the camera's and the poses' numbers kept unused.
 
 Revision 9 moves every number into its area (see [Numbers](#numbers)) and adds
-`DisplayState::Paused`.
+`DisplayState::Paused`. Within it came the editor's messages (the part `Scene`, the
+commands `Place`, `Curve` and `Radius`, the codes `BUSY` and `STALE`, headset feature
+80; see [The arrangement from the PC](#the-arrangement-from-the-pc)): only additions,
+which an earlier build of revision 9 skips or answers `UNSUPPORTED`, so the revision
+stayed 9.
 
 A first message other than `Hello` can only come from a version 1 client (Prostir
 0.1.x), which may ask to pair before saying hello. The host answers it the same way
@@ -806,7 +810,7 @@ contents, a keyboard's labels) goes in messages of its own, never in a part.
 | Side | Parts | Kept |
 |---|---|---|
 | Host | `Displays`, `PcInfo`, `HostCaps`, `Access`, `Limits`, `ScaleAuto`, `Encoding`, `Sound`, `UpWanted`, `Focus`, `SoundFrom` | one of each; `UpWanted` one per kind |
-| Headset | `HeadsetCaps`, `DecoderPixels`, `Prefs`, `Presence`, `Battery`, `Volume`, `UpState`, `Profiles` | one of each; `UpState` one per kind |
+| Headset | `HeadsetCaps`, `DecoderPixels`, `Prefs`, `Presence`, `Battery`, `Volume`, `UpState`, `Profiles`, `Scene` | one of each; `UpState` one per kind |
 
 `HeadsetCaps` is always in `Open`, and `HostCaps` in `Snapshot`. `HeadsetCaps` never
 changes in a session; `HostCaps` may: the host sends it again when a right given or
@@ -818,7 +822,8 @@ so a part that names a display comes after the `Displays` that lists it.
 and `SoundFrom` are among them or none, every scale is above 0, a `Volume` is at most
 100 %, an up stream is 48 kHz with 1 or 2 channels, a decoder is bigger than 0×0, a
 pixel budget is above 0, and
-an `Arrange` lists each display once. A state that breaks these is the other side's
+an `Arrange` lists each display once, and a `Scene` keeps the rules of
+[The arrangement from the PC](#the-arrangement-from-the-pc). A state that breaks these is the other side's
 bug: the session ends, as for a message that does not parse. Bad arguments of a
 request are not: they get a failed reply.
 
@@ -893,6 +898,7 @@ Feature numbers go by area, the same for both sides (see [Numbers](#numbers)).
 | 61 | which display the sound comes from | 61 | the microphone as an up stream |
 | 62 | the microphone as an up stream | 62, 63 | reserved |
 | 63, 64 | reserved | | |
+| | | 80 | the arrangement from the PC: sends `Scene`, takes the commands `Place`, `Curve`, `Radius` (see [The arrangement from the PC](#the-arrangement-from-the-pc)) |
 | 100 | window panels | 100 | shows window panels |
 | 101 | notifications | | |
 
@@ -912,6 +918,7 @@ Feature numbers go by area, the same for both sides (see [Numbers](#numbers)).
 | `Frame` rows | bottom first | headset 21, on every headset with a session | top first |
 | `Frame.flags` | a bit other than bit 0 that changes how a frame decodes | a capability of its own | not set (a reader skips the bits it does not know) |
 | `Command` | | headset 1 | no commands |
+| | `Place`, `Curve`, `Radius` | headset 80 | not sent: the PC's editor shows the arrangement as unavailable (an older headset answers them `UNSUPPORTED`) |
 | `MouseButton`, `MouseScroll`, `Touch` (and `Button`, `TouchPhase`) | all | host 42 | the headset sends none of them; `MouseTo` alone moves the mouse (host 40) |
 | `CursorShape`, `CursorAt` | | host 43, and headset 41 named by every headset with a session | the pointer is in the pictures, as in every older build (see [The mouse pointer](#the-mouse-pointer)) |
 
@@ -1158,7 +1165,9 @@ Without a goodbye, implementation-defined details of the current apps:
   the field existed. Each such field states the default a newer reader takes when the
   field is not there (the payload ends right before it; in the code `#[wire(late)]`,
   and only late fields may follow a late field). A payload that ends inside a field is
-  an error, as ever. There are no such fields in 0.2.0.
+  an error, as ever. In 0.2.0 there is one, `Place.preview` (missing: false), there
+  from the start so that a headset of 0.2.0 already refuses a preview it cannot show
+  instead of saving it.
 - A field without which an older reader would do the wrong thing (and still say
   `Done`) comes as a new kind or a new part, as does a new field of an item of a list
   (say `DisplayHdr{id, …}` next to `Displays`). A new meaning of an existing field, or
@@ -1280,6 +1289,7 @@ are marked as such (their bytes never change). "Part" marks a part of the state 
 | 153 | `Up` | `up:u8, seq:u32, at:u64, data:bytes*` | A piece of up stream `up`, its number and its first frame's (see [Up streams](#up-streams-the-microphone)). Lane 1. |
 | 154 | `UpEnd` | `up:u8` | Up stream `up` ended. Lane 1. |
 | 160 | `Arrange` | `rows:list<Row>(max 32)` | How the displays stand around the user (see [Layout](#7-layout)). |
+| 162 | `Scene` | `seq:u32, ask:u32, mode:u8, curve:u8, flags:u8, radius:u32, tilt:i32, near:u32, far:u32, width_min:u32, width_max:u32, spots:list<Spot>(max 32), pcs:list<ScenePc>(max 16), others:list<OtherSpot>(max 32)` | Part, from a headset with feature 80 (an older host skips it). How the monitors stand around the user and the arrangement's settings, for the PC's editor (see [The arrangement from the PC](#the-arrangement-from-the-pc)). |
 | 161 | `Profiles` | `list:list<ProfileName>(max 255), active:opt<u8>` | Part (from 0.2.0 step 7.10; an older host skips it). The profiles saved in the headset, in the order its menu lists them, each `ProfileName` a `name:str(64)`, empty for one the menu calls by its number ("Profile 2"); `active`: the one in use (switched to or saved last, until something is changed by hand), by its place in `list`. Commands name a profile by its name or by its number from 1 in this order. |
 
 ### Types
@@ -1304,6 +1314,10 @@ are marked as such (their bytes never change). "Part" marks a part of the state 
 | `Decoder` | `codec:u8, max_w:u32, max_h:u32` | The codec as `Codec`'s number, kept raw so a codec the host does not know simply does not match; the widest and the tallest picture. |
 | `PixelBudget` | `codec:u8, max_pixels:u32` | The codec as in `Decoder`; the most pixels of a picture its decoder takes at 60 frames a second. |
 | `Row` | `entries:list<Placed>(max 32)` | |
+| `Spot` | `id:DisplayId, yaw:i32, pitch:i32, distance:u32, width:u32, height:u32, turn:i32, lean:i32, bend:u32, flags:u8` | Where a monitor stands, in `Scene` (see [The arrangement from the PC](#the-arrangement-from-the-pc)). |
+| `ScenePc` | `pc:u8, name:str(64)` | Another PC with a session to the same headset: the headset's number for it (not 0) and its name. |
+| `OtherSpot` | `pc:u8, spot:Spot` | A monitor of another PC, the PC by its `ScenePc.pc`. |
+| `Angles` | `yaw:i32, pitch:i32` | Where to put a monitor's centre, as `Spot` says it. |
 | `Placed` | `id:DisplayId, center:opt<i32>, middle:opt<i32>` | See [Layout](#7-layout). |
 | `Primary` | `0 Index{index:u8}`, `1 Display{id:DisplayId}` | The monitor made for `modes[index]`, or a display of the PC itself. |
 | `Outcome` | `0 Done`, `1 Added{id:DisplayId}`, `2 Ids{ids:list<DisplayId>(max 32)}`, `3 Saved{path:str(4096)}`, `4 Pointer{id:DisplayId, u:u16, v:u16}`, `5 Failed{error:ErrorCode, detail:str(512)}` | |
@@ -1415,7 +1429,14 @@ without it.
 | 55 | `LineUp` | | "Line up". |
 | 56 | `Follow` | `on:bool` | Follow the head. |
 | 57 | `ResetArrangement` | | The monitors as the chosen preset places them, in front of the user, at their standard size (cinema makes its view anew); answered after they moved. |
+| 59 | `Place` | `pc:u8, id:DisplayId, seen:u32, at:opt<Angles>, distance:opt<u32>, width:opt<u32>, preview:bool` | Puts a monitor where the PC's editor asks (see [The arrangement from the PC](#the-arrangement-from-the-pc)). Only to a headset with feature 80. |
+| 60 | `Curve` | `curve:u8` | The curve of the monitors: `0` flat, `1` gentle, `2` strong (`BAD_ARGUMENT` for another; `UNSUPPORTED` from a headset that shows no curved monitors). Only to a headset with feature 80. |
+| 61 | `Radius` | `radius:u32` | The distance of the whole arrangement, mm: everything grows or shrinks about the eye and looks the same; the headset keeps every monitor within its limits, cutting the change short where it must, and answers `Done` once its `Scene` shows what came of it. Only to a headset with feature 80. |
 | 58 | `Lock` | `on:bool` | "Locked" on or off: the monitors stay where they are, and no hand or controller moves a monitor (the menu and the keyboard window still move; a monitor in a hand is let go); a layout, "Line up", "Reset" and the PC's commands still move them. Off until turned on, kept by the headset. From 0.2.0 step 8.5; an older headset answers `UNSUPPORTED`. |
+
+A headset with feature 80 sends its `Scene` before the reply to any command that changed
+the arrangement (`Recenter` does not change it: it moves the arrangement's frame, not
+the monitors in it).
 
 No command sets the headset's microphone switch: it is the user's, changed only in the
 headset.
@@ -1444,6 +1465,8 @@ version. The headset shows its own text for a code it knows, in its language, wi
 | 200 | `NOT_ON_DISPLAYS` | The mouse is on none of the displays. |
 | 300 | `SOUND` | Sound could not be routed. |
 | 400 | `NO_SUCH_PROFILE` | No profile saved in that slot. |
+| 401 | `BUSY` | Not now: the monitor is in a hand (or in a group a hand holds, or being resized with two hands), or cinema mode is on. |
+| 402 | `STALE` | The monitor was moved in the headset after the `Scene` the PC went by. |
 | 500 | `NO_WINDOW` | No active window on the PC. |
 
 ## 6. Streams, sound and microphone
@@ -1872,6 +1895,111 @@ the client uses too to plan the desktop it sends and shows on its map.)
 
 `SetDisplays` replaces the layout with one row in the order of its `modes`, with no
 positions, until the next `Arrange`.
+
+### The arrangement from the PC
+
+A headset with feature 80 tells each PC how the monitors stand around the user, in the
+part `Scene`, and takes the PC's editor's commands to change it. The headset decides:
+the PC only shows what `Scene` says and asks, and the headset puts a monitor the PC
+asks for by the same rules as one a hand moves (its limits, never inside another,
+sticking to a neighbour), then says where it ended up. The PC repeats none of those
+rules; it takes only the ends of its sliders from `Scene`.
+
+```
+Scene:     seq:u32, ask:u32, mode:u8, curve:u8, flags:u8, radius:u32, tilt:i32,
+           near:u32, far:u32, width_min:u32, width_max:u32,
+           spots:list<Spot>(max 32), pcs:list<ScenePc>(max 16),
+           others:list<OtherSpot>(max 32)
+Spot:      id:DisplayId, yaw:i32, pitch:i32, distance:u32, width:u32, height:u32,
+           turn:i32, lean:i32, bend:u32, flags:u8
+ScenePc:   pc:u8, name:str(64)
+OtherSpot: pc:u8, spot:Spot
+```
+
+Angles are in hundredths of a degree, lengths in millimetres. Everything is in the
+frame of the arrangement: the eye and "straight ahead" the arrangement keeps, which
+"Recenter" and following the head move with the monitors in it, so neither changes a
+`Scene`.
+
+- `seq`: changes of the arrangement in the headset this session, from 1. `ask`: the
+  PC's command this change answers, 0 for a change of the headset's own (as in
+  `Volume`).
+- `mode`: `0` around the user, `1` a wall, `2` lying down (the numbers of `Preset`).
+  `curve`: `0` flat, `1` gentle, `2` strong (those of `Curve`). Both soft: a value the
+  PC does not know it shows as another and does not offer.
+- `flags`: bit 0 following the head, 1 cinema mode, 2 locked, 3 a hand moves a monitor
+  now (more `Scene`s are coming), 4 the headset shows curved monitors (`Curve` does
+  something). Bits a reader does not know it skips.
+- `radius`: the distance of the arrangement (its circle, or to the wall). `tilt`: how
+  far its frame is tilted up (lying down).
+- `near`, `far`, `width_min`, `width_max`: the headset's limits of a monitor's distance
+  and width.
+- `spots`: the monitors of the PC the `Scene` goes to, its virtual monitors and the
+  displays of it the headset shows (no window panels, as in `Arrange`). `yaw`, `pitch`:
+  where the centre is as the eye sees it, right and up above 0; `distance`: from the eye
+  to the centre; `width`, `height`: its size; `turn`, `lean`: how far it is turned and
+  leaned from facing the eye (not 0 on a wall or lying down); `bend`: the radius it is
+  curved with, 0 flat; `flags`: bit 0 in a hand now, bit 1 not shown (no picture, or it
+  did not fit).
+- `pcs` and `others`: the other PCs with a session to the same headset, by the
+  headset's number for each (not 0, the same while the headset app runs) and their
+  names, and their monitors. Any PC may move another PC's monitors too: it is the same
+  person.
+
+**When.** In `Open`; after every change once it has settled (a hand let go, a profile
+in place, a preset laid out); while a hand moves a monitor at most 5 times a second
+with bit 3; and for a command of the PC before its reply.
+
+**Checked on arrival** (see [State](#state)): each monitor once (of this PC by its
+number, of another by the PC and the number), each other PC named once and not 0, every
+monitor of `others` of a PC in `pcs`; `distance`, `width`, `height` and `radius` above
+0; `yaw` within ±360°, `pitch` and `tilt` within ±90°, `turn` and `lean` within ±180°;
+`near < far` and `width_min < width_max`, both above 0. The largest `Scene` is under
+4 KiB.
+
+For example a `Scene` with one monitor of this PC (number 2, 15° left, 1.4 m away,
+1 m by 0.56 m, curved with a radius of 2.8 m) and one hidden monitor of another PC
+("Laptop", number 1 there), with the arrangement around the user, gently curved and
+following the head, is (tag, length, payload):
+
+```
+a2 7d 00 00 00
+03 00 00 00  00 00 00 00  00 01 01  78 05 00 00  00 00 00 00
+5e 01 00 00  70 17 00 00  c8 00 00 00  40 1f 00 00
+01 00  02 00 00 00  24 fa ff ff  00 00 00 00  78 05 00 00  e8 03 00 00  30 02 00 00
+       00 00 00 00  00 00 00 00  f0 0a 00 00  00
+01 00  01  06 00 4c 61 70 74 6f 70
+01 00  01  01 00 00 00  dc 05 00 00  0c fe ff ff  78 05 00 00  58 02 00 00  54 01 00 00
+           00 00 00 00  00 00 00 00  00 00 00 00  02
+```
+
+**`Place`.** The PC's editor puts monitor `id` of its own (`pc` 0) or of another PC
+(`pc` as its `Scene` numbers it): its centre at `at`, its `distance` (with no `width`,
+it keeps the size it looks; it grows with the distance), its `width` (the distance
+kept). The headset:
+
+1. answers `UNKNOWN_DISPLAY` for a monitor it does not have, `BAD_ARGUMENT` for a
+   value out of range (`at` beyond ±180° across or ±90° up or down, a distance or width
+   of 0), and `Done` with nothing changed when none of the three is there;
+2. answers `BUSY` while the monitor is in a hand, in a group a hand holds or being
+   resized with two hands, and while cinema mode is on;
+3. answers `STALE` when the monitor was moved in the headset after `Scene` number
+   `seen` (by a hand, a profile, a preset, another PC); the PC's own commands do not
+   count, so several `Place`s in a row do not get in each other's way;
+4. puts it the way a hand does (its limits, not inside another, sticking to a
+   neighbour, its group as "Drag" says, neighbours making room for a larger one), saves
+   it and lays the PC's desktop out after it as after a hand;
+5. sends `Scene` with `ask` its number, then answers `Done`. Where the monitor ended up
+   is in the `Scene`.
+
+`preview`: the person still drags it; show it there for now without saving it or
+moving the desktop. A PC sets it only for a headset that names a capability for it
+(none yet); every other headset answers such a `Place` `UNSUPPORTED` and moves nothing.
+
+`Curve`, `Radius`, `Preset`, `LineUp`, `ResetArrangement`, `Cinema`, `Follow` and
+`Lock` change the whole arrangement and do not depend on where a monitor was: `seen`
+is not theirs. Two PCs on one headset are answered one after the other, so the second
+sees what the first one did.
 
 ## 8. What a headset decides for itself
 

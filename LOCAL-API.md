@@ -148,13 +148,15 @@ The D-Bus error name is `io.github.prostir_app.Prostir1.Error.` and one of:
 | `Sound` | the sound could not be switched |
 | `NotOnDisplays` | the mouse is on none of the displays |
 | `NoSuchProfile` | the headset has no such profile |
+| `Busy` | not now: the monitor is in a hand in the headset, or cinema mode is on |
+| `Stale` | the monitor was moved in the headset after the arrangement the request went by |
 | `BadArgument` | a value out of range, or a request that does not read |
 | `NotConnected` | no headset is connected (for a command for the headset) |
 | `TimedOut` | the headset did not answer within 30 s |
 | `Disconnected` | the headset left before it answered |
 | `Other` | anything else, also "Prostir is quitting" for a request that comes while it quits; a client reads a name it does not know as this |
 
-The first sixteen are the headset protocol's error codes (`PROTOCOL.md`), by name.
+The first eighteen are the headset protocol's error codes (`PROTOCOL.md`), by name.
 
 ## Requests
 

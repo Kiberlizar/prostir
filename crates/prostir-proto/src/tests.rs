@@ -1,8 +1,8 @@
 use super::*;
-use crate::request::Request;
+use crate::request::{Angles, Request};
 use crate::state::{
     Decoder, DeskRect, Display, DisplayKind, DisplayState, Feature, HeadsetState, MicDevice, Mode,
-    PcState, Placed, ProfileName, Wanted,
+    OtherSpot, PcState, Placed, ProfileName, ScenePc, Spot, Wanted, scene,
 };
 
 /// A message as it goes on the wire: tag, length, payload.
@@ -184,6 +184,58 @@ pub(crate) fn pc_state() -> PcState {
     }
 }
 
+/// Where monitor `id` stands, a little different for each.
+fn spot(id: u32) -> Spot {
+    let i = id as i32;
+    Spot {
+        id: DisplayId(id),
+        yaw: -9_000 + i * 500,
+        pitch: i * 37 - 600,
+        distance: 1_200 + id * 10,
+        width: 900,
+        height: 500,
+        turn: 0,
+        lean: i - 16,
+        bend: if id.is_multiple_of(2) { 0 } else { 2_400 },
+        flags: (id % 4) as u8,
+    }
+}
+
+/// An arrangement of `own` monitors of the PC it goes to and `other` of two other PCs
+/// (whose numbers are those of the PC's own monitors again: another PC's are its own).
+pub(crate) fn scene_of(own: usize, other: usize) -> Scene {
+    Scene {
+        seq: 12,
+        ask: 0,
+        mode: scene::mode::WALL,
+        curve: scene::curve::GENTLE,
+        flags: scene::flags::FOLLOW | scene::flags::CURVES,
+        radius: 1_400,
+        tilt: 0,
+        near: 350,
+        far: 6_000,
+        width_min: 200,
+        width_max: 8_000,
+        spots: (0..own as u32).map(spot).collect(),
+        pcs: vec![
+            ScenePc {
+                pc: 1,
+                name: "Ноутбук".into(),
+            },
+            ScenePc {
+                pc: 4,
+                name: "desk".into(),
+            },
+        ],
+        others: (0..other as u32)
+            .map(|i| OtherSpot {
+                pc: if i % 2 == 0 { 1 } else { 4 },
+                spot: spot(i / 2 + 1),
+            })
+            .collect(),
+    }
+}
+
 /// The headset's state with something in every part.
 pub(crate) fn headset_state() -> HeadsetState {
     HeadsetState {
@@ -235,6 +287,8 @@ pub(crate) fn headset_state() -> HeadsetState {
             ],
             active: Some(1),
         }),
+        // As many monitors as there may be: 32 of this PC, 32 of others.
+        scene: Some(Box::new(scene_of(MAX_DISPLAYS, state::MAX_OTHER_SPOTS))),
     }
 }
 
@@ -301,6 +355,23 @@ pub(crate) fn host_samples() -> Vec<HostMsg> {
             app: "0.3.0".into(),
         },
         HostMsg::command(ReqId(5), Command::Recenter),
+        HostMsg::command(
+            ReqId(7),
+            Command::Place {
+                pc: 4,
+                id: DisplayId(2),
+                seen: 12,
+                at: Some(Angles {
+                    yaw: -1_500,
+                    pitch: 250,
+                }),
+                distance: Some(1_300),
+                width: Some(1_100),
+                preview: false,
+            },
+        ),
+        HostMsg::command(ReqId(8), Command::Curve { curve: 2 }),
+        HostMsg::command(ReqId(9), Command::Radius { radius: 1_800 }),
         HostMsg::command(
             ReqId(6),
             Command::Profile {
@@ -1845,6 +1916,7 @@ fn reserved_numbers_stay_unused() {
         caps::headset::WINDOWS,
         caps::headset::ROWS_UP,
         caps::headset::CURSOR,
+        caps::headset::SCENE,
     ];
     for f in pc {
         assert!(!RESERVED_PC_FEATURES.contains(&f.0), "PC feature {}", f.0);
@@ -2268,4 +2340,344 @@ fn the_pixel_budget_is_a_part_of_its_own() {
         },
     };
     assert!(read_client(&client_bytes(&zero)).is_err());
+}
+
+/// Hex of `bytes`, as `PROTOCOL.md` writes them.
+fn hex(bytes: &[u8]) -> String {
+    let all: Vec<String> = bytes.iter().map(|b| format!("{b:02x}")).collect();
+    all.join(" ")
+}
+
+/// The arrangement of the example in `PROTOCOL.md` ("The arrangement from the PC").
+fn scene_example() -> Scene {
+    Scene {
+        seq: 3,
+        ask: 0,
+        mode: scene::mode::AROUND,
+        curve: scene::curve::GENTLE,
+        flags: scene::flags::FOLLOW,
+        radius: 1_400,
+        tilt: 0,
+        near: 350,
+        far: 6_000,
+        width_min: 200,
+        width_max: 8_000,
+        spots: vec![Spot {
+            id: DisplayId(2),
+            yaw: -1_500,
+            pitch: 0,
+            distance: 1_400,
+            width: 1_000,
+            height: 560,
+            turn: 0,
+            lean: 0,
+            bend: 2_800,
+            flags: 0,
+        }],
+        pcs: vec![ScenePc {
+            pc: 1,
+            name: "Laptop".into(),
+        }],
+        others: vec![OtherSpot {
+            pc: 1,
+            spot: Spot {
+                id: DisplayId(1),
+                yaw: 1_500,
+                pitch: -500,
+                distance: 1_400,
+                width: 600,
+                height: 340,
+                turn: 0,
+                lean: 0,
+                bend: 0,
+                flags: scene::spot::HIDDEN,
+            },
+        }],
+    }
+}
+
+/// The bytes `PROTOCOL.md` shows for its example of `Scene`.
+const SCENE_EXAMPLE: &str = concat!(
+    "a2 7d 00 00 00 ",
+    "03 00 00 00 00 00 00 00 00 01 01 78 05 00 00 00 00 00 00 ",
+    "5e 01 00 00 70 17 00 00 c8 00 00 00 40 1f 00 00 ",
+    "01 00 02 00 00 00 24 fa ff ff 00 00 00 00 78 05 00 00 e8 03 00 00 30 02 00 00 ",
+    "00 00 00 00 00 00 00 00 f0 0a 00 00 00 ",
+    "01 00 01 06 00 4c 61 70 74 6f 70 ",
+    "01 00 01 01 00 00 00 dc 05 00 00 0c fe ff ff 78 05 00 00 58 02 00 00 54 01 00 00 ",
+    "00 00 00 00 00 00 00 00 00 00 00 00 02",
+);
+
+/// `Scene` reads back as it was written: with no monitors, with 32 of this PC and 32 of
+/// others, and as `PROTOCOL.md` shows it, byte for byte.
+#[test]
+fn a_scene_round_trips() {
+    for part in [
+        scene_of(0, 0),
+        Scene {
+            pcs: Vec::new(),
+            ..scene_of(1, 0)
+        },
+        scene_of(MAX_DISPLAYS, state::MAX_OTHER_SPOTS),
+        scene_example(),
+    ] {
+        part.check().unwrap();
+        let msg = ClientMsg::Scene { part };
+        assert_eq!(read_client(&client_bytes(&msg)).unwrap(), msg);
+    }
+    let example = client_bytes(&ClientMsg::Scene {
+        part: scene_example(),
+    });
+    assert_eq!(hex(&example), SCENE_EXAMPLE);
+    assert_eq!(example[0], 162);
+}
+
+/// A `Scene` that breaks the rules ends the session, like a message that does not
+/// parse: a monitor twice, one too many, one of no size or at no distance, an angle
+/// out of range, another PC not named or numbered 0, limits that are no range.
+#[test]
+fn a_scene_is_checked() {
+    let good = scene_of(4, 4);
+    let refused = |part: Scene| {
+        let msg = ClientMsg::Scene { part };
+        let mut payload = Vec::new();
+        msg.put_fields(&mut payload).unwrap();
+        ClientMsg::decode(162, &payload).unwrap_err()
+    };
+    let mut twice = good.clone();
+    twice.spots[1].id = twice.spots[0].id;
+    assert_eq!(refused(twice), WireError::Repeated(0));
+    let mut twice = good.clone();
+    twice.others[2] = twice.others[0];
+    assert_eq!(refused(twice), WireError::Repeated(1));
+    // The same number at two PCs is two monitors.
+    let mut two_pcs = good.clone();
+    two_pcs.others[1].spot.id = two_pcs.others[0].spot.id;
+    assert_eq!(two_pcs.check(), Ok(()));
+    let mut odd = Vec::new();
+    let changes: [fn(&mut Scene); 18] = [
+        |s| s.spots[0].width = 0,
+        |s| s.spots[0].height = 0,
+        |s| s.spots[0].distance = 0,
+        |s| s.others[0].spot.width = 0,
+        |s| s.spots[0].pitch = 9_001,
+        |s| s.spots[0].pitch = -9_001,
+        |s| s.spots[0].yaw = 36_001,
+        |s| s.spots[0].turn = -18_001,
+        |s| s.others[0].spot.lean = 18_001,
+        |s| s.radius = 0,
+        |s| s.tilt = 9_001,
+        |s| s.near = 0,
+        |s| s.far = s.near,
+        |s| s.width_min = 0,
+        |s| s.width_max = s.width_min,
+        |s| s.others[0].pc = 2,
+        |s| s.pcs[0].pc = 0,
+        |s| s.pcs[1].pc = s.pcs[0].pc,
+    ];
+    for change in changes {
+        let mut bad = good.clone();
+        change(&mut bad);
+        odd.push(refused(bad));
+    }
+    assert!(
+        odd.iter().all(|e| matches!(e, WireError::Invalid(_))),
+        "{odd:?}"
+    );
+    // At the edges: still in range.
+    let mut edge = good;
+    edge.spots[0].pitch = 9_000;
+    edge.spots[0].yaw = -36_000;
+    edge.spots[0].turn = 18_000;
+    edge.tilt = -9_000;
+    assert_eq!(edge.check(), Ok(()));
+    // One monitor too many cannot be written, and is refused when read.
+    let mut many = scene_of(MAX_DISPLAYS, 0);
+    many.spots.push(spot(MAX_DISPLAYS as u32));
+    let msg = ClientMsg::Scene { part: many };
+    assert!(msg.write(&mut Vec::new()).is_err());
+    let mut others = scene_of(0, state::MAX_OTHER_SPOTS);
+    others.others.push(OtherSpot {
+        pc: 1,
+        spot: spot(99),
+    });
+    assert!(
+        ClientMsg::Scene { part: others }
+            .write(&mut Vec::new())
+            .is_err()
+    );
+    // Written by hand: 33 monitors of this PC.
+    let mut bytes = Vec::new();
+    let head = scene_of(0, 0);
+    for v in [head.seq, head.ask] {
+        v.put(&mut bytes).unwrap();
+    }
+    bytes.extend_from_slice(&[head.mode, head.curve, head.flags]);
+    head.radius.put(&mut bytes).unwrap();
+    head.tilt.put(&mut bytes).unwrap();
+    for v in [head.near, head.far, head.width_min, head.width_max] {
+        v.put(&mut bytes).unwrap();
+    }
+    33u16.put(&mut bytes).unwrap();
+    for i in 0..33 {
+        spot(i).put(&mut bytes).unwrap();
+    }
+    bytes.extend_from_slice(&[0, 0, 0, 0]);
+    assert_eq!(
+        ClientMsg::decode(162, &bytes).unwrap_err(),
+        too_long(33, MAX_DISPLAYS)
+    );
+}
+
+/// Values and bits of a `Scene` this build does not know are read as they came: a newer
+/// headset's mode, curve or flag never ends the session.
+#[test]
+fn a_scene_reads_values_it_does_not_know() {
+    let mut part = scene_of(2, 2);
+    part.mode = 9;
+    part.curve = 200;
+    part.flags = 0xff;
+    part.spots[0].flags = 0xfc;
+    let msg = ClientMsg::Scene { part };
+    assert_eq!(read_client(&client_bytes(&msg)).unwrap(), msg);
+}
+
+/// The largest `Scene` (every list full, every name the longest) fits in a part, and
+/// `Open` with it and the largest `Profiles` still fits in what a PC takes from a
+/// headset before the session (64 KiB).
+#[test]
+fn the_largest_scene_fits() {
+    let mut part = scene_of(MAX_DISPLAYS, state::MAX_OTHER_SPOTS);
+    part.pcs = (1..=state::MAX_OTHER_PCS as u8)
+        .map(|pc| ScenePc {
+            pc,
+            name: "n".repeat(state::MAX_DISPLAY_NAME),
+        })
+        .collect();
+    part.check().unwrap();
+    let msg = ClientMsg::Scene { part: part.clone() };
+    let mut body = Vec::new();
+    msg.put_fields(&mut body).unwrap();
+    assert!(body.len() < 4 * 1024, "{} bytes", body.len());
+    assert_eq!(read_client(&client_bytes(&msg)).unwrap(), msg);
+    let mut headset = headset_state();
+    headset.profiles = Some(Profiles {
+        list: vec![
+            ProfileName {
+                name: "n".repeat(state::MAX_DISPLAY_NAME),
+            };
+            state::MAX_PROFILES
+        ],
+        active: Some(0),
+    });
+    headset.scene = Some(Box::new(part));
+    let open = headset.open().unwrap();
+    let bytes = client_bytes(&open);
+    assert!(bytes.len() < 32 * 1024, "{} bytes", bytes.len());
+    let ClientMsg::Open { parts } = read_client(&bytes).unwrap() else {
+        panic!("not Open")
+    };
+    assert_eq!(HeadsetState::from_open(&parts).unwrap(), headset);
+}
+
+/// `Scene` and the editor's commands take a tail, as every part and kind does: a newer
+/// peer's fields at their end (a monitor's roll, say) are skipped. `Place` read without
+/// its last field, `preview`, is no preview.
+#[test]
+fn the_editors_messages_take_a_tail() {
+    let msg = ClientMsg::Scene {
+        part: scene_example(),
+    };
+    for n in [1, 4, 300] {
+        let bytes = with_tail(&client_bytes(&msg), &tail(n));
+        assert_eq!(read_client(&bytes).unwrap(), msg);
+    }
+    let mut headset = headset_state();
+    headset.scene = Some(Box::new(scene_example()));
+    let ClientMsg::Open { mut parts } = headset.open().unwrap() else {
+        panic!("not Open")
+    };
+    let at = parts.iter().position(|p| p.tag == 162).unwrap();
+    assert_eq!(at, parts.len() - 1, "after Profiles");
+    parts[at].body.extend_from_slice(&tail(9));
+    assert_eq!(HeadsetState::from_open(&parts).unwrap(), headset);
+
+    let place = |preview| Command::Place {
+        pc: 0,
+        id: DisplayId(3),
+        seen: 7,
+        at: None,
+        distance: Some(1_000),
+        width: None,
+        preview,
+    };
+    for preview in [false, true] {
+        let command = HostMsg::command(ReqId(2), place(preview));
+        let bytes = with_tail(&host_bytes(&command), &tail(5));
+        assert_eq!(read_host(&bytes).unwrap(), command);
+    }
+    // Without `preview` (the payload ends right before it): false.
+    let full = host_bytes(&HostMsg::command(ReqId(2), place(true)));
+    let mut cut = full[..full.len() - 1].to_vec();
+    let len = u32::from_le_bytes(cut[1..5].try_into().unwrap()) - 1;
+    cut[1..5].copy_from_slice(&len.to_le_bytes());
+    assert_eq!(
+        read_host(&cut).unwrap(),
+        HostMsg::command(ReqId(2), place(false))
+    );
+    for command in [Command::Curve { curve: 1 }, Command::Radius { radius: 900 }] {
+        let command = HostMsg::command(ReqId(3), command);
+        let bytes = with_tail(&host_bytes(&command), &tail(3));
+        assert_eq!(read_host(&bytes).unwrap(), command);
+    }
+}
+
+/// The editor's numbers: the part, its commands in the arrangement's area, its error
+/// codes, the headset's feature; an older reader knows none of them and goes on.
+#[test]
+fn the_editors_numbers() {
+    use crate::state::caps;
+    assert_eq!(
+        ClientMsg::Scene {
+            part: scene_example()
+        }
+        .wire_tag(),
+        162
+    );
+    let place = Command::Place {
+        pc: 0,
+        id: DisplayId(1),
+        seen: 0,
+        at: None,
+        distance: None,
+        width: None,
+        preview: false,
+    };
+    let kinds = [
+        place.wire_tag(),
+        Command::Curve { curve: 0 }.wire_tag(),
+        Command::Radius { radius: 1 }.wire_tag(),
+    ];
+    assert_eq!(kinds, [59, 60, 61]);
+    assert!(kinds.iter().all(|k| request::area::LAYOUT.contains(k)));
+    assert_eq!(
+        (ErrorCode::BUSY.code(), ErrorCode::STALE.code()),
+        (401, 402)
+    );
+    assert_eq!(ErrorCode::from_code(401), ErrorCode::BUSY);
+    assert_eq!(ErrorCode::from_code(402), ErrorCode::STALE);
+    assert_eq!(ErrorCode::from_code(403), ErrorCode::OTHER);
+    assert_eq!(caps::headset::SCENE, Feature(80));
+    // A reader that does not know the part skips it, and reads on.
+    let mut buf = with_tail(
+        &framed(250, &[]),
+        &client_bytes(&ClientMsg::Scene {
+            part: scene_example(),
+        })[5..],
+    );
+    ClientMsg::Ping { seq: 1 }.write(&mut buf).unwrap();
+    assert_eq!(
+        client_read(&mut buf.as_slice()).unwrap(),
+        ClientMsg::Ping { seq: 1 }
+    );
 }

@@ -14,7 +14,7 @@
 
 use crate::Codec;
 use crate::state::{DisplayId, ErrorCode, MAX_DETAIL, MAX_DISPLAY_NAME, MAX_DISPLAYS, Mode};
-use crate::wire::{Reader, Wire, WireError, wire_enum};
+use crate::wire::{Reader, Wire, WireError, wire_enum, wire_struct};
 
 /// Longest path in [`Outcome::Saved`], in bytes: a path on Linux.
 pub const MAX_PATH: usize = 4096;
@@ -85,6 +85,24 @@ wire_enum! {
     }
 }
 
+wire_struct! {
+    /// Where to put a monitor's centre, in hundredths of a degree in the frame of the
+    /// arrangement, as a [`crate::state::Spot`] says it: right and up above 0.
+    #[derive(Debug, Clone, Copy, PartialEq, Eq)]
+    pub struct Angles {
+        pub yaw: i32,
+        pub pitch: i32,
+    }
+}
+
+impl Angles {
+    /// Whether the headset can put a monitor there: across within ±180°, up or down
+    /// within ±90° (else it answers `BAD_ARGUMENT`).
+    pub fn in_range(&self) -> bool {
+        self.yaw.abs() <= 18_000 && self.pitch.abs() <= 9_000
+    }
+}
+
 wire_enum! {
     message
     /// What the PC (its tray, and later `prostir ctl` and hotkeys) asks the headset to
@@ -127,6 +145,40 @@ wire_enum! {
         /// "Locked" on or off: the monitors stay where they are, and taking one moves
         /// nothing (from 0.2.0 step 8; an older headset answers `UNSUPPORTED`).
         58 => Lock { on: bool },
+        /// "Put it here" from the PC's editor: monitor `id` of the PC asking (`pc` 0) or
+        /// of another PC (`pc` as the asking PC's [`crate::state::Scene`] numbers it),
+        /// its centre `at`, its `distance` from the eye (mm; with no `width` it keeps
+        /// the size it looks), its `width` (mm; the distance kept). None of them: `Done`
+        /// with nothing changed. The headset puts it the way a hand does (its limits,
+        /// not inside another, sticking to a neighbour), then sends the `Scene` and
+        /// answers; where it ended up is in the `Scene`. `UNKNOWN_DISPLAY` for a monitor
+        /// it does not have, `BAD_ARGUMENT` for a value out of range, `BUSY` while the
+        /// monitor is in a hand or cinema mode is on, `STALE` when the monitor was
+        /// moved in the headset after `Scene` number `seen` (by a hand, a profile,
+        /// another PC; not by this PC's commands). Only to a headset with feature 80.
+        59 => Place {
+            pc: u8,
+            id: DisplayId,
+            seen: u32,
+            at: Option<Angles>,
+            distance: Option<u32>,
+            width: Option<u32>,
+            /// While the person still drags it: show it there for now, without saving
+            /// it or moving the PC's desktop. True only to a headset that names a
+            /// capability for it (none yet); any other headset answers such a `Place`
+            /// `UNSUPPORTED` and moves nothing. Missing: false.
+            #[wire(late)]
+            preview: bool,
+        },
+        /// The curve of the monitors (see [`crate::state::scene::curve`]; another value
+        /// `BAD_ARGUMENT`, a headset that shows no curved monitors `UNSUPPORTED`). Only to
+        /// a headset with feature 80.
+        60 => Curve { curve: u8 },
+        /// The distance of the whole arrangement, mm: everything grows or shrinks about
+        /// the eye and looks the same. The headset keeps every monitor within its
+        /// limits, cutting the change short where it must, and answers `Done` once the
+        /// `Scene` shows what came of it. Only to a headset with feature 80.
+        61 => Radius { radius: u32 },
     }
 }
 
@@ -294,6 +346,7 @@ mod tests {
             (Request::DetachWindow.kind(), area::WINDOWS),
             (Command::Recenter.kind(), area::LAYOUT),
             (Command::ShowMouse.kind(), area::INPUT),
+            (Command::Radius { radius: 1 }.kind(), area::LAYOUT),
         ] {
             assert!(area.contains(&kind), "kind {kind}");
         }
@@ -303,9 +356,45 @@ mod tests {
         );
     }
 
+    /// `Place` with every set of what it may leave as it is, and with a monitor of
+    /// another PC.
+    #[test]
+    fn place_round_trips_with_every_choice() {
+        let at = Angles {
+            yaw: -17_999,
+            pitch: 9_000,
+        };
+        assert!(at.in_range());
+        assert!(!Angles { yaw: 18_001, ..at }.in_range());
+        assert!(
+            !Angles {
+                pitch: -9_001,
+                ..at
+            }
+            .in_range()
+        );
+        for bits in 0..16u8 {
+            let c = Command::Place {
+                pc: bits % 3,
+                id: DisplayId(u32::from(bits)),
+                seen: u32::MAX - u32::from(bits),
+                at: (bits & 1 != 0).then_some(at),
+                distance: (bits & 2 != 0).then_some(1_250),
+                width: (bits & 4 != 0).then_some(600),
+                preview: bits & 8 != 0,
+            };
+            let asked = Asked::Known(c);
+            let bytes = encode(&asked).unwrap();
+            assert_eq!(bytes[0], 59);
+            assert_eq!(decode::<Asked<Command>>(&bytes).unwrap(), asked);
+        }
+    }
+
     #[test]
     fn commands_and_outcomes_round_trip() {
         for c in [
+            Command::Curve { curve: 2 },
+            Command::Radius { radius: 6_000 },
             Command::Recenter,
             Command::Profile {
                 name: "Робота".into(),

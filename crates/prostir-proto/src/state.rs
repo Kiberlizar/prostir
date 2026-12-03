@@ -152,13 +152,17 @@ impl ErrorCode {
     pub const SOUND: Self = Self(300);
     /// The headset has no profile of that name.
     pub const NO_SUCH_PROFILE: Self = Self(400);
+    /// Not now: the monitor is in a hand, or cinema mode is on (see [`Scene`]).
+    pub const BUSY: Self = Self(401);
+    /// The monitor was moved in the headset after the [`Scene`] the PC went by.
+    pub const STALE: Self = Self(402);
     /// No active window on the PC.
     pub const NO_WINDOW: Self = Self(500);
     /// Every code this build knows, by area (see `PROTOCOL.md`, "Numbers"): 0..99
     /// common ones, 100.. displays and video, 200.. input, 300.. sound, 400.. the
     /// arrangement, 500.. windows, 600.. several PCs, 700.. diagnostics.
-    const KNOWN: [u16; 17] = [
-        0, 1, 2, 3, 4, 100, 101, 102, 103, 104, 105, 106, 107, 200, 300, 400, 500,
+    const KNOWN: [u16; 19] = [
+        0, 1, 2, 3, 4, 100, 101, 102, 103, 104, 105, 106, 107, 200, 300, 400, 401, 402, 500,
     ];
 
     /// The code `n`, or [`ErrorCode::OTHER`] for one this build does not know.
@@ -260,6 +264,9 @@ pub mod caps {
         /// Sends its microphone as an up stream.
         pub const MIC: Feature = Feature(61);
         // 62 and 63 are reserved (see `RESERVED_HEADSET_FEATURES`).
+        /// The arrangement from the PC: sends [`crate::state::Scene`], takes the
+        /// commands `Place`, `Curve` and `Radius`.
+        pub const SCENE: Feature = Feature(80);
         /// Shows window panels.
         pub const WINDOWS: Feature = Feature(100);
     }
@@ -988,6 +995,209 @@ impl ScaleAuto {
     }
 }
 
+/// Most monitors of other PCs in a [`Scene`].
+pub const MAX_OTHER_SPOTS: usize = 32;
+/// Most other PCs a [`Scene`] names.
+pub const MAX_OTHER_PCS: usize = 16;
+/// The widest angle across in a [`Scene`] (a `yaw`), in hundredths of a degree: 360°.
+pub const MAX_YAW: i32 = 36_000;
+/// The steepest angle up or down in a [`Scene`] (a `pitch`, the frame's `tilt`): 90°.
+pub const MAX_PITCH: i32 = 9_000;
+/// The most a monitor is turned or leaned from facing the eye, in a [`Scene`]: 180°.
+pub const MAX_TURN: i32 = 18_000;
+
+/// The values of a [`Scene`]: what its soft numbers and bits mean. A value or a bit a
+/// reader does not know is read as it is (the PC shows it as "another" and does not
+/// offer it), never refused.
+pub mod scene {
+    /// [`super::Scene::mode`], as `Command::Preset` numbers them.
+    pub mod mode {
+        /// "Around me": the monitors on a circle around the eye.
+        pub const AROUND: u8 = 0;
+        /// "Wall": on a flat wall in front.
+        pub const WALL: u8 = 1;
+        /// "Lying down": the frame tilted up.
+        pub const LYING: u8 = 2;
+    }
+
+    /// [`super::Scene::curve`], as `Command::Curve` numbers them.
+    pub mod curve {
+        pub const FLAT: u8 = 0;
+        pub const GENTLE: u8 = 1;
+        pub const STRONG: u8 = 2;
+    }
+
+    /// Bits of [`super::Scene::flags`].
+    pub mod flags {
+        /// "Follow the head".
+        pub const FOLLOW: u8 = 1;
+        /// Cinema mode.
+        pub const CINEMA: u8 = 1 << 1;
+        /// "Locked".
+        pub const LOCKED: u8 = 1 << 2;
+        /// A hand moves a monitor now: more `Scene`s are coming.
+        pub const MOVING: u8 = 1 << 3;
+        /// The headset shows curved monitors (`Command::Curve` does something).
+        pub const CURVES: u8 = 1 << 4;
+    }
+
+    /// Bits of [`super::Spot::flags`].
+    pub mod spot {
+        /// In a hand now.
+        pub const HELD: u8 = 1;
+        /// Not shown: no picture, or it did not fit.
+        pub const HIDDEN: u8 = 1 << 1;
+    }
+}
+
+wire_struct! {
+    /// Where a monitor stands around the user, in the frame of the arrangement (the eye
+    /// and "straight ahead" the arrangement keeps, which "Recenter" and following the
+    /// head move with the monitors in it). Angles in hundredths of a degree, lengths in
+    /// millimetres.
+    #[derive(Debug, Clone, Copy, PartialEq, Eq)]
+    pub struct Spot {
+        pub id: DisplayId,
+        /// Where its centre is, as the eye sees it: right and up above 0.
+        pub yaw: i32,
+        pub pitch: i32,
+        /// From the eye to its centre.
+        pub distance: u32,
+        pub width: u32,
+        pub height: u32,
+        /// How far it is turned (about its upright axis) and leaned (about its
+        /// across axis) from facing the eye: not 0 on a wall or lying down.
+        pub turn: i32,
+        pub lean: i32,
+        /// The radius it is curved with as the headset shows it; 0: flat.
+        pub bend: u32,
+        /// See [`scene::spot`].
+        pub flags: u8,
+    }
+}
+
+wire_struct! {
+    /// Another PC with a session to the same headset, as a [`Scene`] names it.
+    #[derive(Debug, Clone, PartialEq, Eq)]
+    pub struct ScenePc {
+        /// The headset's number for it (not 0), the same while the headset app runs.
+        pub pc: u8,
+        /// Its name, as in its `PcInfo`.
+        #[wire(max = MAX_DISPLAY_NAME)]
+        pub name: String,
+    }
+}
+
+wire_struct! {
+    /// A monitor of another PC in a [`Scene`]: the PC by the headset's number for it.
+    #[derive(Debug, Clone, Copy, PartialEq, Eq)]
+    pub struct OtherSpot {
+        pub pc: u8,
+        pub spot: Spot,
+    }
+}
+
+wire_struct! {
+    /// How the monitors stand around the user, and the arrangement's settings (a part,
+    /// from a headset with feature 80): what the PC's editor shows. Each PC gets its own:
+    /// its monitors in `spots`, those of the other PCs in `others`. Sent in `Open`, after
+    /// every change once it has settled, while a hand moves a monitor at most 5 times a
+    /// second, and for a command of the PC before its reply.
+    #[derive(Debug, Clone, Default, PartialEq, Eq)]
+    pub struct Scene {
+        /// Changes of the arrangement in the headset this session, counted from 1.
+        pub seq: u32,
+        /// The PC's command this change answers; 0 for a change of the headset's own.
+        pub ask: u32,
+        /// See [`scene::mode`].
+        pub mode: u8,
+        /// See [`scene::curve`].
+        pub curve: u8,
+        /// See [`scene::flags`].
+        pub flags: u8,
+        /// The arrangement's distance (its circle's radius, or to the wall), mm.
+        pub radius: u32,
+        /// How far its frame is tilted up (lying down), hundredths of a degree.
+        pub tilt: i32,
+        /// The headset's limits of a monitor's distance and width, mm, so the PC's
+        /// sliders end where the headset's do.
+        pub near: u32,
+        pub far: u32,
+        pub width_min: u32,
+        pub width_max: u32,
+        /// The monitors of the PC it goes to: its virtual monitors and the displays of
+        /// it the headset shows (no window panels), each once.
+        #[wire(max = MAX_DISPLAYS)]
+        pub spots: Vec<Spot>,
+        /// The other PCs `others` name.
+        #[wire(max = MAX_OTHER_PCS)]
+        pub pcs: Vec<ScenePc>,
+        /// The monitors of the other PCs.
+        #[wire(max = MAX_OTHER_SPOTS)]
+        pub others: Vec<OtherSpot>,
+    }
+}
+
+impl Spot {
+    fn check(&self) -> Result<(), WireError> {
+        if self.distance == 0 || self.width == 0 || self.height == 0 {
+            return Err(WireError::Invalid("a monitor of no size or at no distance"));
+        }
+        if self.yaw.abs() > MAX_YAW
+            || self.pitch.abs() > MAX_PITCH
+            || self.turn.abs() > MAX_TURN
+            || self.lean.abs() > MAX_TURN
+        {
+            return Err(WireError::Invalid("an angle of a monitor out of range"));
+        }
+        Ok(())
+    }
+}
+
+impl Scene {
+    /// Each monitor once (of this PC by its number, of another by the PC and the
+    /// number), every other PC named once and not 0, sizes and distances above 0,
+    /// angles within their range, limits that are a range.
+    pub fn check(&self) -> Result<(), WireError> {
+        if self.radius == 0 {
+            return Err(WireError::Invalid("an arrangement at no distance"));
+        }
+        if self.tilt.abs() > MAX_PITCH {
+            return Err(WireError::Invalid("a tilt out of range"));
+        }
+        if self.near == 0 || self.near >= self.far {
+            return Err(WireError::Invalid("distance limits that are no range"));
+        }
+        if self.width_min == 0 || self.width_min >= self.width_max {
+            return Err(WireError::Invalid("width limits that are no range"));
+        }
+        for (i, s) in self.spots.iter().enumerate() {
+            s.check()?;
+            if self.spots[..i].iter().any(|t| t.id == s.id) {
+                return Err(WireError::Repeated(s.id.0));
+            }
+        }
+        for (i, p) in self.pcs.iter().enumerate() {
+            if p.pc == 0 || self.pcs[..i].iter().any(|q| q.pc == p.pc) {
+                return Err(WireError::Invalid("another PC numbered 0 or twice"));
+            }
+        }
+        for (i, o) in self.others.iter().enumerate() {
+            o.spot.check()?;
+            if !self.pcs.iter().any(|p| p.pc == o.pc) {
+                return Err(WireError::Invalid("a monitor of a PC that is not named"));
+            }
+            if self.others[..i]
+                .iter()
+                .any(|t| t.pc == o.pc && t.spot.id == o.spot.id)
+            {
+                return Err(WireError::Repeated(o.spot.id.0));
+            }
+        }
+        Ok(())
+    }
+}
+
 /// A part of the state inside `Snapshot` or `Open`: the tag of the message it is, and
 /// the message's payload, so it is read by the same code as that message on its own.
 /// A part a reader does not know is skipped.
@@ -1162,10 +1372,13 @@ pub struct HeadsetState {
     pub up: std::collections::BTreeMap<UpKind, UpState>,
     /// The profiles saved in the headset (from 0.2.0 step 7.10).
     pub profiles: Option<Profiles>,
+    /// How the monitors stand (from a headset with feature 80); boxed, as the largest
+    /// part, so the state stays small to move about.
+    pub scene: Option<Box<Scene>>,
 }
 
 /// Tags of the headset's parts, in the order they go.
-const HEADSET_PARTS: &[u8] = &[111, 122, 112, 113, 114, 150, 151, 161];
+const HEADSET_PARTS: &[u8] = &[111, 122, 112, 113, 114, 150, 151, 161, 162];
 
 impl HeadsetState {
     /// Whether messages with `tag` are parts of the headset's state.
@@ -1190,6 +1403,7 @@ impl HeadsetState {
         out.extend(self.volume.map(|part| M::Volume { part }));
         out.extend(self.up.values().map(|part| M::UpState { part: *part }));
         out.extend(self.profiles.clone().map(|part| M::Profiles { part }));
+        out.extend(self.scene.as_deref().cloned().map(|part| M::Scene { part }));
         out
     }
 
@@ -1225,6 +1439,7 @@ impl HeadsetState {
                 self.up.insert(part.kind, part);
             }
             M::Profiles { part } => self.profiles = Some(part),
+            M::Scene { part } => self.scene = Some(Box::new(part)),
             other => return Some(other),
         }
         None
