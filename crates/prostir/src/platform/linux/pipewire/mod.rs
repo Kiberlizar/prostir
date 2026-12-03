@@ -63,6 +63,32 @@ const FIRST_WORD: Duration = Duration::from_secs(3);
 /// 0.3.65) do not name it, and a PipeWire that does not know it leaves it be.
 const ASYNC: StreamFlags = StreamFlags::from_bits_retain(1 << 10);
 
+/// A loop entered by its thread for as long as this lives, not only while it iterates.
+///
+/// PipeWire calls a stream's `process` from its realtime thread by asking the stream's
+/// loop to run it; PipeWire 1.0 (Ubuntu 24.04) runs it right there, on the realtime
+/// thread, whenever no thread has the loop entered, as between two `iterate`s. The
+/// callbacks would then run beside the loop's own thread, on the same state (a
+/// `RefCell` borrowed twice aborts the app). Entered for good, every call waits for
+/// the loop's thread.
+pub(super) struct Entered<'a>(&'a pw::loop_::Loop);
+
+impl<'a> Entered<'a> {
+    /// Enters `lp` from this thread, the one that iterates it.
+    pub(super) fn new(lp: &'a pw::loop_::Loop) -> Self {
+        // SAFETY: left once in `drop`, on this thread (the guard is not `Send`).
+        unsafe { lp.enter() };
+        Self(lp)
+    }
+}
+
+impl Drop for Entered<'_> {
+    fn drop(&mut self) {
+        // SAFETY: entered in `new`, on this thread.
+        unsafe { self.0.leave() };
+    }
+}
+
 /// How long dropping a feed waits for its thread to end (a driver that hangs in a
 /// call holds it): then it is left behind, said once in the log.
 const STOP_WAIT: Duration = Duration::from_secs(2);
@@ -629,6 +655,8 @@ fn run(setup: Setup, hear: mpsc::Receiver<Say>) {
         Ok(m) => m,
         Err(e) => return fail(format!("no PipeWire loop: {e}")),
     };
+    // Dropped after everything below that calls back (dropped earlier, made later).
+    let _entered = Entered::new(main.loop_());
     let context = match pw::context::ContextRc::new(&main, None) {
         Ok(c) => c,
         Err(e) => return fail(format!("no PipeWire context: {e}")),

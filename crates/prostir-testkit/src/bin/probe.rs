@@ -5,7 +5,8 @@
 //! Usage: prostir-probe [HOST:PORT] [SECONDS] [DIR]
 //!
 //! `PROBE_SEND=detach|here:N|shot:N|close:N|find|mouse:N` sends one request after
-//! two seconds.
+//! two seconds. `PROBE_CURSOR=1` (a headset trusted already) says it draws the pointer
+//! itself, as the Quest app does: the pictures leave it out.
 
 use std::collections::HashMap;
 use std::io::{BufWriter, Write};
@@ -82,7 +83,17 @@ fn main() -> Result<()> {
         println!("pairing: type {} {} on the PC", &code[..3], &code[3..]);
         code
     };
-    let mut headset = match FakeHeadset::connect(addr, &mut keys, Some(&mut code)) {
+    let connected = if std::env::var_os("PROBE_CURSOR").is_some() {
+        let mut state = FakeHeadset::state();
+        if let Some(caps) = &mut state.caps {
+            caps.features
+                .push(prostir_proto::state::caps::headset::CURSOR);
+        }
+        FakeHeadset::connect_saying(addr, &mut keys, &state)
+    } else {
+        FakeHeadset::connect(addr, &mut keys, Some(&mut code))
+    };
+    let mut headset = match connected {
         Ok(h) => h,
         Err(ConnectError::Incompatible { protocol, app }) => {
             println!("PC speaks protocol v{protocol} (app {app}): update one side");
