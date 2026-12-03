@@ -101,11 +101,16 @@ pub fn header(ctx: &Ctx) -> String {
         env!("CARGO_PKG_VERSION"),
         std::env::consts::ARCH
     );
-    out.push_str(
-        "Nothing about this Mac is sent anywhere: the report names neither the computer nor\n\
-         its user, and the only thing that leaves it is one Prostir discovery packet on the\n\
-         local network (see Network).\n",
-    );
+    out.push_str(if super::send::enabled() {
+        "The report names neither the computer nor its user. Only this report (and the\n\
+         video, if one was recorded) is sent to the author of Prostir, and only after\n\
+         pressing «Надіслати» (Send); besides, one Prostir discovery packet goes on the local network\n\
+         (see Network).\n"
+    } else {
+        "The report names neither the computer nor its user. This build sends nothing; the\n\
+         only thing that leaves this Mac is one Prostir discovery packet on the local\n\
+         network (see Network).\n"
+    });
     out.push_str(if ctx.app {
         "Started as the app (Prostir Probe.app): the permissions are the app's own.\n"
     } else {
