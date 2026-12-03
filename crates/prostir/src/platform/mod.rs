@@ -137,6 +137,11 @@ pub use signals::quit_on_signals as on_quit_request;
 #[cfg(unix)]
 pub mod sockets;
 
+// The sockets' watcher, which holds them while the full program does not run (the
+// rules of when it starts it are `crate::wake`'s).
+#[cfg(unix)]
+pub mod watcher;
+
 // The lock file of the one Prostir of a user.
 #[cfg(unix)]
 mod lock;
