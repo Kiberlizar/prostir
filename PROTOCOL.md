@@ -1970,7 +1970,8 @@ where a monitor is in a `Scene`.
   `height / 2` along its up axis;
 - with `bend` above 0 (at least `width / 2`; 1 mm less is taken, as the radius and the
   width are rounded to millimetres apart, and a reader takes the radius as at least
-  `width / 2`), its picture lies on a cylinder of that
+  `width / 2`; the current headset draws it at least `width / sqrt(3)`, so the arc
+  spans at most 120°), its picture lies on a cylinder of that
   radius whose axis is along its up axis: the arc through its two upright edges, behind
   the rectangle, its middle `bend - sqrt(bend^2 - (width / 2)^2)` behind the centre
   against the normal.

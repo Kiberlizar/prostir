@@ -677,7 +677,9 @@ fn line_up_rows<K: Copy + Ord>(
 
 /// The pairs of monitors [`line_up`] keeps glued, the one of the row nearer the main
 /// one first: what it closes the seam of rather than pushing apart (see the module's
-/// description). For tests and reports: whether a nudge changed this decision.
+/// description). For tests and reports: whether a nudge changed this decision. Flat, as
+/// [`line_up`] (its callers compare with that); with a curve the pairs
+/// [`line_up_keeping`] kept are what it gives in `kept`.
 #[doc(hidden)]
 pub fn glued_pairs<K: Copy + Ord>(
     all: &[Monitor<K>],

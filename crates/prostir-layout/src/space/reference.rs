@@ -7,6 +7,15 @@
 //! across both than half a millimetre: a difference from [`super::cut`] counts only
 //! where this gives the same answer made a twentieth of a millimetre smaller and larger,
 //! and with lines ten times closer together.
+//!
+//! Where it is blind: a line within about 1e-6 of the other's axis or plane counts as
+//! along it, and a cut is found only as a sign change between two neighbouring lines;
+//! at angles a little larger, up to some 1e-3, the place a line goes through the other
+//! moves metres from one line to the next, and a cut can fall between lines. A line
+//! within `ON` (0.05 mm) of the other counts as on it. A cut less than about a tenth of a
+//! millimetre across both may be missed. The random pairs of `space::exact` meet none
+//! of these that the checks above do not catch; the desks of the headset's tests ask
+//! only for cuts deeper than a millimetre.
 
 use glam::DVec3;
 

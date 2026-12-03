@@ -2857,9 +2857,10 @@ fn a_spot_gives_its_corners() {
     assert!(near(m, [0.0, 0.0, -2.0 - (1.0 - 0.75f64.sqrt())]), "{m:?}");
 }
 
-/// A curved monitor as the headset makes it (its radius at least half its width times
-/// 1.001, in metres as `f32`) and rounds it to millimetres: every such `Spot` is taken,
-/// also where the rounding makes twice the radius a millimetre short of the width.
+/// A curved monitor at the least radius a reader takes (half its width, times 1.001 as
+/// headsets before 0.2.0 drew it; the current one draws at least `width / sqrt(3)`), in
+/// metres as `f32`, rounded to millimetres: every such `Spot` is taken, also where the
+/// rounding makes twice the radius a millimetre short of the width.
 #[test]
 fn a_curve_rounded_to_millimetres_is_taken() {
     let mut short = 0;
