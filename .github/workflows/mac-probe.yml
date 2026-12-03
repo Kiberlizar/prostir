@@ -1,7 +1,8 @@
 name: Mac probe
 
-# The one-off macOS probe (crates/prostir-mac-probe): built as one program for both
-# processors and zipped with its instructions, then checked with clippy on macOS. A workflow
+# The one-off macOS probe (crates/prostir-mac-probe): built as one app, Prostir
+# Probe.app, for both processors and zipped with its instructions, then checked with
+# clippy on macOS. A workflow
 # of its own because GitHub filters paths per workflow, not per job: the PC's CI
 # should not run for the probe, nor the probe for the PC. Only when the probe changes,
 # or by hand.
@@ -38,19 +39,41 @@ jobs:
         run: cargo build -p prostir-mac-probe --release --locked --target aarch64-apple-darwin
       - name: Build, Intel
         run: cargo build -p prostir-mac-probe --release --locked --target x86_64-apple-darwin
-      # One file for both processors. Signed ad hoc again after joining them: Apple
-      # silicon runs no unsigned code, and the person running it has no developer tools.
-      # The zip keeps the program executable (an artifact by itself would not).
-      - name: Universal program, zipped
+      # The app, Prostir Probe.app: one program for both processors, the Info.plist of
+      # the crate with the workspace's version, and Prostir's icon. Signed ad hoc as a
+      # whole after it is put together: Apple silicon runs no unsigned code, and the
+      # person running it has no developer tools. ditto keeps what a bundle needs (the
+      # executable bit, the signature); an artifact by itself would not.
+      - name: App bundle, zipped
         run: |
-          mkdir -p dist/prostir-mac-probe
-          lipo -create -output dist/prostir-mac-probe/prostir-mac-probe \
+          set -euo pipefail
+          crate=crates/prostir-mac-probe
+          version=$(sed -n '/^\[workspace.package\]/,/^\[/s/^version = "\(.*\)"/\1/p' Cargo.toml)
+          test -n "$version"
+          app="dist/prostir-mac-probe/Prostir Probe.app"
+          mkdir -p "$app/Contents/MacOS" "$app/Contents/Resources"
+          lipo -create -output "$app/Contents/MacOS/prostir-mac-probe" \
             target/aarch64-apple-darwin/release/prostir-mac-probe \
             target/x86_64-apple-darwin/release/prostir-mac-probe
-          codesign --force --sign - dist/prostir-mac-probe/prostir-mac-probe
-          lipo -info dist/prostir-mac-probe/prostir-mac-probe
-          cp crates/prostir-mac-probe/README.uk.md dist/prostir-mac-probe/
-          cd dist && zip -r prostir-mac-probe.zip prostir-mac-probe
+          lipo -info "$app/Contents/MacOS/prostir-mac-probe"
+          sed "s/@VERSION@/$version/g" "$crate/macos/Info.plist" > "$app/Contents/Info.plist"
+          plutil -lint "$app/Contents/Info.plist"
+          # The icon from the 512 px one: every size up to 512, and the @2x ones that
+          # fit within it.
+          iconset=dist/AppIcon.iconset
+          mkdir -p "$iconset"
+          for size in 16 32 128 256 512; do
+            sips -z "$size" "$size" "$crate/macos/icon-512.png" --out "$iconset/icon_${size}x${size}.png" >/dev/null
+            double=$((size * 2))
+            if [ "$double" -le 512 ]; then
+              sips -z "$double" "$double" "$crate/macos/icon-512.png" --out "$iconset/icon_${size}x${size}@2x.png" >/dev/null
+            fi
+          done
+          iconutil -c icns "$iconset" -o "$app/Contents/Resources/AppIcon.icns"
+          codesign --force --deep --sign - "$app"
+          codesign --verify --deep --verbose=2 "$app"
+          cp "$crate/README.uk.md" dist/prostir-mac-probe/
+          ditto -c -k --keepParent dist/prostir-mac-probe dist/prostir-mac-probe.zip
       - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
         with:
           name: prostir-mac-probe

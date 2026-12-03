@@ -11,6 +11,7 @@
 use std::ffi::{c_int, c_void};
 use std::panic::{self, AssertUnwindSafe};
 use std::ptr::{self, NonNull};
+use std::sync::atomic::{AtomicU32, Ordering};
 use std::sync::{Arc, Mutex};
 use std::thread;
 use std::time::{Duration, Instant};
@@ -40,19 +41,19 @@ use objc2_video_toolbox::{
     kVTVideoEncoderSpecification_RequireHardwareAcceleratedVideoEncoder,
 };
 
+use super::Ctx;
 use super::capture::{Stream, find_display, frame_image, frame_status, video_config};
 use super::report::Outcome;
 use super::system::pixel_size;
 use super::util::{SendBox, fourcc, mean_worst};
 use super::vdisplay::{Spec, VirtualDisplay};
-use super::{Ctx, write_beside};
 
 /// Frames a second fed to the encoder.
 const FPS: i32 = 60;
 /// The bit rate asked for, bits a second: plenty for a desktop at 4K.
 const BIT_RATE: i32 = 30_000_000;
 /// The saved video's file name, next to the report.
-const VIDEO_FILE: &str = "prostir-mac-probe-video.h265";
+pub const VIDEO_FILE: &str = "prostir-mac-probe-video.h265";
 /// An Annex B start code, which precedes each NAL unit in a raw .h265 stream.
 const START_CODE: [u8; 4] = [0, 0, 0, 1];
 
@@ -124,15 +125,15 @@ fn status_text(status: i32) -> String {
 }
 
 #[derive(Default)]
-struct EncState {
+pub struct EncState {
     /// When each frame went in, by its number.
     sent: Vec<Instant>,
     /// How long the first frame took: it pays for whatever the encoder still sets up.
     first_ms: Option<f64>,
     /// How long each later frame took, in the order they came out.
-    ms: Vec<f64>,
+    pub ms: Vec<f64>,
     bytes: u64,
-    out_frames: u32,
+    pub out_frames: u32,
     dropped: u32,
     first_error: Option<i32>,
     /// The stream as Annex B, when it is being kept.
@@ -278,7 +279,7 @@ fn append_annexb(out: &mut Vec<u8>, sample: &CMSampleBuffer) {
 }
 
 /// A hardware compression session and what its frames did.
-struct Encoder {
+pub struct Encoder {
     session: CFRetained<VTCompressionSession>,
     state: Arc<Mutex<EncState>>,
     next: usize,
@@ -293,7 +294,7 @@ impl Drop for Encoder {
 }
 
 impl Encoder {
-    fn new(
+    pub fn new(
         codec: CMVideoCodecType,
         (w, h): (usize, usize),
         low_latency: bool,
@@ -413,7 +414,7 @@ impl Encoder {
     }
 
     /// Waits for every frame and gives what came out.
-    fn finish(&self) -> EncState {
+    pub fn finish(&self) -> EncState {
         // SAFETY: a valid session; an invalid time means all frames.
         let _ = unsafe { self.session.complete_frames(kCMTimeInvalid) };
         match self.state.lock() {
@@ -427,10 +428,12 @@ impl Encoder {
 type Latest = Arc<Mutex<Option<SendBox<CFRetained<CVPixelBuffer>>>>>;
 
 /// Where frames come from.
-enum Source {
+pub enum Source {
     Captured {
         latest: Latest,
         stream: Stream,
+        /// How many frames with new content the capture gave.
+        new_frames: Arc<AtomicU32>,
         _display: VirtualDisplay,
     },
     Made(Vec<CFRetained<CVPixelBuffer>>),
@@ -448,13 +451,23 @@ impl Source {
 /// A virtual display being captured, its latest frame kept for the encoder.
 /// With `save_video` the pointer is left out of the frames: the video is shared.
 fn captured_source(save_video: bool) -> Result<(Source, (usize, usize)), String> {
-    let display = VirtualDisplay::ready(Spec::hidpi_1080(51))?;
+    capture_display(VirtualDisplay::ready(Spec::hidpi_1080(51))?, save_video)
+}
+
+/// `display` being captured, its latest frame kept for the encoder; with
+/// `hide_cursor` the pointer is left out of the frames. The size is in pixels.
+pub fn capture_display(
+    display: VirtualDisplay,
+    hide_cursor: bool,
+) -> Result<(Source, (usize, usize)), String> {
     let sc_display = find_display(display.id, Duration::from_secs(5))?;
     let size = pixel_size(display.id).unwrap_or((3840, 2160));
     let latest: Latest = Arc::new(Mutex::new(None));
     let sink = Arc::clone(&latest);
+    let new_frames = Arc::new(AtomicU32::new(0));
+    let counter = Arc::clone(&new_frames);
     let config = video_config(display.id);
-    if save_video {
+    if hide_cursor {
         // SAFETY: a plain setter.
         unsafe { config.setShowsCursor(false) };
     }
@@ -466,6 +479,7 @@ fn captured_source(save_video: bool) -> Result<(Source, (usize, usize)), String>
             if frame_status(sample) != Some(SCFrameStatus::Complete) {
                 return;
             }
+            counter.fetch_add(1, Ordering::Relaxed);
             if let (Some(image), Ok(mut slot)) = (frame_image(sample), sink.lock()) {
                 *slot = Some(SendBox(image));
             }
@@ -480,6 +494,7 @@ fn captured_source(save_video: bool) -> Result<(Source, (usize, usize)), String>
         Source::Captured {
             latest,
             stream,
+            new_frames,
             _display: display,
         },
         size,
@@ -545,8 +560,26 @@ fn fill_stripes(buffer: &CVPixelBuffer, (w, h): (usize, usize), shift: usize) {
     }
 }
 
+impl Source {
+    /// Frames with new content the capture gave so far (none for made-up frames).
+    pub fn new_frames(&self) -> u32 {
+        match self {
+            Self::Captured { new_frames, .. } => new_frames.load(Ordering::Relaxed),
+            Self::Made(_) => 0,
+        }
+    }
+
+    /// Ends the capture, if this is one.
+    pub fn stop(self) -> Result<(), String> {
+        match self {
+            Self::Captured { stream, .. } => stream.stop(),
+            Self::Made(_) => Ok(()),
+        }
+    }
+}
+
 /// Feeds `source` to `encoder` at [`FPS`] for `seconds`; the first error, if any.
-fn feed(encoder: &mut Encoder, source: &Source, seconds: f64) -> Option<String> {
+pub fn feed(encoder: &mut Encoder, source: &Source, seconds: f64) -> Option<String> {
     let start = Instant::now();
     let frames = (seconds * f64::from(FPS)) as usize;
     for n in 0..frames {
@@ -574,31 +607,57 @@ fn run(
     seconds: f64,
     keep: bool,
 ) -> (bool, Option<Vec<u8>>) {
-    let session_line = format!("{label}: hardware session, low latency");
-    let mut encoder = match Encoder::new(codec, size, true, keep) {
-        Ok(e) => {
-            out.yes(&session_line, "");
-            e
-        }
-        Err(low_latency_error) => {
-            out.no(&session_line, &low_latency_error);
-            match Encoder::new(codec, size, false, keep) {
-                Ok(e) => {
-                    out.yes(format!("{label}: hardware session without low latency"), "");
-                    e
-                }
-                Err(e) => {
-                    out.no(format!("{label}: hardware session without low latency"), e);
-                    return (false, None);
-                }
-            }
-        }
+    let Some(mut encoder) = open(out, label, codec, size, keep) else {
+        return (false, None);
     };
     let feed_error = feed(&mut encoder, source, seconds);
     let s = encoder.finish();
     if let Some(e) = feed_error {
         out.error(format!("{label}: encoding"), e);
     }
+    let ok = report(out, label, &s, size, seconds);
+    (ok, s.annexb)
+}
+
+/// A hardware session for `codec`, with low-latency rate control when the encoder
+/// takes it; its lines in the report.
+pub fn open(
+    out: &Outcome,
+    label: &str,
+    codec: CMVideoCodecType,
+    size: (usize, usize),
+    keep: bool,
+) -> Option<Encoder> {
+    let session_line = format!("{label}: hardware session, low latency");
+    match Encoder::new(codec, size, true, keep) {
+        Ok(e) => {
+            out.yes(&session_line, "");
+            Some(e)
+        }
+        Err(low_latency_error) => {
+            out.no(&session_line, &low_latency_error);
+            match Encoder::new(codec, size, false, keep) {
+                Ok(e) => {
+                    out.yes(format!("{label}: hardware session without low latency"), "");
+                    Some(e)
+                }
+                Err(e) => {
+                    out.no(format!("{label}: hardware session without low latency"), e);
+                    None
+                }
+            }
+        }
+    }
+}
+
+/// What a run of `seconds` encoded, as lines of the report; whether frames came out.
+pub fn report(
+    out: &Outcome,
+    label: &str,
+    s: &EncState,
+    size: (usize, usize),
+    seconds: f64,
+) -> bool {
     if let Some(status) = s.first_error {
         out.error(format!("{label}: encoded frames"), status_text(status));
     }
@@ -631,7 +690,7 @@ fn run(
             s.bytes / u64::from(s.out_frames.max(1))
         ),
     );
-    (s.out_frames > 0, s.annexb)
+    s.out_frames > 0
 }
 
 pub fn check(ctx: &Ctx, out: &Outcome) {
@@ -698,7 +757,7 @@ pub fn check(ctx: &Ctx, out: &Outcome) {
         );
         hevc_ok |= ok;
         if let Some(bytes) = stream {
-            match write_beside(VIDEO_FILE, &bytes) {
+            match super::write_output(&ctx.out_dir, VIDEO_FILE, &bytes) {
                 Ok(_) => out.yes(
                     "Video saved",
                     format!("{VIDEO_FILE}, {} KB", bytes.len() / 1024),
@@ -722,8 +781,8 @@ pub fn check(ctx: &Ctx, out: &Outcome) {
             "no capture, so no video of the virtual display",
         );
     }
-    if let Some(Source::Captured { stream, .. }) = captured {
-        let _ = stream.stop();
+    if let Some(source) = captured {
+        let _ = source.stop();
     }
     if let Some(source) = &made {
         hevc_ok |= run(

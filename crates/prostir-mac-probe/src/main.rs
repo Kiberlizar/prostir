@@ -1,8 +1,11 @@
 //! A one-off check of a Mac, run once by someone who has one (no headset needed): do
 //! the APIs a macOS part of Prostir would stand on work there, and how well. It makes
-//! virtual displays, captures and encodes one of them, listens to the system's sound
-//! for a second, opens Prostir's ports and moves the pointer, then writes what it found
-//! to `prostir-mac-probe-report.txt` next to itself (and prints the same).
+//! virtual displays (several, in several modes and places), captures and encodes them,
+//! listens to the system's sound and to one program's, lists windows by count and
+//! size, opens Prostir's ports, moves the pointer and, when asked, posts input into a
+//! window of its own; then it writes what it found to `prostir-mac-probe-report.txt`
+//! in `~/Prostir Probe`. Double-clicked as `Prostir Probe.app` it shows plain windows;
+//! from Terminal it prints the same as it goes.
 //!
 //! Each check runs on its own thread with its own time limit, and whatever goes wrong
 //! (an error, a panic, a hang) becomes a line of the report: nobody can run this before

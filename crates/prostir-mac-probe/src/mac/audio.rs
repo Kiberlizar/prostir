@@ -18,18 +18,19 @@ use super::util::fourcc;
 use super::vdisplay::{Spec, VirtualDisplay};
 
 #[derive(Default)]
-struct AudioStats {
-    buffers: u32,
-    frames: i64,
+pub struct AudioStats {
+    pub buffers: u32,
+    pub frames: i64,
     rate: f64,
     channels: u32,
     format: u32,
     bits: u32,
     /// Whether any byte of the sound was not zero (silence is all zeros).
-    heard: bool,
+    pub heard: bool,
 }
 
-fn record(s: &mut AudioStats, sample: &CMSampleBuffer) {
+/// Counts a buffer of sound, and looks at it until something is heard.
+pub fn record(s: &mut AudioStats, sample: &CMSampleBuffer) {
     s.buffers += 1;
     // SAFETY: a valid sample buffer; its format description, when there is one, is an
     // audio one, whose stream description lives as long as it does.
