@@ -2,6 +2,15 @@
 //! re-uploaded when something changes (hover, a click, news from the host). Pointing at
 //! another button draws only that button's part of the picture again (see
 //! [`Panel::damage`]), from copies kept after the first time.
+//!
+//! The files: `state` (what the app tells the menu to show), `action` (what its buttons
+//! do), `colors` (every colour, named for what it is for), `draw` (the items of a page,
+//! the parts of its picture, the shapes), `panel` (the panel itself: pointing, fitting
+//! texts, notes, painting), `pages` (what each page puts on the panel), `widgets` (parts
+//! several pages share), `images` (the pictures of the layers apart from the menu's) and
+//! `tests`. The golden test among them keeps hashes of what the menu draws and answers:
+//! a change that is not meant to change the look leaves them as they are, and one that
+//! is writes them anew (`PROSTIR_BLESS=1`, see `tests/golden`).
 
 #![forbid(unsafe_code)]
 
