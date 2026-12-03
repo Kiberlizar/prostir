@@ -10,6 +10,7 @@ on:
   push:
     paths:
       - "crates/prostir-mac-probe/**"
+      - "packaging/prostir.svg"
       - ".github/workflows/mac-probe.yml"
   workflow_dispatch:
 
@@ -40,10 +41,12 @@ jobs:
       - name: Build, Intel
         run: cargo build -p prostir-mac-probe --release --locked --target x86_64-apple-darwin
       # The app, Prostir Probe.app: one program for both processors, the Info.plist of
-      # the crate with the workspace's version, and Prostir's icon. Signed ad hoc as a
-      # whole after it is put together: Apple silicon runs no unsigned code, and the
-      # person running it has no developer tools. ditto keeps what a bundle needs (the
-      # executable bit, the signature); an artifact by itself would not.
+      # the crate with the workspace's version, and Prostir's icon from
+      # packaging/prostir.svg. The icon is not worth failing for: without it the app
+      # has the plain one. Signed ad hoc as a whole after it is put together: Apple
+      # silicon runs no unsigned code, and the person running it has no developer
+      # tools. ditto keeps what a bundle needs (the executable bit, the signature); an
+      # artifact by itself would not. The instructions go in as plain text.
       - name: App bundle, zipped
         run: |
           set -euo pipefail
@@ -58,21 +61,41 @@ jobs:
           lipo -info "$app/Contents/MacOS/prostir-mac-probe"
           sed "s/@VERSION@/$version/g" "$crate/macos/Info.plist" > "$app/Contents/Info.plist"
           plutil -lint "$app/Contents/Info.plist"
-          # The icon from the 512 px one: every size up to 512, and the @2x ones that
-          # fit within it.
-          iconset=dist/AppIcon.iconset
-          mkdir -p "$iconset"
-          for size in 16 32 128 256 512; do
-            sips -z "$size" "$size" "$crate/macos/icon-512.png" --out "$iconset/icon_${size}x${size}.png" >/dev/null
-            double=$((size * 2))
-            if [ "$double" -le 512 ]; then
-              sips -z "$double" "$double" "$crate/macos/icon-512.png" --out "$iconset/icon_${size}x${size}@2x.png" >/dev/null
+
+          # The icon: the SVG drawn at 1024 px (librsvg, or Quick Look when that is
+          # missing), every size of an iconset made from it, then iconutil (or sips).
+          make_icon() {
+            local png=dist/icon-1024.png iconset=dist/AppIcon.iconset size
+            command -v rsvg-convert >/dev/null || HOMEBREW_NO_AUTO_UPDATE=1 brew install librsvg >/dev/null 2>&1 || true
+            if ! { command -v rsvg-convert >/dev/null \
+                   && rsvg-convert -w 1024 -h 1024 packaging/prostir.svg -o "$png"; }; then
+              qlmanage -t -s 1024 -o dist packaging/prostir.svg >/dev/null 2>&1 || return 1
+              mv dist/prostir.svg.png "$png" || return 1
             fi
-          done
-          iconutil -c icns "$iconset" -o "$app/Contents/Resources/AppIcon.icns"
+            mkdir -p "$iconset"
+            for size in 16 32 128 256 512; do
+              sips -z "$size" "$size" "$png" --out "$iconset/icon_${size}x${size}.png" >/dev/null || return 1
+              sips -z $((size * 2)) $((size * 2)) "$png" --out "$iconset/icon_${size}x${size}@2x.png" >/dev/null || return 1
+            done
+            iconutil -c icns "$iconset" -o "$1" && return 0
+            echo "iconutil failed; trying sips"
+            sips -s format icns "$png" --out "$1" >/dev/null
+          }
+          icns="$app/Contents/Resources/AppIcon.icns"
+          if make_icon "$icns" && [ -s "$icns" ]; then
+            echo "Icon made"
+          else
+            echo "::warning::No app icon: packaging/prostir.svg could not be made into AppIcon.icns"
+            rm -f "$icns"
+            /usr/libexec/PlistBuddy -c "Delete :CFBundleIconFile" "$app/Contents/Info.plist" || true
+          fi
+
           codesign --force --deep --sign - "$app"
           codesign --verify --deep --verbose=2 "$app"
-          cp "$crate/README.uk.md" dist/prostir-mac-probe/
+          # The instructions as plain text (a UTF-8 mark first, so TextEdit reads the
+          # Ukrainian right): README.uk.md without its heading marks and backticks.
+          { printf '\xEF\xBB\xBF'; sed -E -e 's/^#+ //' -e 's/`//g' "$crate/README.uk.md"; } \
+            > "dist/prostir-mac-probe/Як відкрити.txt"
           ditto -c -k --keepParent dist/prostir-mac-probe dist/prostir-mac-probe.zip
       - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
         with:

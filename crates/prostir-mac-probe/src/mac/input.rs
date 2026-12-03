@@ -156,7 +156,7 @@ fn flip_height(mtm: MainThreadMarker) -> f64 {
 
 /// Makes the window in the middle of `screen` (AppKit's coordinates), in front and
 /// key. Its content area in CoreGraphics' coordinates.
-fn open_window(mtm: MainThreadMarker, screen: CGRect, seen: Shared) -> CGRect {
+fn open_window(mtm: MainThreadMarker, screen: CGRect, seen: Shared, force: bool) -> CGRect {
     let content = CGRect {
         origin: CGPoint {
             x: screen.origin.x + (screen.size.width - WIDTH) / 2.0,
@@ -197,13 +197,7 @@ fn open_window(mtm: MainThreadMarker, screen: CGRect, seen: Shared) -> CGRect {
     window.setContentView(Some(&view));
     window.makeFirstResponder(Some(&view));
     window.makeKeyAndOrderFront(None);
-    let app = NSApplication::sharedApplication(mtm);
-    if app.respondsToSelector(objc2::sel!(activate)) {
-        app.activate();
-    } else {
-        #[allow(deprecated)]
-        app.activateIgnoringOtherApps(true);
-    }
+    super::ui::activate(&NSApplication::sharedApplication(mtm), force);
     let inner = window.contentRectForFrameRect(window.frame());
     WINDOW.with(|w| *w.borrow_mut() = Some(window));
     let flip = flip_height(mtm);
@@ -217,11 +211,15 @@ fn open_window(mtm: MainThreadMarker, screen: CGRect, seen: Shared) -> CGRect {
 }
 
 fn close_window() {
-    let _ = on_main(MAIN_WAIT, |_| {
-        if let Some(window) = WINDOW.with(|w| w.borrow_mut().take()) {
-            window.close();
-        }
-    });
+    let _ = on_main(MAIN_WAIT, |_| forget_window());
+}
+
+/// Closes the test window, if it is still there; on the main thread (after a hung
+/// check too, before the last window).
+pub fn forget_window() {
+    if let Some(window) = WINDOW.with(|w| w.borrow_mut().take()) {
+        window.close();
+    }
 }
 
 /// Whether events may go to `at` (CoreGraphics' coordinates): the probe is the
@@ -256,41 +254,54 @@ fn ours_at(at: CGPoint) -> Result<(), String> {
     .unwrap_or_else(|| Err("the main thread did not answer".to_owned()))
 }
 
-fn post(event: Option<CFRetained<CGEvent>>) {
-    if let Some(event) = event {
-        CGEvent::post(CGEventTapLocation::HIDEventTap, Some(&event));
+/// Puts the pointer back on `at` and makes sure a mouse event there can reach only
+/// the probe's window: asked before every one, since the person may move the mouse
+/// or another window may come up in between.
+fn guard(at: CGPoint) -> Result<(), String> {
+    let _ = CGWarpMouseCursorPosition(at);
+    thread::sleep(Duration::from_millis(30));
+    if !pointer().is_some_and(|p| near(p, at)) {
+        return Err("the pointer was not where it was put".to_owned());
     }
+    ours_at(at)
 }
 
-fn mouse(kind: CGEventType, button: CGMouseButton, at: CGPoint, clicks: i64) {
+/// A mouse event at `at`, posted as the hardware's (only after [`guard`]).
+fn mouse(kind: CGEventType, button: CGMouseButton, at: CGPoint, clicks: i64) -> Result<(), String> {
+    guard(at)?;
     let event = CGEvent::new_mouse_event(None, kind, at, button);
     if let Some(e) = &event {
         CGEvent::set_integer_value_field(Some(e), CGEventField::MouseEventClickState, clicks);
+        CGEvent::post(CGEventTapLocation::HIDEventTap, Some(e));
     }
-    post(event);
+    Ok(())
 }
 
-fn click(button: CGMouseButton, at: CGPoint, clicks: i64) {
+fn click(button: CGMouseButton, at: CGPoint, clicks: i64) -> Result<(), String> {
     let (down, up) = if button == CGMouseButton::Right {
         (CGEventType::RightMouseDown, CGEventType::RightMouseUp)
     } else {
         (CGEventType::LeftMouseDown, CGEventType::LeftMouseUp)
     };
-    mouse(down, button, at, clicks);
-    mouse(up, button, at, clicks);
+    mouse(down, button, at, clicks)?;
+    mouse(up, button, at, clicks)
 }
 
-fn scroll(unit: CGScrollEventUnit, amount: i32, at: CGPoint) {
+fn scroll(unit: CGScrollEventUnit, amount: i32, at: CGPoint) -> Result<(), String> {
+    guard(at)?;
     let event = CGEvent::new_scroll_wheel_event2(None, unit, 1, amount, 0, 0);
     if let Some(e) = &event {
         CGEvent::set_location(Some(e), at);
+        CGEvent::post(CGEventTapLocation::HIDEventTap, Some(e));
     }
-    post(event);
+    Ok(())
 }
 
-/// A key press and release; with `text`, the event types that text instead of the
-/// key's own letter.
+/// A key press and release, posted to this process only, so it cannot reach another
+/// program; with `text`, the event types that text instead of the key's own letter.
 fn key(flags: CGEventFlags, text: Option<&str>) {
+    // SAFETY: no state.
+    let own = unsafe { libc::getpid() };
     for down in [true, false] {
         let event = CGEvent::new_keyboard_event(None, KEY_A, down);
         if let Some(e) = &event {
@@ -302,8 +313,8 @@ fn key(flags: CGEventFlags, text: Option<&str>) {
                     CGEvent::keyboard_set_unicode_string(Some(e), units.len() as _, units.as_ptr());
                 }
             }
+            CGEvent::post_to_pid(own, Some(e));
         }
-        post(event);
     }
 }
 
@@ -362,30 +373,48 @@ fn events(out: &Outcome, seen: &Shared, at: CGPoint) -> bool {
         out.no("Events posted", format!("nothing posted: {why}"));
         return false;
     }
-    click(CGMouseButton::Left, at, 1);
-    thread::sleep(Duration::from_millis(700));
-    click(CGMouseButton::Left, at, 1);
-    click(CGMouseButton::Left, at, 2);
-    thread::sleep(SETTLE);
-    click(CGMouseButton::Right, at, 1);
-    thread::sleep(SETTLE);
-    scroll(CGScrollEventUnit::Line, -3, at);
-    thread::sleep(SETTLE);
-    scroll(CGScrollEventUnit::Pixel, -40, at);
-    thread::sleep(SETTLE);
-    // Keys go to whoever is in front, so that is asked again right before them.
-    let keys_posted = match ours_at(at) {
-        Ok(()) => {
-            key(CGEventFlags::MaskShift, None);
-            thread::sleep(SETTLE);
-            key(CGEventFlags::empty(), Some(LETTER));
-            thread::sleep(SETTLE);
-            true
-        }
+    let mouse_events = || -> Result<(), String> {
+        click(CGMouseButton::Left, at, 1)?;
+        thread::sleep(Duration::from_millis(700));
+        click(CGMouseButton::Left, at, 1)?;
+        click(CGMouseButton::Left, at, 2)?;
+        thread::sleep(SETTLE);
+        click(CGMouseButton::Right, at, 1)?;
+        thread::sleep(SETTLE);
+        scroll(CGScrollEventUnit::Line, -3, at)?;
+        thread::sleep(SETTLE);
+        scroll(CGScrollEventUnit::Pixel, -40, at)?;
+        thread::sleep(SETTLE);
+        Ok(())
+    };
+    let mouse_posted = match mouse_events() {
+        Ok(()) => true,
         Err(why) => {
-            out.no("Keys posted", format!("nothing posted: {why}"));
+            out.no("Mouse events posted", format!("stopped: {why}"));
             false
         }
+    };
+    // Keys reach only this process, and only its key window takes them.
+    let keys_posted = if mouse_posted {
+        match ours_at(at) {
+            Ok(()) => {
+                key(CGEventFlags::MaskShift, None);
+                thread::sleep(SETTLE);
+                key(CGEventFlags::empty(), Some(LETTER));
+                thread::sleep(SETTLE);
+                true
+            }
+            Err(why) => {
+                out.no("Keys posted", format!("nothing posted: {why}"));
+                false
+            }
+        }
+    } else {
+        out.no(
+            "Keys posted",
+            "nothing posted, since the mouse events stopped",
+        );
+        false
     };
     thread::sleep(SETTLE);
 
@@ -607,7 +636,10 @@ pub fn check(ctx: &Ctx, out: &Outcome) {
     };
     let seen: Shared = Arc::default();
     let shared = Arc::clone(&seen);
-    let Some(content) = on_main(MAIN_WAIT, move |mtm| open_window(mtm, screen, shared)) else {
+    let force = !ctx.app;
+    let Some(content) = on_main(MAIN_WAIT, move |mtm| {
+        open_window(mtm, screen, shared, force)
+    }) else {
         out.error("Test window opened", "the main thread did not answer");
         out.mean("not checked: the test window could not be made.");
         return;

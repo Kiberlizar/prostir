@@ -722,7 +722,12 @@ pub fn check(ctx: &Ctx, out: &Outcome) {
         Err(e) => out.error("Encoders listed", e),
     }
 
-    let (captured, size) = match captured_source(ctx.save_video) {
+    let captured = if ctx.screen {
+        captured_source(ctx.save_video)
+    } else {
+        Err("skipped: Screen Recording not granted".to_owned())
+    };
+    let (captured, size) = match captured {
         Ok((source, size)) => {
             out.yes("Frames from the captured virtual display", "");
             (Some(source), size)

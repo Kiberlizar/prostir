@@ -105,6 +105,11 @@ pub fn check(ctx: &Ctx, out: &Outcome) {
 
     if !ctx.os_at_least(12, 3) {
         out.no("ScreenCaptureKit window list", "needs macOS 12.3 or later");
+    } else if !ctx.screen {
+        out.no(
+            "ScreenCaptureKit window list",
+            "skipped: Screen Recording not granted",
+        );
     } else {
         let start = Instant::now();
         match shareable_content() {

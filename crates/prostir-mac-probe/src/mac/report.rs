@@ -111,6 +111,9 @@ pub fn header(ctx: &Ctx) -> String {
     } else {
         "Started from Terminal: the permissions are Terminal's.\n"
     });
+    if !ctx.screen {
+        out.push_str("Screen Recording was not granted: the checks that need it were skipped.\n");
+    }
     if ctx.save_video {
         out.push_str("A video was asked for.\n");
     }

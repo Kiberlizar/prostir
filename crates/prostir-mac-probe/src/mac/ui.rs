@@ -4,12 +4,13 @@
 
 use std::cell::RefCell;
 use std::path::{Path, PathBuf};
+use std::time::{Duration, Instant};
 
 use objc2::rc::Retained;
 use objc2::{MainThreadMarker, MainThreadOnly, sel};
 use objc2_app_kit::{
     NSAlert, NSAlertFirstButtonReturn, NSApplication, NSApplicationActivationPolicy,
-    NSBackingStoreType, NSControlStateValueOn, NSEventMask, NSFont, NSProgressIndicator,
+    NSBackingStoreType, NSControlStateValueOn, NSEventMask, NSFont, NSProgressIndicator, NSScreen,
     NSTextField, NSWindow, NSWindowStyleMask, NSWorkspace,
 };
 use objc2_core_foundation::{CGPoint, CGRect, CGSize};
@@ -37,7 +38,24 @@ struct Progress {
 pub struct Ui {
     mtm: MainThreadMarker,
     app: Retained<NSApplication>,
+    /// Started from Terminal: the app takes the front from it by force.
+    force: bool,
     progress: RefCell<Option<Progress>>,
+}
+
+/// Brings `app` to the front. A program started from Terminal has to take the front
+/// by force (`force`); the app, opened by the person, asks as macOS 14 wants.
+pub fn activate(app: &NSApplication, force: bool) {
+    if force || !app.respondsToSelector(sel!(activate)) {
+        #[allow(
+            deprecated,
+            reason = "the only call that brings a program started from Terminal to the \
+                      front, and the only one before macOS 14"
+        )]
+        app.activateIgnoringOtherApps(true);
+    } else {
+        app.activate();
+    }
 }
 
 fn ns(text: &str) -> Retained<NSString> {
@@ -55,9 +73,9 @@ fn rect(x: f64, y: f64, w: f64, h: f64) -> CGRect {
 }
 
 impl Ui {
-    /// The app, as a regular one (in the Dock, its windows in front). `None` off the
-    /// main thread.
-    pub fn start() -> Option<Self> {
+    /// The app, as a regular one (in the Dock, its windows in front); `force` when
+    /// started from Terminal. `None` off the main thread.
+    pub fn start(force: bool) -> Option<Self> {
         let mtm = MainThreadMarker::new()?;
         let app = NSApplication::sharedApplication(mtm);
         app.setActivationPolicy(NSApplicationActivationPolicy::Regular);
@@ -65,6 +83,7 @@ impl Ui {
         let ui = Self {
             mtm,
             app,
+            force,
             progress: RefCell::new(None),
         };
         ui.bring_to_front();
@@ -72,13 +91,7 @@ impl Ui {
     }
 
     fn bring_to_front(&self) {
-        // `activate` is macOS 14's; before it, the older call does the same.
-        if self.app.respondsToSelector(sel!(activate)) {
-            self.app.activate();
-        } else {
-            #[allow(deprecated)]
-            self.app.activateIgnoringOtherApps(true);
-        }
+        activate(&self.app, self.force);
     }
 
     /// Shows an alert and gives the index of the button pressed. The last button
@@ -117,10 +130,12 @@ impl Ui {
              Програма нічого не встановлює і не записує ваш справжній екран: для перевірки \
              вона ненадовго створює власні віртуальні монітори. Нічого про цей Mac нікуди \
              не надсилається. У локальну мережу виходить лише один пакет пошуку Prostir.\n\n\
-             macOS попросить дозвіл на запис екрана, а з позначкою внизу також дозвіл \
-             «Універсальний доступ». Мишу й клавіатуру програма перевіряє лише у власному \
-             вікні: у ваших програмах нічого не натискається і не друкується. Також macOS \
-             може запитати доступ до локальної мережі.\n\n\
+             macOS попросить дозвіл «Запис екрана й системного звуку» (Screen & System \
+             Audio Recording), а з позначкою внизу також «Доступність» (Accessibility). \
+             Мишу й клавіатуру програма перевіряє лише у власному вікні: у ваших програмах \
+             нічого не натискається і не друкується. macOS може також запитати доступ до \
+             локальної мережі (його варто дозволити) і чи приймати вхідні з'єднання: \
+             підходить будь-яка відповідь.\n\n\
              «Перевірити й записати відео» додатково збереже 3 секунди відео порожнього \
              віртуального монітора: на ньому видно лише рядок меню і шпалери.",
             &["Перевірити", "Перевірити й записати відео", "Скасувати"],
@@ -152,37 +167,44 @@ impl Ui {
         }
     }
 
-    /// A permission is missing: says which to turn on, offers to open its page in
-    /// System Settings, and the program ends.
-    pub fn missing_permissions(&self, screen: bool, accessibility: bool) {
-        let mut list = String::new();
-        if screen {
-            list.push_str("\n• «Запис екрана»");
-        }
-        if accessibility {
-            list.push_str("\n• «Універсальний доступ»");
-        }
-        let info = format!(
-            "У Налаштуваннях, розділ «Конфіденційність і безпека», увімкніть Prostir Probe \
-             у списку:{list}\n\n\
-             Програма використовує ці дозволи лише для перевірки: записує тільки власні \
-             віртуальні монітори і керує тільки власним вікном."
+    /// Screen Recording is missing (and Accessibility too, with `accessibility`):
+    /// says what to turn on, offers to open its page in System Settings, or to check
+    /// without it. Whether to go on with the checks that do not need it.
+    pub fn missing_permissions(&self, accessibility: bool) -> bool {
+        let mut list = String::from(
+            "\n• «Запис екрана й системного звуку» (Screen & System Audio Recording; у \
+             старіших macOS «Запис екрана», Screen Recording)",
         );
-        let mut pages = Vec::new();
+        if accessibility {
+            list.push_str("\n• «Доступність» (Accessibility)");
+        }
+        let mut info = format!(
+            "Найпростіше натиснути кнопку нижче: вона відкриє потрібну сторінку \
+             Системних параметрів (System Settings). Там у розділі «Конфіденційність і \
+             безпека» (Privacy & Security) увімкніть Prostir Probe у списку:{list}\n\n\
+             Програма використовує ці дозволи лише для перевірки: записує тільки власні \
+             віртуальні монітори і керує тільки власним вікном.\n\n\
+             «Перевірити без цього дозволу» перевірить усе, що можна без запису екрана; \
+             звіт тоді буде неповний."
+        );
+        if accessibility {
+            info.push_str(
+                "\n\nДозвіл «Доступність» потрібен лише для перевірки миші й клавіатури: \
+                 щоб його не давати, наступного разу зніміть позначку «Також перевірити \
+                 керування мишею й клавіатурою».",
+            );
+        }
+        let mut pages = vec![SCREEN_SETTINGS];
         let mut buttons = Vec::new();
-        if screen && accessibility {
-            pages.push(SCREEN_SETTINGS);
-            buttons.push("Відкрити «Запис екрана»");
+        if accessibility {
             pages.push(ACCESSIBILITY_SETTINGS);
-            buttons.push("Відкрити «Універсальний доступ»");
+            buttons.push("Відкрити «Запис екрана»");
+            buttons.push("Відкрити «Доступність»");
         } else {
-            pages.push(if screen {
-                SCREEN_SETTINGS
-            } else {
-                ACCESSIBILITY_SETTINGS
-            });
             buttons.push("Відкрити Налаштування");
         }
+        let without = buttons.len();
+        buttons.push("Перевірити без цього дозволу");
         buttons.push("Закрити");
         let pressed = self.alert(
             "Увімкніть Prostir Probe у Налаштуваннях, потім відкрийте програму знову",
@@ -190,11 +212,15 @@ impl Ui {
             &buttons,
             |_| {},
         );
+        if pressed == without {
+            return true;
+        }
         if let Some(page) = pages.get(pressed)
             && let Some(url) = NSURL::URLWithString(&ns(page))
         {
             NSWorkspace::sharedWorkspace().openURL(&url);
         }
+        false
     }
 
     /// Shows the small window with the progress of `total` checks.
@@ -280,8 +306,44 @@ impl Ui {
         self.app.updateWindows();
     }
 
+    /// Puts the screen in order for the last window, which must land on the main
+    /// display, never on a virtual one (a hung check may still hold one): the test
+    /// window is closed, any window leaves full screen and goes, and the progress
+    /// window is made key on the main display.
+    fn tidy(&self) {
+        super::input::forget_window();
+        let progress = self.progress.borrow().as_ref().map(|p| p.window.clone());
+        for window in &self.app.windows() {
+            if progress.as_ref().is_some_and(|p| **p == *window) {
+                continue;
+            }
+            if window.styleMask().contains(NSWindowStyleMask::FullScreen) {
+                window.toggleFullScreen(None);
+                let start = Instant::now();
+                while window.styleMask().contains(NSWindowStyleMask::FullScreen)
+                    && start.elapsed() < Duration::from_secs(3)
+                {
+                    self.pump();
+                }
+            }
+            window.orderOut(None);
+        }
+        if let (Some(window), Some(main)) = (progress, NSScreen::screens(self.mtm).iter().next()) {
+            let screen = main.frame();
+            let frame = window.frame();
+            window.setFrameOrigin(CGPoint {
+                x: screen.origin.x + (screen.size.width - frame.size.width) / 2.0,
+                y: screen.origin.y + (screen.size.height - frame.size.height) / 2.0,
+            });
+            window.makeKeyAndOrderFront(None);
+        }
+        self.bring_to_front();
+        self.pump();
+    }
+
     /// The last window: where the report is (or why it is not).
     pub fn done(&self, saved: &Result<PathBuf, String>, video: Option<&Path>) {
+        self.tidy();
         let report = match saved {
             Ok(path) => path,
             Err(e) => {

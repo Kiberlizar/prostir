@@ -7,7 +7,7 @@
 	<key>CFBundleDevelopmentRegion</key>
 	<string>uk</string>
 	<key>CFBundleIdentifier</key>
-	<string>io.github.prostir_app.MacProbe</string>
+	<string>io.github.prostir-app.MacProbe</string>
 	<key>CFBundleName</key>
 	<string>Prostir Probe</string>
 	<key>CFBundleDisplayName</key>

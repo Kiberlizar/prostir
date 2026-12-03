@@ -86,6 +86,9 @@ pub struct Ctx {
     /// Started as the app rather than from Terminal: macOS's permissions then belong
     /// to the app itself.
     pub app: bool,
+    /// Whether Screen Recording was granted when the probe started; the checks that
+    /// need it are skipped without it.
+    pub screen: bool,
     /// macOS's version: major, minor, patch.
     pub os: (u32, u32, u32),
     /// Where the report and the video go.
@@ -109,101 +112,147 @@ impl Ctx {
 
 type Check = fn(&Ctx, &Outcome);
 
-/// One check: its title in the report, its name in the progress window, what runs and
-/// how long it may take.
+/// One check: its title in the report, its name in the progress window, what runs,
+/// how long it may take, whether it needs Screen Recording, and what it may leave
+/// running when it hangs.
 struct Step {
     title: &'static str,
     name_uk: &'static str,
     check: Check,
     timeout: Duration,
-}
-
-const fn step(title: &'static str, name_uk: &'static str, check: Check, timeout: Duration) -> Step {
-    Step {
-        title,
-        name_uk,
-        check,
-        timeout,
-    }
+    needs_screen: bool,
+    leaves: &'static str,
 }
 
 const STEPS: [Step; 16] = [
-    step("System", "Система", system::check, CHECK_TIMEOUT),
-    step(
-        "Virtual displays",
-        "Віртуальні монітори",
-        displays::check,
-        DISPLAYS_TIMEOUT,
-    ),
-    step("Permissions", "Дозволи", permissions::check, CHECK_TIMEOUT),
-    step(
-        "Screen capture",
-        "Захоплення екрана",
-        capture::check,
-        CHECK_TIMEOUT,
-    ),
-    step(
-        "Video encoding",
-        "Кодування відео",
-        encode::check,
-        ENCODE_TIMEOUT,
-    ),
-    step("System sound", "Звук системи", audio::check, CHECK_TIMEOUT),
-    step("Network", "Мережа", network::check, NETWORK_TIMEOUT),
-    step(
-        "Mouse pointer",
-        "Вказівник миші",
-        mouse::check,
-        CHECK_TIMEOUT,
-    ),
-    step(
-        "Three displays at once",
-        "Три монітори разом",
-        multi::check,
-        MULTI_TIMEOUT,
-    ),
-    step(
-        "Display modes",
-        "Режими моніторів",
-        modes::check,
-        MODES_TIMEOUT,
-    ),
-    step(
-        "Display position",
-        "Розташування моніторів",
-        position::check,
-        POSITION_TIMEOUT,
-    ),
-    step(
-        "Changed areas of frames",
-        "Змінені ділянки кадрів",
-        dirty::check,
-        DIRTY_TIMEOUT,
-    ),
-    step(
-        "Pointer apart from the picture",
-        "Вказівник окремо",
-        cursor::check,
-        CURSOR_TIMEOUT,
-    ),
-    step(
-        "Window list",
-        "Список вікон",
-        windows::check,
-        WINDOWS_TIMEOUT,
-    ),
-    step(
-        "One program's sound",
-        "Звук однієї програми",
-        appaudio::check,
-        APP_AUDIO_TIMEOUT,
-    ),
-    step(
-        "Mouse and keyboard input",
-        "Керування мишею й клавіатурою",
-        input::check,
-        INPUT_TIMEOUT,
-    ),
+    Step {
+        title: "System",
+        name_uk: "Система",
+        check: system::check,
+        timeout: CHECK_TIMEOUT,
+        needs_screen: false,
+        leaves: "nothing",
+    },
+    Step {
+        title: "Virtual displays",
+        name_uk: "Віртуальні монітори",
+        check: displays::check,
+        timeout: DISPLAYS_TIMEOUT,
+        needs_screen: false,
+        leaves: "up to three virtual displays",
+    },
+    Step {
+        title: "Permissions",
+        name_uk: "Дозволи",
+        check: permissions::check,
+        timeout: CHECK_TIMEOUT,
+        needs_screen: false,
+        leaves: "nothing",
+    },
+    Step {
+        title: "Screen capture",
+        name_uk: "Захоплення екрана",
+        check: capture::check,
+        timeout: CHECK_TIMEOUT,
+        needs_screen: true,
+        leaves: "a virtual display and a capture stream",
+    },
+    Step {
+        title: "Video encoding",
+        name_uk: "Кодування відео",
+        check: encode::check,
+        timeout: ENCODE_TIMEOUT,
+        needs_screen: false,
+        leaves: "a virtual display, a capture stream and a hardware encoder",
+    },
+    Step {
+        title: "System sound",
+        name_uk: "Звук системи",
+        check: audio::check,
+        timeout: CHECK_TIMEOUT,
+        needs_screen: true,
+        leaves: "a virtual display and a sound capture stream",
+    },
+    Step {
+        title: "Network",
+        name_uk: "Мережа",
+        check: network::check,
+        timeout: NETWORK_TIMEOUT,
+        needs_screen: false,
+        leaves: "Prostir's TCP and UDP ports",
+    },
+    Step {
+        title: "Mouse pointer",
+        name_uk: "Вказівник миші",
+        check: mouse::check,
+        timeout: CHECK_TIMEOUT,
+        needs_screen: false,
+        leaves: "a virtual display, with the pointer possibly on it",
+    },
+    Step {
+        title: "Three displays at once",
+        name_uk: "Три монітори разом",
+        check: multi::check,
+        timeout: MULTI_TIMEOUT,
+        needs_screen: true,
+        leaves: "three virtual displays, three capture streams and three hardware encoders",
+    },
+    Step {
+        title: "Display modes",
+        name_uk: "Режими моніторів",
+        check: modes::check,
+        timeout: MODES_TIMEOUT,
+        needs_screen: false,
+        leaves: "a virtual display",
+    },
+    Step {
+        title: "Display position",
+        name_uk: "Розташування моніторів",
+        check: position::check,
+        timeout: POSITION_TIMEOUT,
+        needs_screen: false,
+        leaves: "a virtual display, moved beside the main one",
+    },
+    Step {
+        title: "Changed areas of frames",
+        name_uk: "Змінені ділянки кадрів",
+        check: dirty::check,
+        timeout: DIRTY_TIMEOUT,
+        needs_screen: true,
+        leaves: "a virtual display and a capture stream, with the pointer possibly on it",
+    },
+    Step {
+        title: "Pointer apart from the picture",
+        name_uk: "Вказівник окремо",
+        check: cursor::check,
+        timeout: CURSOR_TIMEOUT,
+        needs_screen: true,
+        leaves: "a virtual display and a capture stream, with the pointer possibly on it",
+    },
+    Step {
+        title: "Window list",
+        name_uk: "Список вікон",
+        check: windows::check,
+        timeout: WINDOWS_TIMEOUT,
+        needs_screen: false,
+        leaves: "nothing",
+    },
+    Step {
+        title: "One program's sound",
+        name_uk: "Звук однієї програми",
+        check: appaudio::check,
+        timeout: APP_AUDIO_TIMEOUT,
+        needs_screen: true,
+        leaves: "a virtual display and a sound capture stream",
+    },
+    Step {
+        title: "Mouse and keyboard input",
+        name_uk: "Керування мишею й клавіатурою",
+        check: input::check,
+        timeout: INPUT_TIMEOUT,
+        needs_screen: false,
+        leaves: "two virtual displays and the test window, perhaps in full screen",
+    },
 ];
 
 /// How the program was started.
@@ -255,7 +304,7 @@ pub fn run() {
     let os = system::os_version();
     let (ctx, ui) = match mode {
         Mode::App => {
-            let Some(ui) = ui::Ui::start() else {
+            let Some(ui) = ui::Ui::start(false) else {
                 println!("The app has to run on the main thread.");
                 return;
             };
@@ -264,14 +313,16 @@ pub fn run() {
             // has to be opened again only once.
             let screen = CGPreflightScreenCaptureAccess() || CGRequestScreenCaptureAccess();
             let accessibility = !choice.input || ax::trusted() || ax::ask_trust();
-            if !screen || !accessibility {
-                ui.missing_permissions(!screen, !accessibility);
+            // Without Screen Recording the person may still run what does not need it;
+            // without Accessibility only the input check is missing, and it says so.
+            if !screen && !ui.missing_permissions(!accessibility) {
                 return;
             }
             let ctx = Ctx {
                 save_video: choice.save_video,
                 input: choice.input,
                 app: true,
+                screen,
                 os,
                 out_dir,
             };
@@ -287,7 +338,7 @@ pub fn run() {
                          say so. macOS shows where to turn it on.\n"
                     );
                 }
-                ui::Ui::start()
+                ui::Ui::start(true)
             } else {
                 None
             };
@@ -295,6 +346,7 @@ pub fn run() {
                 save_video,
                 input,
                 app: false,
+                screen: CGPreflightScreenCaptureAccess(),
                 os,
                 out_dir,
             };
@@ -326,7 +378,14 @@ pub fn run() {
         if let Some(ui) = window {
             ui.progress(i + 1, total, step.name_uk);
         }
-        let found = run_check(step.title, step.check, step.timeout, &ctx, &pump);
+        let found = if step.needs_screen && !ctx.screen {
+            let skipped = Outcome::default();
+            skipped.no("Check run", "skipped: Screen Recording not granted");
+            skipped.mean("not checked: Screen Recording was not granted.");
+            skipped.snapshot()
+        } else {
+            run_check(step, &ctx, &pump)
+        };
         print!("{}", report::section(i + 1, step.title, &found));
         let _ = std::io::stdout().flush();
         sections.push((step.title, found));
@@ -342,13 +401,13 @@ pub fn run() {
         None => {}
     }
     if let Some(ui) = window {
-        ui.hide_progress();
         let saved = match saved {
             Some(Ok(path)) => Ok(path),
             Some(Err(e)) => Err(e.to_string()),
             None => Err("no check ran".to_owned()),
         };
         ui.done(&saved, video.as_deref());
+        ui.hide_progress();
     }
 }
 
@@ -380,7 +439,8 @@ pub fn write_output(dir: &Path, name: &str, bytes: &[u8]) -> std::io::Result<Pat
 /// callbacks (the main dispatch queue, display changes) are delivered there, and a
 /// command-line program has nobody else to run it. In the app it also takes the app's
 /// events, so its windows answer.
-fn run_check(title: &str, check: Check, timeout: Duration, ctx: &Ctx, pump: &dyn Fn()) -> Found {
+fn run_check(step: &Step, ctx: &Ctx, pump: &dyn Fn()) -> Found {
+    let (title, check, timeout) = (step.title, step.check, step.timeout);
     let outcome = Outcome::default();
     let (tx, rx) = mpsc::channel();
     let ctx = ctx.clone();
@@ -423,6 +483,15 @@ fn run_check(title: &str, check: Check, timeout: Duration, ctx: &Ctx, pump: &dyn
                 "Check finished",
                 format!("timed out after {} s", timeout.as_secs()),
             );
+            if step.leaves != "nothing" {
+                outcome.info(
+                    "Maybe left running",
+                    format!(
+                        "{}, held by the hung check: read later numbers with that in mind",
+                        step.leaves
+                    ),
+                );
+            }
             outcome.mean(format!(
                 "macOS did not finish within {} s; the lines above are what it found before.",
                 timeout.as_secs()
