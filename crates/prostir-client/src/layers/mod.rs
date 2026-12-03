@@ -234,7 +234,7 @@ impl Plan {
     }
 
     /// How many monitors (or the reasons in their places) do not fit, counted as if
-    /// there were no toast and no pointer dots (see the module).
+    /// there were no toast and no PC pointers (see the module).
     pub fn hidden(&self) -> usize {
         self.hidden
     }
@@ -312,7 +312,7 @@ impl Plan {
                 }
             }
         }
-        // The monitors that would not fit without the toast and the dots.
+        // The monitors that would not fit without the toast and the pointers.
         self.hidden = self
             .ranks
             .iter()

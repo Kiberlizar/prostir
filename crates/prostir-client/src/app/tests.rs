@@ -3173,7 +3173,7 @@ fn monitors_that_do_not_fit_are_said_once() {
 }
 
 /// The layers in their order: the background, the monitors, the menu's button, the
-/// menu, the toast and the palm menu, the hands, the dots.
+/// menu, the toast and the palm menu, the hands with the dots.
 #[test]
 fn the_layers_go_back_to_front() {
     use crate::layers::Layer;
