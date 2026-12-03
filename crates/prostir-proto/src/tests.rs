@@ -1383,6 +1383,7 @@ fn goodbye_reasons_round_trip_and_unknown_ones_read_as_other() {
         PcGoodbye::TakenOff,
         PcGoodbye::Forgotten,
         PcGoodbye::Replaced,
+        PcGoodbye::StoppedOnPc,
         PcGoodbye::Failed,
     ] {
         assert_eq!(PcGoodbye::from_code(r.code()), r);

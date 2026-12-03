@@ -1129,13 +1129,14 @@ the desktop.
 | `1` | The PC app is closing (tray, signal, the PC shutting down) | The headset app is closing |
 | `2` | The PC forgot this headset (the tray's "Forget paired headsets"): pair again | The user forgot this PC in the headset |
 | `3` | A new connection of this headset replaced this one | The user chose another PC |
+| `4` | The person at the PC stopped the app's use of the screen (GNOME's Stop in its top bar); nothing comes back by itself | |
 | `10` | The headset was not worn for a while; it may connect again once it is worn | |
 | `20` | The displays or encoders stopped; an `Error` with a text came first | |
 
 What the current client shows: "The PC app was closed" for `1`, the pairing offer
-for `2` ("The PC no longer knows this headset"), "The PC ended the connection" for
-`0` and unknown codes, and nothing for `3`, `10` and `20` (whose `Error` it showed
-already). The current host logs the headset's reason; its monitors stay for
+for `2` ("The PC no longer knows this headset"), "Screen sharing was stopped on the
+PC" for `4`, "The PC ended the connection" for `0` and unknown codes, and nothing for
+`3`, `10` and `20` (whose `Error` it showed already). The current host logs the headset's reason; its monitors stay for
 `--linger` as after any session.
 
 Without a goodbye, implementation-defined details of the current apps:
@@ -1308,7 +1309,7 @@ are marked as such (their bytes never change). "Part" marks a part of the state 
 | `DeskRect` | `x:i32, y:i32, w:u32, h:u32` | Where a display is on the PC's desktop, in logical pixels. |
 | `Display` | `id:DisplayId, kind:DisplayKind, name:str(64), mode:Mode, desk:opt<DeskRect>, state:DisplayState` | `desk` none: nowhere on the desktop now. |
 | `DisplayKind` | `0 Virtual`, `1 Window{title:str(128)}`, `2 Physical{builtin:bool, connector:str(32), shown:bool}` | A virtual monitor; a small output for one window, shown as a panel (the title empty without the private right); a display of the PC itself (`builtin`: the laptop's own panel), streamed while `shown`. |
-| `DisplayState` | `0 Starting`, `1 Running`, `2 Failed{error:ErrorCode, detail:str(512)}`, `3 Absent`, `4 Paused{error:ErrorCode}` | `Failed`: it could not start, keeps its place and is tried again. `Absent`: a display of the PC known but not connected now (the lid closed, the cable out); it keeps its number and place. `Paused`: there, its stream kept, but no pictures for a while (the PC's lock screen: `LOCKED`; a UAC prompt on a secure desktop: `SECURE_DESKTOP`; else `OTHER`); it comes back to `Running` by itself, with no new `StreamStart`. The current headset shows a line on the monitor saying so (and why), its last picture kept. A desktop that closes its outputs when it locks (GNOME) gives `Failed{LOCKED}` instead. |
+| `DisplayState` | `0 Starting`, `1 Running`, `2 Failed{error:ErrorCode, detail:str(512)}`, `3 Absent`, `4 Paused{error:ErrorCode}` | `Failed`: it could not start, keeps its place and is tried again. `Absent`: a display of the PC known but not connected now (the lid closed, the cable out); it keeps its number and place. `Paused`: there, its stream kept, but no pictures for a while (the PC's lock screen: `LOCKED`; a UAC prompt on a secure desktop: `SECURE_DESKTOP`; else `OTHER`); it comes back to `Running` by itself, with no new `StreamStart`. The current headset shows a line on the monitor saying so (and why), its last picture kept. On GNOME, whose lock screen closes the monitors, they are `Paused{LOCKED}` too and are made again where they were once it is unlocked. |
 | `Wanted` | `bitrate:u16, codec:opt<Codec>, software:bool, sharp:bool` | Mbit/s for each monitor; the codec chosen (none: one this headset does not decode); on the CPU; the slower preset for clearer small text. |
 | `Codec` | `0 H264`, `1 H265`, `2 Av1` | |
 | `Button` | `0 Left`, `1 Right`, `2 Middle`, `3 Back`, `4 Forward` | A mouse button. |

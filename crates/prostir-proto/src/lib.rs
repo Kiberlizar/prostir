@@ -204,6 +204,9 @@ pub enum PcGoodbye {
     Forgotten = 2,
     /// A new connection of this headset took the place of this one.
     Replaced = 3,
+    /// The person at the PC stopped the PC app's use of the screen (GNOME's Stop in its
+    /// top bar): nothing comes back by itself.
+    StoppedOnPc = 4,
     /// The headset was not worn for a while: the desktop goes back to the laptop. It
     /// connects again once it is worn.
     TakenOff = 10,
@@ -221,6 +224,7 @@ impl PcGoodbye {
             1 => Self::Quit,
             2 => Self::Forgotten,
             3 => Self::Replaced,
+            4 => Self::StoppedOnPc,
             10 => Self::TakenOff,
             20 => Self::Failed,
             _ => Self::Other,

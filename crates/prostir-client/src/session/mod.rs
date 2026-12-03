@@ -1624,6 +1624,7 @@ pub fn disconnect_text(why: Disconnect) -> Option<&'static str> {
     Some(match why {
         Disconnect::Goodbye(PcGoodbye::Quit) => "headset-bye-pc-quit",
         Disconnect::Goodbye(PcGoodbye::Forgotten) => "headset-bye-forgotten",
+        Disconnect::Goodbye(PcGoodbye::StoppedOnPc) => "headset-bye-stopped-on-pc",
         Disconnect::Goodbye(PcGoodbye::Other) => "headset-bye-pc-ended",
         Disconnect::Silence => "headset-bye-silence",
         Disconnect::Goodbye(PcGoodbye::TakenOff | PcGoodbye::Replaced | PcGoodbye::Failed)

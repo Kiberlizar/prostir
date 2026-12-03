@@ -227,7 +227,6 @@ fn keep_scales_of_every_size(
 fn host_caps(displays: &Displays, volume: bool, access: Access) -> HostCaps {
     let mut features = vec![
         caps::pc::MIC,
-        caps::pc::WINDOWS,
         caps::pc::PHYSICAL,
         caps::pc::NOTIFICATIONS,
         caps::pc::SOUND_FROM,
@@ -245,6 +244,10 @@ fn host_caps(displays: &Displays, volume: bool, access: Access) -> HostCaps {
         if access.may(perms::INPUT) && state == crate::input::State::Fine {
             features.push(caps::pc::INPUT);
         }
+    }
+    // Not on a desktop without windows (GNOME without a Shell extension).
+    if !displays.lacks_windows() {
+        features.push(caps::pc::WINDOWS);
     }
     if displays.scales_in_place() {
         features.push(caps::pc::SCALE_IN_PLACE);

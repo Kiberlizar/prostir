@@ -219,6 +219,9 @@ struct Slot {
     /// Its output said it is paused (see [`OutputHealth::Paused`]), and the control
     /// loop was told.
     paused: bool,
+    /// Its stream broke while it was paused (the source gone with the lock screen):
+    /// its encoder starts over once it is back, instead of the output being made anew.
+    broke_paused: bool,
 }
 
 impl Slot {
@@ -239,6 +242,7 @@ impl Slot {
             scale_seen: None,
             seen_own: false,
             paused: false,
+            broke_paused: false,
         }
     }
 
@@ -326,6 +330,8 @@ pub struct Worker {
     cursor_apart: bool,
     /// The desktop's streams have to start over for that to reach them.
     cursor_restarts: bool,
+    /// The control loop was told the person stopped Prostir on the PC.
+    stopped_told: bool,
 }
 
 impl Worker {
@@ -353,6 +359,7 @@ impl Worker {
                 scales,
                 window_list,
                 has_windows,
+                no_windows_why: desktop.no_windows_why(),
                 backend,
                 codec,
                 choices: crate::encoder::available(),
@@ -406,6 +413,7 @@ impl Worker {
             physical_due: now,
             cursor_apart: false,
             cursor_restarts: false,
+            stopped_told: false,
         }
     }
 
@@ -714,6 +722,11 @@ impl Worker {
         self.check_scales();
         self.check_closed();
         self.check_paused();
+        if !self.stopped_told && self.desktop.stopped_on_pc() {
+            warn!("the person stopped Prostir's use of the screen on the PC");
+            self.stopped_told = true;
+            self.done(Done::StoppedOnPc);
+        }
         self.retry_unopened();
         self.check_primary();
         self.check_panels();

@@ -231,6 +231,7 @@ impl Worker {
     /// prompt) or comes back from a pause: nothing is started over for it.
     pub(super) fn check_paused(&mut self) {
         let mut told = Vec::new();
+        let mut again = Vec::new();
         for (id, slot) in &mut self.slots {
             let Some(output) = &slot.output else {
                 continue;
@@ -248,6 +249,9 @@ impl Worker {
                 _ if slot.paused => {
                     info!("{} sends pictures again", slot.name);
                     slot.paused = false;
+                    if std::mem::take(&mut slot.broke_paused) && slot.encoder.is_some() {
+                        again.push(*id);
+                    }
                     told.push(Done::Paused {
                         id: *id,
                         pause: None,
@@ -255,6 +259,9 @@ impl Worker {
                 }
                 _ => {}
             }
+        }
+        for id in again {
+            self.restart(id);
         }
         for done in told {
             self.done(done);
@@ -284,8 +291,23 @@ impl Worker {
                     None => gone.push((id, broke)),
                 }
             };
+        let mut broke_paused = Vec::new();
         for (id, broke) in self.shared.router.take_broken() {
             match self.slots.get(&id) {
+                // The output comes back by itself (GNOME makes it again after the lock
+                // screen, its old stream gone): nothing is made anew meanwhile.
+                Some(slot)
+                    if slot
+                        .output
+                        .as_ref()
+                        .is_some_and(|o| matches!(o.health(), OutputHealth::Paused { .. })) =>
+                {
+                    info!(
+                        "{}: its stream broke while paused ({}): started over once it is back",
+                        slot.name, broke.why
+                    );
+                    broke_paused.push(id);
+                }
                 Some(slot) if slot.is_physical() => stopped.push(id),
                 Some(slot) if broke.by_source => {
                     warn!("{}: its stream from the desktop is gone", slot.name);
@@ -293,6 +315,11 @@ impl Worker {
                 }
                 Some(_) => add(&mut gone, id, Some(broke.why)),
                 None => {}
+            }
+        }
+        for id in broke_paused {
+            if let Some(slot) = self.slots.get_mut(&id) {
+                slot.broke_paused = true;
             }
         }
         for (id, slot) in &self.slots {

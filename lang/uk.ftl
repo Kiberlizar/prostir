@@ -150,10 +150,14 @@ pc-kde-not-offered = KWin не пропонує Prostir свій інтерфе�
 
 pc-sway-no-screencopy = Sway не дає Prostir захоплювати свої виходи (wlr-screencopy), тож показати не можна ні віртуальні монітори, ні дисплеї цього ПК.
 
+## src/platform/linux/gnome/mod.rs
+
+pc-gnome-no-windows = У GNOME вікна й фокус потребують розширення GNOME Shell, якого в цій версії Prostir немає.
+
 ## src/platform/linux/desktop.rs
 
 # $desktop: the name of the desktop, like Wayfire
-pc-desktop-not-supported-yet = Prostir ще не підтримує { $desktop }. Він працює в KDE Plasma, Hyprland і Sway.
+pc-desktop-not-supported-yet = Prostir ще не підтримує { $desktop }. Він працює в KDE Plasma, GNOME, Hyprland і Sway.
 
 ## src/platform/linux/dialogs.rs
 
@@ -269,6 +273,7 @@ pc-errors-the-picture-could-not-be-taken = Зображення не знято
 pc-errors-the-sound-could-not-be-switched = Звук не перемкнувся
 pc-errors-the-mouse-is-on-none-of = Миша не на жодному з екранів
 pc-errors-a-value-out-of-range = Неправильне значення
+pc-errors-the-pc-s-screen-is-locked = Екран ПК заблоковано
 
 ## src/displays/arrange.rs
 
@@ -1021,6 +1026,7 @@ headset-pc-usb = ПК (USB)
 headset-bye-pc-quit = Програму на ПК закрито
 headset-bye-forgotten = ПК більше не знає цей шолом. Сполучіть знову
 headset-bye-pc-ended = ПК завершив з'єднання
+headset-bye-stopped-on-pc = Показ екрана зупинено на ПК
 headset-bye-silence = Немає зв'язку з ПК
 
 ## Під кнопкою, яку натиснули в меню

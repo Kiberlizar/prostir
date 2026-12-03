@@ -159,10 +159,14 @@ pc-kde-not-offered = KWin does not offer its screencast interface to Prostir. If
 
 pc-sway-no-screencopy = Sway does not let Prostir capture its outputs (wlr-screencopy), so neither virtual monitors nor the displays of this PC can be shown.
 
+## src/platform/linux/gnome/mod.rs
+
+pc-gnome-no-windows = On GNOME, windows and focus need a GNOME Shell extension, which this version of Prostir does not have.
+
 ## src/platform/linux/desktop.rs
 
 # $desktop: the name of the desktop, like Wayfire
-pc-desktop-not-supported-yet = Prostir does not support { $desktop } yet. It works on KDE Plasma, Hyprland and Sway.
+pc-desktop-not-supported-yet = Prostir does not support { $desktop } yet. It works on KDE Plasma, GNOME, Hyprland and Sway.
 
 ## src/platform/linux/dialogs.rs
 
@@ -278,6 +282,7 @@ pc-errors-the-picture-could-not-be-taken = The picture could not be taken
 pc-errors-the-sound-could-not-be-switched = The sound could not be switched
 pc-errors-the-mouse-is-on-none-of = The mouse is on none of the displays
 pc-errors-a-value-out-of-range = A value out of range
+pc-errors-the-pc-s-screen-is-locked = The PC's screen is locked
 
 ## src/displays/arrange.rs
 
@@ -1070,6 +1075,7 @@ headset-pc-usb = PC (USB)
 headset-bye-pc-quit = The PC app was closed
 headset-bye-forgotten = The PC no longer knows this headset. Pair them again
 headset-bye-pc-ended = The PC ended the connection
+headset-bye-stopped-on-pc = Screen sharing was stopped on the PC
 headset-bye-silence = No connection to the PC
 
 ## Under the button pressed in the menu

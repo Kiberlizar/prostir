@@ -15,7 +15,7 @@ use crate::session::{Session, desktop_not_responding};
 use crate::worker::Done;
 use crate::worker::sound::SoundDone;
 use crate::worker::watch::Change;
-use crate::{Brain, keep_screens, requests, turn_away};
+use crate::{Brain, api, keep_screens, requests, turn_away};
 
 impl Brain {
     /// What the desktop's worker `generation` said.
@@ -61,6 +61,23 @@ impl Brain {
                 }
             }
             DeskNews::Rescaled => keep_screens(&mut self.store, displays, true),
+            DeskNews::StoppedOnPc => {
+                // The person's will: no monitor is made again by itself.
+                let keys: Vec<[u8; 32]> = self.sessions.keys().copied().collect();
+                self.end_sessions(
+                    keys,
+                    prostir_proto::PcGoodbye::StoppedOnPc,
+                    api::Reason::Other,
+                    || Err(anyhow::anyhow!("the screen sharing was stopped on the PC")),
+                );
+                // Nothing is kept for a headset coming back: its session starts anew.
+                if self.sessions.is_empty() && self.displays.is_some() {
+                    info!("removing virtual monitors: stopped on the PC");
+                    self.phase = Phase::Idle;
+                    self.drop_displays();
+                    return;
+                }
+            }
             DeskNews::Job(job, result, answer) => {
                 if self.shot_taken(generation, job, &result, &answer) {
                     return self.look_at_desk(Instant::now());

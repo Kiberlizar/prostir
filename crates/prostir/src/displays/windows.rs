@@ -4,6 +4,22 @@
 use super::*;
 
 impl Displays {
+    /// Why there is no window to take: none active, or none on this desktop at all
+    /// (GNOME without a Shell extension), said as it says it.
+    fn no_windows(&self) -> anyhow::Error {
+        match self.facts.as_ref().and_then(|f| f.no_windows_why) {
+            Some(why) => anyhow::anyhow!("{why}").context(UserError::Unsupported),
+            None => UserError::NoWindow.into(),
+        }
+    }
+
+    /// The desktop has no windows at all, and says why (the headset greys them out).
+    pub fn lacks_windows(&self) -> bool {
+        self.facts
+            .as_ref()
+            .is_some_and(|f| !f.has_windows && f.no_windows_why.is_some())
+    }
+
     /// The desktop's list of windows, for a thread of its own.
     pub fn window_list(&self) -> Option<Arc<dyn WindowList>> {
         self.facts.as_ref()?.window_list.as_ref()?.upgrade()
@@ -65,7 +81,7 @@ impl Displays {
             });
         }
         if !self.facts.as_ref().is_some_and(|f| f.has_windows) {
-            bail!(UserError::NoWindow);
+            return Err(self.no_windows());
         }
         // Made by the worker as part of the wanted state, after any output it removes.
         let number = self.free_number();
@@ -111,7 +127,7 @@ impl Displays {
             bail!(UserError::UnknownDisplay);
         }
         if !self.facts.as_ref().is_some_and(|f| f.has_windows) {
-            bail!(UserError::NoWindow);
+            return Err(self.no_windows());
         }
         let job = self.desk.job_id();
         let until = Instant::now() + worker::answer_within();

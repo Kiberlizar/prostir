@@ -57,6 +57,17 @@
   distributions ship); otherwise Prostir says which line to add to the Sway config
   (`exec prostir serve`). Where the mouse is cannot be found on Sway yet. Wayfire and
   labwc are named as not supported yet instead of being tried as KDE Plasma.
+- GNOME is supported (Mutter 46 and newer, on Wayland): virtual monitors made through
+  GNOME's own screen cast, without a dialog or an extension (GNOME shows the screen
+  sharing in its top bar), placed, scaled in place (the steps of 25 % GNOME gives each
+  size) and made primary through GNOME's display configuration; the PC's own displays;
+  the pointer drawn by the headset; and the mouse, keyboard and touch from the headset,
+  without a dialog. Without a GNOME Shell extension there are no window panels and no
+  focus on GNOME; the headset is not offered them. The lock screen closes the monitors:
+  the headset shows them paused (the PC's screen is locked), and they come back where
+  they were once the PC is unlocked (their windows stay on the PC's displays). Stop in
+  GNOME's top bar ends the headset's session, saying so; logging out ends Prostir, as
+  on Sway.
 - A monitor's scale now changes in place on KDE Plasma and Hyprland: the monitor stays,
   its windows stay where they are and its picture goes on, instead of the monitor being
   made anew. The PC offers 100, 125, 150, 175 and 200 %; on Hyprland only the scales

@@ -1,10 +1,10 @@
 //! How sessions end: the PC and the headset say goodbye, and why.
 
 use prostir_proto::{HeadsetGoodbye, PcGoodbye};
-use prostir_testkit::{ConnectError, FakeHeadset};
+use prostir_testkit::{ConnectError, FakeHeadset, View};
 
 use crate::pc::Options;
-use crate::{SOON, session};
+use crate::{SOON, START, connect, session};
 
 /// The PC app quitting (a signal, the PC shutting down) says so before it closes.
 #[test]
@@ -13,6 +13,30 @@ fn the_pc_says_goodbye_when_it_quits() {
     pc.quit();
     headset.wait_closed(SOON).unwrap();
     assert_eq!(headset.view().goodbye, Some(PcGoodbye::Quit.code()));
+}
+
+/// The person at the PC stopped Prostir's use of the screen (GNOME's panel Stop): the
+/// session ends with a goodbye saying so, and Prostir goes on.
+#[test]
+fn stopped_on_the_pc_ends_the_session() {
+    let (_dir, mut pc, mut keys, mut headset) = session("bye-stopped", &Options::default());
+    pc.desktop("stopped");
+    pc.wait_log(
+        SOON,
+        "the person stopped Prostir's use of the screen on the PC",
+    );
+    headset.wait_closed(SOON).unwrap();
+    assert_eq!(headset.view().goodbye, Some(PcGoodbye::StoppedOnPc.code()));
+    pc.wait_log(
+        SOON,
+        "session ended: the screen sharing was stopped on the PC",
+    );
+    pc.wait_log(SOON, "removing virtual monitors: stopped on the PC");
+    assert!(pc.program().is_some(), "Prostir goes on");
+    // Back, the headset has its monitors again, on a desktop connected anew.
+    let mut back = connect(&pc, &mut keys);
+    back.wait(START, "every monitor showing", View::all_monitors_show)
+        .unwrap();
 }
 
 /// "Forget paired headsets" in the tray ends the session of the headset it forgot,

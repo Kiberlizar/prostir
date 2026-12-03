@@ -1569,6 +1569,16 @@ impl Router {
         }
     }
 
+    /// Stream `id` broke, as its encoder would say it.
+    #[cfg(test)]
+    pub fn broke(&self, id: ScreenId, by_source: bool) {
+        let why = "a test broke it".to_owned();
+        self.broken
+            .lock()
+            .unwrap()
+            .push((id, Broke { why, by_source }));
+    }
+
     /// Streams whose encoder broke since the last call, with why.
     pub fn take_broken(&self) -> Vec<(ScreenId, Broke)> {
         std::mem::take(&mut *self.broken.lock().unwrap())

@@ -1,5 +1,7 @@
-//! KWin's stream of an output, read from PipeWire straight into the encoder's
-//! `appsrc` (in place of `pipewiresrc`, which gives no metadata).
+//! A compositor's stream of an output (KWin's, Mutter's), read from PipeWire
+//! straight into the encoder's `appsrc` (in place of `pipewiresrc`, which gives no
+//! metadata). Written for KWin first, so it names KWin below; Mutter's streams are
+//! read the same way.
 //!
 //! What stays as it was with `pipewiresrc` (PipeWire 1.6):
 //! - KWin is offered the formats and DMA-BUF layouts the encoder takes, asked of the
@@ -24,6 +26,7 @@
 
 mod format;
 mod frames;
+pub mod hold;
 pub mod meta;
 pub mod pointer;
 
@@ -46,7 +49,7 @@ use pw::spa::pod::Pod;
 use pw::spa::sys as ss;
 use pw::stream::{Stream, StreamFlags, StreamRc, StreamState};
 
-use crate::encoder::{Pause, SourceFailed};
+use crate::encoder::{Input, Pause, SourceFailed};
 use frames::{Pictures, Slots};
 use meta::Sightings;
 use pointer::CursorTap;
@@ -63,6 +66,72 @@ const ASYNC: StreamFlags = StreamFlags::from_bits_retain(1 << 10);
 /// How long dropping a feed waits for its thread to end (a driver that hangs in a
 /// call holds it): then it is left behind, said once in the log.
 const STOP_WAIT: Duration = Duration::from_secs(2);
+
+/// How often the last frame of a still screen is sent again, in ms, by the feed (as
+/// `pipewiresrc`'s `keepalive-time` did before it, at the same cadence). The session
+/// needs none of it (pings keep it), and with the frame rate and liveness told (see
+/// [`input_for`]) no encoder holds a frame back waiting for the next; it is what
+/// pushes out the keyframe a still screen gets. After a big change that keyframe
+/// sharpens the picture: asked for 0.65 s after the change (`displays::STILL_EARLY`)
+/// with the picture again, the feed sends it at once (through `pipewiresrc` it came
+/// with the repeat at 0.75 s, the earliest a repeat came after the frame before; at
+/// 0.5 s it came with the second one, at 1 s). Each repeat costs an encoding on the PC
+/// (a frame of 0 to 3 KB, the picture unchanged) and a decoding and a wake-up of the
+/// radio in the headset: 1.3 a second for each still monitor.
+pub const KEEPALIVE_MS: u32 = 750;
+
+/// The refresh rate in mHz of an output whose rate KWin did not say.
+pub const DEFAULT_REFRESH: u32 = 60_000;
+
+/// A refresh rate in mHz as a frame rate for GStreamer: `60/1`, `144/1`, `59940/1000`
+/// reduced to `2997/50`.
+pub fn frame_rate(mhz: u32) -> gstreamer::Fraction {
+    fn gcd(a: u32, b: u32) -> u32 {
+        if b == 0 { a } else { gcd(b, a % b) }
+    }
+    let mhz = if mhz == 0 { DEFAULT_REFRESH } else { mhz };
+    let d = gcd(mhz, 1000);
+    // Past i32 (millions of frames a second) no real output's rate.
+    gstreamer::Fraction::new(
+        i32::try_from(mhz / d).unwrap_or(i32::MAX),
+        (1000 / d) as i32,
+    )
+}
+
+/// The encoder's input for KWin's PipeWire node `node` of an output at `refresh` mHz:
+/// an `appsrc` the feed pushes KWin's frames into ([`Feed`]).
+///
+/// KWin's stream says no frame rate (`0/1`, frames come when the screen changes),
+/// and an encoder without one budgets badly, so it is told the output's refresh rate
+/// ([`crate::encoder::tell_frame_rate`]); frames still come only when something
+/// changes. Nothing may stand between the `appsrc` and the encoder that hides which
+/// formats the encoder takes (as `capssetter` does): the feed asks the encoder's
+/// elements through it, as `pipewiresrc` did, and would offer PipeWire no format
+/// (`pipewiresrc` was then linked to nothing, "target not found").
+///
+/// It is live from the start. `pipewiresrc` said so only once its stream was up,
+/// after VA-API asked and chose to keep frames back (each picture of a still screen
+/// then waited for the keepalive 2 s later), so the encoder is still told so
+/// ([`crate::encoder::tell_live`]).
+///
+/// Only that node: when it is gone, WirePlumber would otherwise link the stream to
+/// the default video source, a webcam (seen here with a node that was not there:
+/// linked to one, it failed only on its format). The feed asks with
+/// `node.dont-fallback`, so it says "defined target not found" at once.
+pub fn input_for(node: u32, refresh: u32) -> Input {
+    Input {
+        // Caps are set by the feed once KWin chose a format; on a still screen KWin
+        // sends nothing and the feed sends the last frame again every 750 ms (see
+        // `KEEPALIVE_MS`). One frame waits in it at most, a newer one taking its
+        // place: the encoder lagging holds few of KWin's buffers.
+        source: "appsrc name=src is-live=true format=time do-timestamp=true \
+                 max-buffers=1 leaky-type=downstream"
+            .to_owned(),
+        label: format!("node {node}"),
+        frame_rate: Some(frame_rate(refresh)),
+        live: true,
+    }
+}
 
 /// What the feed's thread is told, besides frames let go (which wake it through the
 /// same file, see `frames.rs`).
@@ -123,7 +192,8 @@ impl Feed {
     /// Starts feeding KWin's PipeWire node `node` (`label` names it in the log) into
     /// `appsrc`, following the encoder's `pause`; the last picture goes again every
     /// `every` while the screen is still. With `cursor` (a stream made with the pointer
-    /// apart), what each buffer says of the pointer goes to it. Fails as the source
+    /// apart), what each buffer says of the pointer goes to it. With `size`, only
+    /// that size is offered (see [`format::pinned`]). Fails as the source
     /// ([`SourceFailed`]) when the stream cannot start.
     pub fn start(
         node: u32,
@@ -132,6 +202,7 @@ impl Feed {
         pause: Arc<Pause>,
         every: Duration,
         cursor: Option<CursorTap>,
+        size: Option<(u32, u32)>,
     ) -> Result<Self> {
         let (say, hear) = Mail::new()?;
         let (started, first) = mpsc::channel();
@@ -152,6 +223,7 @@ impl Feed {
                 started,
                 seen: seen.clone(),
                 cursor,
+                size,
             };
             std::thread::Builder::new()
                 .name(format!("pw-{label}"))
@@ -171,7 +243,7 @@ impl Feed {
         match first.recv_timeout(FIRST_WORD) {
             Ok(Ok(())) => Ok(feed),
             Err(mpsc::RecvTimeoutError::Timeout) => {
-                warn!("{label}: no format agreed with KWin's stream yet; going on");
+                warn!("{label}: no format agreed with the stream yet; going on");
                 Ok(feed)
             }
             Ok(Err(why)) => Err(SourceFailed(why).into()),
@@ -220,6 +292,7 @@ struct Setup {
     started: mpsc::Sender<Result<(), String>>,
     seen: Sightings,
     cursor: Option<CursorTap>,
+    size: Option<(u32, u32)>,
 }
 
 /// The feed's state, on its thread. Never borrowed across a call into PipeWire that
@@ -232,6 +305,8 @@ struct State {
     seen: Sightings,
     /// Where what each buffer says of the pointer goes (the pointer apart).
     cursor: Option<CursorTap>,
+    /// The only size offered, where the compositor takes the size it is offered.
+    size: Option<(u32, u32)>,
     /// Told once whether the stream started; none after.
     started: Option<mpsc::Sender<Result<(), String>>>,
     /// What the encoder takes, asked when connecting.
@@ -274,7 +349,11 @@ fn connect(stream: &Stream, state: &Shared, node: u32) -> Result<(), String> {
             .appsrc
             .static_pad("src")
             .ok_or("the encoder has no input")?;
-        format::sanitize(&pad.peer_query_caps(None))
+        let possible = format::sanitize(&pad.peer_query_caps(None));
+        match st.size {
+            Some((w, h)) => format::pinned(&possible, w, h),
+            None => possible,
+        }
     };
     let offers = format::offers(&possible);
     if offers.is_empty() {
@@ -282,7 +361,7 @@ fn connect(stream: &Stream, state: &Shared, node: u32) -> Result<(), String> {
             "the encoder takes no format of a PipeWire stream: {possible}"
         ));
     }
-    debug!("{}: offering KWin {possible}", state.borrow().label);
+    debug!("{}: offering {possible}", state.borrow().label);
     {
         let mut st = state.borrow_mut();
         st.possible = possible;
@@ -352,7 +431,7 @@ fn format_chosen(stream: &Stream, state: &Shared, format: Option<&Pod>) {
     };
     let started = {
         let mut st = state.borrow_mut();
-        debug!("{}: KWin sends {caps}", st.label);
+        debug!("{}: the stream sends {caps}", st.label);
         // A picture of the format before never goes again under these caps.
         if st.layout.as_ref() != Some(&layout) {
             st.pictures.forget();
@@ -364,7 +443,7 @@ fn format_chosen(stream: &Stream, state: &Shared, format: Option<&Pod>) {
     let params = format::buffer_params(format::has_modifier(format.as_bytes()));
     let mut pods: Vec<&Pod> = params.iter().filter_map(|b| Pod::from_bytes(b)).collect();
     if let Err(e) = stream.update_params(&mut pods) {
-        warn!("cannot ask KWin's stream for its buffers: {e}");
+        warn!("cannot ask the stream for its buffers: {e}");
     }
     if let Some(started) = started {
         let _ = started.send(Ok(()));
@@ -510,6 +589,7 @@ fn run(setup: Setup, hear: mpsc::Receiver<Say>) {
         started,
         seen,
         cursor,
+        size,
     } = setup;
     let fail = |why: String| {
         let _ = started.send(Err(why));
@@ -544,6 +624,7 @@ fn run(setup: Setup, hear: mpsc::Receiver<Say>) {
         pause: pause.clone(),
         seen,
         cursor,
+        size,
         started: Some(started),
         possible: gst::Caps::new_empty(),
         layout: None,
