@@ -61,6 +61,21 @@ fn wait_for(what: &str, mut done: impl FnMut() -> bool) {
     }
 }
 
+/// Waits for a frame of `encoder`; without one for 2 s, asks a fresh picture as the
+/// core does for a headset waiting for one (Mutter 46 sometimes sends only the
+/// pointer first, on a still screen).
+fn wait_frames(what: &str, encoder: &Encoder, frames: &AtomicU32) {
+    let mut asked = Instant::now();
+    wait_for(what, || {
+        if asked.elapsed() >= Duration::from_secs(2) {
+            eprintln!("{what}: none yet, a fresh picture asked");
+            encoder.set_paused(false);
+            asked = Instant::now();
+        }
+        frames.load(Ordering::Relaxed) >= 1
+    });
+}
+
 #[test]
 #[ignore = "by hand: needs a real Mutter on the session bus"]
 fn a_real_mutter() {
@@ -171,9 +186,7 @@ fn a_real_mutter() {
         })));
     one.set_cursor_apart(true);
     let (encoder, frames, size) = encode(&mut *one);
-    wait_for("frames of the monitor", || {
-        frames.load(Ordering::Relaxed) >= 1
-    });
+    wait_frames("frames of the monitor", &encoder, &frames);
     assert_eq!(*size.lock().unwrap(), Some((2560, 1440)));
     assert_eq!(one.health(), OutputHealth::Live);
     assert_eq!((g.outputs()[&k1].w, g.outputs()[&k1].h), (2560, 1440));
@@ -196,9 +209,7 @@ fn a_real_mutter() {
         move_to(400.0 + f64::from(i) * 10.0);
         std::thread::sleep(Duration::from_millis(20));
     }
-    wait_for("frames with the pointer drawn in", || {
-        frames.load(Ordering::Relaxed) >= 1
-    });
+    wait_frames("frames with the pointer drawn in", &encoder, &frames);
     one.detach();
     drop(encoder);
 
@@ -208,9 +219,7 @@ fn a_real_mutter() {
     if let Some(key) = shown.or_else(|| others.first().cloned()) {
         let mut shown = g.show(&key).expect("shown");
         let (encoder, frames, _) = encode(&mut *shown);
-        wait_for("frames of a display", || {
-            frames.load(Ordering::Relaxed) >= 1
-        });
+        wait_frames("frames of a display", &encoder, &frames);
         shown.detach();
         drop(encoder);
     }

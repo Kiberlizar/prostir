@@ -73,3 +73,6 @@ size, the pointer apart and drawn in, libei input, a display shown; `gnome.sh` a
 48.7 (Debian 13), 49.8 (Fedora 43) and 51.2 (Arch, on the host). Mutter's replies are in
 `crates/prostir/src/platform/linux/gnome/fixtures/`. None of these crashed on a
 configuration without a monitor of RecordVirtual (headless, its stream not read).
+After the review fixes: 48.7, 49.8 and 51.2 pass; 46.2 passed in 4 of 6 runs. When it
+fails, the monitor's own stream (the pointer in its metadata) never sends a first picture
+on the still headless screen, not even after its stream starts over.
