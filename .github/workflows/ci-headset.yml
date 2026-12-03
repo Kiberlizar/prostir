@@ -53,6 +53,7 @@ jobs:
       - run: cargo fmt -p prostir-client --check
       - run: cargo clippy -p prostir-client --all-targets --locked -- -D warnings
       - run: cargo test -p prostir-client --locked
+      - run: cargo test -p prostir-client --locked --features preview
       - run: cargo test -p prostir-lang --locked --test files
 
   android:

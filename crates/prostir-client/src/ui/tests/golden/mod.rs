@@ -115,9 +115,14 @@ fn check_golden(seen: &[(String, String)]) {
     use std::fmt::Write as _;
     let path = golden_file();
     if std::env::var_os("PROSTIR_BLESS").is_some_and(|v| v != "0" && !v.is_empty()) {
-        let mut text = String::from(
+        let command = if cfg!(feature = "preview") {
+            "PROSTIR_BLESS=1 cargo test -p prostir-client --features preview --lib golden"
+        } else {
+            "PROSTIR_BLESS=1 cargo test -p prostir-client --lib golden"
+        };
+        let mut text = format!(
             "# What the menu draws and answers, as hashes (see mod.rs in this folder).\n\
-             # Written by `PROSTIR_BLESS=1 cargo test -p prostir-client --lib golden`.\n",
+             # Written by `{command}`.\n"
         );
         for (name, what) in seen {
             writeln!(text, "{name} {what}").expect("a string");

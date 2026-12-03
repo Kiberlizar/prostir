@@ -1,5 +1,5 @@
 # What the menu draws and answers, as hashes (see mod.rs in this folder).
-# Written by `PROSTIR_BLESS=1 cargo test -p prostir-client --lib golden`.
+# Written by `PROSTIR_BLESS=1 cargo test -p prostir-client --features preview --lib golden`.
 page/uk/Quick pixels=59a6d739ac3803c5 items=d3bf701fc9f6022b
 page/uk/Quick/asking pixels=96d375376ab1398c items=7a51e1a0a28abfff
 page/uk/Quick/five-paired pixels=96d375376ab1398c items=7a51e1a0a28abfff
