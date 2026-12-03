@@ -7,8 +7,8 @@
 //! with a terminal on its input) it prints as it goes, as a command-line tool.
 //!
 //! When the build has a bot to send to (see `send`), the last window asks whether to
-//! send the report (and the video, if recorded) to the author of Prostir; nothing is
-//! sent unless the person presses «Надіслати» (or answers y to `--send`).
+//! send the report and the test video (or the report alone) to the author of Prostir;
+//! nothing is sent unless the person presses «Надіслати» (or answers y to `--send`).
 
 mod appaudio;
 mod audio;
@@ -87,8 +87,6 @@ const OUTPUT_FOLDER: &str = "Prostir Probe";
 /// What every check gets.
 #[derive(Clone, Debug)]
 pub struct Ctx {
-    /// `--save-video`: the encoding check keeps 3 s of HEVC in a file.
-    pub save_video: bool,
     /// `--input` (or the box in the first window): the input check posts events into
     /// the probe's own window; it needs Accessibility.
     pub input: bool,
@@ -267,11 +265,7 @@ const STEPS: [Step; 16] = [
 /// How the program was started.
 enum Mode {
     App,
-    Terminal {
-        save_video: bool,
-        input: bool,
-        send: bool,
-    },
+    Terminal { input: bool, send: bool },
 }
 
 /// The mode from the arguments; `None` when it has printed help or an error.
@@ -286,28 +280,32 @@ fn mode() -> Option<Mode> {
     if args.is_empty() && !tty {
         return Some(Mode::App);
     }
-    let (mut save_video, mut input, mut send) = (false, false, false);
+    let (mut input, mut send) = (false, false);
     let sending = send::enabled();
     for arg in &args {
         match arg.as_str() {
-            "--save-video" => save_video = true,
+            // The test video is always made now; the option of older instructions
+            // is still taken.
+            "--save-video" => {}
             "--input" => input = true,
             "--send" if sending => send = true,
             "-h" | "--help" => {
                 println!(
-                    "prostir-mac-probe [--save-video] [--input]{}\n\n\
+                    "prostir-mac-probe [--input]{}\n\n\
                      Checks whether this Mac has what Prostir needs and writes \
-                     {REPORT_FILE} to ~/{OUTPUT_FOLDER}.\n\
-                     --save-video  also save 3 s of HEVC video of an empty virtual display\n\
+                     {REPORT_FILE} to ~/{OUTPUT_FOLDER}, with a 3 s test video \
+                     ({VIDEO}) of a pattern the probe draws itself (nothing from the \
+                     screen).\n\
                      --input       also check mouse and keyboard input on the probe's own \
                      window (needs Accessibility for Terminal){}",
                     if sending { " [--send]" } else { "" },
                     if sending {
-                        "\n--send        at the end, offer to send the report (and the video) \
-                         to the author of Prostir; asks first"
+                        "\n--send        at the end, offer to send the report and the video (or \
+                         the report alone) to the author of Prostir; asks first"
                     } else {
                         ""
-                    }
+                    },
+                    VIDEO = encode::VIDEO_FILE,
                 );
                 return None;
             }
@@ -317,20 +315,16 @@ fn mode() -> Option<Mode> {
             }
             other => {
                 let options = if sending {
-                    "--save-video, --input and --send"
+                    "--input and --send"
                 } else {
-                    "--save-video and --input"
+                    "--input"
                 };
                 println!("Unknown option {other}; the options are {options}.");
                 return None;
             }
         }
     }
-    Some(Mode::Terminal {
-        save_video,
-        input,
-        send,
-    })
+    Some(Mode::Terminal { input, send })
 }
 
 pub fn run() {
@@ -355,7 +349,6 @@ pub fn run() {
                 return;
             }
             let ctx = Ctx {
-                save_video: choice.save_video,
                 input: choice.input,
                 app: true,
                 screen,
@@ -364,11 +357,7 @@ pub fn run() {
             };
             (ctx, Some(ui))
         }
-        Mode::Terminal {
-            save_video,
-            input,
-            send,
-        } => {
+        Mode::Terminal { input, send } => {
             offer_send = send;
             // The input check needs an app of its own to have a window: AppKit's
             // events reach a window only through it.
@@ -384,7 +373,6 @@ pub fn run() {
                 None
             };
             let ctx = Ctx {
-                save_video,
                 input,
                 app: false,
                 screen: CGPreflightScreenCaptureAccess(),
@@ -435,7 +423,7 @@ pub fn run() {
     }
     print!("{}", report::meaning(&sections, total));
     let video = ctx.out_dir.join(encode::VIDEO_FILE);
-    let video = (ctx.save_video && video.exists()).then_some(video);
+    let video = video.exists().then_some(video);
     match &saved {
         Some(Ok(path)) => println!("\nThe report is saved as {}", path.display()),
         Some(Err(e)) => println!("\nCould not save the report ({e}); please copy the text above."),
@@ -463,18 +451,25 @@ fn send_from_terminal(report: &Path, video: Option<&Path>, pump: &dyn Fn()) {
     }
     if video.is_some() {
         println!(
-            "packed together into {}.",
+            "packed together into {}. The video is a test pattern the probe drew \
+             itself, nothing from this Mac's screen.",
             package.out_dir.join(send::ZIP_FILE).display()
         );
+        print!("Send it? [y = report and video, r = report only, N = no] ");
+    } else {
+        print!("Send it? [y/N] ");
     }
-    print!("Send it? [y/N] ");
     let _ = std::io::stdout().flush();
     let mut answer = String::new();
     let _ = std::io::stdin().read_line(&mut answer);
-    if !matches!(answer.trim().to_lowercase().as_str(), "y" | "yes") {
-        println!("Not sent.");
-        return;
-    }
+    let package = match answer.trim().to_lowercase().as_str() {
+        "y" | "yes" => package,
+        "r" if video.is_some() => send::Package::new(report, None),
+        _ => {
+            println!("Not sent.");
+            return;
+        }
+    };
     println!("Sending...");
     match send::send_pumped(&package, pump) {
         Ok(path) => println!("Sent {}. Thank you.", path.display()),

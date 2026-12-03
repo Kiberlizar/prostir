@@ -12,6 +12,10 @@
 //! Each run reports the time from handing a frame in to getting it out (which
 //! includes any queue inside the encoder), then the time of a few frames encoded one
 //! at a time, each finished before the next goes in (the encoder's own time).
+//!
+//! Last, after all the timing, a 3 s test video: the probe's own pattern (see
+//! `crate::pattern`, nothing from the screen) in hardware HEVC with the same session
+//! settings, saved as an MP4, to check that the headset plays what this Mac encodes.
 
 use std::ffi::c_void;
 use std::panic::{self, AssertUnwindSafe};
@@ -35,6 +39,8 @@ use objc2_core_video::{
     kCVPixelBufferIOSurfacePropertiesKey, kCVPixelFormatType_32BGRA,
 };
 use objc2_screen_capture_kit::{SCFrameStatus, SCStreamOutputType};
+
+use crate::pattern;
 use objc2_video_toolbox::{
     VTCompressionSession, VTCopyVideoEncoderList, VTEncodeInfoFlags, VTSessionCopyProperty,
     VTSessionSetProperty, kVTCompressionPropertyKey_AllowFrameReordering,
@@ -61,6 +67,11 @@ const FPS: i32 = 60;
 const BIT_RATE: i32 = 30_000_000;
 /// The saved video's file name, next to the report.
 pub const VIDEO_FILE: &str = "prostir-mac-probe-video.mp4";
+/// The test video's size: Prostir's stream of one display on a base M1 fits 1080p at
+/// 60 frames a second, so this is what the headset would get from such a Mac.
+const VIDEO_SIZE: (usize, usize) = (1920, 1080);
+/// The test video's length.
+const VIDEO_SECONDS: f64 = 3.0;
 /// Frames encoded one at a time, each finished before the next goes in.
 const ALONE_FRAMES: usize = 5;
 /// The made-up frames' sizes, in pixels.
@@ -493,9 +504,6 @@ pub enum Source {
         stream: Stream,
         /// How many frames with new content the capture gave.
         new_frames: Arc<AtomicU32>,
-        /// For the shared video: how many programs the capture leaves out (all of
-        /// them).
-        excluded_apps: Option<usize>,
         _display: VirtualDisplay,
     },
     Made(Vec<CFRetained<CVPixelBuffer>>),
@@ -511,19 +519,13 @@ impl Source {
 }
 
 /// A virtual display being captured, its latest frame kept for the encoder.
-/// With `save_video` the pointer and every program are left out of the frames: the
-/// video is shared.
-fn captured_source(save_video: bool) -> Result<(Source, (usize, usize)), String> {
-    capture_display(VirtualDisplay::ready(Spec::hidpi_1080(51))?, save_video)
+fn captured_source() -> Result<(Source, (usize, usize)), String> {
+    capture_display(VirtualDisplay::ready(Spec::hidpi_1080(51))?)
 }
 
-/// `display` being captured, its latest frame kept for the encoder; `for_video`
-/// leaves the pointer and every program (their windows) out of the frames, so only
-/// the bare desktop is recorded. The size is in pixels.
-pub fn capture_display(
-    display: VirtualDisplay,
-    for_video: bool,
-) -> Result<(Source, (usize, usize)), String> {
+/// `display` being captured, its latest frame kept for the encoder. The size is in
+/// pixels.
+pub fn capture_display(display: VirtualDisplay) -> Result<(Source, (usize, usize)), String> {
     let sc_display = find_display(display.id, Duration::from_secs(5))?;
     let size = pixel_size(display.id).unwrap_or((3840, 2160));
     let latest: Latest = Arc::new(Mutex::new(None));
@@ -531,10 +533,6 @@ pub fn capture_display(
     let new_frames = Arc::new(AtomicU32::new(0));
     let counter = Arc::clone(&new_frames);
     let config = video_config(display.id);
-    if for_video {
-        // SAFETY: a plain setter.
-        unsafe { config.setShowsCursor(false) };
-    }
     let on_sample: super::capture::OnSample = Box::new(move |sample, _kind| {
         if frame_status(sample) != Some(SCFrameStatus::Complete) {
             return;
@@ -544,18 +542,7 @@ pub fn capture_display(
             *slot = Some(SendBox(image));
         }
     });
-    let (stream, excluded_apps) = if for_video {
-        let (stream, count) = Stream::start_without_apps(
-            &sc_display,
-            &config,
-            SCStreamOutputType::Screen,
-            on_sample,
-        )?;
-        (stream, Some(count))
-    } else {
-        let stream = Stream::start(&sc_display, &config, SCStreamOutputType::Screen, on_sample)?;
-        (stream, None)
-    };
+    let stream = Stream::start(&sc_display, &config, SCStreamOutputType::Screen, on_sample)?;
     // The first frame, so encoding does not start with nothing.
     let start = Instant::now();
     while latest.lock().is_ok_and(|l| l.is_none()) && start.elapsed() < Duration::from_secs(2) {
@@ -566,7 +553,6 @@ pub fn capture_display(
             latest,
             stream,
             new_frames,
-            excluded_apps,
             _display: display,
         },
         size,
@@ -576,61 +562,143 @@ pub fn capture_display(
 /// Four BGRA frames of diagonal stripes, each shifted from the one before, on
 /// IOSurfaces like captured frames. Drawn here, once: the timing that follows only
 /// hands them to the encoder.
-fn made_frames((w, h): (usize, usize)) -> Result<Vec<CFRetained<CVPixelBuffer>>, String> {
+fn made_frames(size: (usize, usize)) -> Result<Vec<CFRetained<CVPixelBuffer>>, String> {
+    (0..4)
+        .map(|k| {
+            let buffer = new_buffer(size)?;
+            fill(&buffer, size, |frame, stride| {
+                fill_stripes(frame, stride, size, k * 48);
+            });
+            Ok(buffer)
+        })
+        .collect()
+}
+
+/// An empty BGRA buffer of `w` x `h` pixels on an IOSurface, like a captured frame.
+fn new_buffer((w, h): (usize, usize)) -> Result<CFRetained<CVPixelBuffer>, String> {
     // SAFETY: a static of CoreVideo.
     let key = unsafe { kCVPixelBufferIOSurfacePropertiesKey };
     // An empty dictionary for this key asks for an IOSurface with default properties.
     let empty = CFDictionary::<CFString, CFType>::empty();
     let attributes =
         CFDictionary::<CFString, CFDictionary<CFString, CFType>>::from_slices(&[key], &[&empty]);
-    let mut frames = Vec::new();
-    for k in 0..4 {
-        let mut buffer: *mut CVPixelBuffer = ptr::null_mut();
-        // SAFETY: valid attributes and out-pointer.
-        let status = unsafe {
-            CVPixelBufferCreate(
-                None,
-                w,
-                h,
-                kCVPixelFormatType_32BGRA,
-                Some(attributes.as_opaque()),
-                NonNull::from(&mut buffer),
-            )
-        };
-        let buffer = NonNull::new(buffer)
-            .filter(|_| status == 0)
-            .ok_or_else(|| format!("CVPixelBufferCreate error {status}"))?;
-        // SAFETY: a "Create" function: the buffer is ours to release.
-        let buffer = unsafe { CFRetained::from_raw(buffer) };
-        fill_stripes(&buffer, (w, h), k * 48);
-        frames.push(buffer);
-    }
-    Ok(frames)
+    let mut buffer: *mut CVPixelBuffer = ptr::null_mut();
+    // SAFETY: valid attributes and out-pointer.
+    let status = unsafe {
+        CVPixelBufferCreate(
+            None,
+            w,
+            h,
+            kCVPixelFormatType_32BGRA,
+            Some(attributes.as_opaque()),
+            NonNull::from(&mut buffer),
+        )
+    };
+    let buffer = NonNull::new(buffer)
+        .filter(|_| status == 0)
+        .ok_or_else(|| format!("CVPixelBufferCreate error {status}"))?;
+    // SAFETY: a "Create" function: the buffer is ours to release.
+    Ok(unsafe { CFRetained::from_raw(buffer) })
 }
 
-fn fill_stripes(buffer: &CVPixelBuffer, (w, h): (usize, usize), shift: usize) {
-    // SAFETY: locked for writing; the rows are `stride` bytes apart, each with at least
-    // `w` BGRA pixels.
+/// Hands `draw` the bytes of `buffer` (`h` rows of at least `w` BGRA pixels) and
+/// the bytes from one row to the next, locked for writing.
+fn fill(buffer: &CVPixelBuffer, (w, h): (usize, usize), draw: impl FnOnce(&mut [u8], usize)) {
+    // SAFETY: locked for writing; the buffer holds `h` rows `stride` bytes apart.
     unsafe {
         if CVPixelBufferLockBaseAddress(buffer, CVPixelBufferLockFlags::empty()) != 0 {
             return;
         }
         let base = CVPixelBufferGetBaseAddress(buffer).cast::<u8>();
         let stride = CVPixelBufferGetBytesPerRow(buffer);
-        if !base.is_null() && stride >= w * 4 {
-            for y in 0..h {
-                let row = std::slice::from_raw_parts_mut(base.add(y * stride), w * 4);
-                for (x, px) in row.as_chunks_mut::<4>().0.iter_mut().enumerate() {
-                    let stripe = ((x + y + shift) / 32).is_multiple_of(2);
-                    px[0] = (x * 255 / w.max(1)) as u8;
-                    px[1] = (y * 255 / h.max(1)) as u8;
-                    px[2] = if stripe { 220 } else { 40 };
-                    px[3] = 255;
-                }
-            }
+        if !base.is_null() && stride >= w * 4 && h > 0 {
+            // The last row may end right after its pixels.
+            let len = stride * (h - 1) + w * 4;
+            draw(std::slice::from_raw_parts_mut(base, len), stride);
         }
         CVPixelBufferUnlockBaseAddress(buffer, CVPixelBufferLockFlags::empty());
     }
+}
+
+fn fill_stripes(frame: &mut [u8], stride: usize, (w, h): (usize, usize), shift: usize) {
+    for (y, row) in frame.chunks_mut(stride).take(h).enumerate() {
+        for (x, px) in row[..w * 4].as_chunks_mut::<4>().0.iter_mut().enumerate() {
+            let stripe = ((x + y + shift) / 32).is_multiple_of(2);
+            px[0] = (x * 255 / w.max(1)) as u8;
+            px[1] = (y * 255 / h.max(1)) as u8;
+            px[2] = if stripe { 220 } else { 40 };
+            px[3] = 255;
+        }
+    }
+}
+
+/// The test video: [`VIDEO_SECONDS`] of the probe's own pattern at 60 frames a second,
+/// in a hardware HEVC session set up as for the timing above, saved as [`VIDEO_FILE`].
+/// Each frame is drawn into one IOSurface buffer and is out of the encoder before the
+/// next is drawn into it. Whether frames came out.
+fn test_video(ctx: &Ctx, out: &Outcome) -> bool {
+    let label = "HEVC, test video";
+    let saved = "Video saved";
+    let buffer = match new_buffer(VIDEO_SIZE) {
+        Ok(b) => b,
+        Err(e) => {
+            out.error(saved, e);
+            return false;
+        }
+    };
+    let Some(mut encoder) = open(out, label, kCMVideoCodecType_HEVC, VIDEO_SIZE, true) else {
+        out.no(saved, "no hardware HEVC session");
+        return false;
+    };
+    out.info(format!("{label}: properties"), &encoder.properties);
+    let frames = (VIDEO_SECONDS * f64::from(FPS)) as u32;
+    // A slow Mac still gets a shorter video rather than none.
+    let limit = Duration::from_secs_f64(VIDEO_SECONDS * 4.0);
+    let start = Instant::now();
+    for n in 0..frames {
+        if start.elapsed() > limit {
+            break;
+        }
+        fill(&buffer, VIDEO_SIZE, |frame, stride| {
+            pattern::draw(frame, stride, VIDEO_SIZE, n);
+        });
+        if let Err(e) = encoder.encode_alone(&buffer) {
+            out.error(format!("{label}: encoding"), e);
+            break;
+        }
+        let next = start + Duration::from_secs_f64(f64::from(n + 1) / f64::from(FPS));
+        if let Some(wait) = next.checked_duration_since(Instant::now()) {
+            thread::sleep(wait);
+        }
+    }
+    let s = encoder.finish();
+    let ok = report(out, label, &s, VIDEO_SIZE, VIDEO_SECONDS);
+    let bytes = s
+        .video
+        .as_ref()
+        .filter(|v| !v.sizes.is_empty())
+        .ok_or("no frames came out")
+        .and_then(|v| {
+            mp4::file(v, VIDEO_SIZE, FPS.unsigned_abs())
+                .ok_or("no hvcC parameter sets from VideoToolbox")
+        });
+    match bytes {
+        Ok(bytes) => match super::write_output(&ctx.out_dir, VIDEO_FILE, &bytes) {
+            Ok(_) => out.yes(
+                saved,
+                format!(
+                    "{VIDEO_FILE}, {} KB: the probe's own test pattern (nothing from the \
+                     screen), {}x{} px, {FPS} frames a second",
+                    bytes.len() / 1024,
+                    VIDEO_SIZE.0,
+                    VIDEO_SIZE.1
+                ),
+            ),
+            Err(e) => out.error(saved, e.to_string()),
+        },
+        Err(e) => out.no(saved, e),
+    }
+    ok
 }
 
 impl Source {
@@ -841,7 +909,7 @@ pub fn check(ctx: &Ctx, out: &Outcome) {
         .collect();
 
     let captured = if ctx.screen {
-        captured_source(ctx.save_video)
+        captured_source()
     } else {
         Err("skipped: Screen Recording not granted".to_owned())
     };
@@ -862,49 +930,16 @@ pub fn check(ctx: &Ctx, out: &Outcome) {
     let mut hevc_ok = false;
     let mut h264_ok = false;
     if let Some((source, size)) = &captured {
-        let (ok, video) = run(
+        hevc_ok |= run(
             out,
             "HEVC, desktop",
             kCMVideoCodecType_HEVC,
             source,
             *size,
             3.0,
-            ctx.save_video,
-        );
-        hevc_ok |= ok;
-        if ctx.save_video {
-            if let Source::Captured {
-                excluded_apps: Some(count),
-                ..
-            } = source
-            {
-                out.info(
-                    "Video capture filter",
-                    format!(
-                        "the virtual display with all {count} programs left out (their \
-                         windows too) and the pointer hidden: only the bare desktop"
-                    ),
-                );
-            }
-            let bytes = video
-                .as_ref()
-                .filter(|v| !v.sizes.is_empty())
-                .ok_or("no frames came out")
-                .and_then(|v| {
-                    mp4::file(v, *size, FPS.unsigned_abs())
-                        .ok_or("no hvcC parameter sets from VideoToolbox")
-                });
-            match bytes {
-                Ok(bytes) => match super::write_output(&ctx.out_dir, VIDEO_FILE, &bytes) {
-                    Ok(_) => out.yes(
-                        "Video saved",
-                        format!("{VIDEO_FILE}, {} KB", bytes.len() / 1024),
-                    ),
-                    Err(e) => out.error("Video saved", e.to_string()),
-                },
-                Err(e) => out.no("Video saved", e),
-            }
-        }
+            false,
+        )
+        .0;
         h264_ok |= run(
             out,
             "H.264, desktop",
@@ -915,11 +950,6 @@ pub fn check(ctx: &Ctx, out: &Outcome) {
             false,
         )
         .0;
-    } else if ctx.save_video {
-        out.no(
-            "Video saved",
-            "no capture, so no video of the virtual display",
-        );
     }
     if let Some((source, _)) = captured {
         let _ = source.stop();
@@ -938,6 +968,9 @@ pub fn check(ctx: &Ctx, out: &Outcome) {
             }
         }
     }
+
+    // After all the timing, so its drawing slows none of it.
+    hevc_ok |= test_video(ctx, out);
 
     out.mean(match (hevc_ok, h264_ok) {
         (true, true) => {

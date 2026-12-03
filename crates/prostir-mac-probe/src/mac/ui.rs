@@ -27,7 +27,6 @@ const ACCESSIBILITY_SETTINGS: &str =
 /// What the first window asked for.
 #[derive(Clone, Copy, Debug)]
 pub struct Choice {
-    pub save_video: bool,
     pub input: bool,
 }
 
@@ -127,7 +126,8 @@ impl Ui {
         let checkbox = RefCell::new(None);
         let sent = if send::enabled() {
             "Наприкінці програма запитає, чи надіслати звіт автору Prostir. Надсилається \
-             лише звіт (і відео, якщо його записано), і лише після натискання «Надіслати»."
+             лише звіт і тестове відео (або лише звіт), і лише після натискання кнопки \
+             надсилання."
         } else {
             "Звіт лишається на цьому Mac, програма його не надсилає."
         };
@@ -143,17 +143,15 @@ impl Ui {
              нічого не натискається і не друкується. macOS може також запитати доступ до \
              локальної мережі (його варто дозволити) і чи приймати вхідні з'єднання: \
              підходить будь-яка відповідь.\n\n\
-             «Перевірити й записати відео» додатково збереже відео на 3 секунди. На ньому \
-             лише порожній віртуальний монітор, який створює сама програма: шпалери (і, \
-             можливо, рядок меню). Усі програми із запису виключено, тож ваш справжній \
-             екран, вікна і файли на відео не потрапляють. \
-             Відео можна переглянути перед надсиланням, і без натискання кнопки нічого не \
-             надсилається."
+             Поруч зі звітом програма збереже тестове відео на 3 секунди. Це візерунок, \
+             який програма малює сама: кольорові смуги, сітка, лічильник кадрів. З екрана \
+             цього Mac на відео нічого не потрапляє. Відео перевіряє, чи гарнітура \
+             відтворює відео, закодоване цим Mac."
         );
         let pressed = self.alert(
             "Перевірка Mac для Prostir",
             &info,
-            &["Перевірити", "Перевірити й записати відео", "Скасувати"],
+            &["Перевірити", "Скасувати"],
             |alert| {
                 alert.setShowsSuppressionButton(true);
                 if let Some(button) = alert.suppressionButton() {
@@ -169,17 +167,7 @@ impl Ui {
             .borrow()
             .as_ref()
             .is_some_and(|b| b.state() == NSControlStateValueOn);
-        match pressed {
-            0 => Some(Choice {
-                save_video: false,
-                input,
-            }),
-            1 => Some(Choice {
-                save_video: true,
-                input,
-            }),
-            _ => None,
-        }
+        (pressed == 0).then_some(Choice { input })
     }
 
     /// Screen Recording is missing (and Accessibility too, with `accessibility`):
@@ -413,15 +401,15 @@ impl Ui {
         }
     }
 
-    /// Asks whether to send the report (and the video) to the author of Prostir, sends
+    /// Asks whether to send the report and the video (or the report alone) to the author of Prostir, sends
     /// it if so, and says how it went.
     fn offer_send(&self, report: &Path, video: Option<&Path>) {
         let package = send::Package::new(report, video);
         let what = if video.is_some() {
-            "Відео триває 3 секунди і показує лише порожній віртуальний монітор, який \
-             створила сама програма: шпалери (і, можливо, рядок меню). Усі програми із \
-             запису виключено, тож ваш справжній екран, вікна і файли на відео не \
-             потрапляють.\n\n\
+            "Відео триває 3 секунди. Це тестовий візерунок, який програма намалювала \
+             сама: кольорові смуги, сітка, лічильник кадрів. З екрана цього Mac на відео \
+             нічого не потрапляє. Відео перевіряє, чи гарнітура відтворює відео, \
+             закодоване цим Mac.\n\n\
              Переглянути перед надсиланням: «Показати, що буде надіслано» відкриє теку у \
              Finder; подвійне клацання по файлу prostir-mac-probe-video.mp4 відкриє відео \
              у QuickTime Player.\n\n\

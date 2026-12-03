@@ -10,8 +10,9 @@
 //! Each check runs on its own thread with its own time limit, and whatever goes wrong
 //! (an error, a panic, a hang) becomes a line of the report: nobody can run this before
 //! the real Mac does, so the first run has to bring back as much as it can. The report
-//! names neither the computer nor its user. Only the report (and the video, if one was
-//! recorded) is ever sent, to the author of Prostir, and only after the person presses
+//! names neither the computer nor its user. Only the report and a test video (a pattern
+//! the probe draws itself, nothing from the screen), or the report alone, are ever
+//! sent, to the author of Prostir, and only after the person presses
 //! «Надіслати» (builds without a bot send nothing); besides, one Prostir discovery query
 //! goes on the local network.
 //!
@@ -19,6 +20,8 @@
 
 #[cfg(target_os = "macos")]
 mod mac;
+#[cfg(any(target_os = "macos", test))]
+mod pattern;
 
 fn main() {
     #[cfg(target_os = "macos")]

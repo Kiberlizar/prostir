@@ -170,35 +170,6 @@ impl Stream {
         Self::start_filtered(&filter, config, kind, on_sample)
     }
 
-    /// Starts capturing `display` with every program left out (their windows, and
-    /// whatever of the menu bar is theirs), so only the bare desktop is in the
-    /// frames: for the video that is shared. Also gives how many programs were left
-    /// out.
-    pub fn start_without_apps(
-        display: &SCDisplay,
-        config: &SCStreamConfiguration,
-        kind: SCStreamOutputType,
-        on_sample: OnSample,
-    ) -> Result<(Self, usize), String> {
-        let content = shareable_content()?;
-        // SAFETY: a plain getter, then a documented initialiser with objects of the
-        // types it takes.
-        let (filter, count) = unsafe {
-            let apps = content.applications();
-            let filter = SCContentFilter::initWithDisplay_excludingApplications_exceptingWindows(
-                SCContentFilter::alloc(),
-                display,
-                &apps,
-                &NSArray::new(),
-            );
-            (filter, apps.count())
-        };
-        Ok((
-            Self::start_filtered(&filter, config, kind, on_sample)?,
-            count,
-        ))
-    }
-
     /// Starts a stream of what `filter` lets through (a display, or one program's
     /// sound), as [`Stream::start`] does.
     pub fn start_filtered(

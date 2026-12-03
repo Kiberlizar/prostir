@@ -42,6 +42,8 @@ const WIDTH: f64 = 480.0;
 const HEIGHT: f64 = 320.0;
 /// How long the main thread may take to answer.
 const MAIN_WAIT: Duration = Duration::from_secs(3);
+/// How long an Accessibility call on the test window may wait for the main thread.
+const AX_WAIT: Duration = Duration::from_secs(5);
 /// A pause after each posted event, for it to arrive.
 const SETTLE: Duration = Duration::from_millis(250);
 /// How long full screen may take to come or go (it is animated).
@@ -338,6 +340,39 @@ fn ax_window() -> Result<CFRetained<ax::Element>, String> {
         .ok_or_else(|| "the test window is not among the probe's windows".to_owned())
 }
 
+/// Runs `work` with the test window's Accessibility element on the main thread. The
+/// probe's Accessibility calls on its own windows are served inside the probe, on
+/// the calling thread, and they change AppKit's windows, which only the main thread
+/// may do (from a check's thread macOS stops the program). The main thread keeps
+/// serving its queue while a check runs, and the check holds nothing it needs.
+fn on_window<R: Send + 'static>(
+    work: impl FnOnce(&ax::Element) -> R + Send + 'static,
+) -> Result<R, String> {
+    on_main(AX_WAIT, move |_| ax_window().map(|w| work(&w)))
+        .unwrap_or_else(|| Err("the main thread did not answer".to_owned()))
+}
+
+/// Sets `attribute` of the test window to the value `value` makes, on the main thread.
+fn ax_set(
+    attribute: &'static str,
+    value: impl FnOnce() -> Option<CFRetained<CFType>> + Send + 'static,
+) -> Result<(), String> {
+    on_window(move |w| match value() {
+        Some(v) => ax::set(w, attribute, &v).map_err(ax::error_text),
+        None => Err("no AXValue".to_owned()),
+    })?
+}
+
+/// The test window's position, read on the main thread.
+fn window_position() -> Option<CGPoint> {
+    on_window(ax_position).ok().flatten()
+}
+
+/// The test window's size, read on the main thread.
+fn window_size() -> Option<CGSize> {
+    on_window(ax_size).ok().flatten()
+}
+
 fn ax_position(window: &ax::Element) -> Option<CGPoint> {
     ax::get(window, "AXPosition")
         .ok()
@@ -475,16 +510,17 @@ fn events(out: &Outcome, seen: &Shared, at: CGPoint) -> bool {
 }
 
 /// Moves, resizes and puts the window in full screen and back through the
-/// Accessibility API; whether all of it worked.
+/// Accessibility API, every call on the main thread (see [`on_window`]); whether all
+/// of it worked.
 fn control(out: &Outcome, other: CGDirectDisplayID) -> bool {
-    let window = match ax_window() {
-        Ok(w) => w,
-        Err(e) => {
-            out.error("Test window found through Accessibility", e);
-            return false;
-        }
-    };
-    out.yes("Test window found through Accessibility", "");
+    if let Err(e) = on_window(|_| ()) {
+        out.error("Test window found through Accessibility", e);
+        return false;
+    }
+    out.yes(
+        "Test window found through Accessibility",
+        "window control runs on the main thread",
+    );
     let mut all = true;
 
     let b = CGDisplayBounds(other);
@@ -492,12 +528,12 @@ fn control(out: &Outcome, other: CGDirectDisplayID) -> bool {
         x: b.origin.x + 100.0,
         y: b.origin.y + 100.0,
     };
-    let moved = match ax::point_value(target).map(|v| ax::set(&window, "AXPosition", &v)) {
-        Some(Ok(())) => {
+    let moved = match ax_set("AXPosition", move || ax::point_value(target)) {
+        Ok(()) => {
             let ok = wait_for(Duration::from_secs(1), || {
-                ax_position(&window).is_some_and(|p| near(p, target))
+                window_position().is_some_and(|p| near(p, target))
             });
-            let p = ax_position(&window);
+            let p = window_position();
             out.check(
                 "Window moved to the other virtual display",
                 ok,
@@ -511,15 +547,8 @@ fn control(out: &Outcome, other: CGDirectDisplayID) -> bool {
             );
             ok
         }
-        Some(Err(e)) => {
-            out.error(
-                "Window moved to the other virtual display",
-                ax::error_text(e),
-            );
-            false
-        }
-        None => {
-            out.error("Window moved to the other virtual display", "no AXValue");
+        Err(e) => {
+            out.error("Window moved to the other virtual display", e);
             false
         }
     };
@@ -529,15 +558,13 @@ fn control(out: &Outcome, other: CGDirectDisplayID) -> bool {
         width: 640.0,
         height: 420.0,
     };
-    let resized = match ax::size_value(size).map(|v| ax::set(&window, "AXSize", &v)) {
-        Some(Ok(())) => {
+    let resized = match ax_set("AXSize", move || ax::size_value(size)) {
+        Ok(()) => {
             let close = |s: CGSize| {
                 (s.width - size.width).abs() <= 1.0 && (s.height - size.height).abs() <= 1.0
             };
-            let ok = wait_for(Duration::from_secs(1), || {
-                ax_size(&window).is_some_and(close)
-            });
-            let s = ax_size(&window);
+            let ok = wait_for(Duration::from_secs(1), || window_size().is_some_and(close));
+            let s = window_size();
             out.check(
                 "Window resized",
                 ok,
@@ -551,12 +578,8 @@ fn control(out: &Outcome, other: CGDirectDisplayID) -> bool {
             );
             ok
         }
-        Some(Err(e)) => {
-            out.error("Window resized", ax::error_text(e));
-            false
-        }
-        None => {
-            out.error("Window resized", "no AXValue");
+        Err(e) => {
+            out.error("Window resized", e);
             false
         }
     };
@@ -566,10 +589,15 @@ fn control(out: &Outcome, other: CGDirectDisplayID) -> bool {
         (true, "Window put in full screen"),
         (false, "Window back from full screen"),
     ] {
-        match ax::set(&window, "AXFullScreen", CFBoolean::new(on)) {
+        let set = on_window(move |w| {
+            ax::set(w, "AXFullScreen", CFBoolean::new(on)).map_err(ax::error_text)
+        });
+        match set.and_then(|r| r) {
             Ok(()) => {
-                let ok = wait_for(FULL_SCREEN_WAIT, || ax_full_screen(&window) == Some(on));
-                let detail = match ax_size(&window) {
+                let ok = wait_for(FULL_SCREEN_WAIT, || {
+                    on_window(ax_full_screen).ok().flatten() == Some(on)
+                });
+                let detail = match window_size() {
                     Some(s) => format!("size read back {:.0}x{:.0}", s.width, s.height),
                     None => String::new(),
                 };
@@ -577,7 +605,7 @@ fn control(out: &Outcome, other: CGDirectDisplayID) -> bool {
                 all &= ok;
             }
             Err(e) => {
-                out.error(label, ax::error_text(e));
+                out.error(label, e);
                 all = false;
             }
         }
