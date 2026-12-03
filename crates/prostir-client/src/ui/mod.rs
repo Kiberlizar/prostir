@@ -18,8 +18,15 @@ use crate::lang::{Language, Moment, Texts};
 use crate::note::{Kind, Note};
 use crate::platform::store::UpdateHint;
 use crate::settings::{Background, Curve, Drag, HandMode, Preset, Sky};
+use crate::ui::colors::{
+    ACCENT, ARMED, BOX_FAINT, BOX_SOFT, BUTTON, BUTTON_HOVER, CARD, CURSOR_RIM, DANGER,
+    DISABLED_EDGE, DISABLED_TEXT, DIVIDER, FIELD, GOOD, MAP_DISPLAY, MENU_BUTTON, MUTED, NONE,
+    NOTE_BOX, PANEL, PILL, PLACEHOLDER_FILL, PLACEHOLDER_FRAME, RULE, SECTION, TAB_HOVER, TAB_ON,
+    TEXT, TILE_SUB, TIP, TIP_EDGE, WAIT, WEDGE_HOVER, WHITE,
+};
 
 mod action;
+mod colors;
 mod state;
 
 pub use action::{Action, Section, Tab};
@@ -215,17 +222,6 @@ fn sector(cx: f32, cy: f32, r0: f32, r1: f32, a0: f32, a1: f32) -> Option<Path> 
     debug_assert!(path.is_some(), "degenerate sector at {cx}, {cy}");
     path
 }
-
-const TEXT: [u8; 4] = [232, 234, 240, 255];
-/// Secondary text: light enough to read comfortably in the headset.
-const MUTED: [u8; 4] = [168, 175, 190, 255];
-/// Section titles above groups of options.
-const SECTION: [u8; 4] = [206, 211, 222, 255];
-/// Status lights.
-const GOOD: [u8; 4] = [74, 222, 128, 255];
-const WAIT: [u8; 4] = [251, 191, 36, 255];
-const ACCENT: [u8; 4] = [61, 126, 255, 255];
-const DANGER: [u8; 4] = [255, 107, 107, 255];
 
 /// A part of the menu's picture, in whole pixels.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -840,7 +836,7 @@ impl Panel {
             x: cx,
             y: cy,
             r: outer,
-            color: [16, 18, 24, 235],
+            color: PILL,
         }];
         let sectors = [
             (l.t("headset-wrist-in-front"), false, Action::Recenter),
@@ -937,14 +933,7 @@ impl Panel {
             time -= 1.0;
         }
         let (x, time) = centred(self, &s.clock, time, true, 1.6 * inner);
-        items.push(text(
-            x,
-            cy + 16.0,
-            time,
-            true,
-            [255, 255, 255, 255],
-            &s.clock,
-        ));
+        items.push(text(x, cy + 16.0, time, true, WHITE, &s.clock));
         let label = l.t("headset-menu");
         let (x, menu) = centred(self, label, menu, false, across(50.0));
         items.push(text_in(
@@ -1494,10 +1483,7 @@ impl Panel {
             Style::Normal,
             Some(Action::Close),
         ));
-        items.push(Item::Box(
-            rect(32.0, 108.0, w - 64.0, 2.0),
-            [255, 255, 255, 18],
-        ));
+        items.push(Item::Box(rect(32.0, 108.0, w - 64.0, 2.0), RULE));
 
         let (lx, lw) = (44.0, 580.0);
         let (rx, rw) = (680.0, 556.0);
@@ -1550,7 +1536,7 @@ impl Panel {
         // option buttons below.
         items.push(Item::Box(
             rect(lx - 6.0, 122.0, w - 2.0 * lx + 12.0, 62.0),
-            [255, 255, 255, 10],
+            BOX_SOFT,
         ));
         for (i, (tab, label)) in tabs.into_iter().enumerate() {
             let r = rect(lx + i as f32 * (tab_w + 10.0), 128.0, tab_w, 50.0);
@@ -1626,7 +1612,7 @@ impl Panel {
                 l.t("headset-pairing-type-on-pc"),
             ));
             y += 30.0;
-            items.push(Item::Box(rect(lx, y, lw, 130.0), [255, 255, 255, 16]));
+            items.push(Item::Box(rect(lx, y, lw, 130.0), FIELD));
             let cw = self.text_width(code, 84.0, true);
             items.push(text(lx + (lw - cw) / 2.0, y + 98.0, 84.0, true, TEXT, code));
             y += 150.0;
@@ -1647,7 +1633,7 @@ impl Panel {
             items.push(text(lx, y, 20.0, false, TEXT, line));
             y += 30.0;
         }
-        items.push(Item::Box(rect(lx, y, lw, 64.0), [255, 255, 255, 16]));
+        items.push(Item::Box(rect(lx, y, lw, 64.0), FIELD));
         let shown: String = (0..6)
             .map(|i| p.typed.chars().nth(i).unwrap_or('·'))
             .flat_map(|c| [c, ' '])
@@ -1712,7 +1698,7 @@ impl Panel {
                 typed.as_str()
             };
             let color = if typed.is_empty() { MUTED } else { TEXT };
-            items.push(Item::Box(rect(lx, y, lw, 56.0), [255, 255, 255, 16]));
+            items.push(Item::Box(rect(lx, y, lw, 56.0), FIELD));
             items.push(text(lx + 20.0, y + 38.0, 26.0, true, color, shown));
             y += 68.0;
             let keys = [
@@ -1917,7 +1903,7 @@ impl Panel {
                 continue;
             }
             match item {
-                Item::Panel(r) => fill(c, rounded(*r, 36.0), [16, 18, 24, 240]),
+                Item::Panel(r) => fill(c, rounded(*r, 36.0), PANEL),
                 // Drawn last, over everything (see `Panel::draw_note`).
                 Item::Note { .. } => {}
                 Item::Box(r, color) => fill(c, rounded(*r, 14.0), *color),
@@ -1946,8 +1932,8 @@ impl Panel {
                     let hovered = lit == Some(i);
                     let bg = match (style, hovered) {
                         (Style::Selected, _) => ACCENT,
-                        (_, true) => [255, 255, 255, 52],
-                        _ => [255, 255, 255, 20],
+                        (_, true) => WEDGE_HOVER,
+                        _ => BUTTON,
                     };
                     fill(c, sector(*cx, *cy, *r0, *r1, *a0, *a1), bg);
                     let (mx, my) = wedge_center(*cx, *cy, *r0, *r1, *a0, *a1);
@@ -1958,7 +1944,7 @@ impl Panel {
                         my + size * 0.36,
                         *size,
                         true,
-                        [255, 255, 255, 255],
+                        WHITE,
                         label,
                     );
                 }
@@ -1972,21 +1958,21 @@ impl Panel {
                     let size = *size;
                     let hovered = lit == Some(i);
                     let (bg, fg) = match (style, hovered) {
-                        (Style::Selected, _) => (ACCENT, [255, 255, 255, 255]),
-                        (Style::TabOn, _) => ([255, 255, 255, 34], [255, 255, 255, 255]),
-                        (Style::TabOff, true) => ([255, 255, 255, 22], [255, 255, 255, 255]),
-                        (Style::TabOff, false) => ([0, 0, 0, 0], MUTED),
-                        (Style::Armed, _) => ([220, 70, 70, 255], [255, 255, 255, 255]),
+                        (Style::Selected, _) => (ACCENT, WHITE),
+                        (Style::TabOn, _) => (TAB_ON, WHITE),
+                        (Style::TabOff, true) => (TAB_HOVER, WHITE),
+                        (Style::TabOff, false) => (NONE, MUTED),
+                        (Style::Armed, _) => (ARMED, WHITE),
                         // Unavailable: an outline only, so it does not look pressable.
-                        (Style::Disabled, _) => ([0, 0, 0, 0], [112, 118, 132, 255]),
-                        (Style::Danger, true) => ([220, 70, 70, 255], [255, 255, 255, 255]),
-                        (_, true) => ([255, 255, 255, 46], [255, 255, 255, 255]),
-                        _ => ([255, 255, 255, 20], TEXT),
+                        (Style::Disabled, _) => (NONE, DISABLED_TEXT),
+                        (Style::Danger, true) => (ARMED, WHITE),
+                        (_, true) => (BUTTON_HOVER, WHITE),
+                        _ => (BUTTON, TEXT),
                     };
                     fill(c, rounded(*r, 12.0), bg);
                     match style {
                         Style::Disabled => {
-                            stroke(c, rounded(*r, 12.0), [255, 255, 255, 26], 1.5);
+                            stroke(c, rounded(*r, 12.0), DISABLED_EDGE, 1.5);
                         }
                         // The current tab: an accent bar along its bottom edge. The
                         // primary monitor on the map can be narrower than a tab.
@@ -2079,7 +2065,7 @@ impl Panel {
             fill(c, pb.finish(), edge);
         }
         let shape = rounded(r, 12.0);
-        fill(c, shape.clone(), [26, 30, 40, 255]);
+        fill(c, shape.clone(), NOTE_BOX);
         let [er, eg, eb, _] = edge;
         let alpha = if hovered { 255 } else { 190 };
         stroke(c, shape, [er, eg, eb, alpha], 2.0);
@@ -2133,8 +2119,8 @@ impl Panel {
     /// within the panel, drawn smaller where it is wide.
     fn draw_tip(&mut self, c: &mut Canvas<'_>, over: Rect, text: &str) {
         let (r, size) = self.tip_rect(over, text);
-        fill(c, rounded(r, 10.0), [16, 18, 24, 245]);
-        stroke(c, rounded(r, 10.0), [255, 255, 255, 40], 1.5);
+        fill(c, rounded(r, 10.0), TIP);
+        stroke(c, rounded(r, 10.0), TIP_EDGE, 1.5);
         self.draw_text(
             c,
             r.left() + 14.0,
@@ -2221,14 +2207,14 @@ impl Panel {
         let mut p = Pixmap::new(width, height).expect("pill size");
         let c = &mut Canvas::whole(&mut p);
         let (w, h) = (width as f32, height as f32);
-        let bg = if lit { ACCENT } else { [16, 18, 24, 235] };
+        let bg = if lit { ACCENT } else { PILL };
         fill(c, rounded(rect(0.0, 0.0, w, h), h / 2.0), bg);
         let mut size = h * 0.4;
         while size > 12.0 && self.text_width(label, size, true) > w - h * 0.6 {
             size -= 1.0;
         }
         let tw = self.text_width(label, size, true);
-        let fg = [255, 255, 255, 255];
+        let fg = WHITE;
         self.draw_text(
             c,
             (w - tw) / 2.0,
@@ -2252,12 +2238,12 @@ impl Panel {
         fill(
             c,
             rounded(rect(0.0, 0.0, w, h), edge * 3.0),
-            [120, 160, 255, 150],
+            PLACEHOLDER_FRAME,
         );
         fill(
             c,
             rounded(rect(edge, edge, w - 2.0 * edge, h - 2.0 * edge), edge * 2.0),
-            [16, 18, 24, 170],
+            PLACEHOLDER_FILL,
         );
         let mut size = h * 0.12;
         while size > 12.0 && self.text_width(label, size, true) > w * 0.8 {
@@ -2337,7 +2323,7 @@ pub fn toast_pill(width: u32, height: u32) -> Pixmap {
     fill(
         c,
         rounded(rect(0.0, 0.0, width as f32, height as f32), 28.0),
-        [16, 18, 24, 235],
+        PILL,
     );
     p
 }
@@ -2374,8 +2360,8 @@ pub fn cursor_image(size: u32) -> Vec<u8> {
     let mut p = Pixmap::new(size, size).expect("cursor size");
     let canvas = &mut Canvas::whole(&mut p);
     let c = size as f32 / 2.0;
-    fill(canvas, circle(c, c, c - 1.0), [20, 22, 28, 200]);
-    fill(canvas, circle(c, c, c * 0.62), [255, 255, 255, 255]);
+    fill(canvas, circle(c, c, c - 1.0), CURSOR_RIM);
+    fill(canvas, circle(c, c, c * 0.62), WHITE);
     p.take()
 }
 
@@ -2384,14 +2370,14 @@ pub fn menu_button_image(size: u32, hovered: bool) -> Vec<u8> {
     let mut p = Pixmap::new(size, size).expect("button size");
     let c = &mut Canvas::whole(&mut p);
     let s = size as f32;
-    let bg = if hovered { ACCENT } else { [16, 18, 24, 225] };
+    let bg = if hovered { ACCENT } else { MENU_BUTTON };
     fill(c, circle(s / 2.0, s / 2.0, s / 2.0 - 1.0), bg);
     for i in -1..=1 {
         let y = s / 2.0 + i as f32 * s * 0.15;
         fill(
             c,
             rounded(rect(s * 0.3, y - s * 0.035, s * 0.4, s * 0.07), s * 0.035),
-            [255, 255, 255, 255],
+            WHITE,
         );
     }
     p.take()
@@ -2403,7 +2389,7 @@ pub fn menu_button_image(size: u32, hovered: bool) -> Vec<u8> {
 fn monitor_list(s: &UiState, items: &mut Vec<Item>, lx: f32, lw: f32, mut y: f32) -> f32 {
     let l = &s.texts;
     let map_h = 210.0;
-    items.push(Item::Box(rect(lx, y, lw, map_h), [255, 255, 255, 8]));
+    items.push(Item::Box(rect(lx, y, lw, map_h), BOX_FAINT));
     // Fit everything seen into the box, keeping proportions.
     let all: Vec<[f32; 4]> = s
         .monitors
@@ -2438,7 +2424,7 @@ fn monitor_list(s: &UiState, items: &mut Vec<Item>, lx: f32, lw: f32, mut y: f32
     // where it does not fit (they are switched under the map, not picked on it).
     for (seen, name) in &s.physical_seen {
         let r = to_rect(*seen);
-        items.push(Item::Box(r, [255, 255, 255, 14]));
+        items.push(Item::Box(r, MAP_DISPLAY));
         let size = (r.height() * 0.32).clamp(SMALLEST, 18.0);
         if r.width() > 24.0 && r.height() > size + 4.0 {
             let mut label = text_in(
@@ -2648,7 +2634,7 @@ fn monitor_list(s: &UiState, items: &mut Vec<Item>, lx: f32, lw: f32, mut y: f32
     }
     // Detached windows: a name, the size and a close button.
     for (i, w) in s.windows.iter().enumerate() {
-        items.push(Item::Box(rect(lx, y, lw, 52.0), [255, 255, 255, 8]));
+        items.push(Item::Box(rect(lx, y, lw, 52.0), BOX_FAINT));
         items.push(text(
             lx + 20.0,
             y + 25.0,
@@ -2747,7 +2733,7 @@ fn pc_displays(s: &UiState, items: &mut Vec<Item>, x: f32, w: f32, mut y: f32) -
     let full = max.is_some_and(|max| shown >= max);
     let bw = 128.0;
     for d in s.physical.iter().skip(page * rows).take(rows) {
-        items.push(Item::Box(rect(x, y, w, 54.0), [255, 255, 255, 8]));
+        items.push(Item::Box(rect(x, y, w, 54.0), BOX_FAINT));
         // One shown and then disconnected keeps its switch, to be hidden.
         let switched = d.connected || d.shown;
         let room = if switched {
@@ -3528,7 +3514,7 @@ fn build_update(
         l.t("headset-update-versions-differ"),
     ));
     y += 50.0;
-    items.push(Item::Box(rect(x, y, w, 130.0), [255, 255, 255, 12]));
+    items.push(Item::Box(rect(x, y, w, 130.0), CARD));
     let (how, where_) = if pc_newer {
         (l.t(headset.how), headset.place)
     } else {
@@ -3592,7 +3578,7 @@ fn build_welcome(l: &Texts, items: &mut Vec<Item>, x: f32, w: f32, mut y: f32) {
     for (n, (title, note, link)) in steps.into_iter().enumerate() {
         y += 16.0;
         let h = if link { 116.0 } else { 96.0 };
-        items.push(Item::Box(rect(x, y, w, h), [255, 255, 255, 12]));
+        items.push(Item::Box(rect(x, y, w, h), CARD));
         items.push(text(
             x + 22.0,
             y + 40.0,
@@ -3634,7 +3620,7 @@ fn build_intro(l: &Texts, items: &mut Vec<Item>, x: f32, w: f32) {
     ];
     for (title, tip) in tips {
         y += 28.0;
-        items.push(Item::Box(rect(x, y, w, 96.0), [255, 255, 255, 12]));
+        items.push(Item::Box(rect(x, y, w, 96.0), CARD));
         items.push(text(x + 24.0, y + 38.0, 23.0, true, TEXT, l.t(title)));
         items.push(text(x + 24.0, y + 74.0, 20.0, false, MUTED, l.t(tip)));
         y += 96.0;
@@ -3664,11 +3650,7 @@ fn tile(
         _ => Style::Normal,
     };
     items.push(button(r, "", style, action));
-    let (fg, sub) = if on {
-        ([255, 255, 255, 255], [225, 235, 255, 255])
-    } else {
-        (TEXT, MUTED)
-    };
+    let (fg, sub) = if on { (WHITE, TILE_SUB) } else { (TEXT, MUTED) };
     let room = r.width() - 48.0;
     items.push(text_in(
         room,
@@ -4040,10 +4022,7 @@ fn build_settings(s: &UiState, section: Section, items: &mut Vec<Item>, top: f32
         }
     }
     // A thin line between the list and the content.
-    items.push(Item::Box(
-        rect(nx + nw + 20.0, top, 2.0, 640.0),
-        [255, 255, 255, 14],
-    ));
+    items.push(Item::Box(rect(nx + nw + 20.0, top, 2.0, 640.0), DIVIDER));
     let (cx, cw) = (nx + nw + 50.0, WIDTH as f32 - (nx + nw + 50.0) - 44.0);
     let ctop = top + 12.0;
     let at = items.len();
@@ -4429,7 +4408,7 @@ fn paired_pcs(s: &UiState, items: &mut Vec<Item>, x: f32, w: f32, mut y: f32) {
         s.paired.len()
     };
     for (i, name) in s.paired.iter().take(shown).enumerate() {
-        items.push(Item::Box(rect(x, y, w, 56.0), [255, 255, 255, 10]));
+        items.push(Item::Box(rect(x, y, w, 56.0), BOX_SOFT));
         // Long names are cut, not run under the button.
         let mut label: String = name.chars().take(32).collect();
         if name.chars().count() > 32 {
