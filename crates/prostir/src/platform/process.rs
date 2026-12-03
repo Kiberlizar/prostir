@@ -24,6 +24,31 @@ pub fn launch_context() -> crate::login::Started {
     }
 }
 
+/// Wakes the sockets' watcher of this user for the settings window (SIGUSR1, see
+/// `crate::wake`): whether one runs and was told.
+pub fn wake_watcher() -> bool {
+    let Some(pid) = crate::platform::watcher() else {
+        return false;
+    };
+    // SAFETY: a signal to a Prostir of this user (see `platform::watcher`), which takes
+    // it.
+    unsafe { libc::kill(pid as libc::pid_t, libc::SIGUSR1) == 0 }
+}
+
+/// Starts `command` apart from this terminal: in a session of its own, so closing the
+/// terminal does not end it.
+pub fn start_detached(mut command: Command) -> std::io::Result<Child> {
+    use std::os::unix::process::CommandExt;
+    // SAFETY: setsid is async-signal-safe and touches nothing of the parent's.
+    unsafe {
+        command.pre_exec(|| {
+            libc::setsid();
+            Ok(())
+        });
+    }
+    command.spawn()
+}
+
 /// Runs a program to the end like `Command::output` (no input, its output and errors
 /// captured), but stops it after `timeout`: a tool that hangs must not hang Prostir.
 pub fn run(cmd: &mut Command, timeout: Duration) -> std::io::Result<Output> {

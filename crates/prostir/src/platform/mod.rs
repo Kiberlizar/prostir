@@ -89,7 +89,7 @@ pub use contract::*;
 #[cfg(unix)]
 mod process;
 #[cfg(unix)]
-pub use process::launch_context;
+pub use process::{launch_context, start_detached, wake_watcher};
 #[cfg(unix)]
 mod pulse;
 pub mod sound;
