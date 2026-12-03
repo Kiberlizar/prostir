@@ -36,7 +36,7 @@ fn monitor(n: u32) -> Layer {
 
 /// The layers of a frame into `p`: the background, monitors 1 to 4 far to near (4 m to
 /// 1 m), the button and the hands; with `more`, also recovering words over monitor 2,
-/// the menu, the toast and two dots.
+/// the menu and the toast.
 fn fill(p: &mut Plan, more: bool) {
     p.push(Layer::Background, Rank::Room(1));
     for n in 1..=4 {
@@ -57,10 +57,6 @@ fn fill(p: &mut Plan, more: bool) {
         p.push(Layer::Toast(quad()), Rank::TOAST);
     }
     p.push(Layer::Hands, Rank::Own(4));
-    if more {
-        p.push(Layer::Cursor(quad()), Rank::DOT);
-        p.push(Layer::Cursor(quad()), Rank::DOT);
-    }
 }
 
 /// The frame of [`fill`] with all of it.
@@ -70,7 +66,7 @@ fn frame() -> Plan {
     p
 }
 
-/// The frame of [`fill`] without the words, the menu, the toast and the dots.
+/// The frame of [`fill`] without the words, the menu and the toast.
 fn plain() -> Plan {
     let mut p = Plan::new();
     fill(&mut p, false);
@@ -95,7 +91,6 @@ fn names(p: &Plan) -> Vec<String> {
             Layer::Attach(_) => "attach".into(),
             Layer::Palm(_) => "palm".into(),
             Layer::Hands => "hands".into(),
-            Layer::Cursor(_) => "dot".into(),
             Layer::PcCursor { .. } => "pointer".into(),
         })
         .collect()
@@ -105,12 +100,12 @@ fn names(p: &Plan) -> Vec<String> {
 fn all_fit_as_they_are() {
     let mut p = frame();
     p.budget(16);
-    assert_eq!(p.wanted(), 12);
+    assert_eq!(p.wanted(), 10);
     assert_eq!(p.hidden(), 0);
     assert_eq!(
         names(&p),
         [
-            "bg", "m1", "m2", "m3", "m4", "t2", "button", "menu", "toast", "hands", "dot", "dot"
+            "bg", "m1", "m2", "m3", "m4", "t2", "button", "menu", "toast", "hands"
         ]
     );
     assert_eq!(p.news(), None, "nothing hidden, nothing to say");
@@ -120,12 +115,12 @@ fn all_fit_as_they_are() {
 #[test]
 fn the_words_over_a_picture_go_first() {
     let mut p = frame();
-    p.budget(11);
+    p.budget(9);
     assert_eq!(p.hidden(), 0);
     assert_eq!(
         names(&p),
         [
-            "bg", "m1", "m2", "m3", "m4", "button", "menu", "toast", "hands", "dot", "dot"
+            "bg", "m1", "m2", "m3", "m4", "button", "menu", "toast", "hands"
         ]
     );
 }
@@ -141,24 +136,21 @@ fn the_farthest_monitors_go_next() {
     assert_eq!(p.news(), None, "said once");
 }
 
-/// The toast and the dots take places when they show, but the monitors hidden are
-/// counted without them: the toast that says so never makes it say more, and a dot
-/// that comes and goes with a hand says nothing.
+/// The toast takes a place when it shows, but the monitors hidden are counted without
+/// it: the toast that says so never makes it say more.
 #[test]
-fn the_toast_and_the_dots_are_not_counted() {
+fn the_toast_is_not_counted() {
     let mut p = frame();
-    p.budget(9);
+    p.budget(8);
     assert_eq!(
         names(&p),
-        [
-            "bg", "m3", "m4", "button", "menu", "toast", "hands", "dot", "dot"
-        ]
+        ["bg", "m2", "m3", "m4", "button", "menu", "toast", "hands"]
     );
-    assert_eq!(p.hidden(), 0, "without the toast and the dots all fit");
+    assert_eq!(p.hidden(), 0, "without the toast all fit");
     let mut p = frame();
-    p.budget(6);
-    assert_eq!(names(&p), ["bg", "button", "menu", "hands", "dot", "dot"]);
-    assert_eq!(p.hidden(), 2, "without them two monitors fit, of four");
+    p.budget(5);
+    assert_eq!(names(&p), ["bg", "button", "menu", "toast", "hands"]);
+    assert_eq!(p.hidden(), 3, "without it one monitor fits, of four");
     // The toast alone, over a frame one short: still the one monitor.
     let mut p = plain();
     p.push(Layer::Toast(quad()), Rank::TOAST);
@@ -171,25 +163,65 @@ fn the_toast_and_the_dots_are_not_counted() {
 }
 
 /// With no room for a monitor at all, the toast goes before the background; the
-/// person's own (the dots, the button, the menu, the hands) stay to the last.
+/// person's own (the button, the menu, the hands with the dots) stay to the last.
 #[test]
 fn the_persons_own_stay_to_the_last() {
     let mut p = frame();
-    p.budget(6);
-    assert_eq!(names(&p), ["bg", "button", "menu", "hands", "dot", "dot"]);
-    let mut p = frame();
-    p.budget(5);
-    assert_eq!(names(&p), ["button", "menu", "hands", "dot", "dot"]);
-    let mut p = frame();
     p.budget(4);
-    assert_eq!(
-        names(&p),
-        ["button", "menu", "hands", "dot"],
-        "the last dot drawn stays"
-    );
+    assert_eq!(names(&p), ["bg", "button", "menu", "hands"]);
+    let mut p = frame();
+    p.budget(3);
+    assert_eq!(names(&p), ["button", "menu", "hands"]);
     let mut p = frame();
     p.budget(2);
     assert_eq!(names(&p), ["menu", "hands"]);
+}
+
+/// The 16 layers every compositor takes, with all the app keeps for itself (the
+/// background, the menu, its button, the hands with the dots, the toast, a PC's pointer
+/// over its monitor) and as many monitors as the PC is told it may stream: two things
+/// that come and go (the palm menu, the keyboard's window) hide no monitor; a third
+/// ("Attach") hides the farthest.
+#[test]
+fn two_things_that_come_and_go_hide_no_monitor() {
+    let max = usize::from(crate::caps::LAYERS_AT_LEAST);
+    let monitors = max - usize::from(crate::caps::RESERVED_LAYERS);
+    let frame = |attach: bool| {
+        let mut p = Plan::new();
+        p.push(Layer::Background, Rank::Room(1));
+        for n in 1..=monitors as u32 {
+            p.push(monitor(n), Rank::Monitor(nearness(10.0 - n as f32)));
+        }
+        let pointer = Layer::PcCursor {
+            pc: PcId([7; 8]),
+            shape: 1,
+            quad: quad(),
+            bright: 1.0,
+            alpha: 1.0,
+        };
+        p.push(pointer, Rank::POINTER);
+        p.push(Layer::KeyboardWindow, Rank::Room(0));
+        p.push(Layer::MenuButton(quad()), Rank::Own(1));
+        p.push(Layer::Menu(quad()), Rank::Own(3));
+        p.push(Layer::Toast(quad()), Rank::TOAST);
+        if attach {
+            p.push(Layer::Attach(quad()), Rank::Said(1));
+        }
+        p.push(Layer::Palm(quad()), Rank::Own(2));
+        p.push(Layer::Hands, Rank::Own(4));
+        p
+    };
+    let mut p = frame(false);
+    p.budget(max);
+    assert_eq!(p.wanted(), max);
+    assert_eq!(p.layers().len(), max, "all of it");
+    let mut p = frame(true);
+    p.budget(max);
+    assert_eq!(p.wanted(), max + 1);
+    let names = names(&p);
+    assert!(!names.contains(&"m1".to_owned()), "{names:?}");
+    assert!(names.contains(&"attach".to_owned()), "{names:?}");
+    assert_eq!(names.len(), max);
 }
 
 /// A small sign (the placeholder, "Attach", the toast) goes before the room and the
@@ -277,7 +309,7 @@ fn with_pointer(on: u32) -> Plan {
                 bright: 1.0,
                 alpha: 1.0,
             };
-            p.push(pointer, Rank::DOT);
+            p.push(pointer, Rank::POINTER);
         }
     }
     p.push(Layer::MenuButton(quad()), Rank::Own(1));
@@ -285,7 +317,7 @@ fn with_pointer(on: u32) -> Plan {
     p
 }
 
-/// A PC's pointer stays over its monitor, uncounted as a dot; over a monitor left out
+/// A PC's pointer stays over its monitor, uncounted; over a monitor left out
 /// it goes too, and its place goes to the next monitor: it takes no place over nothing.
 #[test]
 fn a_pointer_goes_with_its_monitor() {

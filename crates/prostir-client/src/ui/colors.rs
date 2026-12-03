@@ -45,8 +45,6 @@ pub(super) const NOTE_BOX: [u8; 4] = [26, 30, 40, 255];
 /// Where a monitor being added will appear: its frame and its inside.
 pub(super) const PLACEHOLDER_FRAME: [u8; 4] = [120, 160, 255, 150];
 pub(super) const PLACEHOLDER_FILL: [u8; 4] = [16, 18, 24, 170];
-/// The dark rim of the pointer's dot.
-pub(super) const CURSOR_RIM: [u8; 4] = [20, 22, 28, 200];
 
 // Buttons: white at some opacity over the panel
 

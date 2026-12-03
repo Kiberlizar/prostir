@@ -36,7 +36,6 @@ pub type Trouble = (
 use anyhow::Result;
 use log::{info, warn};
 
-pub const CURSOR_PX: u32 = 64;
 pub const BUTTON_PX: u32 = 128;
 /// Width of the placeholder's picture, in pixels (its height follows the monitor's
 /// shape).
@@ -181,7 +180,6 @@ impl Menus for Panels {
 pub struct Pictures {
     pub panel_layer: ImageLayer,
     pub button_layer: ImageLayer,
-    pub cursor_layer: ImageLayer,
     pub toast_layer: ImageLayer,
     pub attach_layer: ImageLayer,
     /// What the "Attach" texture shows now: language and lit (pointed at).
@@ -225,12 +223,10 @@ impl Pictures {
         } = gpu;
         let panel_layer = ImageLayer::new(session, format, ui::WIDTH, ui::HEIGHT, false)?;
         let mut button_layer = ImageLayer::new(session, format, BUTTON_PX, BUTTON_PX, false)?;
-        let mut cursor_layer = ImageLayer::new(session, format, CURSOR_PX, CURSOR_PX, true)?;
         let toast_layer = ImageLayer::new(session, format, TOAST_PX.0, TOAST_PX.1, false)?;
         let attach_layer = ImageLayer::new(session, format, ATTACH_PX.0, ATTACH_PX.1, false)?;
         #[cfg(feature = "preview")]
         let metrics_layer = ImageLayer::new(session, format, METRICS_PX.0, METRICS_PX.1, false)?;
-        cursor_layer.upload(gl, &ui::cursor_image(CURSOR_PX))?;
         button_layer.upload(gl, &ui::menu_button_image(BUTTON_PX, false))?;
         let panels = Panels {
             main: Panel::new(),
@@ -243,7 +239,6 @@ impl Pictures {
         Ok(Self {
             panel_layer,
             button_layer,
-            cursor_layer,
             toast_layer,
             attach_layer,
             attach_drawn: None,

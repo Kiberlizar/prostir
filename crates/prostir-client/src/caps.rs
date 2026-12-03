@@ -235,9 +235,11 @@ const RATE_SLACK: f32 = 0.5;
 /// The layers every OpenXR runtime takes (`XR_MIN_COMPOSITION_LAYERS_SUPPORTED`).
 pub const LAYERS_AT_LEAST: u8 = 16;
 /// The layers the app keeps for its own things, not the streams: the background, the
-/// menu, its button, the hands and rays, the dots where the two rays point, the
-/// toast, and the PC's mouse pointer over its monitor, so pointing, a message or the
-/// pointer never pushes a monitor out (see `layers`).
+/// menu, its button, the hands and rays with the pointer dots, the toast, the PC's
+/// mouse pointer over its monitor, and two for what comes and goes (the palm menu,
+/// "Attach", the window onto the keyboard, the monitor being added, a second PC's
+/// pointer), so pointing, a message, the pointer or two of those never push a monitor
+/// out (see `layers`).
 pub const RESERVED_LAYERS: u8 = 8;
 
 /// The frame rate a decoder must keep at the size the PC is told: the PC sends 60.

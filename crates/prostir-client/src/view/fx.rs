@@ -5,9 +5,11 @@
 //! take happened, a ring where a hand holds what it carries, the rings of "where is the
 //! mouse", the edge a carried monitor would stick to. Colours, opacity and sizes come
 //! from one [`Palette`]; how the hands look and how strong the effects are follows
-//! "Hands (trial)" in the preview build.
+//! "Hands (trial)" in the preview build. Over all of it, the pointer dots: where a ray
+//! meets something and under a fingertip near the menu.
 //!
-//! All of it goes into the hands' layer (the shell's `overlay`): no layer of its own.
+//! All of it goes into the hands' layer (the shell's `overlay`): no layer of its own,
+//! so the compositor's layers are left for the monitors (see `layers`).
 //! The list lives as long as the app and is filled again each frame, so a frame takes
 //! no memory; a frame with nothing to show leaves it empty and the layer is not drawn.
 
@@ -36,6 +38,9 @@ pub enum Kind {
     Glow,
     /// A thin bright ring.
     Ring,
+    /// A pointer dot: its colour with a dark rim, so it shows on light and dark
+    /// pictures alike; drawn over everything else of the layer.
+    Dot,
 }
 
 /// One thing to draw, facing the eye: world position, radius in metres, straight
@@ -75,6 +80,28 @@ impl Fx {
             kind: Kind::Ball,
         }
     }
+
+    /// A white pointer dot (see [`Kind::Dot`]).
+    pub fn dot(center: Vec3, radius: f32) -> Self {
+        Self {
+            center,
+            radius,
+            color: [1.0; 4],
+            kind: Kind::Dot,
+        }
+    }
+}
+
+/// The dot where a ray meets a surface at `point` facing `normal`, `t` metres away:
+/// a little out of the surface, as big to the eye near and far.
+pub fn ray_dot(point: Vec3, normal: Vec3, t: f32) -> Fx {
+    Fx::dot(point + normal * 0.004, 0.0055 * t.clamp(0.3, 4.0))
+}
+
+/// The dot under a fingertip `z` metres in front of the menu, at `point` on it facing
+/// `normal`: it shrinks as the finger comes closer.
+pub fn poke_dot(point: Vec3, normal: Vec3, z: f32) -> Fx {
+    Fx::dot(point + normal * 0.002, 0.003 + z.max(0.0) * 0.075)
 }
 
 /// The models the shell has on the GPU for each side (left 0, right 1), as the runtime
@@ -170,6 +197,7 @@ impl Effects {
         d.mouse(model);
         d.magnet(model, hands);
         d.hands(model, hands, input, loaded);
+        d.dots(model, hands);
     }
 }
 
@@ -459,6 +487,25 @@ impl Draw<'_> {
             }
         }
     }
+
+    /// Where a ray meets something, a dot; none where the ray is the PC's mouse, whose
+    /// pointer the headset draws there (step 8: one pointer). Under a fingertip near
+    /// the menu, a dot that shrinks as the finger gets closer.
+    fn dots(&mut self, model: &Model, hands: &Hands) {
+        for (h, pick) in hands.picks().iter().enumerate() {
+            let Some(pick) = pick.filter(|_| !hands.is_mouse(h)) else {
+                continue;
+            };
+            self.out
+                .push(ray_dot(pick.hit.point, pick.hit.normal, pick.hit.t));
+        }
+        let menu = model.world().menu();
+        let normal = menu.rotation * Vec3::Z;
+        for (_, at, z, _) in hands.pokes() {
+            let point = menu.position + menu.rotation * Vec3::new(at.x, at.y, 0.0);
+            self.out.push(poke_dot(point, normal, z));
+        }
+    }
 }
 
 /// `c` at opacity `a`, whatever the palette's strength.
@@ -585,5 +632,24 @@ mod tests {
         out.clear();
         tip_balls(&joints, [1.0; 4], &mut out);
         assert_eq!(out.len(), 5);
+    }
+
+    /// A ray's dot is out of the surface towards its normal, as big to the eye near
+    /// and far (within its limits); the dot under a fingertip shrinks as it comes near.
+    #[test]
+    fn the_pointer_dots() {
+        let near = ray_dot(Vec3::ZERO, Vec3::Z, 1.0);
+        let far = ray_dot(Vec3::ZERO, Vec3::Z, 2.0);
+        assert_eq!(near.kind, Kind::Dot);
+        assert!(near.center.z > 0.0);
+        assert!((far.radius / near.radius - 2.0).abs() < 1e-5);
+        assert_eq!(
+            ray_dot(Vec3::ZERO, Vec3::Z, 9.0).radius,
+            ray_dot(Vec3::ZERO, Vec3::Z, 4.0).radius
+        );
+        let touching = poke_dot(Vec3::ZERO, Vec3::Z, 0.0);
+        let above = poke_dot(Vec3::ZERO, Vec3::Z, 0.03);
+        assert!(touching.radius < above.radius);
+        assert_eq!(touching.radius, poke_dot(Vec3::ZERO, Vec3::Z, -0.01).radius);
     }
 }

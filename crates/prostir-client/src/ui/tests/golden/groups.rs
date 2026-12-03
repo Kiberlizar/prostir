@@ -326,9 +326,6 @@ pub(super) fn golden_images(seen: &mut Seen) {
             seen.add(&format!("toast-line/{n}/{w}x{h}"), pixels_hash(pill.data()));
         }
     }
-    for size in [8, 16, 32, 64] {
-        seen.add(&format!("cursor/{size}"), pixels_hash(&cursor_image(size)));
-    }
     for size in [48, 64, 96, 128] {
         for hovered in [false, true] {
             let image = menu_button_image(size, hovered);

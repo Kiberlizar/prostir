@@ -1945,10 +1945,6 @@ toast-line/4/768x96 1178ef1990988310
 toast/4/1024x128 b1ea9a5993576701
 toast-pill/1024x128 1d0360e3f859f7e5
 toast-line/4/1024x128 be5a5a8f1619630a
-cursor/8 212f55046477a84b
-cursor/16 93d40fd94e22284a
-cursor/32 ed1b4701566a1b03
-cursor/64 e3cc1a7306675ea8
 menu-button/48/plain ecae38eac83b104c
 menu-button/48/hovered 68d338886e81495d
 menu-button/64/plain d830b4ed0f0da644
