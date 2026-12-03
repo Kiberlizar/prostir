@@ -171,6 +171,10 @@ impl CursorSource for FakeCursor {
 /// `kscreen-doctor` fails.
 static REFUSE_SCALE: AtomicBool = AtomicBool::new(false);
 
+/// The person stopped Prostir's use of the screen on the PC (GNOME's panel Stop):
+/// `stopped` in the commands. Over with the desktop.
+static STOPPED: AtomicBool = AtomicBool::new(false);
+
 /// Gives output `name` (`pixels` large) the scale `factor` on the desktop, and keeps
 /// it for the name.
 fn set_scale(layout: &Layout, name: &str, pixels: (u32, u32), factor: f64) {
@@ -476,6 +480,10 @@ impl Desktop for FakeDesktop {
         None
     }
 
+    fn stopped_on_pc(&self) -> bool {
+        STOPPED.load(Ordering::Relaxed)
+    }
+
     fn input(&mut self) -> Option<Arc<dyn OpenInput>> {
         self.input.clone()
     }
@@ -754,6 +762,11 @@ fn command(line: &str) -> Result<()> {
     if let ["break-encoder", name, n, "any"] = words[..] {
         super::break_encoders(name, n.parse()?, true);
         info!("fake desktop: the next {n} encoders of {name} break");
+        return Ok(());
+    }
+    if let ["stopped"] = words[..] {
+        STOPPED.store(true, Ordering::Relaxed);
+        info!("fake desktop: the person stopped Prostir's use of the screen");
         return Ok(());
     }
     if let ["pause", name, why] = words[..] {

@@ -197,6 +197,8 @@ pub struct Connected {
     pub window_list: Option<Weak<dyn WindowList>>,
     /// It tells which output the user works on.
     pub has_windows: bool,
+    /// Why it has no windows, where it says (see `Desktop::no_windows_why`).
+    pub no_windows_why: Option<&'static str>,
     /// The encoder and codec the PC encodes with, and what it can encode with.
     pub backend: Backend,
     pub codec: Codec,
@@ -277,6 +279,9 @@ pub enum Done {
     PanelGone {
         id: ScreenId,
     },
+    /// The person at the PC stopped Prostir's use of the screen (see
+    /// `Desktop::stopped_on_pc`): the headsets' sessions end.
+    StoppedOnPc,
     /// The desktop is laid out: where each output is, from what the worker took up
     /// to `upto` (see `Inbox::want`).
     Placed {

@@ -765,7 +765,7 @@ impl Brain {
         }
         self.end_session(
             key,
-            Some(prostir_proto::PcGoodbye::Forgotten),
+            Some(prostir_proto::PcGoodbye::Forgotten.into()),
             api::Reason::Forgotten,
             Ok(()),
         );

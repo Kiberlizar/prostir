@@ -210,6 +210,11 @@ pub enum PcGoodbye {
 }
 
 impl PcGoodbye {
+    /// The person at the PC stopped the PC app's use of the screen (GNOME's panel
+    /// Stop). Its code of the table of reasons, without a variant yet: the headset app
+    /// names each variant, and reads this one as [`PcGoodbye::Other`] until it does.
+    pub const STOPPED_ON_PC: u8 = 4;
+
     pub fn code(self) -> u8 {
         self as u8
     }

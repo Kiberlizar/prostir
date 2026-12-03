@@ -15,6 +15,25 @@ fn the_pc_says_goodbye_when_it_quits() {
     assert_eq!(headset.view().goodbye, Some(PcGoodbye::Quit.code()));
 }
 
+/// The person at the PC stopped Prostir's use of the screen (GNOME's panel Stop): the
+/// session ends with a goodbye saying so, and Prostir goes on.
+#[test]
+fn stopped_on_the_pc_ends_the_session() {
+    let (_dir, mut pc, _keys, mut headset) = session("bye-stopped", &Options::default());
+    pc.desktop("stopped");
+    pc.wait_log(
+        SOON,
+        "the person stopped Prostir's use of the screen on the PC",
+    );
+    headset.wait_closed(SOON).unwrap();
+    assert_eq!(headset.view().goodbye, Some(PcGoodbye::STOPPED_ON_PC));
+    pc.wait_log(
+        SOON,
+        "session ended: the screen sharing was stopped on the PC",
+    );
+    assert!(pc.program().is_some(), "Prostir goes on");
+}
+
 /// "Forget paired headsets" in the tray ends the session of the headset it forgot,
 /// which then has to pair again.
 #[test]

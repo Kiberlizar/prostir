@@ -119,6 +119,8 @@ struct Facts {
     scales: Vec<((u32, u32), Scales)>,
     window_list: Option<std::sync::Weak<dyn WindowList>>,
     has_windows: bool,
+    /// Why it has no windows, where it says.
+    no_windows_why: Option<&'static str>,
     /// It tells the mouse pointer apart from the pictures.
     cursor: bool,
 }
@@ -136,6 +138,8 @@ pub enum DeskNews {
     /// A monitor's scale was given in the desktop's own settings and taken: the set
     /// kept for next time has it.
     Rescaled,
+    /// The person at the PC stopped Prostir's use of the screen: the sessions end.
+    StoppedOnPc,
 }
 
 /// What a job's answer carries for the headset (or the local API).
@@ -393,6 +397,7 @@ impl Displays {
             scales: c.scales,
             window_list: c.window_list,
             has_windows: c.has_windows,
+            no_windows_why: c.no_windows_why,
             cursor: c.cursor,
         });
         self.sync_physical(&c.physical, new_id);
@@ -641,6 +646,7 @@ impl Displays {
                 }
             }
             Done::Physical(seen) => self.sync_physical(&seen, new_id),
+            Done::StoppedOnPc => return DeskNews::StoppedOnPc,
             Done::Focus(key) => self.focus = key.and_then(|k| self.id_of_output(&k)),
             Done::Job { job, result } => return self.job_done(job, result),
             Done::Settled(upto) => self.desk.settled(upto),

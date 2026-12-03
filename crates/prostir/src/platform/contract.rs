@@ -192,6 +192,18 @@ pub trait Desktop: Send {
     fn input(&mut self) -> Option<Arc<dyn OpenInput>> {
         None
     }
+
+    /// The person at the PC stopped Prostir's use of the screen (GNOME's panel Stop):
+    /// its outputs are closed and none is made again; the headsets' sessions end.
+    fn stopped_on_pc(&self) -> bool {
+        false
+    }
+
+    /// Why it has no [`Windows`], where it has none: in the person's language, what a
+    /// headset asking for a window hears.
+    fn no_windows_why(&self) -> Option<&'static str> {
+        None
+    }
 }
 
 /// The mouse pointer told apart from the frames, so each headset draws it itself

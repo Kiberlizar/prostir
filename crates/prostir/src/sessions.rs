@@ -279,7 +279,7 @@ impl Brain {
     pub(super) fn end_session(
         &mut self,
         key: [u8; 32],
-        goodbye: Option<PcGoodbye>,
+        goodbye: Option<Goodbye>,
         why: api::Reason,
         result: Result<()>,
     ) {
@@ -293,10 +293,11 @@ impl Brain {
     pub(super) fn end_sessions(
         &mut self,
         keys: Vec<[u8; 32]>,
-        goodbye: PcGoodbye,
+        goodbye: impl Into<Goodbye>,
         why: api::Reason,
         result: impl Fn() -> Result<()>,
     ) {
+        let goodbye = goodbye.into();
         let mut ended = None;
         for key in keys {
             ended = self
@@ -314,7 +315,7 @@ impl Brain {
     fn close_session(
         &mut self,
         key: [u8; 32],
-        goodbye: Option<PcGoodbye>,
+        goodbye: Option<Goodbye>,
         why: api::Reason,
         result: Result<()>,
     ) -> Option<bool> {
