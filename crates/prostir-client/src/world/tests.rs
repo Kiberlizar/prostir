@@ -2359,9 +2359,10 @@ fn the_sizes_for_development_and_reset() {
         sim.world.set_dev(&sim.s, Dev { size, ..dev }, sim.now);
         sim.settled();
     };
+    use prostir_layout::space::PixelSize;
     let made_at = |scale| {
         layout::Size::Seen { ppd: 25.0, scale }
-            .metres(prostir_layout::space::PixelSize::new(QHD.0, QHD.1), 1.1)
+            .metres(PixelSize::new(QHD.0, QHD.1), 1.1)
             .0
     };
     set(&mut sim, MonitorSize::Scale85);
