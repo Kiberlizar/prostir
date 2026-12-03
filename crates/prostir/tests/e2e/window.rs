@@ -173,3 +173,32 @@ fn the_window_s_client_drives_the_service() {
     }
     assert_eq!(client.get_state(), Err(ClientError::NotRunning));
 }
+
+/// The language chosen in the settings window, changed in the middle of a session,
+/// reaches the connected headset as `PcInfo` (its `Welcome` came once, at the start).
+#[test]
+fn a_language_chosen_in_the_window_reaches_the_connected_headset() {
+    let (_dir, pc, _keys, mut headset) = session("window-language", &Options::default());
+    let Some(bus) = &pc.bus else {
+        return;
+    };
+    let client = DbusClient::new(bus.connect()).unwrap();
+    let said =
+        |h: &prostir_testkit::FakeHeadset| h.view().pc.info.as_ref().map(|i| i.language.clone());
+    assert_eq!(said(&headset).as_deref(), Some("en"));
+    for language in ["uk", "en"] {
+        client
+            .call(&Request::WindowLook {
+                theme: ThemeMode::Dark,
+                palette: "graphite".into(),
+                language: Some(language.into()),
+            })
+            .unwrap();
+        headset
+            .wait(SOON, "the new language in PcInfo", |v| {
+                v.pc.info.as_ref().is_some_and(|i| i.language == language)
+            })
+            .unwrap();
+    }
+    pc.quit();
+}
