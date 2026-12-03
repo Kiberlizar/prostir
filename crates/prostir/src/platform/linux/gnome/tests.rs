@@ -523,6 +523,52 @@ fn an_output_lost_to_the_lock_waits_while_a_closing_is_told_apart() {
     assert_eq!(shown.health(), OutputHealth::Closed);
 }
 
+/// A monitor of ours as `make` makes it, its stream's end at hand.
+fn monitor(g: &Gnome, number: u32) -> (GnomeOutput, StreamEnd) {
+    let key = OutputKey::new(format!("Prostir-{number}"));
+    let made = Made::Monitor {
+        w: 1920,
+        h: 1080,
+        scale: 100,
+    };
+    let (cast, connector) = make_monitor(&*g.mutter, &g.book, made, &key).unwrap();
+    let out = GnomeOutput::new(key, made, cast, connector, g);
+    let end = StreamEnd::default();
+    out.live.borrow_mut().end = end.clone();
+    (out, end)
+}
+
+/// Its stream ended (its encoder broke as the source's) before Mutter said it closed
+/// the session: the output is paused, not made anew, until why is known; the panel's
+/// Stop then ends it.
+#[test]
+fn a_stream_ended_before_mutter_says_why_waits() {
+    let mutter = FakeMutter::new();
+    let g = gnome(&mutter);
+    let (out, end) = monitor(&g, 1);
+    end.set(Some(Instant::now()));
+    assert!(matches!(
+        out.health(),
+        OutputHealth::Paused { error, .. } if error == prostir_proto::state::ErrorCode::OTHER
+    ));
+    mutter.close_all();
+    assert!(matches!(out.health(), OutputHealth::Paused { .. }));
+    mutter.events.age_closings();
+    assert_eq!(out.health(), OutputHealth::Closed);
+    assert!(g.stopped_on_pc());
+}
+
+/// Its stream ended with no word from Mutter a while after: it goes on (its encoder
+/// starts over on the stream).
+#[test]
+fn a_stream_ended_without_mutters_word_goes_on() {
+    let mutter = FakeMutter::new();
+    let g = gnome(&mutter);
+    let (out, end) = monitor(&g, 1);
+    end.set(Some(Instant::now() - LOCK_WITHIN));
+    assert_eq!(out.health(), OutputHealth::Live);
+}
+
 /// A display of the PC unplugged while shown: Mutter closes its session alone. Its
 /// output ends; nothing else does.
 #[test]
