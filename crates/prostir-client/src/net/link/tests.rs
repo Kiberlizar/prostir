@@ -181,11 +181,13 @@ impl Rig {
 /// The PC's snapshot is read after the connection was left (a Forget of the PC, the
 /// app closing): as TCP does, the socket still gives what came before it was shut.
 /// The session must not open on it, or the core hears of a session with a PC that was
-/// just forgotten, until the first read fails.
+/// just forgotten, until the first read fails. Nor does it count as a session that
+/// opened (the search would connect again at once), or keep the PC's address and name.
 #[test]
 fn a_snapshot_read_after_the_connection_was_left_opens_no_session() {
     for left in [false, true] {
         let mut rig = Rig::new(&format!("left-{left}"));
+        rig.conn.ended.paired = true;
         rig.pc_sends_snapshot("Desk");
         // Whatever the session reads next ends it.
         rig.pc.sender.finish().unwrap();
@@ -206,6 +208,18 @@ fn a_snapshot_read_after_the_connection_was_left_opens_no_session() {
         );
         // Left: ends with nothing wrong; else the end of the link is the error.
         assert_eq!(outcome.is_ok(), left, "{outcome:?}");
+        assert_eq!(
+            rig.conn.ended.opened, !left,
+            "counted as opened (left: {left})"
+        );
+        let news = rig.told_the_network();
+        let seen = news.iter().any(|n| matches!(n, Inbox::Seen { .. }));
+        let named = news.iter().any(|n| matches!(n, Inbox::Named { .. }));
+        assert_eq!(
+            (seen, named),
+            (!left, !left),
+            "address and name (left: {left})"
+        );
     }
 }
 

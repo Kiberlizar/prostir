@@ -594,6 +594,15 @@ fn session(conn: &mut Conn, wire: &mut Wire, language: Option<Lang>) -> io::Resu
         }
     };
     let mut state = PcState::from_snapshot(&snapshot).map_err(io::Error::from)?;
+    // Left meanwhile (a Forget, the app closing): the connection is being closed, and
+    // what the PC sent before it closed must not make a session, nor count as one (the
+    // search would connect again at once to a PC just left), nor keep its address or
+    // name.
+    let feedback = wire.feedback.clone();
+    if !conn.current.opened(&feedback) {
+        info!("host {addr}: left before its session opened");
+        return Ok(());
+    }
     conn.ended.opened = true;
     // Its address, kept only now that the PC proved its key in the handshake and its
     // session opened: nothing else (an answer, a connection to anything else) may
@@ -615,14 +624,7 @@ fn session(conn: &mut Conn, wire: &mut Wire, language: Option<Lang>) -> io::Resu
     }
     // Both sides ping every second: a few seconds of silence is a dead link.
     wire.receiver.set_idle_limit(Some(SILENCE));
-    let feedback = wire.feedback.clone();
     feedback.start_pings();
-    // Left meanwhile (a Forget, the app closing): the connection is being closed, and
-    // what the PC sent before it closed must not make a session.
-    if !conn.current.opened(&feedback) {
-        info!("host {addr}: left before its session opened");
-        return Ok(());
-    }
     shared.tell(NetEvent::Connected {
         pc,
         addr,
