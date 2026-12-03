@@ -215,6 +215,9 @@ pc-local-the-headset-does-not-show-its-arrangement = The headset does not show i
 pc-local-give-both-angles-or-neither = Give both angles, across and up, or neither
 pc-local-an-angle-is-out-of-range = The angle across is within 180 degrees either way, the angle up within 90
 pc-local-a-length-is-a-number-of-metres = A distance or a width is a number of metres above 0
+pc-local-give-the-angles-a-distance-or-a-width = Nothing to change: give the angles, a distance or a width
+pc-local-the-arrangement-is-not-the-one-this-went-by = The arrangement is no longer the one this request went by
+pc-local-the-distance-is-outside-what-the-headset-allows = The distance is outside what the headset allows
 
 ## src/pairing.rs
 

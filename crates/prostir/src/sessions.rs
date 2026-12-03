@@ -319,12 +319,17 @@ impl Brain {
         result: Result<()>,
     ) -> Option<bool> {
         let session = self.sessions.remove(&key)?;
-        // What the main headset last said of its arrangement stays, as its last known.
+        // What the main headset last said of its arrangement stays, as its last known (a
+        // main headset that said none leaves the one before as it is).
         if session.is_main() {
-            self.kept_scene = session.api_scene().map(|scene| api::Scene {
-                live: false,
-                ..scene
-            });
+            let base = self.scene_epoch.take(session.id);
+            if let Some(scene) = session.api_scene(base) {
+                self.scene_epoch.shown(scene.seq);
+                self.kept_scene = Some(api::Scene {
+                    live: false,
+                    ..scene
+                });
+            }
         }
         self.headset_left(&key, why);
         // Seen until now (a forgotten headset's time goes with it).

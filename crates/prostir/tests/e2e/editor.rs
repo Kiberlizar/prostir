@@ -17,6 +17,18 @@ use crate::api::{calls_in_order, get_state};
 use crate::pc::{Ctl, Options, Pc, TestDir};
 use crate::{SOON, START, TWO_MONITORS, connect};
 
+/// A headset with `keys` that shows `scene` to the PC, connected and showing every
+/// monitor.
+fn connect_with(pc: &Pc, keys: &mut Keys, scene: Scene) -> FakeHeadset {
+    let state = FakeHeadset::state_with_scene(scene);
+    let mut headset = FakeHeadset::connect_saying(pc.addr, keys, &state)
+        .unwrap_or_else(|e| panic!("connecting: {e}"));
+    headset
+        .wait(START, "every monitor showing", View::all_monitors_show)
+        .unwrap();
+    headset
+}
+
 /// A started PC app and a headset it trusts that shows `scene` to it, connected and
 /// showing every monitor.
 fn editor(name: &str, scene: Scene) -> (TestDir, Pc, Keys, FakeHeadset) {
@@ -24,12 +36,7 @@ fn editor(name: &str, scene: Scene) -> (TestDir, Pc, Keys, FakeHeadset) {
     dir.save_monitors(TWO_MONITORS);
     let mut keys = dir.pair();
     let pc = Pc::start(&dir, &Options::default());
-    let state = FakeHeadset::state_with_scene(scene);
-    let mut headset = FakeHeadset::connect_saying(pc.addr, &mut keys, &state)
-        .unwrap_or_else(|e| panic!("connecting: {e}"));
-    headset
-        .wait(START, "every monitor showing", View::all_monitors_show)
-        .unwrap();
+    let headset = connect_with(&pc, &mut keys, scene);
     (dir, pc, keys, headset)
 }
 
@@ -288,11 +295,94 @@ fn a_headset_that_leaves_before_it_answers() {
     let none = ctl_json(&pc, "place 1 -35 0");
     assert_eq!(none.code, 2, "{none:?}");
     assert_eq!(none.json()["error"], "NotConnected");
-    // The headset comes back with its own: live again.
-    let state = FakeHeadset::state_with_scene(sample_scene());
-    let _back = FakeHeadset::connect_saying(pc.addr, &mut keys, &state).unwrap();
+    // The headset comes back with its own: live again. Its numbers start again at 0, but
+    // the PC's go on above the last it showed, so a client's `seen` is never taken for
+    // another scene.
+    let _back = connect_with(&pc, &mut keys, sample_scene());
     let scene = wait_scene(&bus, "the headset's own arrangement", |s| s.live);
-    assert_eq!((scene.seq, scene.monitors[0].yaw), (0, -15.0));
+    assert_eq!((scene.seq, scene.monitors[0].yaw), (2, -15.0));
+    refused(&ctl_json(&pc, "place 1 10 0 seen 1"), "Stale");
+    refused(&ctl_json(&pc, "place 1 10 0 seen 0"), "Stale");
+    done(&ctl_json(&pc, "place 1 10 0 seen 2"));
+    let scene = wait_scene(&bus, "the placement", |s| s.seq == 3);
+    assert_eq!(scene.monitors[0].yaw, 10.0);
+    // A number the headset never said is its own refusal.
+    refused(&ctl_json(&pc, "place 1 10 0 seen 99"), "BadArgument");
+}
+
+/// Another headset becoming the main one is numbered above the one before, and what a
+/// client saw of the first is `Stale`; a guest's scene is not shown meanwhile.
+#[test]
+fn a_scene_number_never_goes_back() {
+    let dir = TestDir::new("editor-numbers");
+    dir.save_monitors(TWO_MONITORS);
+    let mut first_keys = dir.pair();
+    let mut second_keys = dir.pair_headset("second-headset");
+    let options = Options {
+        headsets: 2,
+        ..Options::default()
+    };
+    let pc = Pc::start(&dir, &options);
+    let Some(bus) = bus_of(&pc) else {
+        return;
+    };
+    let mut second_scene = sample_scene();
+    second_scene.spots[0].yaw = 2_500;
+    let first = connect_with(&pc, &mut first_keys, sample_scene());
+    let second = connect_with(&pc, &mut second_keys, second_scene.clone());
+    done(&ctl_json(&pc, "place 1 -20 0"));
+    done(&ctl_json(&pc, "place 1 -21 0"));
+    let scene = wait_scene(&bus, "two placements", |s| s.seq == 2);
+    assert_eq!(
+        scene.monitors[0].yaw, -21.0,
+        "the main headset's, not the guest's"
+    );
+    // The main headset leaves: the guest is the main one now, its own arrangement above
+    // the first's last (2).
+    first.disconnect();
+    let scene = wait_scene(&bus, "the second headset's arrangement", |s| {
+        s.live && s.monitors[0].yaw == 25.0
+    });
+    assert_eq!(scene.seq, 3, "above the first's last, 2");
+    refused(&ctl_json(&pc, "place 1 10 0 seen 2"), "Stale");
+    refused(&ctl_json(&pc, "place 1 10 0 seen 0"), "Stale");
+    done(&ctl_json(&pc, "place 1 10 0 seen 3"));
+    wait_scene(&bus, "the placement", |s| s.seq == 4);
+    // It goes and comes back: above again.
+    second.disconnect();
+    let scene = wait_scene(&bus, "the last arrangement", |s| !s.live);
+    assert_eq!((scene.seq, scene.monitors[0].yaw), (4, 10.0));
+    let _back = connect_with(&pc, &mut second_keys, second_scene);
+    let scene = wait_scene(&bus, "the arrangement of the headset back", |s| s.live);
+    assert_eq!(scene.seq, 5);
+    refused(&ctl_json(&pc, "place 1 12 0 seen 4"), "Stale");
+    done(&ctl_json(&pc, "place 1 12 0 seen 5"));
+}
+
+/// A main headset that shows no arrangement has none in the state while it is there,
+/// and leaving does not wipe the last one an earlier headset said.
+#[test]
+fn a_headset_without_a_scene_leaves_the_last_one_kept() {
+    let (_dir, pc, mut keys, headset) = editor("editor-kept", sample_scene());
+    let Some(bus) = bus_of(&pc) else {
+        return;
+    };
+    done(&ctl_json(&pc, "place 1 -25 0"));
+    wait_scene(&bus, "the placement", |s| s.seq == 1);
+    headset.disconnect();
+    wait_scene(&bus, "the last arrangement, not live", |s| !s.live);
+    // One that tells nothing of its arrangement takes its place, and goes.
+    let mut plain = connect(&pc, &mut keys);
+    plain
+        .wait(START, "every monitor showing", View::all_monitors_show)
+        .unwrap();
+    assert_eq!(get_state(&bus).1.scene, None, "nothing of its own to show");
+    plain.disconnect();
+    let scene = wait_scene(&bus, "the arrangement kept", |_| true);
+    assert_eq!(
+        (scene.live, scene.seq, scene.monitors[0].yaw),
+        (false, 1, -25.0)
+    );
 }
 
 /// A guest headset is someone else's: its arrangement is not shown and the editor's
@@ -368,6 +458,13 @@ fn what_is_wrong_is_refused_at_the_pc() {
     refused(&ctl_json(&pc, "place 1 10 0 distance 0"), "BadArgument");
     refused(&ctl_json(&pc, "distance 0"), "BadArgument");
     refused(&ctl_json(&pc, "distance 100000"), "BadArgument");
+    // The headset's own limits (0.35 to 6 m) are the PC's too: it does not ask for more.
+    refused(&ctl_json(&pc, "distance 0.3"), "BadArgument");
+    refused(&ctl_json(&pc, "distance 6.5"), "BadArgument");
+    // A placement that changes nothing is no placement.
+    let nothing = r#"{"request":"place_around","id":1}"#;
+    let answer = crate::api::call(&bus, "Call", &(nothing,)).unwrap_err();
+    assert_eq!(crate::api::error_name(&answer), "BadArgument");
     // `prostir ctl` needs both angles; the API says it as well.
     let one = r#"{"request":"place_around","id":1,"yaw":10}"#;
     let (_, state) = get_state(&bus);

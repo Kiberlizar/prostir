@@ -389,9 +389,11 @@ impl Session {
             .filter(|_| self.publisher.caps().has(caps::headset::SCENE))
     }
 
-    /// The scene as the local API shows it, while this session is connected.
-    pub fn api_scene(&self) -> Option<api::Scene> {
-        self.scene().map(|s| scene::api_scene(s, true))
+    /// The scene as the local API shows it, while this session is connected: its `seq`
+    /// counted from `base`, the number the local API gives the headset's own 0 (see
+    /// `local::SceneEpoch`).
+    pub fn api_scene(&self, base: u32) -> Option<api::Scene> {
+        self.scene().map(|s| scene::api_scene(s, base, true))
     }
 
     /// The main session: its arrangement is the desktop's, the PC's editor works on it.

@@ -50,8 +50,8 @@ fn commands_read_as_requests() {
     assert_eq!(asks("curve flat"), curve(api::SceneCurve::Flat));
     assert_eq!(asks("curve gentle"), curve(api::SceneCurve::Gentle));
     assert_eq!(asks("curve strong"), curve(api::SceneCurve::Strong));
-    assert_eq!(asks("distance 1.4"), Request::Distance { m: 1.4 });
-    assert_eq!(asks("distance 2"), Request::Distance { m: 2.0 });
+    assert_eq!(asks("distance 1.4"), Request::Distance { distance_m: 1.4 });
+    assert_eq!(asks("distance 2"), Request::Distance { distance_m: 2.0 });
     let place = |pc, id, seen, at: Option<(f64, f64)>, distance_m, width_m| Request::PlaceAround {
         pc,
         id,

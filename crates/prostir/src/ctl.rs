@@ -85,7 +85,7 @@ pub trait CtlClient {
 }
 
 /// What `ctl` was asked.
-#[derive(Debug, Clone, PartialEq, Eq)]
+#[derive(Debug, Clone, PartialEq)]
 pub enum Ctl {
     Ask(Request),
     Status,
@@ -188,7 +188,7 @@ pub fn parse(args: &[String]) -> Result<(Ctl, bool), String> {
         "distance" => {
             takes = 1;
             ask(Request::Distance {
-                m: metres(rest.first(), "metres")?,
+                distance_m: metres(rest.first(), "metres")?,
             })
         }
         "place" => {

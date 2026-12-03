@@ -115,9 +115,11 @@ pub enum Request {
     /// at `yaw` degrees across (right above 0, within 180) and `pitch` degrees up
     /// (within 90), as `scene.monitors` says them (both or neither), its `distance_m`
     /// from the eye, its `width_m` (with no width it keeps the size it looks and grows
-    /// with the distance; with no distance the distance is kept). `seen` is the
-    /// `scene.seq` the client went by (`Stale` when the monitor was moved in the headset
-    /// after it); left out, the newest the PC has. The headset puts it as a hand would
+    /// with the distance; with no distance the distance is kept); at least one of the
+    /// angles, the distance and the width. `seen` is the `scene.seq` the client went by
+    /// (`Stale` when the monitor was moved in the headset after it, or when it is a
+    /// number of an earlier session of the headset); left out, the newest the PC has.
+    /// The headset puts it as a hand would
     /// (its limits, never inside another monitor, sticking to a neighbour): where it
     /// ended up is in `scene`, which is shown before the answer.
     PlaceAround {
@@ -141,9 +143,10 @@ pub enum Request {
     },
     /// The distance of the whole arrangement, in metres: everything grows or shrinks
     /// about the eye and looks the same; the headset cuts the change short where a
-    /// monitor would leave its limits (`scene.near_m` and `far_m`).
+    /// monitor would leave its limits; `distance_m` is within `scene.near_m` and
+    /// `far_m` (`BadArgument` otherwise).
     Distance {
-        m: f64,
+        distance_m: f64,
     },
     // The PC's own state: answered in the same pass that changed it, after the
     // `StateChanged` that shows the change.
@@ -378,10 +381,6 @@ impl Request {
         )
     }
 }
-
-/// A request is equal to itself: the numbers in it come from JSON (which has no NaN)
-/// or are checked finite before they are read.
-impl Eq for Request {}
 
 /// The codec asked for: `auto` lets the PC pick (H.265 where the headset and the PC
 /// can, else H.264).
@@ -1166,8 +1165,10 @@ pub enum SceneCurve {
 #[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize)]
 #[serde(default)]
 pub struct Scene {
-    /// The headset's number for this arrangement: one more with each change it says.
-    /// What `place_around` goes by (its `seen`).
+    /// The number of this arrangement: it grows with each change the headset says, and
+    /// never goes back, also when the headset reconnects or another headset becomes the
+    /// main one (the PC numbers each session above the one before). What `place_around`
+    /// goes by (its `seen`).
     pub seq: u32,
     /// The headset is connected. `false`: the last it said before it left, kept until
     /// Prostir restarts or another headset says its own.
@@ -1313,7 +1314,7 @@ mod tests {
             Request::Curve {
                 curve: SceneCurve::Gentle,
             },
-            Request::Distance { m: 1.6 },
+            Request::Distance { distance_m: 1.6 },
             Request::AddMonitor {
                 w: 2560,
                 h: 1440,
@@ -1415,8 +1416,8 @@ mod tests {
             r#"{"request":"curve","curve":"strong"}"#
         );
         assert_eq!(
-            Request::Distance { m: 1.6 }.to_json(),
-            r#"{"request":"distance","m":1.6}"#
+            Request::Distance { distance_m: 1.6 }.to_json(),
+            r#"{"request":"distance","distance_m":1.6}"#
         );
     }
 

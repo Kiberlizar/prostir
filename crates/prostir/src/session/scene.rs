@@ -74,10 +74,12 @@ fn monitor(s: &Spot) -> api::SceneMonitor {
     }
 }
 
-/// `scene` for the local API; `live`: its headset is connected.
-pub fn api_scene(scene: &Scene, live: bool) -> api::Scene {
+/// `scene` for the local API, its `seq` counted from `base` (the headset's own numbers
+/// start again with each session, the local API's never go back); `live`: its headset
+/// is connected.
+pub fn api_scene(scene: &Scene, base: u32, live: bool) -> api::Scene {
     api::Scene {
-        seq: scene.seq,
+        seq: base.saturating_add(scene.seq),
         live,
         mode: match scene.mode {
             mode::AROUND => api::SceneMode::Around,
@@ -244,7 +246,7 @@ mod tests {
                 spot: spot(1),
             }],
         };
-        let shown = api_scene(&scene, true);
+        let shown = api_scene(&scene, 0, true);
         assert_eq!((shown.seq, shown.live), (4, true));
         assert_eq!(shown.mode, api::SceneMode::Wall);
         assert_eq!(shown.curve, api::SceneCurve::Strong);
@@ -274,14 +276,17 @@ mod tests {
         assert_eq!(shown.pcs[0].name, "Laptop");
         assert_eq!((shown.others[0].pc, shown.others[0].monitor.id), (3, 1));
         // The scene of a headset that left.
-        assert!(!api_scene(&scene, false).live);
+        assert!(!api_scene(&scene, 0, false).live);
+        // Numbered from where the local API says this headset's own 0 is.
+        assert_eq!(api_scene(&scene, 10, true).seq, 14);
+        assert_eq!(api_scene(&scene, u32::MAX, true).seq, u32::MAX);
         // A mode and a curve this build does not know.
         let newer = Scene {
             mode: 9,
             curve: 7,
             ..scene
         };
-        let shown = api_scene(&newer, true);
+        let shown = api_scene(&newer, 0, true);
         assert_eq!(shown.mode, api::SceneMode::Other);
         assert_eq!(shown.curve, api::SceneCurve::Other);
     }

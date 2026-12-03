@@ -150,6 +150,9 @@ struct Brain {
     /// How the monitors stood in the main headset's arrangement when it last left (it
     /// said so before), shown with `live` false until another headset says its own.
     kept_scene: Option<api::Scene>,
+    /// How the scenes of the main headsets are numbered in the local API, so that `seq`
+    /// never goes back (see `local::SceneEpoch`).
+    scene_epoch: local::SceneEpoch,
     /// The headsets asked for the input right while Prostir runs (see `allow_input`).
     input_asks: allow_input::Asks,
 }
@@ -1113,6 +1116,7 @@ fn full_with(
         retiring: Vec::new(),
         wifi: None,
         kept_scene: None,
+        scene_epoch: local::SceneEpoch::default(),
         input_asks: allow_input::Asks::default(),
     };
 

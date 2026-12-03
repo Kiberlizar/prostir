@@ -187,7 +187,7 @@ only guests are connected, commands are refused with `NotAllowed`. Without a hea
 | `preset` | `preset` (0 to 255) |
 | `place_around` | `id` (a monitor's number in `scene`), `pc` (0, the default: a monitor of this PC; else another PC's number as `scene.pcs` has it), `yaw`, `pitch` (degrees; both or neither), `distance_m`, `width_m` (metres, above 0), `seen` (see below); at least one of the angles, the distance and the width |
 | `curve` | `curve` (`flat`, `gentle`, `strong`) |
-| `distance` | `m` (metres, above 0) |
+| `distance` | `distance_m` (metres, above 0, within `scene.near_m` and `far_m`) |
 
 #### The arrangement from the PC
 
@@ -196,8 +196,12 @@ the monitors stand around the user, which the headset decides: it puts a monitor
 a hand would be allowed to put it (its limits, never inside another monitor, sticking to
 a neighbour), so a monitor can end up elsewhere than asked, and `scene` in the state
 says where. The headset's `scene` is in the state before the answer (`revision` of the
-answer is that of a state that has it). They go only to the **main** headset and only
-to one that shows its arrangement to the PC (`scene` is not `null`): else `Unsupported`.
+answer is that of a state that has it). Like every command for the headset they go to
+the **main** headset only. `place_around`, `curve` and `distance` need more: a headset
+that shows its arrangement to the PC (`scene` is not `null`), else `Unsupported`, and
+nothing goes to the headset. The other commands do not depend on it: `preset`,
+`follow`, `cinema`, `lock` and `reset_arrangement` work with any headset that takes
+commands, with or without `scene`.
 
 - `place_around` puts monitor `id` with its centre at `yaw` degrees across (right above
   0, within 180) and `pitch` degrees up (within 90), as `scene.monitors[]` says them,
@@ -205,17 +209,23 @@ to one that shows its arrangement to the PC (`scene` is not `null`): else `Unsup
   monitor keeps the size it looks (its width grows with the distance); with a width and
   no distance the distance stays. Any PC may move another PC's monitors too: `pc` and
   `id` as `scene.others[]` has them.
+- At least one of the angles (both), `distance_m` and `width_m`: a placement that
+  changes nothing is `BadArgument`.
 - `seen` is the `scene.seq` the client went by when it chose the place. If the monitor
   was moved in the headset (a hand, a profile, a preset, another PC) after that
   `scene`, the answer is `Stale`, and the client shows the new `scene`; the PC's own
   placements do not make each other stale, so several in a row are fine. Left out, it is
-  the newest the PC has. A `seen` the headset never sent is `BadArgument`.
+  the newest the PC has. A `seen` the headset never sent is `BadArgument`. `scene.seq`
+  never goes back: a headset numbers its scenes from 0 in each session, but the PC
+  numbers the main headset's sessions one above the other, also when the headset
+  reconnects or another headset becomes the main one. So a `seen` of an earlier session
+  is `Stale` (the PC says so itself), never taken for a scene of this one.
 - `Busy`: the monitor is in a hand in the headset (or in a group a hand holds), or cinema
   mode is on (`scene.cinema`), where `place_around` and `distance` cannot work.
 - `distance`: the distance of the whole arrangement: everything grows or shrinks about
   the eye and looks the same. The headset cuts the change short where a monitor would
-  leave its limits, so `scene.distance_m` says what came of it. Within `scene.near_m` and
-  `far_m`, else `BadArgument`.
+  leave its limits, so `scene.distance_m` says what came of it. `distance_m` within
+  `scene.near_m` and `far_m`, else `BadArgument` (the PC says so itself).
 - `curve`: `Unsupported` while `scene.curves` is false (the headset shows no curved
   monitors).
 - An angle out of range, one angle without the other, a length that is not above 0: the
@@ -406,7 +416,7 @@ change older clients would misread.
 | `counting` | the answer to "Count this PC among users?": `unasked` (the settings window asks, at the top of its overview and first run; nothing is counted meanwhile, so a PC where nobody answered, such as one that only runs `prostir serve`, never counts), `yes`, `no`; `null` where this build or run never counts (a debug build, one without the `count` feature or with no key, `PROSTIR_NO_COUNT=1`), so there is nothing to ask. An update from 0.1 asks again unless 0.1 was turned off |
 | `problems` | what is wrong now: `code` (an error's name) and `text` in the PC's language; `Desktop` while the desktop does not respond (a call into it has hung for 15 s) |
 | `wifi` | the PC's own Wi-Fi when it reaches its network over Wi-Fi (its default route goes through a wireless interface), as found when the last headset connected over the network; `null` on a cable or before: `interface`, `power_save` (the card's power saving; on, it can hold back what comes for the PC by tens of milliseconds; `null` when the card does not say), `freq_mhz` and `width_mhz` of the channel (0 when not known). Prostir only reports it and changes nothing of the network |
-| `scene` | how the main headset's monitors stand around the user and its arrangement's settings, for a layout editor; `null` without a main headset that shows its arrangement to the PC (feature 80 of the headset protocol; a guest's is not shown). Angles in degrees (right and up above 0) in the frame of the arrangement (the eye and "straight ahead" it keeps, which `recenter` and following the head move with the monitors in it, so neither changes a monitor's place here), lengths in metres: `seq` (one more with each change the headset says; what `place_around` goes by), `live` (`false`: the headset left, and this is the last it said, kept until Prostir restarts or a headset says its own), `mode` (`around`, `wall`, `lying`, as `preset` 0, 1, 2 numbers them; `other` for one this version does not know), `curve` (`flat`, `gentle`, `strong`, or `other`), `follow`, `cinema`, `locked`, `moving` (a hand moves a monitor now, more changes are coming), `curves` (the headset shows curved monitors: `curve` does something), `distance_m` (of the whole arrangement, its circle's radius or to the wall), `tilt_deg` (the frame tilted up, lying down), `near_m`, `far_m`, `width_min_m`, `width_max_m` (the headset's limits of a monitor's distance and width: the ends of a slider), `monitors` (those of this PC: its virtual monitors and the displays of it the headset shows, by `displays[].id`), `pcs` (the other PCs with a session to the same headset: `pc`, their number in the headset, not 0, and `name`), `others` (the monitors of those PCs, with their `pc`). A monitor: `id`, `yaw`, `pitch` (its centre as the eye sees it), `distance_m` (to its centre), `width_m`, `height_m` (its flat rectangle, a curved monitor's chord), `turn`, `lean` (how far it is turned and leaned from facing the eye, degrees; on a wall or lying down not 0), `bend_m` (the radius it is curved on, 0: flat), `held` (in a hand now), `shown` (`false`: no picture, or it did not fit), `seen` (the edges of its rectangle as the eye sees it, `left`, `right`, `bottom`, `top`, degrees, worked out by the PC from the numbers above so that every client draws the same; across an edge may pass 180 for a monitor behind the user) |
+| `scene` | how the main headset's monitors stand around the user and its arrangement's settings, for a layout editor; `null` without a main headset that shows its arrangement to the PC (feature 80 of the headset protocol; a guest's is not shown). Angles in degrees (right and up above 0) in the frame of the arrangement (the eye and "straight ahead" it keeps, which `recenter` and following the head move with the monitors in it, so neither changes a monitor's place here), lengths in metres: `seq` (one more with each change the headset says, and never back: a headset's own numbers start again in each session, so the PC numbers each main session above the one before; what `place_around` goes by), `live` (`false`: the headset left, and this is the last it said, kept until Prostir restarts or a headset says its own), `mode` (`around`, `wall`, `lying`, as `preset` 0, 1, 2 numbers them; `other` for one this version does not know), `curve` (`flat`, `gentle`, `strong`, or `other`), `follow`, `cinema`, `locked`, `moving` (a hand moves a monitor now, more changes are coming), `curves` (the headset shows curved monitors: `curve` does something), `distance_m` (of the whole arrangement, its circle's radius or to the wall), `tilt_deg` (the frame tilted up, lying down), `near_m`, `far_m`, `width_min_m`, `width_max_m` (the headset's limits of a monitor's distance and width: the ends of a slider), `monitors` (those of this PC: its virtual monitors and the displays of it the headset shows, by `displays[].id`), `pcs` (the other PCs with a session to the same headset: `pc`, their number in the headset, not 0, and `name`), `others` (the monitors of those PCs, with their `pc`). A monitor: `id`, `yaw`, `pitch` (its centre as the eye sees it), `distance_m` (to its centre), `width_m`, `height_m` (its flat rectangle, a curved monitor's chord), `turn`, `lean` (how far it is turned and leaned from facing the eye, degrees; on a wall or lying down not 0), `bend_m` (the radius it is curved on, 0: flat), `held` (in a hand now), `shown` (`false`: no picture, or it did not fit), `seen` (the edges of its rectangle as the eye sees it, `left`, `right`, `bottom`, `top`, degrees, worked out by the PC from the numbers above so that every client draws the same; across an edge may pass 180 for a monitor behind the user) |
 
 The pairing code is on the bus because the tray shows it to the same user anyway; it
 is never written to the log.
@@ -522,11 +532,14 @@ a tool does not take is refused with `BadArgument`.
 | `set_scale_auto` | `id`, `on` | |
 | `show_pc_display` | `id`, `shown` | `show_physical` |
 | `recenter`, `line_up`, `show_mouse`, `reset_arrangement`, `profile`, `rename_profile`, `cinema`, `focus`, `follow`, `no_limits`, `lock`, `preset` | as the requests | commands for the headset |
+| `place_around` | `id`, `pc`, `yaw`, `pitch`, `distance_m`, `width_m`, `seen` (all but `id` left out as in the request) | the request; a command for the headset, see [The arrangement from the PC](#the-arrangement-from-the-pc) |
+| `curve` | `curve` (`flat`, `gentle`, `strong`) | the request |
+| `distance` | `distance_m` | the request |
 | `set_quality`, `set_sharp`, `set_codec`, `sound_to_headset`, `autostart` | as the requests | |
 | `set_counting` | `counting`: `no` or `unasked` | as the request, but never `yes`: counting needs the person's own yes (the settings window, the tray, `prostir ctl count yes`), so `yes` is `BadArgument`, also through `call` |
 | `set_input` | `headset`, `on` | as the request, but only `on` false: allowing the mouse and keyboard is the person's own choice (the notification, the tray, the settings window, `prostir ctl input on`), so `on` true is `BadArgument`, also through `call` |
 | `pair_new_headset`, `stop_pairing`, `forget_headset`, `forget_all`, `show_settings`, `quit` | as the requests | |
-| `call` | `request`: a request object | any request as it is, also those no tool covers (the arrangement's `place_around`, `curve` and `distance` have no tool of their own) |
+| `call` | `request`: a request object | any request as it is, also those no tool covers |
 | `screenshot_monitor` | `id`, `keep` (false) | `screenshot`; the picture as MCP `image` content (`image/png`), after a text `{"id", "whole", "bytes", "revision", "path"}`; the file is removed afterwards unless `keep` (then `path` names it). A picture over 5 MB is not sent: its file is kept and `path` names it. Only a picture Prostir saved is read: a regular file (no link) ending in `.png`, right in `Prostir` of the Pictures folder as this program finds it, that begins as a PNG; anything else is `Capture`, and the file is left as it is |
 | `wait_for_state` | `pointer`, one of `equals`, `contains`, `exists` (`null` as left out); `timeout` (seconds, 10 by default, 50 at most) | waits until the value at the JSON Pointer `pointer` (RFC 6901, `""` the whole state) is `equals`, has `contains` in it (an object those fields, an array such an element, a string that text) or `exists` (true or false); without a condition, until the state changes (Prostir coming back on the bus counts). Answers `{"revision", "value", "waited_ms"}` |
 | `start` | | starts Prostir as `prostir` does (the settings window opens too, and keeps it running while open), waiting 30 s at most for it on the bus; a new Prostir starts with `systemd-run --user` (its log in the journal) where there is a systemd user manager, else on its own with nothing on the agent's stdio. Its errors: `NoBus`, `NotRunning` (with why), `TimedOut`. Nothing else starts it |
