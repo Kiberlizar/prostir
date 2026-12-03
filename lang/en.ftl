@@ -999,9 +999,9 @@ headset-streams-at-most = { $count ->
     [one] This headset shows at most { $count } display at once
    *[other] This headset shows at most { $count } displays at once
 }
-headset-add-streams-limit = { $count ->
-    [one] At most { $count } display per headset
-   *[other] At most { $count } displays per headset
+headset-add-limit-together = { $count ->
+    [one] Up to { $count } monitor or PC display
+   *[other] Up to { $count } monitors and PC displays
 }
 headset-paired-pcs = Paired PCs
 headset-paired-none = None

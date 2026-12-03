@@ -18,7 +18,7 @@ impl Model {
                 if self.world.streams_taken() >= usize::from(max) {
                     let text = self
                         .texts()
-                        .f("headset-add-streams-limit", &[("count", max.into())]);
+                        .f("headset-add-limit-together", &[("count", max.into())]);
                     self.show_error(text);
                     return;
                 }

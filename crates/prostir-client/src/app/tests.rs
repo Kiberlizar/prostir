@@ -1410,7 +1410,7 @@ fn the_headsets_limit_of_streams() {
     let why = sim
         .m
         .texts()
-        .f("headset-add-streams-limit", &[("count", 2.into())]);
+        .f("headset-add-limit-together", &[("count", 2.into())]);
     assert_eq!(crate::view::build(&sim.m).error, Some(why));
 }
 

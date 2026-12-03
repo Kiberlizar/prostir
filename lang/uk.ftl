@@ -970,11 +970,10 @@ headset-streams-at-most = На цьому шоломі разом щонайбі
     [few] екрани
    *[many] екранів
 }
-headset-add-streams-limit = Максимум { $count } { $count ->
-    [one] екран
-    [few] екрани
-   *[many] екранів
-} на шолом
+headset-add-limit-together = До { $count } { $count ->
+    [one] монітора чи екрана ПК
+   *[other] моніторів і екранів ПК
+}
 headset-paired-pcs = Сполучені ПК
 headset-paired-none = Немає
 headset-paired-forget-confirm = Забути? Ще раз

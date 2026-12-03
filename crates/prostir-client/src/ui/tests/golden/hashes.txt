@@ -10,7 +10,7 @@ page/uk/Monitors/scales-5-auto pixels=122389320307ed7c items=dd13080e08200ae2
 page/uk/Monitors/scales-5-fixed pixels=2e6aafb8395bbef7 items=1b4f7b3eaa01c307
 page/uk/Monitors/scales-3-auto pixels=1b5464eea477d713 items=a6575bf5cabfa782
 page/uk/Monitors/scales-3-fixed pixels=f3030949b3eb028a items=c6de41d145ac2842
-page/uk/Monitors/headset-full pixels=c3a6d6c15f482cec items=558eab0a69701958
+page/uk/Monitors/headset-full pixels=ff93f77d7e4dc68f items=2f431b4246dc59a7
 page/uk/Monitors/five-paired pixels=c3c8866f73ebe1a9 items=175b53f675bec686
 page/uk/Monitors/six-monitors pixels=9025e9d296a941f9 items=11a7f63b4252a2f4
 page/uk/Settings(Look) pixels=958993b73ea5ea1b items=30d46b1d34812d52
@@ -72,7 +72,7 @@ page/en/Monitors/scales-5-auto pixels=cc4871d5cd277e11 items=3a02e7c0e5e68dd1
 page/en/Monitors/scales-5-fixed pixels=aa6d6495f4b72db4 items=5a6b6fc520fff170
 page/en/Monitors/scales-3-auto pixels=c699ebee0ff8ba2d items=25511672b328c28e
 page/en/Monitors/scales-3-fixed pixels=c6e93dbce2fb70f9 items=d5113895c5b9a98f
-page/en/Monitors/headset-full pixels=644424fa7e25415d items=5d2f4a83d30882b5
+page/en/Monitors/headset-full pixels=76941122264b704e items=18b25d81ef0fe782
 page/en/Monitors/five-paired pixels=247c7b5b48735d3c items=8ca14a7a07268a47
 page/en/Monitors/six-monitors pixels=5503d32941c04fdf items=09bc14e524b6c955
 page/en/Settings(Look) pixels=6c3f5a1bb6d0beca items=71e85ae314363b90
@@ -134,7 +134,7 @@ page/qps/Monitors/scales-5-auto pixels=e3302647d9172bc7 items=a9b4075b8366bef2
 page/qps/Monitors/scales-5-fixed pixels=86624911cbb64494 items=f4efc75db840bb80
 page/qps/Monitors/scales-3-auto pixels=fc19d1028c6c7ba9 items=2ebe9df616e828a4
 page/qps/Monitors/scales-3-fixed pixels=ea74f178dc492c3f items=ba935a5df0130dfa
-page/qps/Monitors/headset-full pixels=6aa30d865fe791cd items=a700976778d21590
+page/qps/Monitors/headset-full pixels=111c16f85b3efab1 items=0e79403212aee305
 page/qps/Monitors/five-paired pixels=5ec68aaa43ec7b08 items=bbb652a0e50c4d1b
 page/qps/Monitors/six-monitors pixels=7fe74920443ac21f items=788f641a2beb1a7f
 page/qps/Settings(Look) pixels=8b8cb5f19904b9f3 items=58af473ee1689ab8

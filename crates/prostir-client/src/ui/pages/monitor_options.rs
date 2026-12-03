@@ -169,7 +169,7 @@ pub(super) fn build_monitor_options(
                 false,
                 MUTED,
                 &l.f(
-                    "headset-add-streams-limit",
+                    "headset-add-limit-together",
                     &[("count", s.streams_max.into())],
                 ),
             ),
