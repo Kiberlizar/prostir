@@ -1066,3 +1066,53 @@ fn back_from_where_they_stood_all_come_home() {
     assert!(off < 0.001, "{one} is {off} m off");
     assert!(jump < 0.45, "{jumped} jumps {jump} m");
 }
+
+/// 2026-12-02, second review of the resize: around the user, six monitors over three of
+/// the PC's own displays, one made 2.86 times as large and smaller again. Before the
+/// fix above (on dev at a61e411) a step down found no way, the size it had no room at
+/// was kept, and these four stayed larger than they were, the others away from home.
+/// With both hands, and by the stick too: each is as large as it was, all are home.
+#[test]
+fn six_round_the_user_over_three_of_the_pcs_all_come_home() {
+    const WIDE_ONE: (u32, u32) = (3440, 1440);
+    const LONG: (u32, u32) = (5120, 1440);
+    let desks = [
+        (
+            vec![WIDE_ONE, TALL, WIDE_ONE, LONG, UHD, FHD],
+            5,
+            8,
+            439_338_951,
+        ),
+        (
+            vec![LONG, WIDE_ONE, TALL, WIDE_ONE, QHD, TALL],
+            2,
+            30,
+            207_442_055,
+        ),
+        (
+            vec![WIDE_ONE, TALL, QHD, WIDE_ONE, WIDE_ONE, LONG],
+            2,
+            8,
+            3_874_304_967,
+        ),
+        (vec![QHD, UHD, FHD, QHD, LONG, LONG], 2, 3, 1_513_682_119),
+    ];
+    for (row, which, steps, seed) in desks {
+        for stick in [false, true] {
+            let trip = Trip {
+                preset: Preset::Arc,
+                ppd: Some(25.0),
+                row: row.clone(),
+                pcs: 3,
+                which,
+                stick,
+                most: 2.86,
+                steps,
+                turn: (0.0, 0.0),
+                arrived: Some(seed),
+            };
+            let (one, off) = come_home(&trip).expect("resized").off;
+            assert!(off < 0.001, "{row:?} stick {stick}: {one} is {off} m off");
+        }
+    }
+}
