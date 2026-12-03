@@ -2,6 +2,9 @@
 //! Nothing that names the computer or its user (no host name, user name or serial
 //! number).
 
+use std::thread;
+use std::time::{Duration, Instant};
+
 use objc2_core_graphics::{
     CGDirectDisplayID, CGDisplayBounds, CGDisplayCopyDisplayMode, CGDisplayIsBuiltin,
     CGDisplayMode, CGError, CGGetActiveDisplayList, CGMainDisplayID,
@@ -98,8 +101,28 @@ pub fn active_displays() -> Vec<CGDirectDisplayID> {
     ids[..(count as usize).min(32)].to_vec()
 }
 
-/// A display's current mode: "1920x1080 pt, 3840x2160 px (2x), 60 Hz".
+/// How long a display's mode may read as unknown before it is reported so: a display
+/// just made may take a moment to have one.
+pub const MODE_WAIT: Duration = Duration::from_secs(2);
+
+/// Waits up to [`MODE_WAIT`] until macOS gives the display's mode; whether it did.
+pub fn wait_mode(id: CGDirectDisplayID) -> bool {
+    let start = Instant::now();
+    loop {
+        if CGDisplayCopyDisplayMode(id).is_some() {
+            return true;
+        }
+        if start.elapsed() >= MODE_WAIT {
+            return false;
+        }
+        thread::sleep(Duration::from_millis(50));
+    }
+}
+
+/// A display's current mode: "1920x1080 pt, 3840x2160 px (2x), 60 Hz", after
+/// [`wait_mode`].
 pub fn mode_text(id: CGDirectDisplayID) -> String {
+    wait_mode(id);
     let bounds = CGDisplayBounds(id);
     let Some(mode) = CGDisplayCopyDisplayMode(id) else {
         return format!(

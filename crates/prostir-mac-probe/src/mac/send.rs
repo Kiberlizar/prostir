@@ -204,8 +204,9 @@ fn zip(out_dir: &Path, files: &[PathBuf]) -> Result<PathBuf, String> {
 /// that names the computer or its user.
 fn caption() -> String {
     format!(
-        "Prostir macOS probe {}; {}; {}",
+        "Prostir macOS probe {}, {}; {}; {}",
         env!("CARGO_PKG_VERSION"),
+        super::report::REVISION,
         sysctl_string("hw.model").unwrap_or_else(|| "unknown model".into()),
         sysctl_string("machdep.cpu.brand_string").unwrap_or_else(|| "unknown processor".into()),
     )

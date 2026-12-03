@@ -10,9 +10,13 @@ use super::vdisplay::{self, Spec, VirtualDisplay, use_hidpi, wait_listed};
 
 /// How long a display may take to show up in (or leave) the active list.
 const LIST_WAIT: Duration = Duration::from_secs(3);
+/// How long the 3840x2160 display may take to show up: longer, as it once took more
+/// than [`LIST_WAIT`].
+const UHD_LIST_WAIT: Duration = Duration::from_secs(8);
 
-/// Makes a display, waits for it in the active list and reports both.
-fn make(out: &Outcome, label: &str, spec: Spec) -> Option<VirtualDisplay> {
+/// Makes a display, waits up to `wait` for it in the active list and reports both.
+/// The display, and whether macOS listed it.
+fn make(out: &Outcome, label: &str, spec: Spec, wait: Duration) -> Option<(VirtualDisplay, bool)> {
     let display = match VirtualDisplay::create(spec) {
         Ok(d) => d,
         Err(e) => {
@@ -24,17 +28,17 @@ fn make(out: &Outcome, label: &str, spec: Spec) -> Option<VirtualDisplay> {
         format!("{label}: made"),
         format!("display ID {}", display.id),
     );
-    let listed = wait_listed(display.id, true, LIST_WAIT);
+    let listed = wait_listed(display.id, true, wait);
     out.check(
         format!("{label}: listed by macOS"),
         listed,
         if listed {
             mode_text(display.id)
         } else {
-            format!("not within {} s", LIST_WAIT.as_secs())
+            format!("not within {} s", wait.as_secs())
         },
     );
-    Some(display)
+    Some((display, listed))
 }
 
 pub fn check(_ctx: &Ctx, out: &Outcome) {
@@ -57,9 +61,14 @@ pub fn check(_ctx: &Ctx, out: &Outcome) {
     }
 
     let before = active_displays().len();
-    let first = make(out, "1920x1080 HiDPI, 60 Hz", Spec::hidpi_1080(1));
+    let first = make(
+        out,
+        "1920x1080 HiDPI, 60 Hz",
+        Spec::hidpi_1080(1),
+        LIST_WAIT,
+    );
     let mut hidpi = false;
-    if let Some(d) = &first {
+    if let Some((d, _)) = &first {
         match use_hidpi(d.id, 1920) {
             Ok(on) => {
                 hidpi = on;
@@ -68,7 +77,12 @@ pub fn check(_ctx: &Ctx, out: &Outcome) {
             Err(e) => out.error("1920x1080 HiDPI: HiDPI mode in use", e),
         }
     }
-    let second = make(out, "Second display, 1920x1080 HiDPI", Spec::hidpi_1080(2));
+    let second = make(
+        out,
+        "Second display, 1920x1080 HiDPI",
+        Spec::hidpi_1080(2),
+        LIST_WAIT,
+    );
     let uhd = make(
         out,
         "3840x2160, 60 Hz",
@@ -79,12 +93,17 @@ pub fn check(_ctx: &Ctx, out: &Outcome) {
             refresh: 60.0,
             serial: 3,
         },
+        UHD_LIST_WAIT,
     );
     let made: Vec<_> = [&first, &second, &uhd]
         .iter()
-        .filter_map(|d| d.as_ref().map(|d| d.id))
+        .filter_map(|d| d.as_ref().map(|(d, _)| d.id))
         .collect();
-    let all_listed = made.iter().all(|id| active_displays().contains(id));
+    // Listed when it was made: a display that came up late still counts.
+    let listed = [&first, &second, &uhd]
+        .iter()
+        .filter(|d| d.as_ref().is_some_and(|(_, listed)| *listed))
+        .count();
     out.info(
         "Displays listed with the virtual ones",
         format!("{} (before: {before})", active_displays().len()),
@@ -98,7 +117,7 @@ pub fn check(_ctx: &Ctx, out: &Outcome) {
         format!("{} displays listed now", active_displays().len()),
     );
 
-    if made.len() == 3 && all_listed {
+    if listed == 3 {
         out.mean(
             "virtual displays work: several at once and 4K, so Prostir can add its own \
              displays on this Mac.",
@@ -107,7 +126,8 @@ pub fn check(_ctx: &Ctx, out: &Outcome) {
         out.mean("no virtual display could be made: Prostir could only show the real displays.");
     } else {
         out.mean(format!(
-            "only {} of 3 virtual displays came up; see the lines above.",
+            "{} of 3 virtual displays made, {listed} of 3 listed by macOS; see the lines \
+             above.",
             made.len()
         ));
     }

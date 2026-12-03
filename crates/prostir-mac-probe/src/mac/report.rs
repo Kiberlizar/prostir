@@ -92,12 +92,15 @@ impl Outcome {
 /// their checks end.
 const WHAT_WIDTH: usize = 46;
 
+/// Which revision of the probe made a report, as reports of different ones differ.
+pub const REVISION: &str = "probe 2";
+
 /// The report's first lines.
 pub fn header(ctx: &Ctx) -> String {
     let mut out = String::new();
     let _ = writeln!(
         out,
-        "Prostir macOS probe {} ({})",
+        "Prostir macOS probe {}, {REVISION} ({})",
         env!("CARGO_PKG_VERSION"),
         std::env::consts::ARCH
     );
