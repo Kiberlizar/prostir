@@ -494,11 +494,9 @@ pub(super) fn show_sharing_tip(number: u32) {
     if SHOWN.swap(true, Ordering::Relaxed) {
         return;
     }
-    let body = format!(
-        "{} {}. {}",
-        t("pc-worker-run-outputs-a-screen-sharing-program-changed-the"),
-        number,
-        t("pc-worker-run-outputs-its-size-is-back-but-the")
+    let body = crate::i18n::f(
+        "pc-worker-run-outputs-a-screen-sharing-program-changed-the",
+        &[("number", number.into())],
     );
     dialogs::notify(t("pc-worker-run-outputs-screen-sharing"), &body);
 }

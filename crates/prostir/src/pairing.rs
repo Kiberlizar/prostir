@@ -766,10 +766,9 @@ fn accept_within(
                         let minutes = wait.as_secs().div_ceil(60);
                         refuse(
                             &mut conn,
-                            &format!(
-                                "{} {minutes} {}",
-                                t("pc-pairing-too-many-wrong-codes-try-again"),
-                                t("pc-pairing-min"),
+                            &crate::i18n::f(
+                                "pc-pairing-too-many-wrong-codes-try-again",
+                                &[("n", minutes.into())],
                             ),
                         )?;
                         bail!(
@@ -860,7 +859,10 @@ fn accept_within(
                         info!("paired with {label} ({})", secure::fingerprint(&peer.key));
                         notify(
                             t("pc-pairing-headset-paired"),
-                            &format!("{label} {}", t("pc-pairing-can-connect-now")),
+                            &crate::i18n::f(
+                                "pc-pairing-can-connect-now",
+                                &[("name", label.as_str().into())],
+                            ),
                         );
                     }
                     Some(false) => {
@@ -935,7 +937,10 @@ fn obtain_code(
     if new {
         notify(
             t("pc-pairing-pairing-a-headset"),
-            &format!("{} {shown}", t("pc-pairing-type-this-code-in-the-headset")),
+            &crate::i18n::f(
+                "pc-pairing-type-this-code-in-the-headset",
+                &[("code", shown.as_str().into())],
+            ),
         );
     }
     Ok(code)
@@ -1018,36 +1023,33 @@ enum Update {
 /// which side needs the update. `false` when this was logged and shown a moment ago.
 fn incompatible(link: &mut Link, update: Update, headset_app: &str) -> Result<bool> {
     let ours = prostir_proto::app_version(env!("CARGO_PKG_VERSION"));
-    let headset_app = if headset_app.is_empty() {
-        t("pc-pairing-older")
-    } else {
-        headset_app
-    };
+    // A headset that did not say its version (an old one) is older than this PC.
+    let versions = [
+        (
+            "headset",
+            if headset_app.is_empty() { "?" } else { headset_app }.into(),
+        ),
+        ("pc", ours.as_str().into()),
+    ];
     let (title, body) = match update {
         Update::Pc => (
             t("pc-pairing-update-prostir-on-the-pc"),
-            format!(
-                "{} {headset_app}, {} {ours}. prostir.ishawyha.dev",
-                t("pc-pairing-the-headset-app-is-newer"),
-                t("pc-pairing-the-pc-has")
+            crate::i18n::f("pc-pairing-the-headset-app-is-newer", &versions),
+        ),
+        Update::Headset if headset_app.is_empty() => (
+            t("pc-pairing-update-prostir-in-the-headset"),
+            crate::i18n::f(
+                "pc-pairing-the-headset-app-is-older-unknown",
+                &versions[1..],
             ),
         ),
         Update::Headset => (
             t("pc-pairing-update-prostir-in-the-headset"),
-            format!(
-                "{} {headset_app}, {} {ours}.",
-                t("pc-pairing-the-headset-app-is-older"),
-                t("pc-pairing-the-pc-has")
-            ),
+            crate::i18n::f("pc-pairing-the-headset-app-is-older", &versions),
         ),
         Update::Both => (
             t("pc-pairing-the-headset-and-pc-builds-are"),
-            format!(
-                "{} {headset_app}, {} {ours}. {}",
-                t("pc-pairing-the-headset-has"),
-                t("pc-pairing-the-pc-has"),
-                t("pc-pairing-update-both")
-            ),
+            crate::i18n::f("pc-pairing-the-headset-has", &versions),
         ),
     };
     // Headsets from before `Incompatible` existed still show this text.

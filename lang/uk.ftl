@@ -103,21 +103,23 @@ pc-main-is-taken-by-another-program = зайнятий іншою програм
 
 ## src/platform/linux/tray.rs
 
-pc-tray-on = увімкнено
-pc-tray-off = вимкнено
 pc-tray-headset-taken-off-streaming-paused = Шолом знято, трансляцію призупинено
-pc-tray-headset-connected = Шолом підключено
+# $via: how it is connected, USB or Wi-Fi
+pc-tray-headset-connected = Шолом підключено ({ $via })
 pc-tray-waiting-for-the-headset = Чекаю на шолом…
-pc-tray-a-pc-display-in-the-headset = , екран ПК у шоломі
 pc-tray-no-virtual-monitors = Віртуальних моніторів немає
-pc-tray-virtual-monitors = Віртуальних моніторів
-pc-tray-pairing-code = Код сполучення
-pc-tray-other-headsets = Інших шоломів
+# $n (Number): how many
+pc-tray-virtual-monitors = Віртуальних моніторів: { $n }
+pc-tray-virtual-monitors-mirror = Віртуальних моніторів: { $n }, екран ПК у шоломі
+# $code: the code to type in the headset
+pc-tray-pairing-code = Код сполучення: { $code }
+pc-tray-other-headsets = Інших шоломів: { $n }
 pc-tray-the-desktop-does-not-respond = Стільниця не відповідає
 pc-tray-no-access-to-the-desktop = Немає доступу до стільниці: дивіться вікно налаштувань
 pc-tray-headset-microphone-no-permission = Мікрофон шолома: немає дозволу
-pc-tray-headset-battery = Заряд шолома:
-pc-tray-charging = , заряджається
+# $percent (Number): 0 to 100
+pc-tray-headset-battery = Заряд шолома: { $percent }%
+pc-tray-headset-battery-charging = Заряд шолома: { $percent }%, заряджається
 pc-tray-bring-the-monitors-in-front = Монітори перед собою
 pc-tray-no-limits = Без обмежень
 pc-tray-video-quality = Якість відео
@@ -134,6 +136,11 @@ pc-tray-quality-economy = Економна: 15 Мбіт/с
 pc-tray-quality-normal = Звичайна: 30 Мбіт/с
 pc-tray-quality-high = Висока: 50 Мбіт/с
 pc-tray-quality-usb-large = По USB: { $n } Мбіт/с для моніторів 2560x1440 і більших
+# $label: the name of a menu item, $state: `on` or `off`
+pc-tray-with-state = { $label }: { $state ->
+    [on] увімкнено
+   *[off] вимкнено
+}
 
 ## src/platform/linux/kde/access.rs
 
@@ -214,25 +221,26 @@ pc-local-the-distance-is-outside-what-the-headset-allows = Відстань по
 
 pc-pairing-wrong-pairing-codes = Неправильні коди сполучення
 pc-pairing-someone-typed-wrong-codes-several = Хтось кілька разів ввів неправильний код. Нові спроби тепер чекають.
-pc-pairing-too-many-wrong-codes-try-again = Забагато неправильних кодів. Спробуйте за
-pc-pairing-min = хв.
+# $n (Number): minutes
+pc-pairing-too-many-wrong-codes-try-again = Забагато неправильних кодів. Спробуйте за { $n } хв.
 pc-pairing-another-headset-is-pairing-with-this = Інший шолом саме сполучається з цим ПК. Спробуйте за хвилину.
 pc-pairing-no-code-was-typed-on-the = На ПК код не введено
 pc-pairing-the-pc-has-no-dialog-for = На ПК немає вікна для коду. Виберіть «Навпаки: код на ноутбуці, ввести тут».
 pc-pairing-headset = Шолом
 pc-pairing-headset-paired = Шолом сполучено
-pc-pairing-can-connect-now = тепер може підключатися.
+# $name: the headset's name
+pc-pairing-can-connect-now = { $name } тепер може підключатися.
 pc-pairing-pairing-a-headset = Сполучення шолома
-pc-pairing-type-this-code-in-the-headset = Введіть у шоломі код
-pc-pairing-older = старіша
+pc-pairing-type-this-code-in-the-headset = Введіть у шоломі код { $code }
 pc-pairing-update-prostir-on-the-pc = Оновіть Prostir на ПК
-pc-pairing-the-headset-app-is-newer = Застосунок у шоломі новіший:
-pc-pairing-the-pc-has = а на ПК
+# $headset, $pc: the versions of the app in the headset and on the PC
+pc-pairing-the-headset-app-is-newer = Застосунок у шоломі новіший: { $headset }, а на ПК { $pc }. prostir.ishawyha.dev
 pc-pairing-update-prostir-in-the-headset = Оновіть Prostir у шоломі
-pc-pairing-the-headset-app-is-older = Застосунок у шоломі старіший:
+pc-pairing-the-headset-app-is-older = Застосунок у шоломі старіший: { $headset }, а на ПК { $pc }.
+# $pc: the version on the PC; the headset did not say its own
+pc-pairing-the-headset-app-is-older-unknown = Застосунок у шоломі старіший. На ПК { $pc }.
 pc-pairing-the-headset-and-pc-builds-are = Збірки шолома й ПК з різних версій гілки
-pc-pairing-the-headset-has = У шоломі
-pc-pairing-update-both = Оновіть обидві.
+pc-pairing-the-headset-has = У шоломі { $headset }, а на ПК { $pc }. Оновіть обидві.
 
 ## src/sessions.rs
 
@@ -241,7 +249,8 @@ pc-sessions-another-headset-is-already-connected = До ПК уже підклю
 
 ## src/session/mod.rs
 
-pc-session-headset-battery = Заряд шолома:
+# $percent (Number): 0 to 100
+pc-session-headset-battery = Заряд шолома: { $percent }%.
 pc-session-the-headset-battery-is-low = Шолом скоро розрядиться
 pc-session-the-headset-takes-no-commands = Шолом не виконує команд
 pc-session-the-headset-does-not-answer = Шолом не відповідає
@@ -288,12 +297,15 @@ pc-displays-arrange-the-order-does-not-match-the = Порядок не збіг�
 
 ## src/displays/encoding.rs
 
-pc-displays-encoding-more = ще
-pc-displays-encoding-is-larger-than-the-headset-decodes = більше, ніж шолом декодує в
+# $n (Number): how many more displays have a note
+pc-displays-encoding-more = (+{ $n } ще)
+# $w, $h (Number): the picture's size in pixels, $codec: the codec's name
+pc-displays-encoding-is-larger-than-the-headset-decodes = { $w }x{ $h }: більше, ніж шолом декодує в { $codec }
 
 ## src/displays/parts.rs
 
-pc-displays-parts-more-streams-than-the-headset-takes = більше потоків, ніж шолом бере
+# $n (Number): how many it takes
+pc-displays-parts-more-streams-than-the-headset-takes = більше потоків, ніж шолом бере ({ $n })
 
 ## src/displays/sound.rs
 
@@ -301,9 +313,14 @@ pc-displays-sound-the-microphone-is-not-ready-yet = Мікрофон ще не �
 
 ## src/encoder/choice.rs
 
-pc-encoder-choice-already-has = уже відкрито
-pc-encoder-choice-sessions-open-the-most-it-opens = сеансів, більше не відкривається
-pc-encoder-choice-did-not-start = не запустився
+# $max (Number): the sessions the encoder opens at most
+pc-encoder-choice-already-has = уже відкрито { $max } { $max ->
+    [one] сеанс
+    [few] сеанси
+   *[many] сеансів
+}, більше не відкривається
+# $why: what the encoder said
+pc-encoder-choice-did-not-start = не запустився: { $why }
 pc-encoder-cannot-turn-over = ця відеокарта не може перевернути картинку для шолома
 pc-encoder-choice-encoding-on-the-cpu = кодування процесором
 pc-encoder-choice-frames-go-through-the-cpu = кадри йдуть через процесор
@@ -314,21 +331,31 @@ pc-encoder-probe-no-video-encoder-on-the-pc = На ПК немає відеок�
 
 ## src/worker/run/encoders.rs
 
-pc-worker-run-encoders-encoders-do-not-respond-no-more = кодувальників не відповідають: нових не запускаю
-pc-worker-run-encoders-did-not-respond-times = не відповідав разів:
+# $n (Number): how many
+pc-worker-run-encoders-encoders-do-not-respond-no-more = { $n ->
+    [one] { $n } кодувальник не відповідає: нових не запускаю
+    [few] { $n } кодувальники не відповідають: нових не запускаю
+   *[many] { $n } кодувальників не відповідають: нових не запускаю
+}
+# $n (Number): how many times
+pc-worker-run-encoders-did-not-respond-times = не відповідав { $n } { $n ->
+    [one] раз
+    [few] рази
+   *[many] разів
+}
 pc-worker-run-encoders-the-source-of-the-frames-fails = джерело кадрів не працює
 pc-worker-run-encoders-no-encoder-for-this-output = немає кодувальника для цього виходу
-pc-worker-run-encoders-another-program-keeps-changing-the = Інша програма раз у раз змінює розмір монітора
-pc-worker-run-encoders-share-an-app-window-in-it = Покажіть у ній вікно програми замість монітора, а тоді зніміть і знову вдягніть шолом.
+# $number (Number): the monitor's number
+pc-worker-run-encoders-another-program-keeps-changing-the = Інша програма раз у раз змінює розмір монітора { $number }. Покажіть у ній вікно програми замість монітора, а тоді зніміть і знову вдягніть шолом.
 pc-worker-run-encoders-monitor-size = Розмір монітора
-pc-worker-run-encoders-kept = лишився
-pc-worker-run-encoders-did-not-start = не запустився
+# $used, $asked: codec names, like H.264 and HEVC
+pc-worker-run-encoders-kept = лишився { $used }: { $asked } не запустився
 
 ## src/worker/run/outputs.rs
 
 pc-worker-run-outputs-its-output-on-the-desktop-is = його вихід на стільниці зник
-pc-worker-run-outputs-a-screen-sharing-program-changed-the = Програма, що показує екран, змінила розмір монітора
-pc-worker-run-outputs-its-size-is-back-but-the = Розмір повернено, але показ може стрибати. Щоб цього не було, показуйте вікно програми, а не монітор.
+# $number (Number): the monitor's number
+pc-worker-run-outputs-a-screen-sharing-program-changed-the = Програма, що показує екран, змінила розмір монітора { $number }. Розмір повернено, але показ може стрибати. Щоб цього не було, показуйте вікно програми, а не монітор.
 pc-worker-run-outputs-screen-sharing = Показ екрана
 
 ## src/worker/run/tests.rs

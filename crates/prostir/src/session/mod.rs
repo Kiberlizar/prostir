@@ -202,7 +202,7 @@ impl Closing {
 
 /// The headset's battery is low: say so on the PC, where the user is looking.
 fn notify_battery(percent: u8) {
-    let body = format!("{} {percent}%.", i18n::t("pc-session-headset-battery"));
+    let body = i18n::f("pc-session-headset-battery", &[("percent", percent.into())]);
     platform::dialogs::notify(i18n::t("pc-session-the-headset-battery-is-low"), &body);
 }
 

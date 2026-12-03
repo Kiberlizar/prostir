@@ -112,21 +112,23 @@ pc-main-is-taken-by-another-program = is taken by another program.
 
 ## src/platform/linux/tray.rs
 
-pc-tray-on = on
-pc-tray-off = off
 pc-tray-headset-taken-off-streaming-paused = Headset taken off, streaming paused
-pc-tray-headset-connected = Headset connected
+# $via: how it is connected, USB or Wi-Fi
+pc-tray-headset-connected = Headset connected ({ $via })
 pc-tray-waiting-for-the-headset = Waiting for the headset…
-pc-tray-a-pc-display-in-the-headset = , a PC display in the headset
 pc-tray-no-virtual-monitors = No virtual monitors
-pc-tray-virtual-monitors = Virtual monitors
-pc-tray-pairing-code = Pairing code
-pc-tray-other-headsets = Other headsets
+# $n (Number): how many
+pc-tray-virtual-monitors = Virtual monitors: { $n }
+pc-tray-virtual-monitors-mirror = Virtual monitors: { $n }, a PC display in the headset
+# $code: the code to type in the headset
+pc-tray-pairing-code = Pairing code: { $code }
+pc-tray-other-headsets = Other headsets: { $n }
 pc-tray-the-desktop-does-not-respond = The desktop does not respond
 pc-tray-no-access-to-the-desktop = No access to the desktop: see the settings window
 pc-tray-headset-microphone-no-permission = Headset microphone: no permission
-pc-tray-headset-battery = Headset battery:
-pc-tray-charging = , charging
+# $percent (Number): 0 to 100
+pc-tray-headset-battery = Headset battery: { $percent }%
+pc-tray-headset-battery-charging = Headset battery: { $percent }%, charging
 pc-tray-bring-the-monitors-in-front = Bring the monitors in front
 pc-tray-no-limits = No limits
 pc-tray-video-quality = Video quality
@@ -143,6 +145,11 @@ pc-tray-quality-economy = Economy: 15 Mbit/s
 pc-tray-quality-normal = Normal: 30 Mbit/s
 pc-tray-quality-high = High: 50 Mbit/s
 pc-tray-quality-usb-large = Over USB: { $n } Mbit/s for monitors of 2560x1440 and larger
+# $label: the name of a menu item, $state: `on` or `off`
+pc-tray-with-state = { $label }: { $state ->
+    [on] on
+   *[off] off
+}
 
 ## src/platform/linux/kde/access.rs
 
@@ -223,25 +230,26 @@ pc-local-the-distance-is-outside-what-the-headset-allows = The distance is outsi
 
 pc-pairing-wrong-pairing-codes = Wrong pairing codes
 pc-pairing-someone-typed-wrong-codes-several = Someone typed wrong codes several times. New attempts now have to wait.
-pc-pairing-too-many-wrong-codes-try-again = Too many wrong codes. Try again in
-pc-pairing-min = min.
+# $n (Number): minutes
+pc-pairing-too-many-wrong-codes-try-again = Too many wrong codes. Try again in { $n } min.
 pc-pairing-another-headset-is-pairing-with-this = Another headset is pairing with this PC right now. Try again in a minute.
 pc-pairing-no-code-was-typed-on-the = No code was typed on the PC
 pc-pairing-the-pc-has-no-dialog-for = The PC has no dialog for the code. Choose "The other way: code on the PC, type it here".
 pc-pairing-headset = Headset
 pc-pairing-headset-paired = Headset paired
-pc-pairing-can-connect-now = can connect now.
+# $name: the headset's name
+pc-pairing-can-connect-now = { $name } can connect now.
 pc-pairing-pairing-a-headset = Pairing a headset
-pc-pairing-type-this-code-in-the-headset = Type this code in the headset:
-pc-pairing-older = older
+pc-pairing-type-this-code-in-the-headset = Type this code in the headset: { $code }
 pc-pairing-update-prostir-on-the-pc = Update Prostir on the PC
-pc-pairing-the-headset-app-is-newer = The headset app is newer:
-pc-pairing-the-pc-has = the PC has
+# $headset, $pc: the versions of the app in the headset and on the PC
+pc-pairing-the-headset-app-is-newer = The headset app is newer: { $headset }, the PC has { $pc }. prostir.ishawyha.dev
 pc-pairing-update-prostir-in-the-headset = Update Prostir in the headset
-pc-pairing-the-headset-app-is-older = The headset app is older:
+pc-pairing-the-headset-app-is-older = The headset app is older: { $headset }, the PC has { $pc }.
+# $pc: the version on the PC; the headset did not say its own
+pc-pairing-the-headset-app-is-older-unknown = The headset app is older. The PC has { $pc }.
 pc-pairing-the-headset-and-pc-builds-are = The headset and PC builds are from different versions of the branch
-pc-pairing-the-headset-has = The headset has
-pc-pairing-update-both = Update both.
+pc-pairing-the-headset-has = The headset has { $headset }, the PC has { $pc }. Update both.
 
 ## src/sessions.rs
 
@@ -250,7 +258,8 @@ pc-sessions-another-headset-is-already-connected = Another headset is already co
 
 ## src/session/mod.rs
 
-pc-session-headset-battery = Headset battery:
+# $percent (Number): 0 to 100
+pc-session-headset-battery = Headset battery: { $percent }%.
 pc-session-the-headset-battery-is-low = The headset battery is low
 pc-session-the-headset-takes-no-commands = The headset takes no commands
 pc-session-the-headset-does-not-answer = The headset does not answer
@@ -297,12 +306,15 @@ pc-displays-arrange-the-order-does-not-match-the = The order does not match the 
 
 ## src/displays/encoding.rs
 
-pc-displays-encoding-more = more
-pc-displays-encoding-is-larger-than-the-headset-decodes = is larger than the headset decodes in
+# $n (Number): how many more displays have a note
+pc-displays-encoding-more = (+{ $n } more)
+# $w, $h (Number): the picture's size in pixels, $codec: the codec's name
+pc-displays-encoding-is-larger-than-the-headset-decodes = { $w }x{ $h } is larger than the headset decodes in { $codec }
 
 ## src/displays/parts.rs
 
-pc-displays-parts-more-streams-than-the-headset-takes = more streams than the headset takes
+# $n (Number): how many it takes
+pc-displays-parts-more-streams-than-the-headset-takes = more streams than the headset takes ({ $n })
 
 ## src/displays/sound.rs
 
@@ -310,9 +322,13 @@ pc-displays-sound-the-microphone-is-not-ready-yet = The microphone is not ready 
 
 ## src/encoder/choice.rs
 
-pc-encoder-choice-already-has = already has
-pc-encoder-choice-sessions-open-the-most-it-opens = sessions open, the most it opens
-pc-encoder-choice-did-not-start = did not start
+# $max (Number): the sessions the encoder opens at most
+pc-encoder-choice-already-has = already has { $max } { $max ->
+    [one] session
+   *[other] sessions
+} open, the most it opens
+# $why: what the encoder said
+pc-encoder-choice-did-not-start = did not start: { $why }
 pc-encoder-cannot-turn-over = this graphics card cannot turn the picture over for the headset
 pc-encoder-choice-encoding-on-the-cpu = encoding on the CPU
 pc-encoder-choice-frames-go-through-the-cpu = frames go through the CPU
@@ -323,21 +339,29 @@ pc-encoder-probe-no-video-encoder-on-the-pc = No video encoder on the PC. Intel 
 
 ## src/worker/run/encoders.rs
 
-pc-worker-run-encoders-encoders-do-not-respond-no-more = encoders do not respond: no more are started
-pc-worker-run-encoders-did-not-respond-times = did not respond, times:
+# $n (Number): how many
+pc-worker-run-encoders-encoders-do-not-respond-no-more = { $n ->
+    [one] { $n } encoder does not respond: no more are started
+   *[other] { $n } encoders do not respond: no more are started
+}
+# $n (Number): how many times
+pc-worker-run-encoders-did-not-respond-times = did not respond { $n } { $n ->
+    [one] time
+   *[other] times
+}
 pc-worker-run-encoders-the-source-of-the-frames-fails = the source of the frames fails
 pc-worker-run-encoders-no-encoder-for-this-output = no encoder for this output
-pc-worker-run-encoders-another-program-keeps-changing-the = Another program keeps changing the size of monitor
-pc-worker-run-encoders-share-an-app-window-in-it = Share an app window in it instead of the monitor, then take the headset off and put it on again.
+# $number (Number): the monitor's number
+pc-worker-run-encoders-another-program-keeps-changing-the = Another program keeps changing the size of monitor { $number }. Share an app window in it instead of the monitor, then take the headset off and put it on again.
 pc-worker-run-encoders-monitor-size = Monitor size
-pc-worker-run-encoders-kept = kept
-pc-worker-run-encoders-did-not-start = did not start
+# $used, $asked: codec names, like H.264 and HEVC
+pc-worker-run-encoders-kept = kept { $used }: { $asked } did not start
 
 ## src/worker/run/outputs.rs
 
 pc-worker-run-outputs-its-output-on-the-desktop-is = its output on the desktop is gone
-pc-worker-run-outputs-a-screen-sharing-program-changed-the = A screen sharing program changed the size of monitor
-pc-worker-run-outputs-its-size-is-back-but-the = Its size is back, but the share may jump. To avoid that, share an app window instead of the monitor.
+# $number (Number): the monitor's number
+pc-worker-run-outputs-a-screen-sharing-program-changed-the = A screen sharing program changed the size of monitor { $number }. Its size is back, but the share may jump. To avoid that, share an app window instead of the monitor.
 pc-worker-run-outputs-screen-sharing = Screen sharing
 
 ## src/worker/run/tests.rs

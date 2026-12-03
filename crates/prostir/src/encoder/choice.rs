@@ -273,18 +273,19 @@ pub enum Skip {
     Failed { why: String },
 }
 
+/// "did not start: why", what an encoder said.
+fn did_not_start(why: &str) -> String {
+    crate::i18n::f("pc-encoder-choice-did-not-start", &[("why", why.into())])
+}
+
 impl Skip {
     /// For people: why, after the encoder's name.
     pub fn text(&self) -> String {
         match self {
-            Self::Limit { max } => format!(
-                "{} {max} {}",
-                t("pc-encoder-choice-already-has"),
-                t("pc-encoder-choice-sessions-open-the-most-it-opens")
-            ),
-            Self::Failed { why } => {
-                format!("{}: {why}", t("pc-encoder-choice-did-not-start"))
+            Self::Limit { max } => {
+                crate::i18n::f("pc-encoder-choice-already-has", &[("max", (*max).into())])
             }
+            Self::Failed { why } => did_not_start(why),
         }
     }
 }
@@ -362,11 +363,7 @@ pub fn note(
         .iter()
         .map(|((b, _), skip)| format!("{}: {}", b.label(), skip.text()))
         .chain(tried.iter().map(|(c, why)| {
-            format!(
-                "{}: {}: {why}",
-                c.label(),
-                t("pc-encoder-choice-did-not-start")
-            )
+            format!("{}: {}", c.label(), did_not_start(why))
         }))
         .collect();
     let cpu = !chosen.backend.hardware() && !wanted.software;

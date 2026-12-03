@@ -118,12 +118,11 @@ impl Displays {
         let first = noted.first()?;
         let mut line = format!("{}: {}", first.name, first.note.as_deref().unwrap_or(""));
         if noted.len() > 1 {
-            let _ = write!(
-                line,
-                " (+{} {})",
-                noted.len() - 1,
-                t("pc-displays-encoding-more")
+            let more = crate::i18n::f(
+                "pc-displays-encoding-more",
+                &[("n", (noted.len() - 1).into())],
             );
+            let _ = write!(line, " {more}");
         }
         Some(state::clip(&line, 120))
     }
@@ -334,9 +333,12 @@ impl Displays {
 /// the headset decodes in `codec`. Without the display's name: it goes with the
 /// display, which the reader sees named already.
 pub(super) fn too_big_why((w, h): (u32, u32), codec: Codec) -> String {
-    format!(
-        "{w}x{h} {} {}",
-        t("pc-displays-encoding-is-larger-than-the-headset-decodes"),
-        crate::encoder::codec_label(codec)
+    crate::i18n::f(
+        "pc-displays-encoding-is-larger-than-the-headset-decodes",
+        &[
+            ("w", w.into()),
+            ("h", h.into()),
+            ("codec", crate::encoder::codec_label(codec).into()),
+        ],
     )
 }
