@@ -13,5 +13,5 @@ pub mod pc;
 
 pub use headset::{
     Arrival, ConnectError, CursorAt, FIRST_VOLUME, FakeHeadset, Keys, Stream, VOLUME_STEPS, View,
-    stepped,
+    sample_scene, stepped,
 };

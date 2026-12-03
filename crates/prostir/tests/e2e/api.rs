@@ -17,7 +17,7 @@ use crate::pc::{Bus, Options, Pc, TestDir, ctl_on};
 use crate::{SOON, START, TWO_MONITORS, connect, session, worn};
 
 /// Calls `method` of the PC app with `body`.
-fn call<B>(bus: &Connection, method: &str, body: &B) -> zbus::Result<zbus::Message>
+pub(crate) fn call<B>(bus: &Connection, method: &str, body: &B) -> zbus::Result<zbus::Message>
 where
     B: serde::Serialize + zbus::zvariant::DynamicType,
 {
@@ -25,7 +25,7 @@ where
 }
 
 /// The state now, and its revision.
-fn get_state(bus: &Connection) -> (u32, State) {
+pub(crate) fn get_state(bus: &Connection) -> (u32, State) {
     let (revision, json): (u32, String) = call(bus, "GetState", &())
         .unwrap()
         .body()
@@ -35,7 +35,7 @@ fn get_state(bus: &Connection) -> (u32, State) {
 }
 
 /// The name of the D-Bus error `e`, after the prefix of the PC app's errors.
-fn error_name(e: &zbus::Error) -> String {
+pub(crate) fn error_name(e: &zbus::Error) -> String {
     match e {
         zbus::Error::MethodError(name, _, _) => name
             .as_str()
@@ -73,12 +73,12 @@ fn state_changes(bus: &Connection) -> mpsc::Receiver<(u32, State)> {
 
 /// A request's answer (as JSON) and the states (revision and state) that came before
 /// it.
-type Seen = (serde_json::Value, Vec<(u32, State)>);
+pub(crate) type Seen = (serde_json::Value, Vec<(u32, State)>);
 
 /// What one connection sees, in order, after it sent `requests` through `Call`
 /// without waiting: for each, its answer (as JSON) and the states (revision and
 /// state) that came before it.
-fn calls_in_order(bus: &Connection, requests: &[String]) -> Vec<Seen> {
+pub(crate) fn calls_in_order(bus: &Connection, requests: &[String]) -> Vec<Seen> {
     let rule = zbus::MatchRule::builder()
         .msg_type(zbus::message::Type::Signal)
         .interface(INTERFACE)
