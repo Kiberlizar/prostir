@@ -293,7 +293,7 @@ pc-local-a-profile-s-name-is-too = Назва профілю задовга: щ�
    *[many] байтів
 }
 # $why: what the encoder of the command said
-pc-local-the-command-does-not-fit = Команда не годиться: { $why }
+pc-local-the-command-does-not-fit = Команда не підходить: { $why }
 pc-local-it-did-not-work = Не вдалося
 pc-local-no-headset-is-connected = Шолом не підключено
 pc-local-commands-from-the-pc-go-to = Команди з ПК виконує лише головний шолом, а підключено гостя
@@ -349,7 +349,7 @@ pc-pairing-the-headset-app-is-older = Застосунок у шоломі ст�
 # $pc: the version on the PC; the headset did not say its own
 pc-pairing-the-headset-app-is-older-unknown = Застосунок у шоломі старіший. На ПК { $pc }.
 pc-pairing-the-headset-and-pc-builds-are = Збірки шолома й ПК з різних версій гілки
-pc-pairing-the-headset-has = У шоломі { $headset }, а на ПК { $pc }. Оновіть обидві.
+pc-pairing-the-headset-has = У шоломі { $headset }, а на ПК { $pc }. Оновіть обидва застосунки.
 
 ## src/sessions.rs
 
@@ -454,9 +454,9 @@ pc-encoder-probe-no-video-encoder-on-the-pc = На ПК немає відеок�
 
 # $n (Number): how many
 pc-worker-run-encoders-encoders-do-not-respond-no-more = { $n ->
-    [one] { $n } кодувальник не відповідає: нових не запускаю
-    [few] { $n } кодувальники не відповідають: нових не запускаю
-   *[many] { $n } кодувальників не відповідають: нових не запускаю
+    [one] { $n } кодувальник не відповідає: нові не запускаються
+    [few] { $n } кодувальники не відповідають: нові не запускаються
+   *[many] { $n } кодувальників не відповідають: нові не запускаються
 }
 # $n (Number): how many times
 pc-worker-run-encoders-did-not-respond-times = не відповідав { $n } { $n ->
