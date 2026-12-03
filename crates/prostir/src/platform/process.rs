@@ -1,6 +1,7 @@
-//! Running other programs: to the end within a time limit ([`run`]), or for as long as
-//! Prostir runs ([`spawn_tied`]). Shared by the Linux platform and, for a test's
-//! stand-in `pactl`, the fake desktop.
+//! Processes: running other programs to the end within a time limit ([`run`]), or for
+//! as long as Prostir runs ([`spawn_tied`]), and who started this one
+//! ([`launch_context`]). Shared by the Linux platform and the fake desktop (a test's
+//! stand-in `pactl`, the start at login).
 
 use std::io::{ErrorKind, Read};
 use std::process::{Child, Command, Output, Stdio};
@@ -9,6 +10,19 @@ use std::sync::mpsc::{self, Receiver};
 use std::time::{Duration, Instant};
 
 use log::warn;
+
+/// Who started this process: its control group and its parent's name, as `/proc`
+/// says them (empty where it does not).
+pub fn launch_context() -> crate::login::Started {
+    // SAFETY: getppid has no preconditions and cannot fail.
+    let parent = unsafe { libc::getppid() };
+    crate::login::Started {
+        cgroup: std::fs::read_to_string("/proc/self/cgroup").unwrap_or_default(),
+        parent: std::fs::read_to_string(format!("/proc/{parent}/comm"))
+            .map(|c| c.trim_end().to_owned())
+            .unwrap_or_default(),
+    }
+}
 
 /// Runs a program to the end like `Command::output` (no input, its output and errors
 /// captured), but stops it after `timeout`: a tool that hangs must not hang Prostir.

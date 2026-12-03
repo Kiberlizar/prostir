@@ -89,6 +89,8 @@ pub use contract::*;
 #[cfg(unix)]
 mod process;
 #[cfg(unix)]
+pub use process::launch_context;
+#[cfg(unix)]
 mod pulse;
 pub mod sound;
 #[cfg(unix)]
