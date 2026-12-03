@@ -728,13 +728,20 @@ fn a_screenshot_is_an_image() {
     // Not one Prostir saved: elsewhere, a link, not a PNG, not .png.
     let elsewhere = folder("elsewhere").join("1.png");
     std::fs::write(&elsewhere, png).unwrap();
-    let link = shots.join("link.png");
-    std::os::unix::fs::symlink(&elsewhere, &link).unwrap();
+    let mut wrongs = vec![elsewhere.clone()];
+    // Windows makes links only with a privilege a test does not have.
+    #[cfg(unix)]
+    {
+        let link = shots.join("link.png");
+        std::os::unix::fs::symlink(&elsewhere, &link).unwrap();
+        wrongs.push(link);
+    }
     let text = shots.join("text.png");
     std::fs::write(&text, b"hello").unwrap();
     let named = shots.join("1.txt");
     std::fs::write(&named, png).unwrap();
-    for wrong in [&elsewhere, &link, &text, &named] {
+    wrongs.extend([text, named]);
+    for wrong in &wrongs {
         fake.answer = answer(wrong);
         let mut s = server(&fake);
         s.shots.clone_from(&shots);

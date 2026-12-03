@@ -31,7 +31,7 @@ mod probe;
 pub use choice::{Backend, Choice, Kind, Wanted, codec_label, note};
 pub use gate::{Gate, Level};
 pub use gpu::GpuDevices;
-#[cfg(not(feature = "fake-desktop"))]
+#[cfg(all(target_os = "linux", not(feature = "fake-desktop")))]
 pub use probe::file_identity;
 pub use probe::{Next, catalog, probe_timeout, settle, start_probing};
 
@@ -2232,7 +2232,7 @@ mod live {
     /// through the same pipeline a stream uses. The time is from the frame entering the
     /// converter to its access unit leaving the parser.
     // GPU buffers as the real desktops hand them over (`gstreamer-allocators`).
-    #[cfg(feature = "desktop")]
+    #[cfg(all(feature = "desktop", target_os = "linux"))]
     #[test]
     #[ignore = "by hand: a measurement on a graphics card"]
     fn va_display_sharing() {

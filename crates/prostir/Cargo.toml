@@ -19,8 +19,9 @@ default = ["desktop", "count"]
 # with the key in `count.key`. A distribution that does not want it builds without it
 # (`--no-default-features --features desktop`); the settings window then never asks.
 count = []
-# The real desktops (KDE Plasma, Hyprland): what only they use, so a build with the
-# fake desktop has no dependency it does not use.
+# The real desktops (KDE Plasma, Hyprland; Windows): what only they use, so a build
+# with the fake desktop has no dependency it does not use. Its dependencies are
+# Linux's (below): on Windows the feature adds none.
 desktop = [
     "dep:gbm",
     "dep:gstreamer-allocators",
@@ -61,23 +62,33 @@ prostir-lang.workspace = true
 # The settings window (`prostir window`, a process of its own).
 prostir-window.workspace = true
 anyhow.workspace = true
-# A reply for a D-Bus method that waits for the control loop (the local API).
-async-channel = "2"
 # For the local API only: the headset protocol stays on `Wire`.
 serde.workspace = true
 clap = { version = "4", features = ["derive"] }
 log.workspace = true
 env_logger.workspace = true
-libc.workspace = true
 gstreamer = "0.25"
 gstreamer-app = "0.25"
 # The fake desktop's picture source (a GStreamer element of its own).
 gstreamer-base = { version = "0.25", optional = true }
 gstreamer-video = { version = "0.25", features = ["v1_24"] }
+serde_json.workspace = true
+
+# What only Unix has: the system calls of the platform (signals, sockets passed in
+# systemd's way, the lock file) and the session bus (the local API, notifications,
+# portals). Windows has its own ways, behind the same names in `platform/windows`.
+[target.'cfg(unix)'.dependencies]
+libc.workspace = true
+zbus.workspace = true
+# A reply for a D-Bus method that waits for the control loop (the local API).
+async-channel = "2"
+
+# The Linux desktops (feature `desktop`): Wayland, PipeWire, GPU buffers, the tray on
+# the session bus. On Windows the feature turns none of them on.
+[target.'cfg(target_os = "linux")'.dependencies]
 wayland-client = { version = "0.31", optional = true }
 wayland-protocols-plasma = { version = "0.3", features = ["client"], optional = true }
 ksni = { version = "0.3", default-features = false, features = ["blocking", "async-io"], optional = true }
-zbus.workspace = true
 # `staging`: `ext-image-copy-capture`, the pointer apart on wlroots desktops.
 wayland-protocols = { version = "0.32", features = ["client", "staging", "unstable"], optional = true }
 gbm = { version = "0.18.0", default-features = false, optional = true }
@@ -85,7 +96,6 @@ gstreamer-allocators = { version = "0.25", features = ["v1_16"], optional = true
 # KWin's streams read straight from PipeWire (not through `pipewiresrc`), with the
 # pointer and the changed parts of the picture that come with each frame.
 pipewire = { version = "0.10", features = ["v0_3_33"], optional = true }
-serde_json.workspace = true
 wayland-protocols-wlr = { version = "0.3", features = ["client"], optional = true }
 # The virtual keyboard of wlroots desktops (Hyprland).
 wayland-protocols-misc = { version = "0.3", features = ["client"], optional = true }

@@ -16,8 +16,9 @@
 //!
 //! # A new operating system (Windows)
 //!
-//! Add `platform/windows/mod.rs`, select it below next to `linux`, and provide what
-//! `linux/mod.rs` exports, with the same names and signatures:
+//! `platform/windows/` is selected below next to `linux`; it provides what
+//! `linux/mod.rs` exports, with the same names and signatures (a skeleton for now,
+//! whose parts do nothing yet):
 //!
 //! - `connect`: the desktop, as a [`Desktop`] with its [`Output`]s, [`Windows`] and
 //!   [`Pointer`]: making and removing virtual monitors, showing the PC's own displays,
@@ -45,22 +46,33 @@
 //!   `Client` for `prostir ctl`.
 //! - `dialogs`: `ask_code` (the pairing code typed on the PC), `notify` and
 //!   `notify_and_wait` (desktop notifications), `notice` (a notification with
-//!   buttons, as a `Notice` whose descriptor the watcher sleeps on).
-//! - System: `config_home`, `single_instance` (with who holds it) and `watcher`,
-//!   `clean_up_after_crash`, `give_memory_back`, `hostname`, `local_addresses`,
-//!   `screenshot_path`, `import_session_environment`. The private runtime dir, and
-//!   running a program with a time limit, stay inside the platform.
-//! - `sockets` (`take`, `open`, `filter_queries`, `readable`, `start_with`): the
-//!   sockets passed from outside or opened here, and starting the full program with
-//!   them. Windows passes inherited sockets in `PROSTIR_SOCKETS` instead of
-//!   `LISTEN_FDS`, and starts the program without `fork`.
+//!   buttons, as a `Notice`: `wait` for news, then `check` what was said; the
+//!   watcher sleeps on its descriptor where it has one).
+//! - System: `config_home`, `single_instance` (a `Lock`, with `runs_already` and
+//!   `held_by` for who holds it) and `watcher`, `clean_up_after_crash`,
+//!   `give_memory_back`, `hostname`, `local_addresses`, `screenshot_path`,
+//!   `import_session_environment`, `end_now`. The private runtime dir, and running a
+//!   program with a time limit, stay inside the platform.
+//! - Processes: `on_quit_request` (the system asks the program to quit: signals on
+//!   Linux), `launch_context` (who started this process, for a bare `prostir` at
+//!   login), `wake_watcher` (the sleeping watcher opens the window), `start_detached`
+//!   (a program apart from this terminal).
+//! - `sockets` (`Sockets`, `take`, `open`, `hung_up`, and `waker` with
+//!   `connection_or_wake` for the listening thread): the sockets passed from outside
+//!   or opened here. Windows passes inherited sockets in `PROSTIR_SOCKETS` instead of
+//!   `LISTEN_FDS`.
+//! - `watcher` (`watch`, `sort`): the sockets' watcher, which sleeps on the sockets
+//!   and starts the full program with them (without `fork` on Windows); when it
+//!   starts it and what it answers meanwhile are `crate::wake`'s rules.
 //! - `keep_adb_reverse`: a headset on USB reaches the PC through 127.0.0.1. A service
 //!   of the operating system started once, not part of the desktop (see `contract.rs`);
 //!   `drop_adb_reverse` removes what it set up, as the program quits.
 //!
 //! The network belongs to the operating system, not to the desktop: `net.rs` holds
 //! it for every desktop, the fake one too, with a part for each operating system. So
-//! do the signals that ask the program to quit (`signals.rs`).
+//! does the PC's Wi-Fi (`wifi.rs`). What every Unix platform shares (signals, the
+//! lock file, the sockets in systemd's way, the watcher, processes) is in modules of
+//! their own here, under `cfg(unix)`.
 //!
 //! The compiler checks the list: the core does not build until everything is there.
 //! `fake/` is the smallest complete example: a desktop that exists only in memory,
@@ -109,6 +121,12 @@ mod linux;
 ))]
 pub use linux::*;
 
+// Windows: a skeleton with every name the core uses, none of which does anything yet.
+#[cfg(all(windows, feature = "desktop", not(feature = "fake-desktop")))]
+mod windows;
+#[cfg(all(windows, feature = "desktop", not(feature = "fake-desktop")))]
+pub use windows::*;
+
 // A desktop inside the process, for the end-to-end tests only (see `fake/mod.rs`). It
 // replaces the whole platform, so a test build never touches the real desktop.
 #[cfg(feature = "fake-desktop")]
@@ -121,7 +139,6 @@ mod net;
 pub use net::*;
 
 // The PC's own Wi-Fi, for diagnostics (the fake desktop's from its environment).
-#[cfg(target_os = "linux")]
 pub mod wifi;
 
 // Signals that ask the program to quit, the same on every Linux desktop and the fake one.
@@ -165,8 +182,12 @@ pub fn end_now(code: i32) -> ! {
 #[cfg(target_os = "linux")]
 pub mod local_api;
 
-#[cfg(not(any(target_os = "linux", feature = "fake-desktop")))]
+#[cfg(not(any(target_os = "linux", windows, feature = "fake-desktop")))]
 compile_error!("Prostir has no platform layer for this operating system yet (see platform/mod.rs)");
+
+// The fake desktop is Linux's (inotify, pipes): the end-to-end tests run there only.
+#[cfg(all(not(target_os = "linux"), feature = "fake-desktop"))]
+compile_error!("the fake desktop of the end-to-end tests runs on Linux only");
 
 #[cfg(not(any(feature = "desktop", feature = "fake-desktop")))]
 compile_error!("Prostir needs a desktop: the default feature `desktop`, or `fake-desktop`");
