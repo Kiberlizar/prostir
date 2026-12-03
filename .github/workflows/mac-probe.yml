@@ -104,8 +104,9 @@ jobs:
           codesign --force --deep --sign - "$app"
           codesign --verify --deep --verbose=2 "$app"
           # The instructions as plain text (a UTF-8 mark first, so TextEdit reads the
-          # Ukrainian right): README.uk.md without its heading marks and backticks.
-          { printf '\xEF\xBB\xBF'; sed -E -e 's/^#+ //' -e 's/`//g' "$crate/README.uk.md"; } \
+          # Ukrainian right): README.uk.md without its heading marks, backticks and
+          # its HTML comments (notes for us, one line each).
+          { printf '\xEF\xBB\xBF'; sed -E -e '/^<!--.*-->$/d' -e 's/^#+ //' -e 's/`//g' "$crate/README.uk.md"; } \
             > "dist/prostir-mac-probe/Як відкрити.txt"
           ditto -c -k --keepParent dist/prostir-mac-probe dist/prostir-mac-probe.zip
       - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2

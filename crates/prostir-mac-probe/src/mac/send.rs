@@ -32,8 +32,10 @@ const CHAT_ID: Option<&str> = option_env!("MAC_PROBE_CHAT_ID");
 pub const ZIP_FILE: &str = "prostir-mac-probe.zip";
 /// What a bot may send (Telegram's limit is 50 MB).
 const MAX_BYTES: u64 = 50 * 1000 * 1000;
-/// How long the upload may take, in all and without an answer.
-const TIMEOUT_SECS: f64 = 30.0;
+/// How long the upload may go without an answer.
+const IDLE_SECS: f64 = 30.0;
+/// How long the upload may take in all (a zip of tens of MB on a slow connection).
+const TOTAL_SECS: f64 = 180.0;
 
 /// The token and the chat, when this build has both. GitHub gives an empty value for a
 /// secret it does not pass (a fork, a pull request), so empty counts as absent.
@@ -181,7 +183,9 @@ fn zip(out_dir: &Path, files: &[PathBuf]) -> Result<PathBuf, String> {
             std::fs::copy(file, stage.join(name)).map_err(|e| e.to_string())?;
         }
         let status = Command::new("/usr/bin/ditto")
-            .args(["-c", "-k"])
+            // Only the files themselves: no resource forks, extended attributes,
+            // quarantine or ACLs (no __MACOSX or ._ entries in the zip).
+            .args(["-c", "-k", "--norsrc", "--noextattr", "--noqtn", "--noacl"])
             .arg(&stage)
             .arg(&zip)
             .status()
@@ -279,10 +283,10 @@ fn upload(name: &str, bytes: &[u8]) -> Result<(), String> {
         ))),
         &NSString::from_str("Content-Type"),
     );
-    request.setTimeoutInterval(TIMEOUT_SECS);
+    request.setTimeoutInterval(IDLE_SECS);
     let config = NSURLSessionConfiguration::ephemeralSessionConfiguration();
-    config.setTimeoutIntervalForRequest(TIMEOUT_SECS);
-    config.setTimeoutIntervalForResource(TIMEOUT_SECS);
+    config.setTimeoutIntervalForRequest(IDLE_SECS);
+    config.setTimeoutIntervalForResource(TOTAL_SECS);
     let session = NSURLSession::sessionWithConfiguration(&config);
 
     let (tx, rx) = mpsc::channel();
@@ -301,7 +305,7 @@ fn upload(name: &str, bytes: &[u8]) -> Result<(), String> {
     };
     task.resume();
     session.finishTasksAndInvalidate();
-    let wait = Duration::from_secs_f64(TIMEOUT_SECS + 5.0);
+    let wait = Duration::from_secs_f64(TOTAL_SECS + 5.0);
     let result = rx
         .recv_timeout(wait)
         .unwrap_or_else(|_| Err(format!("no answer within {} s", wait.as_secs())));

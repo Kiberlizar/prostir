@@ -421,7 +421,18 @@ impl Ui {
                 "Надіслати звіт автору Prostir?",
                 &info,
                 &["Надіслати", "Показати, що буде надіслано", "Не надсилати"],
-                |_| {},
+                // Return must not send: only a click on «Надіслати» does. Return
+                // answers «Не надсилати» instead.
+                |alert| {
+                    let buttons = alert.buttons();
+                    for (i, button) in buttons.iter().enumerate() {
+                        match i {
+                            0 => button.setKeyEquivalent(&ns("")),
+                            2 => button.setKeyEquivalent(&ns("\r")),
+                            _ => {}
+                        }
+                    }
+                },
             );
             match pressed {
                 0 => break,
@@ -449,8 +460,8 @@ impl Ui {
         match outcome {
             Ok(path) => {
                 let pressed = self.alert(
-                    "Надіслано, дякуємо",
-                    "Звіт отримав автор Prostir. Копія лишається в теці «Prostir Probe» у \
+                    "Звіт надіслано, дякуємо",
+                    "Копія лишається в теці «Prostir Probe» у \
                      вашій домашній теці.",
                     &["Показати у Finder", "Закрити"],
                     |_| {},

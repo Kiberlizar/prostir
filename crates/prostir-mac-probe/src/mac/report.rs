@@ -104,7 +104,7 @@ pub fn header(ctx: &Ctx) -> String {
     out.push_str(if super::send::enabled() {
         "The report names neither the computer nor its user. Only this report (and the\n\
          video, if one was recorded) is sent to the author of Prostir, and only after\n\
-         pressing Send; besides, one Prostir discovery packet goes on the local network\n\
+         pressing «Надіслати» (Send); besides, one Prostir discovery packet goes on the local network\n\
          (see Network).\n"
     } else {
         "The report names neither the computer nor its user. This build sends nothing; the\n\

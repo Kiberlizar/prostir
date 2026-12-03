@@ -9,8 +9,10 @@
 записано), і лише після натискання «Надіслати». Крім того, у локальну мережу виходить
 лише один пакет пошуку Prostir.
 
-Програма з відкритим кодом: його можна переглянути тут:
-https://github.com/prostir-app/prostir/tree/dev/0.2.0/crates/prostir-mac-probe
+<!-- The tag mac-probe is made by the owner when the pre-release is published. -->
+Програма з відкритим кодом. Сама програма:
+https://github.com/prostir-app/prostir/releases/tag/mac-probe
+Її код: https://github.com/prostir-app/prostir/tree/mac-probe/crates/prostir-mac-probe
 
 Назви в Налаштуваннях нижче подано українською, а в дужках англійською (так вони
 звуться, якщо macOS англійською).
@@ -97,6 +99,5 @@ GitHub сам є zip: розпакуйте його один раз і надс�
 prostir-mac-probe.zip. Або скопіюйте Prostir Probe.app з нього на флешку. Із Термінала
 програма працює як раніше:
 `"Prostir Probe.app/Contents/MacOS/prostir-mac-probe" [--save-video] [--input] [--send]`
-(дозволи тоді потрібні Терміналу; `--send` є лише в збірці з CI і спершу питає).
-Надсилання вмикають секрети GitHub `MAC_PROBE_BOT_TOKEN` і `MAC_PROBE_CHAT_ID`, які
-CI вшиває під час збірки; без них (локальна збірка, форк) кнопки надсилання нема.
+(дозволи тоді потрібні Терміналу; `--send` спершу показує, що буде надіслано, і
+питає).
