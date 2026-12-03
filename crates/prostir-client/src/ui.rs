@@ -8418,7 +8418,8 @@ mod tests {
     }
 
     /// The wrist menu in each state, and pointed at in each sector.
-    fn golden_wrist(seen: &mut Seen) {
+    fn golden_wrist(seen: &mut Seen) -> std::collections::BTreeSet<String> {
+        let mut kinds = std::collections::BTreeSet::new();
         for (name, st) in wrist_states() {
             let mut p = Panel::wrist();
             p.set_state(&st);
@@ -8428,8 +8429,13 @@ mod tests {
                 &format!("wrist/{name}"),
                 format!("pixels={} items={items}", pixels_hash(p.pixels())),
             );
-            seen.add(&format!("wrist-pointing/{name}"), pointing(&mut p));
+            seen.add(
+                &format!("wrist-pointing/{name}"),
+                pointing(&mut p, &mut kinds),
+            );
+            add_kinds(&p, &mut kinds);
         }
+        kinds
     }
 
     /// The points `pointing` aims at: the middle of each button and note, a little
@@ -8454,12 +8460,33 @@ mod tests {
     /// The panel pointed at each of its items in turn, then at nothing: what each point
     /// answers (the action, and what a press makes of it) and which part of the picture
     /// is drawn again, with its pixels, hashed together.
-    fn pointing(p: &mut Panel) -> String {
+    fn pointing(p: &mut Panel, kinds: &mut std::collections::BTreeSet<String>) -> String {
         let mut h = Hash::new();
         p.render_if_dirty();
         for (i, at) in aimed_at(p) {
             p.hover(Some(at));
             h.debug(&(i, p.hovered, p.hovered_action()));
+            match p.hovered.and_then(|i| p.items.get(i)) {
+                Some(Item::Button { style, .. }) => {
+                    kinds.insert(format!("hover {style:?}"));
+                }
+                Some(Item::Wedge { .. }) => {
+                    kinds.insert("hover Wedge".to_owned());
+                }
+                Some(Item::Note { .. }) => {
+                    kinds.insert("hover Note".to_owned());
+                }
+                _ => {}
+            }
+            if let Some(Item::Button {
+                label,
+                full: Some(full),
+                ..
+            }) = p.hovered.and_then(|i| p.items.get(i))
+                && label != full
+            {
+                kinds.insert("hover Tip".to_owned());
+            }
             let width = p.pixmap.width();
             if p.render_if_dirty().is_some() {
                 let damage = p.damage();
@@ -8514,7 +8541,24 @@ mod tests {
 
     /// The menu pointed at, in the pages of both languages: where each point of the
     /// picture leads and which parts are drawn again.
-    fn golden_pointing(seen: &mut Seen) {
+    fn golden_pointing(seen: &mut Seen) -> std::collections::BTreeSet<String> {
+        let mut kinds = std::collections::BTreeSet::new();
+        // The changes of a page that bring other buttons: a monitor picked, a question
+        // asked, a long list.
+        let changes = [
+            "/asking",
+            "uk/Monitors/six-monitors",
+            "Paired)/five-paired",
+            "picked",
+            "recovering",
+            "not-shown",
+            "paused",
+            "places",
+            "cinema",
+            "profile-",
+            "forgetting",
+            "seven-displays",
+        ];
         for (name, st) in golden_states() {
             let code = st.texts.lang().as_str().to_owned();
             if code == "qps" || name.contains("/error-") {
@@ -8524,9 +8568,11 @@ mod tests {
             p.set_state(&st);
             let hit = hits(&mut p);
             // Drawn again as it is pointed at: the page of each tab and the other
-            // pages (not each of the changes of them).
-            if name.matches('/').count() <= 1 {
-                let pointed = pointing(&mut p);
+            // pages, and in Ukrainian each of the changes that bring other buttons.
+            if name.matches('/').count() <= 1
+                || (name.starts_with("uk/") && changes.iter().any(|c| name.contains(c)))
+            {
+                let pointed = pointing(&mut p, &mut kinds);
                 seen.add(
                     &format!("pointing/{name}"),
                     format!("pointed={pointed} hits={hit}"),
@@ -8545,7 +8591,7 @@ mod tests {
         ));
         let mut p = Panel::new();
         p.set_state(&monitors);
-        seen.add("pointing/long-name-and-note", pointing(&mut p));
+        seen.add("pointing/long-name-and-note", pointing(&mut p, &mut kinds));
         let mut st = sample_state();
         st.selected = Some(k(102));
         let mut p = Panel::new();
@@ -8578,6 +8624,7 @@ mod tests {
                 debug_hash(&p.items)
             ),
         );
+        kinds
     }
 
     /// The pictures of the layers made apart from the menu's: the buttons, the
@@ -8645,7 +8692,7 @@ mod tests {
     }
 
     /// Every kind of thing the golden states draw: the kinds of buttons, the kinds of
-    /// notes, and the kinds of shapes. A page that stopped showing one of them would
+    /// notes, the kinds of shapes, and what is drawn pointed at. A page that stopped showing one of them would
     /// leave its drawing unwatched.
     fn assert_golden_covers(styles: &std::collections::BTreeSet<String>) {
         let wanted = [
@@ -8664,6 +8711,12 @@ mod tests {
             "note Waiting",
             "note Failed",
             "note Info",
+            "hover Normal",
+            "hover TabOff",
+            "hover Danger",
+            "hover Wedge",
+            "hover Note",
+            "hover Tip",
         ];
         for w in wanted {
             assert!(styles.contains(w), "no state of the golden test draws {w}");
@@ -8682,23 +8735,26 @@ mod tests {
             });
             let wrist_and_images = scope.spawn(|| {
                 let mut seen = Seen::default();
-                golden_wrist(&mut seen);
+                let kinds = golden_wrist(&mut seen);
                 golden_images(&mut seen);
-                seen
+                (seen, kinds)
             });
             let mut seen = Seen::default();
-            golden_pointing(&mut seen);
+            let kinds = golden_pointing(&mut seen);
             (
                 pages.join().expect("the pages"),
                 wrist_and_images
                     .join()
                     .expect("the wrist menu and the images"),
-                seen,
+                (seen, kinds),
             )
         });
-        let (mut all, kinds) = pages;
+        let (mut all, mut kinds) = pages;
+        let (pointing, pointed) = pointing;
+        kinds.extend(pointed);
+        kinds.extend(wrist_and_images.1);
         assert_golden_covers(&kinds);
-        all.0.extend(wrist_and_images.0);
+        all.0.extend(wrist_and_images.0.0);
         all.0.extend(pointing.0);
         check_golden(&all.0);
     }

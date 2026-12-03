@@ -1958,50 +1958,50 @@ menu-button/96/hovered 624d3f7b14a41611
 menu-button/128/plain 0382821aaa3b454a
 menu-button/128/hovered 74ccfa05478f6fda
 pointing/uk/Quick pointed=b41b419ebdd6e7fa hits=b6d210a349b7e707
-pointing/uk/Quick/asking hits=fc13639781ce58eb
+pointing/uk/Quick/asking pointed=06b21264ddbb0d31 hits=fc13639781ce58eb
 pointing/uk/Quick/five-paired hits=fc13639781ce58eb
 pointing/uk/Quick/six-monitors hits=fc13639781ce58eb
 pointing/uk/Monitors pointed=c4b2f097396b9e09 hits=148b9fccea9c833f
-pointing/uk/Monitors/asking hits=cda518acceb6919c
+pointing/uk/Monitors/asking pointed=4127e794ff1487f4 hits=cda518acceb6919c
 pointing/uk/Monitors/scales-5-auto hits=f7f06130f735adee
 pointing/uk/Monitors/scales-5-fixed hits=03a1b71f3f46449e
 pointing/uk/Monitors/scales-3-auto hits=9d289820553913d5
 pointing/uk/Monitors/scales-3-fixed hits=78e04de3c85352ff
 pointing/uk/Monitors/five-paired hits=cda518acceb6919c
-pointing/uk/Monitors/six-monitors hits=1902796401efb911
+pointing/uk/Monitors/six-monitors pointed=5246068498e09bc9 hits=1902796401efb911
 pointing/uk/Settings(Look) pointed=59dc30d0a69f68c9 hits=3f098ff82a35561f
-pointing/uk/Settings(Look)/asking hits=9b0a0f6af1a3e1c0
+pointing/uk/Settings(Look)/asking pointed=f314de73921bc155 hits=9b0a0f6af1a3e1c0
 pointing/uk/Settings(Look)/five-paired hits=9b0a0f6af1a3e1c0
 pointing/uk/Settings(Look)/six-monitors hits=9b0a0f6af1a3e1c0
 pointing/uk/Settings(Controls) pointed=9448f7578872aa79 hits=7bd2953c65faf460
-pointing/uk/Settings(Controls)/asking hits=7bd2953c65faf460
+pointing/uk/Settings(Controls)/asking pointed=3b1f52ec63e9d9a1 hits=7bd2953c65faf460
 pointing/uk/Settings(Controls)/five-paired hits=7bd2953c65faf460
 pointing/uk/Settings(Controls)/six-monitors hits=7bd2953c65faf460
 pointing/uk/Settings(Sound) pointed=b6259bc8ddadae6c hits=6add5419936abdb3
-pointing/uk/Settings(Sound)/asking hits=e7d98e56a9b57831
+pointing/uk/Settings(Sound)/asking pointed=8c9145eeb0d6ac03 hits=e7d98e56a9b57831
 pointing/uk/Settings(Sound)/five-paired hits=e7d98e56a9b57831
 pointing/uk/Settings(Sound)/six-monitors hits=e7d98e56a9b57831
 pointing/uk/Settings(Language) pointed=9e95a698ee673203 hits=3339cdc22dedf448
-pointing/uk/Settings(Language)/asking hits=3339cdc22dedf448
+pointing/uk/Settings(Language)/asking pointed=62af4831153fe63e hits=3339cdc22dedf448
 pointing/uk/Settings(Language)/twenty-page-0 hits=62265b412903dc11
 pointing/uk/Settings(Language)/twenty-page-1 hits=529cecb427d52aec
 pointing/uk/Settings(Language)/twenty-page-2 hits=018bcd6c20dac479
 pointing/uk/Settings(Language)/five-paired hits=3339cdc22dedf448
 pointing/uk/Settings(Language)/six-monitors hits=3339cdc22dedf448
 pointing/uk/Settings(Pc) pointed=6a3b212fae94bd95 hits=6c3240df672cae8e
-pointing/uk/Settings(Pc)/asking hits=6c3240df672cae8e
+pointing/uk/Settings(Pc)/asking pointed=ac4c19e2dbc54879 hits=6c3240df672cae8e
 pointing/uk/Settings(Pc)/five-paired hits=6c3240df672cae8e
 pointing/uk/Settings(Pc)/six-monitors hits=6c3240df672cae8e
 pointing/uk/Settings(Paired) pointed=1b08905302fd4423 hits=540611dc5d34cb54
-pointing/uk/Settings(Paired)/asking hits=540611dc5d34cb54
-pointing/uk/Settings(Paired)/five-paired hits=4939e89a1beea3a0
+pointing/uk/Settings(Paired)/asking pointed=4dc85b19d85590db hits=540611dc5d34cb54
+pointing/uk/Settings(Paired)/five-paired pointed=85f6434982af50c1 hits=4939e89a1beea3a0
 pointing/uk/Settings(Paired)/six-monitors hits=540611dc5d34cb54
 pointing/uk/Settings(Help) pointed=cc54e023bd31d39e hits=a8ad7df07aba7086
-pointing/uk/Settings(Help)/asking hits=a8ad7df07aba7086
+pointing/uk/Settings(Help)/asking pointed=413a1365b70d64b5 hits=a8ad7df07aba7086
 pointing/uk/Settings(Help)/five-paired hits=a8ad7df07aba7086
 pointing/uk/Settings(Help)/six-monitors hits=a8ad7df07aba7086
 pointing/uk/Profiles pointed=1d53fb16876eb577 hits=de7f64aef3f7601d
-pointing/uk/Profiles/asking hits=c5d1503f7d0b32d4
+pointing/uk/Profiles/asking pointed=a5db0147720fe400 hits=c5d1503f7d0b32d4
 pointing/uk/Profiles/five-paired hits=c5d1503f7d0b32d4
 pointing/uk/Profiles/six-monitors hits=c5d1503f7d0b32d4
 pointing/uk/offer-new pointed=6bd81b19dbbea238 hits=5169476de256e8d4
@@ -2140,37 +2140,37 @@ pointing/uk/Settings(Pc)/no-limits hits=f31dba8071d04576
 pointing/uk/Settings(Pc)/not-known-limits hits=6c3240df672cae8e
 pointing/uk/Settings(Paired)/one-paired hits=0719542347529a5b
 pointing/uk/Settings(Paired)/none-paired hits=2ee22ab51c5483c8
-pointing/uk/Settings(Paired)/forgetting hits=540611dc5d34cb54
+pointing/uk/Settings(Paired)/forgetting pointed=b9eabb00b24b4dc1 hits=540611dc5d34cb54
 pointing/uk/Monitors/no-sizes-known hits=4bd365dd4d93432c
 pointing/uk/Monitors/no-scales hits=7f038abfcba2012e
 pointing/uk/Monitors/scale-150 hits=3fdc06b44f678dfa
 pointing/uk/Monitors/none hits=6145f18d0a7f1baf
-pointing/uk/Monitors/recovering hits=07ecbedff037d55f
-pointing/uk/Monitors/not-shown hits=07ecbedff037d55f
-pointing/uk/Monitors/paused hits=07ecbedff037d55f
-pointing/uk/Monitors/places hits=148b9fccea9c833f
-pointing/uk/Monitors/places-above-below hits=15ebbb63d181b463
-pointing/uk/Monitors/picked-first hits=07ecbedff037d55f
-pointing/uk/Monitors/picked-window hits=76e0a6dd8e8d0ce0
+pointing/uk/Monitors/recovering pointed=9155267cd44fe382 hits=07ecbedff037d55f
+pointing/uk/Monitors/not-shown pointed=c63033400a224b90 hits=07ecbedff037d55f
+pointing/uk/Monitors/paused pointed=d08628be572f4311 hits=07ecbedff037d55f
+pointing/uk/Monitors/places pointed=8fc2e5721f531a45 hits=148b9fccea9c833f
+pointing/uk/Monitors/places-above-below pointed=47e8377242688451 hits=15ebbb63d181b463
+pointing/uk/Monitors/picked-first pointed=ee5add1385ae28da hits=07ecbedff037d55f
+pointing/uk/Monitors/picked-window pointed=542f31f2e800be52 hits=76e0a6dd8e8d0ce0
 pointing/uk/Monitors/no-primary hits=76e0a6dd8e8d0ce0
-pointing/uk/Monitors/cinema hits=148b9fccea9c833f
+pointing/uk/Monitors/cinema pointed=c4b2f097396b9e09 hits=148b9fccea9c833f
 pointing/uk/Monitors/two-windows hits=2fbcc8b784d9e64b
 pointing/uk/Monitors/no-windows hits=76daf0fde9618900
-pointing/uk/Monitors/seven-displays hits=120a06278f8aa6ee
-pointing/uk/Monitors/seven-displays-second-page hits=c7f94edf6d918ea8
+pointing/uk/Monitors/seven-displays pointed=6bd4a0710f5b9014 hits=120a06278f8aa6ee
+pointing/uk/Monitors/seven-displays-second-page pointed=b979602fe61de975 hits=c7f94edf6d918ea8
 pointing/uk/Monitors/no-displays hits=8438258adb1fcb02
 pointing/uk/Quick/audio-off hits=ed70155cd3e2d18b
 pointing/uk/Quick/mic-off hits=98a0ac909e94b5c2
 pointing/uk/Quick/mic-denied-off hits=98a0ac909e94b5c2
 pointing/uk/Quick/focus hits=8f72dc726638d939
-pointing/uk/Quick/cinema hits=8312f6c668bc7c72
+pointing/uk/Quick/cinema pointed=aa20eefcbf617424 hits=8312f6c668bc7c72
 pointing/uk/Quick/keyboard hits=d5e64d848362f525
 pointing/uk/Quick/no-keyboard hits=40cda975082d7fe9
 pointing/uk/Profiles/no-profiles hits=2fe239334499f14e
 pointing/uk/Profiles/twelve-profiles hits=0c2be44c93090bd5
 pointing/uk/Profiles/twelve-profiles-second-page hits=391036d0a995fdf9
-pointing/uk/Profiles/profile-active hits=de7f64aef3f7601d
-pointing/uk/Profiles/profile-saving hits=de7f64aef3f7601d
+pointing/uk/Profiles/profile-active pointed=70e5aea06998de22 hits=de7f64aef3f7601d
+pointing/uk/Profiles/profile-saving pointed=feb13789dccbdf7b hits=de7f64aef3f7601d
 pointing/uk/Quick/no-pc-found hits=ed3b9e5361079298
 pointing/uk/Quick/three-pcs-found hits=d5dad3df82aa27eb
 pointing/uk/Quick/many-pcs-found hits=d42752cbefbe1f31
