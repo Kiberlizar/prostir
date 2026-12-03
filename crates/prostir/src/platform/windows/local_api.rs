@@ -18,7 +18,7 @@ const NO_TRANSPORT: &str = "the local API has no transport on Windows yet";
 pub struct Service;
 
 impl Service {
-    pub fn finish(self) {}
+    pub fn finish(self, _for_good: bool) {}
 }
 
 /// Offers the API: not yet.
