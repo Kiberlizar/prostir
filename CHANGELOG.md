@@ -351,6 +351,11 @@
 - The PC, its window and the headset take their texts from one file per language, and
   a language can be added with a file of your own (see the README); it then shows in the
   language choice.
+- The PC's tray, its notices and what it tells the headset follow the language chosen in
+  the settings window at once, with no restart, and a language added with a file works
+  there too. `prostir ctl`, its help and `prostir --help` speak the language of the
+  terminal. Messages are whole sentences, so a language can put the numbers and names
+  where it needs them.
 
 ### Counting users only with your yes
 

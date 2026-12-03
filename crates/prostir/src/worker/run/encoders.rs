@@ -320,7 +320,7 @@ impl Worker {
         let mut why: Vec<String> = ranked
             .skipped
             .iter()
-            .map(|((b, _), skip)| format!("{}: {}", b.label(), skip.text()))
+            .map(|((b, _), skip)| skip.text(b.label()))
             .chain(tried.iter().map(|(c, e)| format!("{c}: {e}")))
             .collect();
         if why.is_empty() {

@@ -640,7 +640,7 @@ fn a_mistake_in_the_arguments_says_what_was_expected() {
     assert_eq!(error("preset x"), say("preset", Some("x")));
     assert_eq!(error("monitor add 10"), say("monitor-size-scale", Some("10")));
     assert_eq!(error("place 3 distance"), say("distance", None));
-    assert_eq!(error("place 3 pc 300"), say("pc-range", Some("300")));
+    assert_eq!(error("place 3 pc 300"), say("range-of-pc", Some("300")));
     assert_eq!(error("frobnicate"), unexpected_command("frobnicate"));
     assert_eq!(error("status now"), unexpected("now"));
     assert_eq!(error("place 3 pc 1 pc 2"), twice("pc"));

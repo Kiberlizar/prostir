@@ -706,7 +706,7 @@ impl Brain {
                 None => unsupported(t("pc-local-monitors-are-placed-while-they-are")),
             },
             Request::Volume { level } if level > 100 => {
-                CtlReply::failed(ApiError::BadArgument, "level: 0 to 100")
+                CtlReply::failed(ApiError::BadArgument, t("pc-local-volume-0-to-100"))
             }
             Request::Volume { level } => match self.lead_mut().map(|s| s.volume_from_pc(level)) {
                 None => unsupported(t("pc-local-the-headset-s-volume-is-changed")),
@@ -737,7 +737,7 @@ impl Brain {
     /// limits (else what any headset gets).
     fn pc_request(&mut self, request: HeadsetRequest) -> CtlReply {
         let Some(displays) = self.displays.as_mut() else {
-            return CtlReply::failed(ApiError::Other, "no monitors");
+            return CtlReply::failed(ApiError::Other, t("pc-local-no-monitors-yet"));
         };
         let lead = self
             .roles

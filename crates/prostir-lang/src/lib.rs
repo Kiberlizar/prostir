@@ -342,12 +342,28 @@ impl Strings {
     /// has it (the primary one, else English); empty for a text that is whole without
     /// them. For a check that the texts shown without arguments are sound.
     pub fn errors_without_args(&self, id: &str) -> Vec<String> {
+        self.errors(id, &[])
+    }
+
+    /// What Fluent reports when `id` is rendered with `args`, in the language that has
+    /// it (the primary one, else English); empty for a text that comes out whole.
+    pub fn errors(&self, id: &str, args: &[(&str, Arg)]) -> Vec<String> {
+        let args = (!args.is_empty()).then(|| {
+            let mut a = FluentArgs::new();
+            for (k, v) in args {
+                match v {
+                    Arg::Text(s) => a.set(*k, FluentValue::from(s.clone())),
+                    Arg::Number(n) => a.set(*k, FluentValue::from(*n)),
+                }
+            }
+            a
+        });
         for bundle in self.primary.iter().chain(std::iter::once(&self.fallback)) {
             let Some(pattern) = bundle.get_message(id).and_then(|m| m.value()) else {
                 continue;
             };
             let mut errors = Vec::new();
-            bundle.format_pattern(pattern, None, &mut errors);
+            bundle.format_pattern(pattern, args.as_ref(), &mut errors);
             return errors.iter().map(ToString::to_string).collect();
         }
         vec![format!("{id}: no such message")]

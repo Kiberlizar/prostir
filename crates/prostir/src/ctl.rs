@@ -391,7 +391,7 @@ fn place_around(rest: &[&str]) -> Result<Ctl, String> {
                 taken(pc.is_some())?;
                 let n = number(words.next(), "pc")?;
                 pc = Some(
-                    u8::try_from(n).map_err(|_| expected("pc-range", Some(&n.to_string())))?,
+                    u8::try_from(n).map_err(|_| expected("range-of-pc", Some(&n.to_string())))?,
                 );
             }
             "seen" => {

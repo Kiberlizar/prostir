@@ -10,9 +10,10 @@
 #
 # A new language: copy this file as <code>.ftl (for example de.ftl), translate the text
 # after each "=", and put it in the folder of the program that should use it:
-#   settings window: ~/.local/share/prostir/lang/settings/
-#   headset app:     Android/data/dev.prostir.client/files/lang/
-# A file can keep only the messages of that program.
+#   PC app and settings window: ~/.local/share/prostir/lang/settings/
+#   headset app:                Android/data/dev.prostir.client/files/lang/
+# A file can keep only the messages of that program. A message is a whole sentence: its
+# values are placeholders, so a language can put them where it needs them.
 
 language-name = English
 
@@ -136,7 +137,7 @@ pc-ctl-error-expected = Expected { $what ->
     [distance] a distance in metres
     [width] a width in metres
     [pc] the number of the PC
-    [pc-range] a PC number from 0 to 255
+    [range-of-pc] a PC number from 0 to 255
     [seen] the arrangement's number
     [profile] the profile's name, or its number as the headset menu lists them
     [profile-rename] the profile's number or name, then its new name
@@ -331,6 +332,8 @@ pc-local-a-length-is-a-number-of-metres = A distance or a width is a number of m
 pc-local-give-the-angles-a-distance-or-a-width = Nothing to change: give the angles, a distance or a width
 pc-local-the-arrangement-is-not-the-one-this-went-by = The arrangement is no longer the one this request went by
 pc-local-the-distance-is-outside-what-the-headset-allows = The distance is outside what the headset allows
+pc-local-no-monitors-yet = The PC has no monitors yet
+pc-local-volume-0-to-100 = The volume is a number from 0 to 100
 
 ## src/pairing.rs
 
@@ -429,16 +432,27 @@ pc-displays-sound-the-microphone-is-not-ready-yet = The microphone is not ready 
 
 ## src/encoder/choice.rs
 
-# $max (Number): the sessions the encoder opens at most
-pc-encoder-choice-already-has = already has { $max } { $max ->
+# $encoder: the encoder's name, $max (Number): the sessions it opens at most
+pc-encoder-choice-already-has = { $encoder }: already has { $max } { $max ->
     [one] session
    *[other] sessions
 } open, the most it opens
-# $why: what the encoder said
-pc-encoder-choice-did-not-start = did not start: { $why }
+# $encoder: the encoder's name, $why: what it said
+pc-encoder-choice-did-not-start = { $encoder }: did not start: { $why }
 pc-encoder-cannot-turn-over = this graphics card cannot turn the picture over for the headset
-pc-encoder-choice-encoding-on-the-cpu = encoding on the CPU
-pc-encoder-choice-frames-go-through-the-cpu = frames go through the CPU
+# What a display's encoder is, when it is not the best for it.
+# $encoder: its name, with the codec; $cpu, $copies, $reasons: yes or no
+# $why: the encoders passed over and why, separated by semicolons
+pc-encoder-note = { $encoder }{ $cpu ->
+    [yes] , encoding on the CPU
+   *[no] { "" }
+}{ $copies ->
+    [yes] , frames go through the CPU
+   *[no] { "" }
+}{ $reasons ->
+    [yes] { " " }({ $why })
+   *[no] { "" }
+}
 
 ## src/encoder/probe.rs
 

@@ -96,6 +96,8 @@ reis = { version = "0.7", optional = true }
 prostir-testkit.workspace = true
 # The headset app's network code, run against the PC app in the end-to-end tests.
 headset = { package = "prostir-client", path = "../prostir-client" }
+# The width of a text counted in the letters a person sees (the texts' tests).
+unicode-segmentation = "1"
 
 # Packages built in the release workflow: `cargo deb -p prostir` and
 # `cargo generate-rpm -p crates/prostir`, after scripts/package-release.sh (which writes

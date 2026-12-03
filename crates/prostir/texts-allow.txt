@@ -1,0 +1,7 @@
+# Texts written in the PC app's code that stay so, each with why: <path> | <the text> | <why>.
+# What a person reads is a message of lang/*.ftl; what is here is read by programs, or
+# names a program. See tests/texts.rs.
+src/api.rs | no answer | the answer to a request nobody answered, for the program that asked: no cause a person could act on
+src/local.rs | curve: expected flat, gentle or strong | a field of a request from a program (JSON); `ctl` checks its own words first
+src/local.rs | theme, palette or language | the names of the fields of a request from a program, which the window never gets wrong
+src/platform/local_api.rs | a request over 64 KiB | a request from a program that is over the size one may be

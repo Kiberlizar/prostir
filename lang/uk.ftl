@@ -127,7 +127,7 @@ pc-ctl-error-expected = Очікується { $what ->
     [distance] відстань у метрах
     [width] ширина в метрах
     [pc] номер ПК
-    [pc-range] номер ПК від 0 до 255
+    [range-of-pc] номер ПК від 0 до 255
     [seen] номер розстановки
     [profile] назва профілю або його номер, як у меню шолома
     [profile-rename] номер або назва профілю, потім його нова назва
@@ -323,6 +323,8 @@ pc-local-a-length-is-a-number-of-metres = Відстань і ширина: чи
 pc-local-give-the-angles-a-distance-or-a-width = Нічого міняти: вкажіть кути, відстань або ширину
 pc-local-the-arrangement-is-not-the-one-this-went-by = Розстановка вже не та, за якою зроблено запит
 pc-local-the-distance-is-outside-what-the-headset-allows = Відстань поза межами, які дозволяє шолом
+pc-local-no-monitors-yet = На ПК ще немає моніторів
+pc-local-volume-0-to-100 = Гучність: число від 0 до 100
 
 ## src/pairing.rs
 
@@ -421,17 +423,28 @@ pc-displays-sound-the-microphone-is-not-ready-yet = Мікрофон ще не �
 
 ## src/encoder/choice.rs
 
-# $max (Number): the sessions the encoder opens at most
-pc-encoder-choice-already-has = уже відкрито { $max } { $max ->
+# $encoder: the encoder's name, $max (Number): the sessions it opens at most
+pc-encoder-choice-already-has = { $encoder }: уже відкрито { $max } { $max ->
     [one] сеанс
     [few] сеанси
    *[many] сеансів
 }, більше не відкривається
-# $why: what the encoder said
-pc-encoder-choice-did-not-start = не запустився: { $why }
+# $encoder: the encoder's name, $why: what it said
+pc-encoder-choice-did-not-start = { $encoder }: не запустився: { $why }
 pc-encoder-cannot-turn-over = ця відеокарта не може перевернути картинку для шолома
-pc-encoder-choice-encoding-on-the-cpu = кодування процесором
-pc-encoder-choice-frames-go-through-the-cpu = кадри йдуть через процесор
+# What a display's encoder is, when it is not the best for it.
+# $encoder: its name, with the codec; $cpu, $copies, $reasons: yes or no
+# $why: the encoders passed over and why, separated by semicolons
+pc-encoder-note = { $encoder }{ $cpu ->
+    [yes] , кодування процесором
+   *[no] { "" }
+}{ $copies ->
+    [yes] , кадри йдуть через процесор
+   *[no] { "" }
+}{ $reasons ->
+    [yes] { " " }({ $why })
+   *[no] { "" }
+}
 
 ## src/encoder/probe.rs
 
