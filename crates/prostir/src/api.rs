@@ -87,6 +87,8 @@ pub fn of_code(code: ErrorCode) -> ApiError {
         ErrorCode::SOUND => ApiError::Sound,
         ErrorCode::NOT_ON_DISPLAYS => ApiError::NotOnDisplays,
         ErrorCode::NO_SUCH_PROFILE => ApiError::NoSuchProfile,
+        ErrorCode::BUSY => ApiError::Busy,
+        ErrorCode::STALE => ApiError::Stale,
         ErrorCode::BAD_ARGUMENT => ApiError::BadArgument,
         _ => ApiError::Other,
     }
