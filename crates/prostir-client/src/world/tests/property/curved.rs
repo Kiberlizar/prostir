@@ -100,8 +100,8 @@ fn curved_desks(
     }
 }
 
-/// The step sets of the flat desks.
-const STEP_SETS: [&[Step]; 10] = [
+/// The step sets of the flat desks, and the curve changed among them.
+const STEP_SETS: [&[Step]; 11] = [
     &[Step::Drop],
     &[Step::Carry, Step::Drop],
     &[Step::CarryOne, Step::DropOne],
@@ -112,6 +112,7 @@ const STEP_SETS: [&[Step]; 10] = [
     &[Step::Resize],
     &[Step::Resize, Step::PcDisplays, Step::LineUp],
     &[Step::Resize, Step::Drop, Step::Carry],
+    &[Step::Curve, Step::Resize, Step::Drop, Step::LineUp],
 ];
 
 /// Each step set on `cases` desks of [`SIZES`] and of [`WIDE`], on `curve`.
@@ -126,17 +127,18 @@ fn tally_of(curve: Curve, cases: usize) -> Tally {
 }
 
 /// Monitor `id` of `desk` held in both hands and made `factor` times as wide in twenty
-/// frames, the head `off` the eye, then let go: what cuts on the way and after.
+/// frames, the head `off` the eye, then let go: what cuts on the way and after. Taken
+/// as `drag` says (with `Drag::All` the whole arrangement grows with it).
 fn grow(
     desk: &mut Trial,
-    id: u32,
+    (id, drag): (u32, Drag),
     factor: f32,
     off: Vec3,
 ) -> (String, Vec<(u32, u32)>, Vec<String>) {
     let before = desk.cutting();
     let thing = Thing::Display(k(id));
     let sim = &mut desk.sim;
-    sim.s.magnet = false;
+    (sim.s.magnet, sim.s.drag) = (false, drag);
     let Some(from) = sim.world.hold(thing, &sim.s) else {
         return (format!("{id} not taken"), Vec::new(), Vec::new());
     };
@@ -163,7 +165,8 @@ fn grow(
 }
 
 /// Desks that stand just so: three 2560x1440 side by side (on "Strong", one cylinder),
-/// the middle one made twice as wide; a 3440x1440 over two of the PC's displays, two
+/// the middle one made twice as wide, alone and all together (everything grows about
+/// the eye, the cylinders do not); a 3440x1440 over two of the PC's displays, two
 /// and a half times; two 5120x1440 (on "Strong", nearly half cylinders) resized,
 /// carried and lined up; two rows, one in the lower made twice as wide into the upper;
 /// and the head 15 cm off the eye as one is resized.
@@ -174,12 +177,28 @@ fn special_desks(curve: Curve, tally: &mut Tally) {
             tally.desks += 1;
             tally.steps += 1;
             let at_first = desk.cutting();
-            let (done, cut, on_way) = grow(desk, id, factor, off);
+            let (done, cut, on_way) = grow(desk, (id, Drag::One), factor, off);
             let cut: Vec<_> = cut.into_iter().chain(at_first).collect();
             tally.note(desk, &format!("{curve:?} {name}"), &[done], &cut, &on_way);
         };
     let mut three = Trial::curved(&[QHD, QHD, QHD], &SIZES, None, curve);
     each(tally, "three side by side", &mut three, 2, 2.0, Vec3::ZERO);
+    // All together: everything grows about the eye, the cylinders do not.
+    for desk in [
+        &[QHD, QHD, QHD][..],
+        &[QHD; 5],
+        &[(1440, 2560), (3440, 1440), (1440, 2560), (3840, 2160)],
+        &[(5120, 1440), (5120, 1440), (3840, 2160)],
+    ] {
+        let mut all = Trial::curved(desk, &WIDE, None, curve);
+        tally.desks += 1;
+        tally.steps += 1;
+        let at_first = all.cutting();
+        let (done, cut, on_way) = grow(&mut all, (1, Drag::All), 2.5, Vec3::ZERO);
+        let cut: Vec<_> = cut.into_iter().chain(at_first).collect();
+        let name = format!("{curve:?} all together {desk:?}");
+        tally.note(&all, &name, &[done], &cut, &on_way);
+    }
     let mut over_pcs = Trial::curved(&[(3440, 1440)], &SIZES, None, curve).with_pc_displays(2);
     over_pcs.sim.after(1000);
     each(
@@ -278,4 +297,29 @@ fn turning_the_curve_on_puts_apart_what_its_bow_cuts() {
     );
     let moved = desk.sim.place(k(2)).position.distance(behind.position);
     assert!(moved > 0.001 && moved < 0.5, "moved {moved}");
+}
+
+/// "All together": one monitor 25 cm behind another's chord, half behind it, clear of
+/// its bow ("Strong"); made two and a half times as large, everything grows about the
+/// hand but the cylinder does not, and the bow would reach the one behind: the size
+/// stops short of that.
+#[test]
+fn all_together_grows_no_bow_into_another() {
+    const QHD: (u32, u32) = (2560, 1440);
+    let mut desk = Trial::curved(&[QHD, QHD], &SIZES, None, Curve::Strong);
+    let front = desk.sim.place(k(1));
+    let behind = Placement {
+        position: front.position - front.normal() * 0.25 + front.rotation * Vec3::X * 0.9,
+        ..front
+    };
+    desk.sim.world.placements.insert(k(2), behind);
+    desk.sim.after(1000);
+    assert_eq!(desk.cutting(), [], "clear of the bow");
+    let (done, cut, on_way) = grow(&mut desk, (1, Drag::All), 2.5, Vec3::ZERO);
+    assert_eq!((cut, on_way), (Vec::new(), Vec::<String>::new()), "{done}");
+    let width = desk.sim.place(k(1)).width;
+    assert!(
+        width > front.width * 1.2 && width < front.width * 2.4,
+        "{width}"
+    );
 }

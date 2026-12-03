@@ -753,7 +753,10 @@ impl<K: Key> Apart<K> {
             .min_by_key(|&i| self.parts[i].depth)
         {
             for o in 0..n {
-                if o != m && !self.together(m, o, pieces) && self.trouble(m, o, rule, false) {
+                if o != m
+                    && (!self.together(m, o, pieces) || self.bend_apart(m, o))
+                    && self.trouble(m, o, rule, false)
+                {
                     return Some(if self.parts[m].depth > self.parts[o].depth {
                         (o, m)
                     } else {
@@ -764,6 +767,15 @@ impl<K: Key> Apart<K> {
             self.parts[m].check = false;
         }
         None
+    }
+
+    /// Whether `a` and `b` both go where they are put, one of them curved: resized as
+    /// one piece ("All together"), they grow about the eye but the cylinders they are
+    /// drawn on do not, so their bows may come to cut into each other. Neither gives way
+    /// to the other: there the step does not fit, and the resize stops short of it.
+    fn bend_apart(&self, a: usize, b: usize) -> bool {
+        let (a, b) = (&self.parts[a], &self.parts[b]);
+        a.goes && b.goes && (a.curve.is_some() || b.curve.is_some())
     }
 
     /// Whether `a` and `b` move as one, or are both held.

@@ -378,9 +378,10 @@ pub struct World {
     /// Something happened that may have covered the PC's own displays: they are put
     /// clear of the monitors once nothing is in a hand (see `clear_pc_group`).
     pc_clear_due: bool,
-    /// The radius of the cylinder the monitors were last put apart for as drawn (see
-    /// [`World::apart_as_curved`]).
+    /// The radius of the cylinder the monitors were last put apart for as drawn, and
+    /// the displays they were then (see [`World::apart_as_curved`]).
     curved_for: Option<f32>,
+    curved_among: Vec<DisplayKey>,
     /// The pairs (one of the PC's own displays, a monitor) that may stay seen into each
     /// other this deep (radians): the group put so by hand, or with no room for it.
     pc_base: Vec<layout::Allowed<DisplayKey>>,
@@ -568,6 +569,7 @@ impl World {
             floor: None,
             pc_clear_due: false,
             curved_for: None,
+            curved_among: Vec::new(),
             pc_base: Vec::new(),
             pc_limits: layout::Limits::default(),
             pc_by_hand: false,
@@ -1234,8 +1236,18 @@ impl World {
             self.end_resize(s);
         }
         let still = !self.holding() && !self.in_resize() && !self.cinema && !self.switching();
-        if still && self.curve_radius(s) != self.curved_for {
-            self.curved_for = self.curve_radius(s);
+        // The curve changed (on, off, another cylinder), or, curved, other displays
+        // show (an arrangement loaded comes before its displays do).
+        let curve = self.curve_radius(s);
+        let others = curve.is_some()
+            && !self
+                .sizes
+                .iter()
+                .map(|m| m.0)
+                .eq(self.curved_among.iter().copied());
+        if still && (curve != self.curved_for || others) {
+            self.curved_for = curve;
+            self.curved_among = self.sizes.iter().map(|m| m.0).collect();
             self.apart_as_curved(s);
         }
         if self.pc_clear_due && still {
@@ -2723,13 +2735,81 @@ impl World {
     ) -> Placement {
         if self.carries_all(s, id) {
             let along = |other| other != id && !window(&self.listed, other);
-            return one_scale(&self.placements, along, before, after);
+            let p = one_scale(&self.placements, along, before, after);
+            return self.unbent(s, id, (before, p), along);
         }
         let Some(slot) = self.slot_of(id) else {
             return after;
         };
         let group = &self.groups[slot];
-        one_scale(&self.placements, |k| group.contains(&k), before, after)
+        let p = one_scale(&self.placements, |k| group.contains(&k), before, after);
+        self.unbent(s, id, (before, p), |k| group.contains(&k))
+    }
+
+    /// `after`, where monitor `id` goes from `before` with what goes `along` with it, one
+    /// piece, at a size where none of them cuts into another as drawn that did not as
+    /// they stand: everything grows or shrinks with it, but the cylinder curved ones are
+    /// drawn on does not, so their bows may come to cut. Asked for a size where they
+    /// would, as near it as they do not (to a millimetre of its width).
+    fn unbent(
+        &self,
+        s: &Settings,
+        id: DisplayKey,
+        (before, after): (&Placement, Placement),
+        along: impl Fn(DisplayKey) -> bool,
+    ) -> Placement {
+        let curve = self.curve_radius(s);
+        if curve.is_none() || after.width == before.width {
+            return after;
+        }
+        let piece: Vec<(DisplayKey, Placement, f32)> = self
+            .sizes
+            .iter()
+            .filter(|m| m.0 == id || along(m.0))
+            .filter_map(|&(k, w, h)| {
+                Some((k, *self.placements.get(&k)?, h as f32 / w.max(1) as f32))
+            })
+            .collect();
+        // The pairs that cut with it `width` wide.
+        let cutting = |width: f32| {
+            let to = Placement { width, ..after };
+            let scale = width / before.width.max(1e-3);
+            let faces: Vec<Face> = piece
+                .iter()
+                .map(|&(k, p, aspect)| {
+                    let p = if k == id {
+                        to
+                    } else {
+                        moved_along(&p, before, &to, scale)
+                    };
+                    self.face(s, k, &p, p.width * aspect)
+                })
+                .collect();
+            let mut out = Vec::new();
+            for i in 0..faces.len() {
+                for j in i + 1..faces.len() {
+                    if space::cut(&faces[i], &faces[j]) {
+                        out.push((i, j));
+                    }
+                }
+            }
+            out
+        };
+        let was = cutting(before.width);
+        let fine = |width: f32| cutting(width).iter().all(|c| was.contains(c));
+        if fine(after.width) {
+            return after;
+        }
+        let (mut ok, mut no) = (before.width, after.width);
+        while (no - ok).abs() > 1e-3 {
+            let mid = (ok + no) / 2.0;
+            if fine(mid) {
+                ok = mid;
+            } else {
+                no = mid;
+            }
+        }
+        Placement { width: ok, ..after }
     }
 
     /// "Move all together": monitor `id` went from `before` to `after` in the user's
@@ -3694,15 +3774,16 @@ impl World {
         stuck
     }
 
-    /// The curve was turned on, or the cylinder it is drawn on changed: the bow behind
-    /// each chord may now go into a monitor that stood clear of it. Each pair that cuts
-    /// into each other as drawn is put apart once, as after a resize (see
-    /// [`World::put_apart`]): the narrower one (of two as wide, the later) makes room,
-    /// as little as it takes, no deeper into anything as seen than it was.
+    /// The curve was turned on or off, or the cylinder it is drawn on changed: the bow
+    /// behind each chord may now go into a monitor that stood clear of it, and a chord
+    /// into one its arc missed. Or displays came, curved, that may have been laid out
+    /// flat (or before this was checked). Each pair of the monitors and the PC's own
+    /// displays that cuts into each other as drawn is put apart once, as after a resize
+    /// (see [`World::put_apart`]): the narrower one (of two as wide, the later) makes
+    /// room, as little as it takes, no deeper into anything as seen than it was. Window
+    /// panels are not among them, as they are not in a resize: flat, they float nearer
+    /// than the monitors, and a bow goes away from them, behind its chord.
     fn apart_as_curved(&mut self, s: &Settings) {
-        if self.curve_radius(s).is_none() {
-            return;
-        }
         let eye = self.center.0;
         let shown: Vec<(DisplayKey, Placement, f32)> = self
             .sizes
@@ -3731,7 +3812,8 @@ impl World {
             return;
         }
         info!(
-            "curved: {} pairs cut into each other, put apart",
+            "curve {:?}: {} pairs cut into each other, put apart",
+            self.curve_radius(s),
             owed.len()
         );
         self.owed.extend(owed);
