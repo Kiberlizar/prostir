@@ -229,9 +229,9 @@ fn size_in(layout: Layout, mode: &Mode, scale: f64, transform: u32) -> (i32, i32
     }
 }
 
-/// The smallest logical area Mutter was seen giving a scale for: 768x480 (2880x1800
-/// at 3.75); 768x432 (1920x1080 at 2.5) it does not give.
-const MIN_AREA: u64 = 768 * 480;
+/// The smallest logical area every Mutter gives a scale for: 49 gives none below
+/// 800x480 in area (not 2880x1800 at 3.75, 768x480), 51 gives that one too.
+const MIN_AREA: u64 = 800 * 480;
 /// The largest scale Mutter gives.
 const MAX_SCALE: u16 = 400;
 
@@ -571,7 +571,7 @@ pub mod tests {
     }
 
     /// The scales offered are among those Mutter gives each mode it lists, and are all
-    /// the steps of 25 % among them.
+    /// the steps of 25 % among them down to 800x480 in area.
     #[test]
     fn the_scales_offered_are_mutters() {
         for (name, s) in all_fixtures() {
@@ -581,11 +581,15 @@ pub mod tests {
             for m in &s.monitors {
                 for mode in &m.modes {
                     let ours = scales_for(mode.w as u32, mode.h as u32);
+                    let area = |p: u16| {
+                        let p = f64::from(p) / 100.0;
+                        (f64::from(mode.w) / p) * (f64::from(mode.h) / p)
+                    };
                     let quarters: Vec<u16> = mode
                         .scales
                         .iter()
                         .map(|s| (s * 100.0).round() as u16)
-                        .filter(|p| p % 25 == 0)
+                        .filter(|p| p % 25 == 0 && area(*p) >= MIN_AREA as f64)
                         .collect();
                     assert_eq!(ours, quarters, "{name}: {}x{}", mode.w, mode.h);
                     for p in ours {
@@ -605,10 +609,7 @@ pub mod tests {
             scales_for(3840, 2160),
             [100, 125, 150, 200, 250, 300, 375, 400]
         );
-        assert_eq!(
-            scales_for(2880, 1800),
-            [100, 125, 150, 200, 225, 250, 300, 375]
-        );
+        assert_eq!(scales_for(2880, 1800), [100, 125, 150, 200, 225, 250, 300]);
         assert_eq!(scales_for(1440, 2560), [100, 125, 200, 250]);
     }
 

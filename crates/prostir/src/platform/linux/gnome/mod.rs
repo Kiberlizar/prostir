@@ -501,7 +501,7 @@ fn make_monitor(
         bail!("{key} is a display of the PC");
     };
     let before = mutter.state()?;
-    let cast = mutter.record_virtual()?;
+    let cast = mutter.record_virtual(CursorMode::Metadata)?;
     let made = (|| {
         let holder = mutter.hold(cast.node, w, h)?;
         let connector = new_monitor(mutter, &before, w, h);
@@ -560,10 +560,10 @@ enum Made {
 
 /// A monitor of ours or a display of the PC, streamed.
 ///
-/// Its stream has the pointer drawn in. While the pointer goes apart, a stream of the
-/// same monitor with the pointer in its metadata (`RecordMonitor`, a session of its
-/// own) feeds the encoder instead, and tells the pointer; it goes once the pointer is
-/// drawn in again.
+/// Its own stream has the pointer apart (in its metadata) for a monitor of ours, drawn
+/// in for a display of the PC (see [`GnomeOutput::own_mode`]). While the pointer is
+/// wanted the other way, a second stream of it made so (`RecordMonitor`, a session of
+/// its own) feeds the encoder instead; it goes once its own stream will do again.
 struct GnomeOutput {
     key: OutputKey,
     made: Made,
@@ -578,8 +578,8 @@ struct Live {
     // Field order matters: the feed stops before the streams it reads go.
     /// Mutter's frames going into the current encoder.
     feed: Option<Feed>,
-    /// The stream with the pointer apart.
-    apart: Option<Cast>,
+    /// The second stream, with the pointer the other way.
+    other: Option<Cast>,
     /// The stream; none while it is lost to the lock screen.
     cast: Option<Cast>,
     /// The PipeWire node of the stream, the last one it had.
@@ -608,7 +608,7 @@ impl GnomeOutput {
             sink: gnome.cursor.sink.clone(),
             live: RefCell::new(Live {
                 feed: None,
-                apart: None,
+                other: None,
                 node: cast.node,
                 cast: Some(cast),
                 connector,
@@ -621,16 +621,23 @@ impl GnomeOutput {
         }
     }
 
-    /// Feeds the encoder `live.fed` from the stream, or from one with the pointer
-    /// apart where that is wanted (made if there is none yet).
+    /// The pointer mode of its own stream: apart for a monitor of ours (Mutter sends
+    /// a picture as soon as a reader takes `RecordVirtual`'s stream, which 49 does not
+    /// for `RecordMonitor` of such a monitor on a still screen, and the pointer goes
+    /// apart for every headset of now), drawn in for a display of the PC.
+    fn own_mode(&self) -> CursorMode {
+        match self.made {
+            Made::Monitor { .. } => CursorMode::Metadata,
+            Made::Display => CursorMode::Embedded,
+        }
+    }
+
+    /// Feeds the encoder `live.fed` from its own stream where that has the pointer as
+    /// wanted, else from a second stream of it that has (made if there is none yet).
     fn feed(&self, live: &mut Live) -> Result<()> {
         live.feed = None;
         let Some((appsrc, pause)) = live.fed.clone() else {
             return Ok(());
-        };
-        let size = match self.made {
-            Made::Monitor { w, h, .. } => Some((w, h)),
-            Made::Display => None,
         };
         let every = Duration::from_millis(KEEPALIVE_MS.into());
         let start = |node: u32, tap: Option<CursorTap>, size| {
@@ -644,49 +651,68 @@ impl GnomeOutput {
                 size,
             )
         };
-        if !live.wants_apart {
-            if let Some(apart) = live.apart.take() {
-                self.mutter.stop(&apart.session);
-            }
-            live.feed = Some(start(live.node, None, size)?);
-            return Ok(());
-        }
-        if live.apart.is_none() {
-            match self
-                .mutter
-                .record_monitor(&live.connector, CursorMode::Metadata)
-            {
-                Ok(cast) => {
-                    info!(
-                        "{}: a stream with the pointer apart, PipeWire node {}",
-                        self.key, cast.node
-                    );
-                    live.apart = Some(cast);
-                }
-                Err(e) => warn!("{}: no stream with the pointer apart: {e:#}", self.key),
-            }
-        }
-        if let Some(apart) = &live.apart {
+        let tap = || {
             let tap = CursorTap::new(self.key.clone(), self.sink.clone());
             // A display of the PC, copied off it (see `pipewire::pointer`).
-            let tap = if self.made == Made::Display {
+            if self.made == Made::Display {
                 tap.on_a_pc_display()
             } else {
                 tap
+            }
+        };
+        let wanted = if live.wants_apart {
+            CursorMode::Metadata
+        } else {
+            CursorMode::Embedded
+        };
+        let own = self.own_mode();
+        // Its own stream, at the size it was made (Mutter takes the size read).
+        let own_feed = |live: &Live| {
+            let size = match self.made {
+                Made::Monitor { w, h, .. } => Some((w, h)),
+                Made::Display => None,
             };
-            match start(apart.node, Some(tap), None) {
+            start(live.node, (own == CursorMode::Metadata).then(tap), size)
+        };
+        if wanted == own {
+            if let Some(other) = live.other.take() {
+                self.mutter.stop(&other.session);
+            }
+            live.feed = Some(own_feed(live)?);
+            return Ok(());
+        }
+        if live.other.is_none() {
+            match self.mutter.record_monitor(&live.connector, wanted) {
+                Ok(cast) => {
+                    info!(
+                        "{}: a stream with the pointer {}, PipeWire node {}",
+                        self.key,
+                        if live.wants_apart {
+                            "apart"
+                        } else {
+                            "drawn in"
+                        },
+                        cast.node
+                    );
+                    live.other = Some(cast);
+                }
+                Err(e) => warn!("{}: no second stream: {e:#}", self.key),
+            }
+        }
+        if let Some(other) = &live.other {
+            match start(other.node, live.wants_apart.then(tap), None) {
                 Ok(feed) => {
                     live.feed = Some(feed);
                     return Ok(());
                 }
-                // Better the pointer in the picture than no picture.
-                Err(e) => warn!("{}: no stream with the pointer apart: {e:#}", self.key),
+                Err(e) => warn!("{}: no second stream: {e:#}", self.key),
             }
-            if let Some(apart) = live.apart.take() {
-                self.mutter.stop(&apart.session);
+            if let Some(other) = live.other.take() {
+                self.mutter.stop(&other.session);
             }
         }
-        live.feed = Some(start(live.node, None, size)?);
+        // Its own stream, the pointer as it has it, rather than no picture.
+        live.feed = Some(own_feed(live)?);
         Ok(())
     }
 
@@ -694,7 +720,7 @@ impl GnomeOutput {
     fn why_closed(&self, live: &Live) -> Closed {
         let events = self.mutter.events();
         let mut why = Closed::No;
-        for cast in [&live.cast, &live.apart].into_iter().flatten() {
+        for cast in [&live.cast, &live.other].into_iter().flatten() {
             match events.why_closed(&cast.session, || self.mutter.locked_now()) {
                 Closed::No => {}
                 Closed::NotYet if why == Closed::No => why = Closed::NotYet,
@@ -709,7 +735,7 @@ impl GnomeOutput {
     fn lose(&self, live: &mut Live) {
         live.feed = None;
         let events = self.mutter.events();
-        for cast in [live.apart.take(), live.cast.take()].into_iter().flatten() {
+        for cast in [live.other.take(), live.cast.take()].into_iter().flatten() {
             events.forget(&cast.session);
         }
         live.lost = Some(Instant::now());
@@ -894,7 +920,7 @@ impl Drop for GnomeOutput {
     fn drop(&mut self) {
         let live = self.live.get_mut();
         live.feed = None;
-        for cast in [live.apart.take(), live.cast.take()].into_iter().flatten() {
+        for cast in [live.other.take(), live.cast.take()].into_iter().flatten() {
             self.mutter.stop(&cast.session);
         }
         if matches!(self.made, Made::Monitor { .. }) {

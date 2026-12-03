@@ -170,7 +170,7 @@ impl Mutter for FakeMutter {
         Ok(())
     }
 
-    fn record_virtual(&self) -> Result<Cast> {
+    fn record_virtual(&self, _: CursorMode) -> Result<Cast> {
         if self.locked.load(Ordering::Relaxed) {
             bail!("Session creation inhibited");
         }

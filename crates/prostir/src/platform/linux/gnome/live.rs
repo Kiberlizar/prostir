@@ -127,16 +127,6 @@ fn a_real_mutter() {
     assert_eq!(two.desk_scale(), Some(200));
     assert_eq!(g.outputs()[&k2].w, 960);
 
-    // Frames, at the monitor's size, which stays.
-    let (encoder, frames, size) = encode(&mut *one);
-    wait_for("frames of the monitor", || {
-        frames.load(Ordering::Relaxed) >= 1
-    });
-    assert_eq!(*size.lock().unwrap(), Some((2560, 1440)));
-    assert_eq!(one.health(), OutputHealth::Live);
-    assert_eq!((g.outputs()[&k1].w, g.outputs()[&k1].h), (2560, 1440));
-    eprintln!("frames: {}", frames.load(Ordering::Relaxed));
-
     // The mouse, through Mutter's RemoteDesktop, onto the monitor.
     let mut input = g.input().map(|open| open.open().expect("Mutter's input"));
     let o = g.outputs()[&k1];
@@ -162,7 +152,8 @@ fn a_real_mutter() {
     };
     move_to(100.0);
 
-    // The pointer apart: a stream of the monitor with it in the metadata.
+    // Frames with the pointer apart (the monitor's own stream), at the monitor's
+    // size, which stays; the pointer told apart.
     let shapes = Arc::new(AtomicU32::new(0));
     let heard = shapes.clone();
     g.cursor()
@@ -171,19 +162,35 @@ fn a_real_mutter() {
             eprintln!("pointer: {e:?}");
             heard.fetch_add(1, Ordering::Relaxed);
         })));
-    one.detach();
-    drop(encoder);
     one.set_cursor_apart(true);
-    let (encoder, frames, _) = encode(&mut *one);
-    wait_for("frames with the pointer apart", || {
+    let (encoder, frames, size) = encode(&mut *one);
+    wait_for("frames of the monitor", || {
         frames.load(Ordering::Relaxed) >= 1
     });
+    assert_eq!(*size.lock().unwrap(), Some((2560, 1440)));
+    assert_eq!(one.health(), OutputHealth::Live);
+    assert_eq!((g.outputs()[&k1].w, g.outputs()[&k1].h), (2560, 1440));
     for i in 0..20 {
         move_to(200.0 + f64::from(i) * 10.0);
         std::thread::sleep(Duration::from_millis(20));
     }
     wait_for("the pointer told apart", || {
         shapes.load(Ordering::Relaxed) >= 2
+    });
+    one.detach();
+    drop(encoder);
+
+    // The pointer drawn in: a second stream of the monitor. A still screen may send
+    // nothing until something changes (Mutter 49): the pointer moving does.
+    g.cursor().unwrap().set_apart(None);
+    one.set_cursor_apart(false);
+    let (encoder, frames, _) = encode(&mut *one);
+    for i in 0..20 {
+        move_to(400.0 + f64::from(i) * 10.0);
+        std::thread::sleep(Duration::from_millis(20));
+    }
+    wait_for("frames with the pointer drawn in", || {
+        frames.load(Ordering::Relaxed) >= 1
     });
     one.detach();
     drop(encoder);

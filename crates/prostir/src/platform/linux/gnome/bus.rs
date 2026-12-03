@@ -65,8 +65,8 @@ pub trait Mutter: Send + Sync {
     fn state(&self) -> Result<State>;
     /// `ApplyMonitorsConfig`, for this session only.
     fn apply(&self, config: &Config) -> Result<()>;
-    /// A new session with a virtual monitor's stream (the pointer drawn in), started.
-    fn record_virtual(&self) -> Result<Cast>;
+    /// A new session with a virtual monitor's stream, started.
+    fn record_virtual(&self, cursor: CursorMode) -> Result<Cast>;
     /// A new session with a stream of monitor `connector`, started.
     fn record_monitor(&self, connector: &str, cursor: CursorMode) -> Result<Cast>;
     /// Stops session `session` (its monitor goes, if it made one).
@@ -210,13 +210,13 @@ impl Mutter for Bus {
         )
     }
 
-    fn record_virtual(&self) -> Result<Cast> {
+    fn record_virtual(&self, cursor: CursorMode) -> Result<Cast> {
         self.cast(|session| {
             self.call(
                 session,
                 SESSION,
                 "RecordVirtual",
-                &(stream_options(CursorMode::Embedded),),
+                &(stream_options(cursor),),
             )
         })
     }
