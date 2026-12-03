@@ -1,11 +1,15 @@
 //! One settings window per person: the window owns
 //! `io.github.prostir_app.Prostir.Settings` on the session bus, and a second start
 //! asks the first one to come forward (`Present`) and quits. The service also sees the
-//! window by this name (it keeps the service running while the window is open).
+//! window by this name (it keeps the service running while the window is open), and
+//! closes it as it quits (`Close`): with the tray's "Quit", or with the desktop session.
+//! A service that ended without quitting (it crashed) leaves the window open, which
+//! says so and can start it again.
 //! [`Presented`] is the window's side, the same on every system; claiming the name
 //! is the session bus's (Linux).
 
 use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::mpsc::{Receiver, Sender, channel};
 use std::sync::{Arc, Mutex};
 
 use eframe::egui;
@@ -28,6 +32,10 @@ pub struct Presented {
     ctx: Arc<Mutex<Option<egui::Context>>>,
     /// The XDG activation token the second start brought, if any.
     token: Arc<Mutex<Option<String>>>,
+    /// Prostir quits and asked the window to close (for good).
+    closing: Arc<AtomicBool>,
+    /// Told once when the window is asked to close ([`Presented::when_closed`]).
+    closed: Arc<Mutex<Option<Sender<()>>>>,
 }
 
 impl Presented {
@@ -44,6 +52,30 @@ impl Presented {
     /// The activation token that came with the last request, if any.
     pub fn token(&self) -> Option<String> {
         self.token.lock().unwrap().take()
+    }
+
+    /// Whether Prostir asked the window to close.
+    pub fn closing(&self) -> bool {
+        self.closing.load(Ordering::Relaxed)
+    }
+
+    /// What says once that the window was asked to close; a newer one replaces it.
+    pub fn when_closed(&self) -> Receiver<()> {
+        let (tx, rx) = channel();
+        *self.closed.lock().unwrap() = Some(tx);
+        rx
+    }
+
+    /// Asks the window to close: Prostir quits (`Close` on the bus).
+    pub fn close(&self) {
+        self.closing.store(true, Ordering::Relaxed);
+        let tx = self.closed.lock().unwrap().take();
+        if let Some(tx) = tx {
+            let _ = tx.send(());
+        }
+        if let Some(ctx) = &*self.ctx.lock().unwrap() {
+            ctx.request_repaint();
+        }
     }
 
     #[cfg_attr(not(unix), allow(dead_code, reason = "asked over the session bus"))]
@@ -69,6 +101,11 @@ impl Window {
     /// the window the focus.
     fn present(&self, activation_token: &str) {
         self.presented.ask(activation_token);
+    }
+
+    /// Closes the window: Prostir quits, and the window goes with it.
+    fn close(&self) {
+        self.presented.close();
     }
 }
 
@@ -126,5 +163,31 @@ mod tests {
         // A window on the made-up service is a window of its own.
         let mock = crate::dbus::tests::connect(&bus);
         assert!(matches!(claim(&mock, MOCK_NAME).unwrap(), Start::First(_)));
+    }
+
+    /// Prostir quitting closes the window by its name, once.
+    #[test]
+    fn prostir_quitting_closes_the_window() {
+        let Some(bus) = crate::dbus::tests::bus() else {
+            return;
+        };
+        let window = crate::dbus::tests::connect(&bus);
+        let Start::First(presented) = claim(&window, NAME).unwrap() else {
+            panic!("the first window owns the name");
+        };
+        let closed = presented.when_closed();
+        assert!(!presented.closing());
+        let service = crate::dbus::tests::connect(&bus);
+        service
+            .call_method(Some(NAME), PATH, Some(INTERFACE), "Close", &())
+            .unwrap();
+        assert!(presented.closing());
+        assert!(closed.try_recv().is_ok());
+        // Asked again, it is closing still; told only once.
+        presented.close();
+        assert!(presented.closing());
+        assert!(closed.try_recv().is_err());
+        // Coming forward is no closing.
+        assert!(!presented.take());
     }
 }

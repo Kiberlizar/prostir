@@ -7,6 +7,7 @@ use eframe::egui::{self, Role};
 use egui_kittest::Harness;
 use egui_kittest::kittest::Queryable;
 use prostir_window::app::{CloseNote, Page, Started};
+use prostir_window::instance::Presented;
 use prostir_window::mock::{Mock, MockHandle};
 use prostir_window::portal::SystemScheme;
 use prostir_window::{App, Options};
@@ -38,6 +39,8 @@ pub struct Setup {
     pub size: egui::Vec2,
     /// The service is talked to on a thread of its own, as the window does.
     pub threaded: bool,
+    /// What Prostir and a second start ask of the window.
+    pub presented: Option<Presented>,
 }
 
 impl Default for Setup {
@@ -52,6 +55,7 @@ impl Default for Setup {
             close_note: None,
             size: SIZE,
             threaded: false,
+            presented: None,
         }
     }
 }
@@ -82,7 +86,7 @@ pub fn window(mock: Mock, setup: Setup) -> (Harness<'static, App>, MockHandle) {
                     *starts.lock().unwrap() += 1;
                     Ok(started)
                 }),
-                presented: None,
+                presented: setup.presented,
                 close_note: setup.close_note,
             },
         )

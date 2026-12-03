@@ -601,4 +601,7 @@ bus (one window per user: a second start calls `Present` on
 `io.github.prostir_app.Prostir.Settings1` of the first and quits). Prostir stays
 running while that name is on the bus, and a headset showing its pairing code then
 waits for the code to be typed in the window (`pairing.code_for`, `pairing_code`)
-instead of a dialog. `ctl watch` does not keep it running.
+instead of a dialog. `ctl watch` does not keep it running. As it quits (the tray's
+"Quit", `ctl quit`, the desktop session ending), Prostir calls `Close` on the same
+interface, so the window goes with it; a Prostir that crashed leaves the window open,
+saying Prostir is not running.
