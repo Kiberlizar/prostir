@@ -482,11 +482,12 @@ fn check(rects: &[(i32, i32, i32, i32)]) -> Result<()> {
 #[cfg(test)]
 pub mod tests {
     use super::*;
+    use zbus::zvariant::LE;
     use zbus::zvariant::serialized::{Context, Data};
-    use zbus::zvariant::{Endian, LE};
 
     /// A recorded `GetCurrentState` reply: `version/name`, as the body of a D-Bus
-    /// message (little endian), made by `scripts/check-gnome.sh record`.
+    /// message (little endian), recorded by `scripts/check-gnome.sh`
+    /// (`tests/env-matrix/inside/mutter_record.py`).
     pub fn fixture(name: &str) -> State {
         let path = format!(
             "{}/src/platform/linux/gnome/fixtures/{name}.bin",
@@ -494,7 +495,6 @@ pub mod tests {
         );
         let bytes = std::fs::read(&path).unwrap_or_else(|e| panic!("{path}: {e}"));
         let data = Data::new(bytes, Context::new_dbus(LE, 0));
-        let _: Endian = LE;
         let (raw, _): (RawState, _) = data.deserialize().expect(name);
         State::from_raw(raw)
     }

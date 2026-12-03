@@ -23,6 +23,9 @@ use zbus::message::Type;
 
 use super::bus::{DISPLAY_CONFIG, SCREEN_SAVER, SCREENCAST, SESSION, STREAM, wait_for};
 
+/// How many sessions being stopped by Prostir are kept, waiting for Mutter's word.
+const STOPPING_KEPT: usize = 32;
+
 /// How long after a session closed the lock still explains it.
 pub const LOCK_WITHIN: Duration = Duration::from_secs(2);
 
@@ -162,10 +165,15 @@ impl Events {
             .insert(path.to_owned(), Instant::now());
     }
 
-    /// Prostir stops session `path` itself: its closing is no news.
+    /// Prostir stops session `path` itself: its closing is no news. The newest few
+    /// are kept (a session Mutter closed already says nothing more).
     pub fn stopping(&self, path: &str) {
         if self.closed.lock().unwrap().remove(path).is_none() {
-            self.ours_stopping.lock().unwrap().push(path.to_owned());
+            let mut stopping = self.ours_stopping.lock().unwrap();
+            if stopping.len() >= STOPPING_KEPT {
+                stopping.remove(0);
+            }
+            stopping.push(path.to_owned());
         }
     }
 
