@@ -1109,8 +1109,9 @@ impl Selftest {
                 self.next(Phase::Open, now);
                 Act::OpenMenu
             }
-            Phase::Open if !self.palm_asked => {
-                // Once: the palm menu stays from here on.
+            Phase::Open if !self.palm_asked && in_phase >= MENU_FOR / 2 => {
+                // Once the menu had frames to open (an act waits for a frame drawn, and
+                // the next one asked replaces it): the palm menu stays from here on.
                 self.palm_asked = true;
                 Act::ShowPalm
             }
