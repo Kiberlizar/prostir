@@ -32,17 +32,20 @@ pc-limit-streams = Щонайбільше { $n } { $n ->
 ## src/ctl.rs
 
 pc-ctl-waiting-for-the-headset-asleep = Чекає на шолом (спить)
-pc-ctl-not-running-port = Не працює: порт
-pc-ctl-is-taken-by-another-program = зайнятий іншою програмою
+# $port (Number): the port Prostir listens on
+pc-ctl-port-taken = Не працює: порт { $port } зайнятий іншою програмою
 pc-ctl-not-running = Не працює
-pc-ctl-no-session-bus = Немає сеансової шини
+# $why: what the system said
+pc-ctl-no-session-bus = Немає сеансової шини: { $why }
 pc-ctl-prostir-is-not-running = Prostir не працює
 pc-ctl-no-answer-in-time = Немає відповіді вчасно
-pc-ctl-whole-desktop = { " (уся стільниця)" }
-pc-ctl-saved = Збережено:
-pc-ctl-added-id = Додано, номер
-pc-ctl-pairing-is-open-for = Сполучення відкрите ще
-pc-ctl-s = с
+# $path: the file the picture is in
+pc-ctl-saved-whole = Збережено: { $path } (уся стільниця)
+pc-ctl-saved = Збережено: { $path }
+# $id (Number): the new monitor's id
+pc-ctl-added-id = Додано, номер { $id }
+# $n (Number): seconds left
+pc-ctl-pairing-is-open-for = Сполучення відкрите ще { $n } с
 pc-ctl-done = Зроблено
 pc-ctl-yes = так
 pc-ctl-no = ні
@@ -51,43 +54,63 @@ pc-ctl-unknown = невідомо
 pc-ctl-not-available = недоступно
 pc-ctl-on = увімкнено
 pc-ctl-off = вимкнено
-pc-ctl-taken-off = , знято
-pc-ctl-connected = Підключено
-pc-ctl-monitors = моніторів
-pc-ctl-waiting-for-the-headset-monitors = Чекає на шолом, монітори лишаються
+# $name: the headset's name, $via: USB or Wi-Fi, $n (Number): its virtual monitors
+pc-ctl-connected = Підключено: { $name } ({ $via }), моніторів: { $n }
+pc-ctl-connected-taken-off = Підключено: { $name } ({ $via }, знято), моніторів: { $n }
+# $n (Number): the virtual monitors kept
+pc-ctl-waiting-for-the-headset-monitors = Чекає на шолом, монітори лишаються: { $n }
 pc-ctl-waiting-for-a-headset = Чекає на шолом
-pc-ctl-power-saving-is-on-for-this = На Wi-Fi цього ПК увімкнено енергозбереження
-pc-ctl-it-can-hold-the-picture-back = воно може затримувати картинку на десятки мс. Допоможе кабель або `nmcli connection modify <з'єднання> 802-11-wireless.powersave 2`
+# $interface: the network interface, like wlp3s0
+pc-ctl-power-saving-is-on-for-this = На Wi-Fi цього ПК ({ $interface }) увімкнено енергозбереження: воно може затримувати картинку на десятки мс. Допоможе кабель або `nmcli connection modify <з'єднання> 802-11-wireless.powersave 2`
 pc-ctl-monitor = монітор
 pc-ctl-pc-display = екран ПК
 pc-ctl-window = вікно
-pc-ctl-starting = запускається
-pc-ctl-running = працює
-pc-ctl-failed = не вдалося
-pc-ctl-not-connected = не під'єднано
-pc-ctl-paused = на паузі
-pc-ctl-kept-for-the-headset = чекає на шолом
-pc-ctl-shown = , показано
-pc-ctl-hidden = , приховано
-pc-ctl-primary = , головний
-pc-ctl-frames-s = кадрів/с
-pc-ctl-repeated = повторених
-pc-ctl-mbit-s = Мбіт/с
-pc-ctl-encoder = кодування
-pc-ctl-ms = мс
-pc-ctl-max = макс.
-pc-ctl-guest = гість
-pc-ctl-main = головний
-pc-ctl-connected-2 = , підключено
-pc-ctl-input-allowed = , миша й клавіатура
+# The state of a display in `monitor list`.
+# $state: starting, running, failed, absent, kept, paused or other
+# $shown: yes or no for a display of the PC, none for any other
+# $primary: yes or no
+pc-ctl-display-state = { $state ->
+    [starting] запускається
+    [running] працює
+    [failed] не вдалося
+    [absent] не під'єднано
+    [kept] чекає на шолом
+    [paused] на паузі
+   *[other] { "" }
+}{ $shown ->
+    [yes] , показано
+    [no] , приховано
+   *[none] { "" }
+}{ $primary ->
+    [yes] , головний
+   *[no] { "" }
+}
+# What a display's encoder made, in `monitor list`; each a number with one decimal.
+# $fps: frames a second, $repeats: of them repeated, $mbit: the bitrate, $encode: the time to encode a frame, $max: the longest
+pc-ctl-stats = { $fps } кадрів/с ({ $repeats } повторених), { $mbit } Мбіт/с, кодування { $encode } мс (макс. { $max })
+# A headset in `headsets`.
+# $role: guest or main, $input: yes or no (the mouse and keyboard are allowed), $connected: yes or no
+pc-ctl-headset-state = { $role ->
+    [guest] гість
+   *[main] головний
+}{ $input ->
+    [yes] , миша й клавіатура
+   *[no] { "" }
+}{ $connected ->
+    [yes] , підключено
+   *[no] { "" }
+}
 pc-ctl-prostir-is-not-running-waiting = Prostir не працює, чекаю
 pc-ctl-prostir-is-running = Prostir працює
-pc-ctl-headset-connected = Шолом підключився:
-pc-ctl-headset-disconnected = Шолом відключився:
-pc-ctl-headset-put-on = Шолом вдягнули:
-pc-ctl-headset-taken-off = Шолом зняли:
+# $name: the headset's name, $headset: its key, $via: how it connected
+pc-ctl-headset-connected = Шолом підключився: { $name } ({ $headset }, { $via })
+# $headset: its key, $reason: why it left
+pc-ctl-headset-disconnected = Шолом відключився: { $headset } ({ $reason })
+pc-ctl-headset-put-on = Шолом вдягнули: { $headset }
+pc-ctl-headset-taken-off = Шолом зняли: { $headset }
 pc-ctl-prostir-did-not-come-on-the = Prostir не з'явився на шині вчасно
-pc-ctl-prostir-ended-before-it-started = Prostir завершився, не запустившись
+# $how: how it ended, like exit status: 1
+pc-ctl-prostir-ended-before-it-started = Prostir завершився, не запустившись ({ $how })
 
 ## src/control.rs
 
@@ -186,8 +209,14 @@ pc-local-api-prostir-is-quitting = Prostir завершує роботу
 
 ## src/local.rs
 
-pc-local-a-profile-s-name-is-too = Назва профілю задовга, байтів щонайбільше:
-pc-local-the-command-does-not-fit = Команда не годиться
+# $max (Number): the longest name, in bytes
+pc-local-a-profile-s-name-is-too = Назва профілю задовга: щонайбільше { $max } { $max ->
+    [one] байт
+    [few] байти
+   *[many] байтів
+}
+# $why: what the encoder of the command said
+pc-local-the-command-does-not-fit = Команда не годиться: { $why }
 pc-local-it-did-not-work = Не вдалося
 pc-local-no-headset-is-connected = Шолом не підключено
 pc-local-commands-from-the-pc-go-to = Команди з ПК виконує лише головний шолом, а підключено гостя
@@ -201,14 +230,15 @@ pc-local-the-headset-microphone-is-switched = Мікрофон шолома вм
 pc-local-monitors-are-placed-while-they-are = Монітори розставляються, поки вони є на стільниці
 pc-local-the-headset-s-volume-is-changed = Гучність шолома змінюється, поки він підключений
 pc-local-this-headset-s-volume-is-not = Гучність цього шолома з ПК не змінюється: лише його кнопками
-pc-local-no-paired-headset = Немає сполученого шолома
+# $which: the key or name that was asked for
+pc-local-no-paired-headset = Немає сполученого шолома: { $which }
 pc-local-several-headsets-have-this-name-give = Так названо кілька шоломів: назвіть ключем
 pc-local-access-line-mistyped = Рядок access цього шолома в settings.txt має помилку: спершу виправте його
 pc-local-the-headset-s-system-does-not = Система шолома не дозволяє записувати мікрофон
-pc-local-process = процес
-pc-local-prostir-is-already-running = Prostir уже працює
-pc-local-but-not-on-this-session-bus = , але не на цій сеансовій шині: його вікно відкривається з сеансу, де його запущено
-pc-local-this-prostir-was-started-by-another = цей Prostir запустив інший, який не знайшов запущеного: цей не запускає ще один
+# $pid (Number): the program's process number
+pc-local-prostir-is-already-running-pid = Prostir уже працює (процес { $pid }), але не на цій сеансовій шині: його вікно відкривається з сеансу, де його запущено
+pc-local-prostir-is-already-running = Prostir уже працює, але не на цій сеансовій шині: його вікно відкривається з сеансу, де його запущено
+pc-local-this-prostir-was-started-by-another = Цей Prostir запустив інший, який не знайшов запущеного: цей не запускає ще один
 pc-local-the-headset-does-not-show-its-arrangement = Шолом не показує свою розстановку на ПК
 pc-local-give-both-angles-or-neither = Вкажіть обидва кути, убік і вгору, або жодного
 pc-local-an-angle-is-out-of-range = Кут убік має бути в межах 180 градусів в обидва боки, кут угору чи вниз у межах 90
@@ -280,7 +310,8 @@ pc-wake-to-pair-it-choose-pair-a = Щоб сполучити, виберіть �
 pc-errors-the-pc-cannot-do-this = ПК цього не вміє
 pc-errors-this-headset-is-not-allowed-to = Цьому шолому це не дозволено
 pc-errors-no-such-display = Такого екрана немає
-pc-errors-the-pc-does-not-make-a = ПК не створює монітор
+# $w, $h (Number): the size in pixels, $scale (Number): the scale in percent
+pc-errors-the-pc-does-not-make-a = ПК не створює монітор { $w }x{ $h } { $scale }%
 pc-errors-the-last-monitor-cannot-be-removed = Останній монітор прибрати не можна
 pc-errors-no-active-window-on-the-pc = Немає активного вікна на ПК
 pc-errors-the-pc-s-desktop-did-not = Стільниця ПК цього не зробила

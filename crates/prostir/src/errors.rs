@@ -89,11 +89,10 @@ impl std::fmt::Display for UserError {
                 };
                 f.write_str(&crate::i18n::count(id, *max))
             }
-            Self::BadSize { w, h, scale } => write!(
-                f,
-                "{} {w}x{h} {scale}%",
-                t("pc-errors-the-pc-does-not-make-a")
-            ),
+            Self::BadSize { w, h, scale } => f.write_str(&crate::i18n::f(
+                "pc-errors-the-pc-does-not-make-a",
+                &[("w", (*w).into()), ("h", (*h).into()), ("scale", (*scale).into())],
+            )),
             Self::LastDisplay => f.write_str(t("pc-errors-the-last-monitor-cannot-be-removed")),
             Self::NoWindow => f.write_str(t("pc-errors-no-active-window-on-the-pc")),
             Self::Desktop => f.write_str(t("pc-errors-the-pc-s-desktop-did-not")),

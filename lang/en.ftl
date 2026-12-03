@@ -41,17 +41,20 @@ pc-limit-streams = At most { $n } { $n ->
 ## src/ctl.rs
 
 pc-ctl-waiting-for-the-headset-asleep = Waiting for the headset (asleep)
-pc-ctl-not-running-port = Not running: port
-pc-ctl-is-taken-by-another-program = is taken by another program
+# $port (Number): the port Prostir listens on
+pc-ctl-port-taken = Not running: port { $port } is taken by another program
 pc-ctl-not-running = Not running
-pc-ctl-no-session-bus = No session bus
+# $why: what the system said
+pc-ctl-no-session-bus = No session bus: { $why }
 pc-ctl-prostir-is-not-running = Prostir is not running
 pc-ctl-no-answer-in-time = No answer in time
-pc-ctl-whole-desktop = { " (whole desktop)" }
-pc-ctl-saved = Saved:
-pc-ctl-added-id = Added, id
-pc-ctl-pairing-is-open-for = Pairing is open for
-pc-ctl-s = s
+# $path: the file the picture is in
+pc-ctl-saved-whole = Saved: { $path } (whole desktop)
+pc-ctl-saved = Saved: { $path }
+# $id (Number): the new monitor's id
+pc-ctl-added-id = Added, id { $id }
+# $n (Number): seconds left
+pc-ctl-pairing-is-open-for = Pairing is open for { $n } s
 pc-ctl-done = Done
 pc-ctl-yes = yes
 pc-ctl-no = no
@@ -60,43 +63,63 @@ pc-ctl-unknown = unknown
 pc-ctl-not-available = not available
 pc-ctl-on = on
 pc-ctl-off = off
-pc-ctl-taken-off = , taken off
-pc-ctl-connected = Connected:
-pc-ctl-monitors = monitors
-pc-ctl-waiting-for-the-headset-monitors = Waiting for the headset, monitors kept
+# $name: the headset's name, $via: USB or Wi-Fi, $n (Number): its virtual monitors
+pc-ctl-connected = Connected: { $name } ({ $via }), monitors: { $n }
+pc-ctl-connected-taken-off = Connected: { $name } ({ $via }, taken off), monitors: { $n }
+# $n (Number): the virtual monitors kept
+pc-ctl-waiting-for-the-headset-monitors = Waiting for the headset, monitors kept: { $n }
 pc-ctl-waiting-for-a-headset = Waiting for a headset
-pc-ctl-power-saving-is-on-for-this = Power saving is on for this PC's Wi-Fi
-pc-ctl-it-can-hold-the-picture-back = it can hold the picture back by tens of ms. A cable helps, or `nmcli connection modify <connection> 802-11-wireless.powersave 2`
+# $interface: the network interface, like wlp3s0
+pc-ctl-power-saving-is-on-for-this = Power saving is on for this PC's Wi-Fi ({ $interface }): it can hold the picture back by tens of ms. A cable helps, or `nmcli connection modify <connection> 802-11-wireless.powersave 2`
 pc-ctl-monitor = monitor
 pc-ctl-pc-display = PC display
 pc-ctl-window = window
-pc-ctl-starting = starting
-pc-ctl-running = running
-pc-ctl-failed = failed
-pc-ctl-not-connected = not connected
-pc-ctl-paused = paused
-pc-ctl-kept-for-the-headset = kept for the headset
-pc-ctl-shown = , shown
-pc-ctl-hidden = , hidden
-pc-ctl-primary = , primary
-pc-ctl-frames-s = frames/s
-pc-ctl-repeated = repeated
-pc-ctl-mbit-s = Mbit/s
-pc-ctl-encoder = encoder
-pc-ctl-ms = ms
-pc-ctl-max = max
-pc-ctl-guest = guest
-pc-ctl-main = main
-pc-ctl-connected-2 = , connected
-pc-ctl-input-allowed = , mouse and keyboard
+# The state of a display in `monitor list`.
+# $state: starting, running, failed, absent, kept, paused or other
+# $shown: yes or no for a display of the PC, none for any other
+# $primary: yes or no
+pc-ctl-display-state = { $state ->
+    [starting] starting
+    [running] running
+    [failed] failed
+    [absent] not connected
+    [kept] kept for the headset
+    [paused] paused
+   *[other] { "" }
+}{ $shown ->
+    [yes] , shown
+    [no] , hidden
+   *[none] { "" }
+}{ $primary ->
+    [yes] , primary
+   *[no] { "" }
+}
+# What a display's encoder made, in `monitor list`; each a number with one decimal.
+# $fps: frames a second, $repeats: of them repeated, $mbit: the bitrate, $encode: the time to encode a frame, $max: the longest
+pc-ctl-stats = { $fps } frames/s ({ $repeats } repeated), { $mbit } Mbit/s, encoder { $encode } ms (max { $max })
+# A headset in `headsets`.
+# $role: guest or main, $input: yes or no (the mouse and keyboard are allowed), $connected: yes or no
+pc-ctl-headset-state = { $role ->
+    [guest] guest
+   *[main] main
+}{ $input ->
+    [yes] , mouse and keyboard
+   *[no] { "" }
+}{ $connected ->
+    [yes] , connected
+   *[no] { "" }
+}
 pc-ctl-prostir-is-not-running-waiting = Prostir is not running, waiting
 pc-ctl-prostir-is-running = Prostir is running
-pc-ctl-headset-connected = Headset connected:
-pc-ctl-headset-disconnected = Headset disconnected:
-pc-ctl-headset-put-on = Headset put on:
-pc-ctl-headset-taken-off = Headset taken off:
+# $name: the headset's name, $headset: its key, $via: how it connected
+pc-ctl-headset-connected = Headset connected: { $name } ({ $headset }, { $via })
+# $headset: its key, $reason: why it left
+pc-ctl-headset-disconnected = Headset disconnected: { $headset } ({ $reason })
+pc-ctl-headset-put-on = Headset put on: { $headset }
+pc-ctl-headset-taken-off = Headset taken off: { $headset }
 pc-ctl-prostir-did-not-come-on-the = Prostir did not come on the bus in time
-pc-ctl-prostir-ended-before-it-started = Prostir ended before it started
+# $how: how it ended, like exit status: 1
+pc-ctl-prostir-ended-before-it-started = Prostir ended before it started ({ $how })
 
 ## src/control.rs
 
@@ -195,8 +218,13 @@ pc-local-api-prostir-is-quitting = Prostir is quitting
 
 ## src/local.rs
 
-pc-local-a-profile-s-name-is-too = A profile's name is too long, bytes at most:
-pc-local-the-command-does-not-fit = The command does not fit
+# $max (Number): the longest name, in bytes
+pc-local-a-profile-s-name-is-too = A profile's name is too long: { $max } { $max ->
+    [one] byte
+   *[other] bytes
+} at most
+# $why: what the encoder of the command said
+pc-local-the-command-does-not-fit = The command does not fit: { $why }
 pc-local-it-did-not-work = It did not work
 pc-local-no-headset-is-connected = No headset is connected
 pc-local-commands-from-the-pc-go-to = Commands from the PC go to the main headset; a guest is connected
@@ -210,14 +238,15 @@ pc-local-the-headset-microphone-is-switched = The headset microphone is switched
 pc-local-monitors-are-placed-while-they-are = Monitors are placed while they are on the desktop
 pc-local-the-headset-s-volume-is-changed = The headset's volume is changed while it is connected
 pc-local-this-headset-s-volume-is-not = This headset's volume is not changed from the PC, only with its buttons
-pc-local-no-paired-headset = No paired headset
+# $which: the key or name that was asked for
+pc-local-no-paired-headset = No paired headset: { $which }
 pc-local-several-headsets-have-this-name-give = Several headsets have this name: give its key
 pc-local-access-line-mistyped = This headset's access line in settings.txt has a mistake: correct it first
 pc-local-the-headset-s-system-does-not = The headset's system does not let it record its microphone
-pc-local-process = process
-pc-local-prostir-is-already-running = Prostir is already running
-pc-local-but-not-on-this-session-bus = , but not on this session bus: its window opens from the session it was started in
-pc-local-this-prostir-was-started-by-another = this Prostir was started by another one, which found none running: it starts no other
+# $pid (Number): the program's process number
+pc-local-prostir-is-already-running-pid = Prostir is already running (process { $pid }), but not on this session bus: its window opens from the session it was started in
+pc-local-prostir-is-already-running = Prostir is already running, but not on this session bus: its window opens from the session it was started in
+pc-local-this-prostir-was-started-by-another = This Prostir was started by another one, which found none running: it starts no other
 pc-local-the-headset-does-not-show-its-arrangement = The headset does not show its arrangement to the PC
 pc-local-give-both-angles-or-neither = Give both angles, across and up, or neither
 pc-local-an-angle-is-out-of-range = The angle across is within 180 degrees either way, the angle up within 90
@@ -289,7 +318,8 @@ pc-wake-to-pair-it-choose-pair-a = To pair it, choose "Pair a new headset" in th
 pc-errors-the-pc-cannot-do-this = The PC cannot do this
 pc-errors-this-headset-is-not-allowed-to = This headset is not allowed to do this
 pc-errors-no-such-display = No such display
-pc-errors-the-pc-does-not-make-a = The PC does not make a monitor of
+# $w, $h (Number): the size in pixels, $scale (Number): the scale in percent
+pc-errors-the-pc-does-not-make-a = The PC does not make a monitor of { $w }x{ $h } { $scale }%
 pc-errors-the-last-monitor-cannot-be-removed = The last monitor cannot be removed
 pc-errors-no-active-window-on-the-pc = No active window on the PC
 pc-errors-the-pc-s-desktop-did-not = The PC's desktop did not do it

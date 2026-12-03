@@ -526,12 +526,15 @@ fn state_for_people() {
     assert_eq!(code, DONE);
     assert_eq!(out.trim(), t("pc-ctl-waiting-for-a-headset"));
     let (_, out, _) = ctl("monitor list", &client);
-    let line = format!(
-        "103\tProstir-1\t{}\t640x360 100%\t{}{}",
-        t("pc-ctl-monitor"),
-        t("pc-ctl-running"),
-        t("pc-ctl-primary")
+    let state = crate::i18n::f(
+        "pc-ctl-display-state",
+        &[
+            ("state", "running".into()),
+            ("shown", "none".into()),
+            ("primary", "yes".into()),
+        ],
     );
+    let line = format!("103\tProstir-1\t{}\t640x360 100%\t{state}", t("pc-ctl-monitor"));
     assert_eq!(out.trim(), line);
     let (_, out, _) = ctl("autostart status --json", &client);
     assert_eq!(out.trim(), r#"{"autostart":null,"revision":5}"#);

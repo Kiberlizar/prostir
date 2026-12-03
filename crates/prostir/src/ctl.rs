@@ -13,7 +13,7 @@ use std::time::Duration;
 use crate::api::{
     self, Answer, ApiError, CALL_SECONDS, CodecChoice, DisplayState, Failure, Request, State,
 };
-use crate::i18n::t;
+use crate::i18n::{self, t};
 
 /// Done.
 pub const DONE: i32 = 0;
@@ -522,13 +522,8 @@ pub fn run(
                     } else if asleep {
                         let _ = writeln!(io.out, "{}", t("pc-ctl-waiting-for-the-headset-asleep"));
                     } else if taken {
-                        let _ = writeln!(
-                            io.out,
-                            "{} {} {}",
-                            t("pc-ctl-not-running-port"),
-                            prostir_proto::TCP_PORT,
-                            t("pc-ctl-is-taken-by-another-program")
-                        );
+                        let port = [("port", prostir_proto::TCP_PORT.into())];
+                        let _ = writeln!(io.out, "{}", i18n::f("pc-ctl-port-taken", &port));
                     } else {
                         let _ = writeln!(io.out, "{}", t("pc-ctl-not-running"));
                     }
@@ -569,7 +564,7 @@ pub fn what_failed(e: &ClientError, for_headset: bool) -> (i32, &'static str, St
         ClientError::NoBus(why) => (
             NOT_RUNNING,
             "NoBus",
-            format!("{}: {why}", t("pc-ctl-no-session-bus")),
+            i18n::f("pc-ctl-no-session-bus", &[("why", why.as_str().into())]),
         ),
         ClientError::NotRunning => (
             NOT_RUNNING,
@@ -605,20 +600,16 @@ fn error_json(name: &str, text: &str, running: Option<bool>) -> serde_json::Valu
 /// The line for people when a request was done.
 fn done_line(answer: &Answer) -> String {
     if let Some(path) = &answer.path {
-        let whole = if answer.whole == Some(true) {
-            t("pc-ctl-whole-desktop")
+        let id = if answer.whole == Some(true) {
+            "pc-ctl-saved-whole"
         } else {
-            ""
+            "pc-ctl-saved"
         };
-        return format!("{} {path}{whole}", t("pc-ctl-saved"));
+        return i18n::f(id, &[("path", path.as_str().into())]);
     }
     match (answer.id, answer.seconds_left) {
-        (Some(id), _) => format!("{} {id}", t("pc-ctl-added-id")),
-        (_, Some(left)) => format!(
-            "{} {left} {}",
-            t("pc-ctl-pairing-is-open-for"),
-            t("pc-ctl-s")
-        ),
+        (Some(id), _) => i18n::f("pc-ctl-added-id", &[("id", id.into())]),
+        (_, Some(left)) => i18n::f("pc-ctl-pairing-is-open-for", &[("n", left.into())]),
         _ => t("pc-ctl-done").to_owned(),
     }
 }
@@ -717,21 +708,23 @@ pub fn status_line(state: &State) -> String {
                 api::Via::Usb => "USB",
                 _ => "Wi-Fi",
             };
-            let worn = if session.worn {
-                ""
+            let id = if session.worn {
+                "pc-ctl-connected"
             } else {
-                t("pc-ctl-taken-off")
+                "pc-ctl-connected-taken-off"
             };
-            format!(
-                "{} {} ({via}{worn}), {}: {monitors}",
-                t("pc-ctl-connected"),
-                headset.name,
-                t("pc-ctl-monitors"),
+            i18n::f(
+                id,
+                &[
+                    ("name", headset.name.as_str().into()),
+                    ("via", via.into()),
+                    ("n", monitors.into()),
+                ],
             )
         }
-        (None, api::Phase::Lingering) => format!(
-            "{}: {monitors}",
-            t("pc-ctl-waiting-for-the-headset-monitors")
+        (None, api::Phase::Lingering) => i18n::f(
+            "pc-ctl-waiting-for-the-headset-monitors",
+            &[("n", monitors.into())],
         ),
         _ => t("pc-ctl-waiting-for-a-headset").to_owned(),
     }
@@ -739,11 +732,9 @@ pub fn status_line(state: &State) -> String {
 
 /// The PC's Wi-Fi with power saving on, and what helps.
 fn wifi_line(w: &api::Wifi) -> String {
-    format!(
-        "{} ({}): {}",
-        t("pc-ctl-power-saving-is-on-for-this"),
-        w.interface,
-        t("pc-ctl-it-can-hold-the-picture-back")
+    i18n::f(
+        "pc-ctl-power-saving-is-on-for-this",
+        &[("interface", w.interface.as_str().into())],
     )
 }
 
@@ -754,29 +745,38 @@ fn display_line(d: &api::Display, primary: Option<u32>) -> String {
         api::DisplayKind::Window => t("pc-ctl-window"),
         api::DisplayKind::Other => "",
     };
-    let state = match d.state {
-        DisplayState::Starting => t("pc-ctl-starting"),
-        DisplayState::Running => t("pc-ctl-running"),
-        DisplayState::Failed => t("pc-ctl-failed"),
-        DisplayState::Absent => t("pc-ctl-not-connected"),
-        DisplayState::Kept => t("pc-ctl-kept-for-the-headset"),
-        DisplayState::Paused => t("pc-ctl-paused"),
-        DisplayState::Other => "",
-    };
+    let yes_no = |yes: bool| if yes { "yes" } else { "no" };
+    let state = i18n::f(
+        "pc-ctl-display-state",
+        &[
+            (
+                "state",
+                match d.state {
+                    DisplayState::Starting => "starting",
+                    DisplayState::Running => "running",
+                    DisplayState::Failed => "failed",
+                    DisplayState::Absent => "absent",
+                    DisplayState::Kept => "kept",
+                    DisplayState::Paused => "paused",
+                    DisplayState::Other => "other",
+                }
+                .into(),
+            ),
+            (
+                "shown",
+                match d.kind {
+                    api::DisplayKind::Physical => yes_no(d.shown),
+                    _ => "none",
+                }
+                .into(),
+            ),
+            ("primary", yes_no(primary == Some(d.id)).into()),
+        ],
+    );
     let mut line = format!(
         "{}\t{}\t{kind}\t{}x{} {}%\t{state}",
         d.id, d.name, d.mode.w, d.mode.h, d.mode.scale
     );
-    if d.kind == api::DisplayKind::Physical {
-        line.push_str(if d.shown {
-            t("pc-ctl-shown")
-        } else {
-            t("pc-ctl-hidden")
-        });
-    }
-    if primary == Some(d.id) {
-        line.push_str(t("pc-ctl-primary"));
-    }
     if let Some(f) = &d.failure {
         let _ = write!(line, ": {}", f.text);
     }
@@ -787,38 +787,34 @@ fn display_line(d: &api::Display, primary: Option<u32>) -> String {
 /// encoder 4.3 ms (max 9.1)`.
 fn stats_line(s: &api::StreamStats) -> String {
     let secs = (f64::from(s.window_ms) / 1e3).max(1e-3);
-    format!(
-        "{:.1} {} ({:.1} {}), {:.1} {}, {} {:.1} {} ({} {:.1})",
-        f64::from(s.frames) / secs,
-        t("pc-ctl-frames-s"),
-        f64::from(s.repeats) / secs,
-        t("pc-ctl-repeated"),
-        s.bytes as f64 * 8.0 / secs / 1e6,
-        t("pc-ctl-mbit-s"),
-        t("pc-ctl-encoder"),
-        f64::from(s.encode_us_avg) / 1e3,
-        t("pc-ctl-ms"),
-        t("pc-ctl-max"),
-        f64::from(s.encode_us_max) / 1e3,
+    let one = |n: f64| format!("{n:.1}").into();
+    i18n::f(
+        "pc-ctl-stats",
+        &[
+            ("fps", one(f64::from(s.frames) / secs)),
+            ("repeats", one(f64::from(s.repeats) / secs)),
+            ("mbit", one(s.bytes as f64 * 8.0 / secs / 1e6)),
+            ("encode", one(f64::from(s.encode_us_avg) / 1e3)),
+            ("max", one(f64::from(s.encode_us_max) / 1e3)),
+        ],
     )
 }
 
 fn headset_line(h: &api::Headset) -> String {
+    let yes_no = |yes: bool| if yes { "yes" } else { "no" };
     let role = match h.role {
-        api::Role::Guest => t("pc-ctl-guest"),
-        _ => t("pc-ctl-main"),
+        api::Role::Guest => "guest",
+        _ => "main",
     };
-    let connected = if h.session.is_some() {
-        t("pc-ctl-connected-2")
-    } else {
-        ""
-    };
-    let input = if h.rights.iter().any(|r| r == "input") {
-        t("pc-ctl-input-allowed")
-    } else {
-        ""
-    };
-    format!("{}\t{}\t{role}{input}{connected}", h.key, h.name)
+    let state = i18n::f(
+        "pc-ctl-headset-state",
+        &[
+            ("role", role.into()),
+            ("input", yes_no(h.rights.iter().any(|r| r == "input")).into()),
+            ("connected", yes_no(h.session.is_some()).into()),
+        ],
+    );
+    format!("{}\t{}\t{state}", h.key, h.name)
 }
 
 /// `watch`: a line for each event and each change of what `status` says, until
@@ -885,23 +881,28 @@ fn state_line(revision: u32, text: &str, json: bool, said: &mut String) -> Optio
 
 fn event_line(event: &api::Event) -> Option<String> {
     Some(match event {
-        api::Event::HeadsetConnected { headset, name, via } => format!(
-            "{} {name} ({headset}, {})",
-            t("pc-ctl-headset-connected"),
-            via.name()
+        api::Event::HeadsetConnected { headset, name, via } => i18n::f(
+            "pc-ctl-headset-connected",
+            &[
+                ("name", name.as_str().into()),
+                ("headset", headset.as_str().into()),
+                ("via", via.name().into()),
+            ],
         ),
-        api::Event::HeadsetDisconnected { headset, reason } => format!(
-            "{} {headset} ({})",
-            t("pc-ctl-headset-disconnected"),
-            reason.name()
+        api::Event::HeadsetDisconnected { headset, reason } => i18n::f(
+            "pc-ctl-headset-disconnected",
+            &[
+                ("headset", headset.as_str().into()),
+                ("reason", reason.name().into()),
+            ],
         ),
-        api::Event::HeadsetWorn { headset, worn } => format!(
-            "{} {headset}",
+        api::Event::HeadsetWorn { headset, worn } => i18n::f(
             if *worn {
-                t("pc-ctl-headset-put-on")
+                "pc-ctl-headset-put-on"
             } else {
-                t("pc-ctl-headset-taken-off")
-            }
+                "pc-ctl-headset-taken-off"
+            },
+            &[("headset", headset.as_str().into())],
         ),
         api::Event::Other => return None,
     })
@@ -954,9 +955,10 @@ pub fn open(client: &dyn CtlClient, wake: &dyn Fn() -> std::io::Result<Woken>) -
                 return TIMED_OUT;
             }
             if let Some(how) = ended {
+                let how = [("how", how.into())];
                 eprintln!(
-                    "prostir: {} ({how})",
-                    t("pc-ctl-prostir-ended-before-it-started")
+                    "prostir: {}",
+                    i18n::f("pc-ctl-prostir-ended-before-it-started", &how)
                 );
                 return NOT_RUNNING;
             }
