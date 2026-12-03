@@ -81,8 +81,10 @@ struct Kept {
     /// The wall clock for the menu, and when it was read.
     wall: Option<Moment>,
     wall_read: Option<Instant>,
-    /// What the selftest asked for, done in the next frame drawn.
+    /// What the selftest asked for, done in the next frame drawn; and whether it holds
+    /// the palm menu up.
     selftest_act: Act,
+    selftest_palm: bool,
     allocations: crate::alloc_count::Tally,
     /// The person's keyboard as the runtime tracks it (step 8.7).
     keyboard: meta::keyboard::Tracker,
@@ -182,6 +184,7 @@ fn run(app: &AndroidApp, mut test: Option<&mut Selftest>) -> Result<()> {
         wall: None,
         wall_read: None,
         selftest_act: Act::Nothing,
+        selftest_palm: false,
         allocations: crate::alloc_count::Tally::default(),
         keyboard: meta::keyboard::Tracker::new(shell.session),
         floor_due: Some(xr::Time::from_nanos(0)),
@@ -269,12 +272,21 @@ fn run(app: &AndroidApp, mut test: Option<&mut Selftest>) -> Result<()> {
         shell.apply(now);
 
         // What the selftest asks for, as the menu would do it.
-        acts::act(&mut shell, now, &mut kept.selftest_act, test.as_deref_mut());
+        acts::act(
+            &mut shell,
+            now,
+            &mut kept.selftest_act,
+            &mut kept.selftest_palm,
+            test.as_deref_mut(),
+        );
 
         // The palm menu, the menu button and "Line up"; then the palm menu's picture is
         // pointed at with the model as it is now.
         let panels = &mut stage.pictures.panels;
         kept.hands.buttons(now, &input, &mut shell.model);
+        if kept.selftest_palm {
+            acts::hold_palm(&mut shell, &input);
+        }
         shell.apply(now);
         let rev = Some(shell.model.rev());
         if shell.model.world().wrist().is_some() && rev != panels.palm_rev {
@@ -314,7 +326,7 @@ fn run(app: &AndroidApp, mut test: Option<&mut Selftest>) -> Result<()> {
                 time.as_nanos(),
                 Duration::from_nanos(state.predicted_display_period.as_nanos().max(0) as u64),
                 menu_drawn,
-                layers_wanted,
+                (layers_wanted, kept.buffers.plan.hidden_ids().len()),
             );
         }
         kept.allocations.frame();

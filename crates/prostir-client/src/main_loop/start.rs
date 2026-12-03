@@ -288,7 +288,7 @@ pub fn start<'s>(
     controls.hands_enabled = settings.hands == HandMode::Control;
 
     let format = xrutil::color_format(session);
-    let pictures = Pictures::new(Gpu {
+    let mut pictures = Pictures::new(Gpu {
         session,
         gl,
         format,
@@ -306,6 +306,17 @@ pub fn start<'s>(
     let mut overlay = Overlay::new(gl, instance, system, session, format)
         .inspect_err(|e| warn!("hand/ray overlay unavailable: {e:#}"))
         .ok();
+    // Without it, the pointer dots still show, each a layer of its own.
+    if overlay.is_none() {
+        let gpu = Gpu {
+            session,
+            gl,
+            format,
+        };
+        if let Err(e) = pictures.own_dots(gpu) {
+            warn!("pointer dots unavailable: {e:#}");
+        }
+    }
     // The hands as the runtime models them, once (step 8.6).
     if let Some(ov) = overlay.as_mut() {
         Models::hands(xr, hand_trackers.as_ref(), ov);

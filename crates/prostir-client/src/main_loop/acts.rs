@@ -2,13 +2,25 @@
 
 use std::time::Instant;
 
+use glam::Vec3;
+
 use super::shell::Shell;
 use super::{Act, Selftest};
 use crate::app::{self, Event};
+use crate::interaction::{FrameInput, Head, Scene as _};
+use crate::layout::{Placement, facing};
 use crate::ui::{Action, Tab};
+use crate::world::WRIST_MENU_WIDTH;
 
-/// Does what `asked` says (asked in the last pass) at `now`, and forgets it.
-pub fn act(shell: &mut Shell<'_>, now: Instant, asked: &mut Act, test: Option<&mut Selftest>) {
+/// Does what `asked` says (asked in the last pass) at `now`, and forgets it; `palm`:
+/// the palm menu is held up from now on (see [`hold_palm`]).
+pub fn act(
+    shell: &mut Shell<'_>,
+    now: Instant,
+    asked: &mut Act,
+    palm: &mut bool,
+    test: Option<&mut Selftest>,
+) {
     match std::mem::replace(asked, Act::Nothing) {
         Act::MoveMonitor => {
             if let Some(&(id, _, _)) = shell.model.world().monitors().first() {
@@ -41,6 +53,7 @@ pub fn act(shell: &mut Shell<'_>, now: Instant, asked: &mut Act, test: Option<&m
             }
         }
         Act::CloseMenu => shell.handle(now, Event::Menu(Action::Close, app::By::Elsewhere)),
+        Act::ShowPalm => *palm = true,
         Act::AddMonitor(width, height) => {
             let add = Action::Add { width, height };
             shell.handle(now, Event::Menu(add, app::By::Elsewhere));
@@ -64,4 +77,22 @@ pub fn act(shell: &mut Shell<'_>, now: Instant, asked: &mut Act, test: Option<&m
         }
         Act::Nothing | Act::Finish => {}
     }
+}
+
+/// The palm menu shown as a hand held up in front of the head would show it, for the
+/// selftest, which has no hand: set again each frame after the hands set theirs.
+pub fn hold_palm(shell: &mut Shell<'_>, input: &FrameInput) {
+    let Some(Head {
+        position, forward, ..
+    }) = input.head
+    else {
+        return;
+    };
+    let at = position + forward * 0.35 - Vec3::Y * 0.15;
+    let place = Placement {
+        position: at,
+        rotation: facing(at, position),
+        width: WRIST_MENU_WIDTH,
+    };
+    shell.model.palm(Some(place));
 }

@@ -50,6 +50,9 @@ pub enum Picture {
     /// The PC paused it for a while (its lock screen, a UAC prompt), for this reason
     /// (in the menu's words): nothing is wrong, so it is not drawn as a fault.
     Paused(String),
+    /// Its picture is fine, but the compositor takes too few layers to show it with
+    /// everything else now (see `layers`).
+    NoRoom,
 }
 
 /// A display of the PC itself, with its switch.
@@ -171,6 +174,10 @@ pub struct UiState {
     pub pc: Option<Encoding>,
     /// The monitors the PC makes for this headset (while connected).
     pub limits: Option<Limits>,
+    /// The streams of every PC together, shown or being added, and the most this
+    /// headset shows at once (`Caps::streams_max`).
+    pub streams: usize,
+    pub streams_max: u8,
     /// The PC makes monitors at another scale (`caps::pc::SCALE`): the menu offers its
     /// scales.
     pub can_scale: bool,

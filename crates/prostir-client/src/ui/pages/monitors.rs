@@ -154,6 +154,7 @@ pub(super) fn monitor_list(
             Picture::Recovering => (WAIT, l.t("headset-video-trouble").to_owned()),
             Picture::NotShown(why) => (DANGER, why.clone()),
             Picture::Paused(why) => (MUTED, why.clone()),
+            Picture::NoRoom => (WAIT, l.t("headset-picture-no-room").to_owned()),
         };
         let mut info = text_in(
             primary.left() - lx - 10.0,

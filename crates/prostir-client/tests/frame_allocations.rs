@@ -226,6 +226,9 @@ impl Ready for Drawn {
     fn hands(&self) -> bool {
         true
     }
+    fn own_dots(&self) -> bool {
+        false
+    }
     fn pc_cursor(&self, _: PcId, _: u32) -> bool {
         true
     }
@@ -344,6 +347,7 @@ impl Loop {
         if let Some(hidden) = self.plan.news() {
             self.handle(Event::Platform(PlatformEvent::LayersHidden(hidden)));
         }
+        self.m.left_out(self.plan.hidden_ids());
         // The numbers by the monitor looked at: a stream of a different rate each
         // second, and a keyframe now and then.
         self.frames += 1;

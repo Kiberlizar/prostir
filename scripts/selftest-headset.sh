@@ -11,7 +11,7 @@
 # store's, which ignores it (no report comes: exit 3).
 #
 #   scripts/selftest-headset.sh [--seconds N] [--relaunch] [--decoder-rate max]
-#                                [--caps minimal] [--perf low|high]
+#                                [--caps minimal] [--perf low|high] [--scenario layers]
 #                                [--pc] [--pc-port PORT] [--package NAME] [--out DIR]
 #
 #   --seconds N    how long the calm part, where frame times are measured, lasts (30);
@@ -27,6 +27,12 @@
 #   --perf L       asks the runtime for performance level L (low or high; the app
 #                  itself asks none): frame times and battery.* to compare with a run
 #                  without it
+#   --scenario layers  the layers' budget of this headset model instead: the fake PC
+#                  streams as many monitors as the headset takes at once (streams_max),
+#                  the menu opens and the palm menu shows, then the calm part (60 s is
+#                  the measure to write down: --seconds 60) must miss no frame, keep
+#                  frame_wall_ms.p95 within the display period and leave no monitor out
+#                  of the layers (layers.hidden.max=0); not with --pc
 #   --pc           against a real PC app instead (pc=usb): this script builds and
 #                  starts `prostir serve` with the fake desktop and its own settings,
 #                  bus and runtime directory (`--no-adb --no-discovery --time-code`, on
@@ -50,6 +56,7 @@ RELAUNCH=0
 DECODER_RATE=default
 CAPS=full
 PERF=default
+SCENARIO=usual
 PC=0
 PC_PORT=47930
 CLOCK_PORT=47931
@@ -66,7 +73,8 @@ while [[ $# -gt 0 ]]; do
         --pc-port) PC_PORT="$2"; shift 2 ;;
         --caps) CAPS="$2"; shift 2 ;;
         --perf) PERF="$2"; shift 2 ;;
-        -h | --help) sed -n '2,45p' "$0"; exit 0 ;;
+        --scenario) SCENARIO="$2"; shift 2 ;;
+        -h | --help) sed -n '2,51p' "$0"; exit 0 ;;
         *) echo "!! unknown option $1 (see --help)" >&2; exit 2 ;;
     esac
 done
@@ -77,6 +85,11 @@ case "$PACKAGE" in
     *) echo "!! --package: dev.prostir.client.preview or dev.prostir.client" >&2; exit 2 ;;
 esac
 (( PC && RELAUNCH )) && { echo "!! --pc and --relaunch: one at a time" >&2; exit 2; }
+case "$SCENARIO" in
+    usual | layers) ;;
+    *) echo "!! --scenario: usual or layers" >&2; exit 2 ;;
+esac
+[[ $SCENARIO == layers ]] && (( PC )) && { echo "!! --scenario layers: against the fake PC only (no --pc)" >&2; exit 2; }
 [[ "$PC_PORT" =~ ^[0-9]+$ ]] && (( PC_PORT != 47830 )) \
     || { echo "!! --pc-port: a port of its own (not 47830, which a running prostir may hold)" >&2; exit 2; }
 OUT="${OUT:-$(mktemp -d "${TMPDIR:-/tmp}/prostir-selftest.XXXXXX")}"
@@ -328,6 +341,7 @@ OPTIONS="seconds=$SECONDS_CALM"
 [[ $DECODER_RATE != default ]] && OPTIONS+=",decoder_rate=$DECODER_RATE"
 [[ $CAPS != full ]] && OPTIONS+=",caps=$CAPS"
 [[ $PERF != default ]] && OPTIONS+=",perf=$PERF"
+[[ $SCENARIO != usual ]] && OPTIONS+=",scenario=$SCENARIO"
 echo ">> $PACKAGE on a $MAKER $(shell getprop ro.product.model): selftest $OPTIONS (up to ${WAIT}s)"
 STARTED=1
 start "$OPTIONS"

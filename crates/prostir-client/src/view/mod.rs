@@ -67,7 +67,11 @@ pub fn build(m: &Model) -> UiState {
             place: ui::Place::Unknown,
             seen: None,
             scale: 100,
-            picture: ui::Picture::Shows,
+            picture: if m.hidden_monitors().contains(&id) {
+                ui::Picture::NoRoom
+            } else {
+                ui::Picture::Shows
+            },
         })
         .collect();
     windows.sort_unstable_by_key(|w| w.id);
@@ -77,6 +81,7 @@ pub fn build(m: &Model) -> UiState {
             return ui::Picture::Paused(video::paused_text(error, m.texts()));
         }
         match videos.health(id) {
+            Health::Fine if m.hidden_monitors().contains(&id) => ui::Picture::NoRoom,
             Health::Fine => ui::Picture::Shows,
             Health::Trouble => ui::Picture::Recovering,
             Health::Failed(_) => videos.failure(id).map_or(ui::Picture::Shows, |f| {
@@ -120,6 +125,8 @@ pub fn build(m: &Model) -> UiState {
         unreachable: search.unreachable.clone(),
         pc: m.pc().encoding.clone(),
         limits: m.pc().limits.clone(),
+        streams: world.streams_taken(),
+        streams_max: caps.streams_max,
         can_scale: m.can_scale(),
         add_scale: menu.add_scale,
         can_auto: m.can_auto(),

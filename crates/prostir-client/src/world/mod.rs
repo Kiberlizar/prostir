@@ -635,6 +635,17 @@ impl World {
         self.streams.contains_key(&id)
     }
 
+    /// The streams of every PC together that show, and the monitor being added (once
+    /// its stream shows, it is one of those): what the headset's limit of streams at
+    /// once (`Caps::streams_max`) counts.
+    pub fn streams_taken(&self) -> usize {
+        let adding = self
+            .adding
+            .as_ref()
+            .is_some_and(|a| a.id.is_none_or(|id| !self.streams.contains_key(&id)));
+        self.streams.len() + usize::from(adding)
+    }
+
     /// The displays of PC `pc` whose streams show.
     pub fn streams_of(&self, pc: PcId) -> impl Iterator<Item = DisplayKey> + '_ {
         self.streams.keys().copied().filter(move |k| k.pc == pc)
