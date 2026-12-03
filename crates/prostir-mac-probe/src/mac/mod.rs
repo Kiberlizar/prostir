@@ -5,6 +5,10 @@
 //! permissions are asked for together, a small window shows which check runs, and a
 //! last window shows where the report is. Started from Terminal (with arguments, or
 //! with a terminal on its input) it prints as it goes, as a command-line tool.
+//!
+//! When the build has a bot to send to (see `send`), the last window asks whether to
+//! send the report (and the video, if recorded) to the author of Prostir; nothing is
+//! sent unless the person presses «Надіслати» (or answers y to `--send`).
 
 mod appaudio;
 mod audio;
@@ -22,6 +26,7 @@ mod network;
 mod permissions;
 mod position;
 mod report;
+mod send;
 mod system;
 mod ui;
 mod util;
@@ -258,7 +263,11 @@ const STEPS: [Step; 16] = [
 /// How the program was started.
 enum Mode {
     App,
-    Terminal { save_video: bool, input: bool },
+    Terminal {
+        save_video: bool,
+        input: bool,
+        send: bool,
+    },
 }
 
 /// The mode from the arguments; `None` when it has printed help or an error.
@@ -273,35 +282,58 @@ fn mode() -> Option<Mode> {
     if args.is_empty() && !tty {
         return Some(Mode::App);
     }
-    let (mut save_video, mut input) = (false, false);
+    let (mut save_video, mut input, mut send) = (false, false, false);
+    let sending = send::enabled();
     for arg in &args {
         match arg.as_str() {
             "--save-video" => save_video = true,
             "--input" => input = true,
+            "--send" if sending => send = true,
             "-h" | "--help" => {
                 println!(
-                    "prostir-mac-probe [--save-video] [--input]\n\n\
+                    "prostir-mac-probe [--save-video] [--input]{}\n\n\
                      Checks whether this Mac has what Prostir needs and writes \
                      {REPORT_FILE} to ~/{OUTPUT_FOLDER}.\n\
                      --save-video  also save 3 s of HEVC video of an empty virtual display\n\
                      --input       also check mouse and keyboard input on the probe's own \
-                     window (needs Accessibility for Terminal)"
+                     window (needs Accessibility for Terminal){}",
+                    if sending { " [--send]" } else { "" },
+                    if sending {
+                        "\n--send        at the end, offer to send the report (and the video) \
+                         to the author of Prostir; asks first"
+                    } else {
+                        ""
+                    }
                 );
                 return None;
             }
+            "--send" => {
+                println!("This build of the probe cannot send reports (no bot built in).");
+                return None;
+            }
             other => {
-                println!("Unknown option {other}; the options are --save-video and --input.");
+                let options = if sending {
+                    "--save-video, --input and --send"
+                } else {
+                    "--save-video and --input"
+                };
+                println!("Unknown option {other}; the options are {options}.");
                 return None;
             }
         }
     }
-    Some(Mode::Terminal { save_video, input })
+    Some(Mode::Terminal {
+        save_video,
+        input,
+        send,
+    })
 }
 
 pub fn run() {
     let Some(mode) = mode() else { return };
     let out_dir = output_dir();
     let os = system::os_version();
+    let mut offer_send = false;
     let (ctx, ui) = match mode {
         Mode::App => {
             let Some(ui) = ui::Ui::start(false) else {
@@ -328,7 +360,12 @@ pub fn run() {
             };
             (ctx, Some(ui))
         }
-        Mode::Terminal { save_video, input } => {
+        Mode::Terminal {
+            save_video,
+            input,
+            send,
+        } => {
+            offer_send = send;
             // The input check needs an app of its own to have a window: AppKit's
             // events reach a window only through it.
             let ui = if input {
@@ -408,6 +445,40 @@ pub fn run() {
         };
         ui.done(&saved, video.as_deref());
         ui.hide_progress();
+    } else if offer_send && let Some(Ok(report)) = &saved {
+        send_from_terminal(report, video.as_deref(), &pump);
+    }
+}
+
+/// `--send`: says what would be sent, asks, and sends it if the answer is yes.
+fn send_from_terminal(report: &Path, video: Option<&Path>, pump: &dyn Fn()) {
+    let package = send::Package::new(report, video);
+    println!("\nSend to the author of Prostir only this, and nothing else:");
+    for file in &package.files {
+        println!("  {}", file.display());
+    }
+    if video.is_some() {
+        println!(
+            "packed together into {}.",
+            package.out_dir.join(send::ZIP_FILE).display()
+        );
+    }
+    print!("Send it? [y/N] ");
+    let _ = std::io::stdout().flush();
+    let mut answer = String::new();
+    let _ = std::io::stdin().read_line(&mut answer);
+    if !matches!(answer.trim().to_lowercase().as_str(), "y" | "yes") {
+        println!("Not sent.");
+        return;
+    }
+    println!("Sending...");
+    match send::send_pumped(&package, pump) {
+        Ok(path) => println!("Sent {}. Thank you.", path.display()),
+        Err((left, failure)) => {
+            println!("Could not send it: {}.", failure.en());
+            let file = left.as_deref().unwrap_or(report);
+            println!("The file is {}; it can be sent by hand.", file.display());
+        }
     }
 }
 

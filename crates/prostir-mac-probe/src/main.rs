@@ -9,9 +9,11 @@
 //!
 //! Each check runs on its own thread with its own time limit, and whatever goes wrong
 //! (an error, a panic, a hang) becomes a line of the report: nobody can run this before
-//! the real Mac does, so the first run has to bring back as much as it can. Nothing
-//! about the Mac is sent anywhere (the only packet that leaves is one Prostir discovery
-//! query on the local network), and the report names neither the computer nor its user.
+//! the real Mac does, so the first run has to bring back as much as it can. The report
+//! names neither the computer nor its user. Only the report (and the video, if one was
+//! recorded) is ever sent, to the author of Prostir, and only after the person presses
+//! «Надіслати» (builds without a bot send nothing); besides, one Prostir discovery query
+//! goes on the local network.
 //!
 //! This is not the start of a macOS part of Prostir: none of this code is meant to stay.
 

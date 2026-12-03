@@ -38,9 +38,18 @@ jobs:
           components: clippy
           targets: aarch64-apple-darwin, x86_64-apple-darwin
       - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
+      # The bot the app may send the report to (only when the person agrees) is built in
+      # from these secrets with option_env!. Without them (a fork, a pull request) they
+      # are empty and the app has no sending. Never printed: no `set -x` here.
       - name: Build, Apple silicon
+        env:
+          MAC_PROBE_BOT_TOKEN: ${{ secrets.MAC_PROBE_BOT_TOKEN }}
+          MAC_PROBE_CHAT_ID: ${{ secrets.MAC_PROBE_CHAT_ID }}
         run: cargo build -p prostir-mac-probe --release --locked --target aarch64-apple-darwin
       - name: Build, Intel
+        env:
+          MAC_PROBE_BOT_TOKEN: ${{ secrets.MAC_PROBE_BOT_TOKEN }}
+          MAC_PROBE_CHAT_ID: ${{ secrets.MAC_PROBE_CHAT_ID }}
         run: cargo build -p prostir-mac-probe --release --locked --target x86_64-apple-darwin
       # The app, Prostir Probe.app: one program for both processors, the Info.plist of
       # the crate with the workspace's version, and Prostir's icon from

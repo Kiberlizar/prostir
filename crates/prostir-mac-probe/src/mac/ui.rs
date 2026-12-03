@@ -16,6 +16,8 @@ use objc2_app_kit::{
 use objc2_core_foundation::{CGPoint, CGRect, CGSize};
 use objc2_foundation::{NSArray, NSDate, NSDefaultRunLoopMode, NSObjectProtocol, NSString, NSURL};
 
+use super::send;
+
 /// The settings pages of the two permissions.
 const SCREEN_SETTINGS: &str =
     "x-apple.systempreferences:com.apple.preference.security?Privacy_ScreenCapture";
@@ -123,13 +125,18 @@ impl Ui {
     /// the person cancels.
     pub fn ask(&self) -> Option<Choice> {
         let checkbox = RefCell::new(None);
-        let pressed = self.alert(
-            "Перевірка Mac для Prostir",
+        let sent = if send::enabled() {
+            "Наприкінці програма запитає, чи надіслати звіт автору Prostir. Надсилається \
+             лише звіт (і відео, якщо його записано), і лише після натискання «Надіслати»."
+        } else {
+            "Звіт лишається на цьому Mac, програма його не надсилає."
+        };
+        let info = format!(
             "Програма перевірить, чи підходить цей Mac для Prostir, і запише звіт у теку \
              «Prostir Probe» у вашій домашній теці. Це триває до двох хвилин.\n\n\
              Програма нічого не встановлює і не записує ваш справжній екран: для перевірки \
-             вона ненадовго створює власні віртуальні монітори. Нічого про цей Mac нікуди \
-             не надсилається. У локальну мережу виходить лише один пакет пошуку Prostir.\n\n\
+             вона ненадовго створює власні віртуальні монітори. {sent} Крім того, у \
+             локальну мережу виходить лише один пакет пошуку Prostir.\n\n\
              macOS попросить дозвіл «Запис екрана й системного звуку» (Screen & System \
              Audio Recording), а з позначкою внизу також «Доступність» (Accessibility). \
              Мишу й клавіатуру програма перевіряє лише у власному вікні: у ваших програмах \
@@ -137,7 +144,11 @@ impl Ui {
              локальної мережі (його варто дозволити) і чи приймати вхідні з'єднання: \
              підходить будь-яка відповідь.\n\n\
              «Перевірити й записати відео» додатково збереже 3 секунди відео порожнього \
-             віртуального монітора: на ньому видно лише рядок меню і шпалери.",
+             віртуального монітора: на ньому видно лише рядок меню і шпалери."
+        );
+        let pressed = self.alert(
+            "Перевірка Mac для Prostir",
+            &info,
             &["Перевірити", "Перевірити й записати відео", "Скасувати"],
             |alert| {
                 alert.setShowsSuppressionButton(true);
@@ -341,7 +352,18 @@ impl Ui {
         self.pump();
     }
 
-    /// The last window: where the report is (or why it is not).
+    /// Opens Finder with `paths` selected.
+    fn reveal(&self, paths: &[&Path]) {
+        let urls: Vec<_> = paths
+            .iter()
+            .map(|p| NSURL::fileURLWithPath(&ns(&p.to_string_lossy())))
+            .collect();
+        NSWorkspace::sharedWorkspace()
+            .activateFileViewerSelectingURLs(&NSArray::from_retained_slice(&urls));
+    }
+
+    /// The last window: where the report is (or why it is not). When this build can
+    /// send it, the person is asked first.
     pub fn done(&self, saved: &Result<PathBuf, String>, video: Option<&Path>) {
         self.tidy();
         let report = match saved {
@@ -356,6 +378,10 @@ impl Ui {
                 return;
             }
         };
+        if send::enabled() {
+            self.offer_send(report, video);
+            return;
+        }
         let info = if video.is_some() {
             "Надішліть файл prostir-mac-probe-report.txt і відео prostir-mac-probe-video.h265. \
              Вони лежать у теці «Prostir Probe» у вашій домашній теці."
@@ -365,12 +391,107 @@ impl Ui {
         };
         let pressed = self.alert("Готово", info, &["Показати у Finder", "Закрити"], |_| {});
         if pressed == 0 {
-            let mut urls = vec![NSURL::fileURLWithPath(&ns(&report.to_string_lossy()))];
-            if let Some(video) = video {
-                urls.push(NSURL::fileURLWithPath(&ns(&video.to_string_lossy())));
-            }
-            NSWorkspace::sharedWorkspace()
-                .activateFileViewerSelectingURLs(&NSArray::from_retained_slice(&urls));
+            let mut paths = vec![report.as_path()];
+            paths.extend(video);
+            self.reveal(&paths);
         }
+    }
+
+    /// Asks whether to send the report (and the video) to the author of Prostir, sends
+    /// it if so, and says how it went.
+    fn offer_send(&self, report: &Path, video: Option<&Path>) {
+        let package = send::Package::new(report, video);
+        let what = if video.is_some() {
+            "Буде надіслано лише звіт (prostir-mac-probe-report.txt) і записане відео \
+             (prostir-mac-probe-video.h265), разом в одному файлі prostir-mac-probe.zip. \
+             Більше нічого не надсилається.\n\n\
+             Відео показує лише порожній віртуальний монітор: рядок меню і шпалери."
+        } else {
+            "Буде надіслано лише звіт (prostir-mac-probe-report.txt). Більше нічого не \
+             надсилається."
+        };
+        let info = format!(
+            "{what}\n\nУ звіті є версія macOS, модель Mac, процесор, пам'ять, монітори і \
+             результати перевірок. Особистих даних у ньому немає: ні імені комп'ютера, ні \
+             імені користувача, ні серійного номера, ні назв ваших вікон чи програм.\n\n\
+             Звіт у будь-якому разі лишається в теці «Prostir Probe» у вашій домашній теці."
+        );
+        loop {
+            let pressed = self.alert(
+                "Надіслати звіт автору Prostir?",
+                &info,
+                &["Надіслати", "Показати, що буде надіслано", "Не надсилати"],
+                |_| {},
+            );
+            match pressed {
+                0 => break,
+                1 => {
+                    let paths: Vec<&Path> = package.files.iter().map(PathBuf::as_path).collect();
+                    self.reveal(&paths);
+                }
+                _ => {
+                    let pressed = self.alert(
+                        "Звіт не надіслано",
+                        "Звіт лежить у теці «Prostir Probe» у вашій домашній теці.",
+                        &["Показати у Finder", "Закрити"],
+                        |_| {},
+                    );
+                    if pressed == 0 {
+                        self.reveal(&[report]);
+                    }
+                    return;
+                }
+            }
+        }
+        self.sending();
+        let outcome = send::send_pumped(&package, &|| self.pump());
+        self.hide_progress();
+        match outcome {
+            Ok(path) => {
+                let pressed = self.alert(
+                    "Надіслано, дякуємо",
+                    "Звіт отримав автор Prostir. Копія лишається в теці «Prostir Probe» у \
+                     вашій домашній теці.",
+                    &["Показати у Finder", "Закрити"],
+                    |_| {},
+                );
+                if pressed == 0 {
+                    self.reveal(&[path.as_path()]);
+                }
+            }
+            Err((left, failure)) => {
+                let file = left.as_deref().unwrap_or(report);
+                let name = file
+                    .file_name()
+                    .map_or_else(String::new, |n| n.to_string_lossy().into_owned());
+                let pressed = self.alert(
+                    "Звіт не вдалося надіслати",
+                    &format!(
+                        "Причина: {}.\n\nФайл {name} лежить у теці «Prostir Probe» у вашій \
+                         домашній теці. Його можна надіслати будь-яким месенджером тому, хто \
+                         поділився з вами цією програмою.",
+                        failure.uk()
+                    ),
+                    &["Показати у Finder", "Закрити"],
+                    |_| {},
+                );
+                if pressed == 0 {
+                    self.reveal(&[file]);
+                }
+            }
+        }
+    }
+
+    /// The progress window says that the report is being sent.
+    fn sending(&self) {
+        if let Some(p) = self.progress.borrow().as_ref() {
+            p.label.setStringValue(&ns("Надсилання..."));
+            p.bar.setIndeterminate(true);
+            // SAFETY: no sender is needed.
+            unsafe { p.bar.startAnimation(None) };
+            p.window.makeKeyAndOrderFront(None);
+            p.window.displayIfNeeded();
+        }
+        self.pump();
     }
 }
