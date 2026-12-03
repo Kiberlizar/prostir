@@ -8,13 +8,25 @@ use crate::ui::draw::shapes::{button, in_column, rect, text};
 use crate::ui::pages::connect::{build_intro, build_pair_offer, build_update, build_welcome};
 use crate::ui::pages::monitor_options::build_monitor_options;
 use crate::ui::pages::monitors::monitor_list;
+use crate::ui::pages::profiles::build_profiles;
+use crate::ui::pages::quick::build_quick;
+use crate::ui::pages::settings::build_settings;
 use crate::ui::panel::Panel;
 use crate::ui::state::UiState;
-use crate::ui::{HEIGHT, WIDTH, build_profiles, build_quick, build_settings};
+use crate::ui::{HEIGHT, WIDTH};
 
 mod connect;
+mod controls;
+#[cfg(feature = "preview")]
+mod dev;
+mod look;
 mod monitor_options;
 mod monitors;
+mod pc;
+mod profiles;
+mod quick;
+mod settings;
+mod sound;
 
 pub use connect::SITE;
 
