@@ -211,6 +211,10 @@ pc-local-process = process
 pc-local-prostir-is-already-running = Prostir is already running
 pc-local-but-not-on-this-session-bus = , but not on this session bus: its window opens from the session it was started in
 pc-local-this-prostir-was-started-by-another = this Prostir was started by another one, which found none running: it starts no other
+pc-local-the-headset-does-not-show-its-arrangement = The headset does not show its arrangement to the PC
+pc-local-give-both-angles-or-neither = Give both angles, across and up, or neither
+pc-local-an-angle-is-out-of-range = The angle across is within 180 degrees either way, the angle up within 90
+pc-local-a-length-is-a-number-of-metres = A distance or a width is a number of metres above 0
 
 ## src/pairing.rs
 

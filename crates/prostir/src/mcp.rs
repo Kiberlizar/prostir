@@ -989,7 +989,8 @@ static TOOLS: &[Tool] = &[
         description: "The whole state of Prostir as JSON with its revision: the PC, paired and \
                       connected headsets, displays (virtual monitors, the PC's own displays, window \
                       panels) with their state and place on the desktop, limits, encoding, sound, \
-                      pairing, problems. LOCAL-API.md describes every field. It includes the \
+                      pairing, problems, and how the monitors stand around the user in the \
+                      headset (scene). LOCAL-API.md describes every field. It includes the \
                       pairing code while one is shown.",
         args: &[],
         does: Does::State,

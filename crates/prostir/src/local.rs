@@ -77,6 +77,22 @@ pub fn fits_the_wire(command: &Command) -> Result<(), Failure> {
     })
 }
 
+/// The most a distance or width in a request may be, metres: far past what a headset
+/// takes, so a number that is no millimetres of 32 bits never gets to the headset.
+const MOST_METRES: f64 = 1000.0;
+
+/// `m` metres as millimetres, if it is a length a monitor can have (above 0).
+fn millimetres(m: f64) -> Option<u32> {
+    (m.is_finite() && m > 0.0 && m <= MOST_METRES).then(|| (m * 1000.0).round().max(1.0) as u32)
+}
+
+/// `degrees` as hundredths of a degree, if they are within `most` (hundredths) either
+/// way.
+fn hundredths(degrees: f64, most: i32) -> Option<i32> {
+    let h = (degrees * 100.0).round();
+    (degrees.is_finite() && h.abs() <= f64::from(most)).then_some(h as i32)
+}
+
 /// What the PC itself can show: its own displays and window panels, any codec.
 fn pc_caps() -> HeadsetCaps {
     HeadsetCaps {
@@ -190,7 +206,7 @@ impl Brain {
     /// One request of the local API.
     pub(crate) fn ctl(&mut self, request: Request, reply: Reply) {
         info!("local API: {}", logged(&request));
-        if let Some(command) = command_of(&request) {
+        if request.for_headset() {
             if self.sessions.is_empty() {
                 let text = t("pc-local-no-headset-is-connected");
                 return self.answer(reply, CtlReply::failed(ApiError::NotConnected, text));
@@ -199,6 +215,13 @@ impl Brain {
                 let text = t("pc-local-commands-from-the-pc-go-to");
                 return self.answer(reply, CtlReply::failed(ApiError::NotAllowed, text));
             }
+            let command = match command_of(&request) {
+                Some(command) => command,
+                None => match self.arrangement_command(&request) {
+                    Ok(command) => command,
+                    Err(why) => return self.answer(reply, CtlReply::Failed(why)),
+                },
+            };
             if let Err(why) = fits_the_wire(&command) {
                 return self.answer(reply, CtlReply::Failed(why));
             }
@@ -219,6 +242,81 @@ impl Brain {
             d.apply(&self.store.wanted());
         }
         self.answer(reply, result);
+    }
+
+    /// The command of the main headset an arrangement request is (`place_around`,
+    /// `curve`, `distance`), in the units of the protocol; what is wrong with it
+    /// otherwise: a number out of range (`BadArgument`), a headset that does not show
+    /// its arrangement to the PC, so that there is nothing to go by (`Unsupported`).
+    fn arrangement_command(&self, request: &Request) -> Result<Command, Failure> {
+        let bad = |text: &'static str| Failure::new(ApiError::BadArgument, t(text));
+        let range = || bad("pc-local-an-angle-is-out-of-range");
+        let length = || bad("pc-local-a-length-is-a-number-of-metres");
+        // The arrangement the main headset last said: what a placement goes by.
+        let scene = || {
+            self.roles
+                .main
+                .and_then(|key| self.sessions.get(&key))
+                .and_then(crate::session::Session::scene)
+                .ok_or_else(|| {
+                    let text = t("pc-local-the-headset-does-not-show-its-arrangement");
+                    Failure::new(ApiError::Unsupported, text)
+                })
+        };
+        match request {
+            Request::PlaceAround {
+                pc,
+                id,
+                seen,
+                yaw,
+                pitch,
+                distance_m,
+                width_m,
+            } => {
+                let at = match (yaw, pitch) {
+                    (Some(yaw), Some(pitch)) => Some(prostir_proto::request::Angles {
+                        yaw: hundredths(*yaw, wire::MAX_YAW).ok_or_else(range)?,
+                        pitch: hundredths(*pitch, wire::MAX_PITCH).ok_or_else(range)?,
+                    }),
+                    (None, None) => None,
+                    _ => return Err(bad("pc-local-give-both-angles-or-neither")),
+                };
+                let mm = |m: &Option<f64>| m.map(|m| millimetres(m).ok_or_else(length)).transpose();
+                let (distance, width) = (mm(distance_m)?, mm(width_m)?);
+                let newest = scene()?.seq;
+                let seen = seen.unwrap_or(newest);
+                Ok(Command::Place {
+                    pc: *pc,
+                    id: DisplayId(*id),
+                    seen,
+                    at,
+                    distance,
+                    width,
+                    preview: false,
+                })
+            }
+            Request::Curve { curve } => {
+                let curve = match curve {
+                    api::SceneCurve::Flat => wire::scene::curve::FLAT,
+                    api::SceneCurve::Gentle => wire::scene::curve::GENTLE,
+                    api::SceneCurve::Strong => wire::scene::curve::STRONG,
+                    api::SceneCurve::Other => {
+                        return Err(Failure::new(
+                            ApiError::BadArgument,
+                            "curve: expected flat, gentle or strong",
+                        ));
+                    }
+                };
+                scene()?;
+                Ok(Command::Curve { curve })
+            }
+            Request::Distance { m } => {
+                let radius = millimetres(*m).ok_or_else(length)?;
+                scene()?;
+                Ok(Command::Radius { radius })
+            }
+            _ => Err(Failure::new(ApiError::Other, "")),
+        }
     }
 
     /// The code a headset shows, typed in the settings window: it goes to the
@@ -568,7 +666,10 @@ impl Brain {
             | Request::Follow { .. }
             | Request::NoLimits { .. }
             | Request::Lock { .. }
-            | Request::Preset { .. } => unsupported(""),
+            | Request::Preset { .. }
+            | Request::PlaceAround { .. }
+            | Request::Curve { .. }
+            | Request::Distance { .. } => unsupported(""),
         }
     }
 
@@ -1125,6 +1226,12 @@ impl Brain {
             counting: crate::usage::possible().then_some(wanted.count),
             problems,
             wifi: self.wifi.clone(),
+            // The main headset's own while it is connected; after it left, what it
+            // last said.
+            scene: match self.roles.main.and_then(|key| self.sessions.get(&key)) {
+                Some(main) => main.api_scene(),
+                None => self.kept_scene.clone(),
+            },
         }
     }
 
@@ -1414,6 +1521,49 @@ mod tests {
         assert_eq!(rx.try_recv(), Ok(2), "a reply dropped still answers");
         assert_eq!(shots.over(now, true).len(), 1);
         assert_eq!(shots.due(), None);
+    }
+
+    /// A request's lengths and angles in the units of the protocol: rounded, never 0
+    /// millimetres, and only what a monitor can have.
+    #[test]
+    fn lengths_and_angles_in_the_units_of_the_protocol() {
+        assert_eq!(millimetres(1.4), Some(1400));
+        assert_eq!(millimetres(0.0004), Some(1), "at least a millimetre");
+        assert_eq!(millimetres(1000.0), Some(1_000_000));
+        for none in [
+            0.0,
+            -1.0,
+            1000.1,
+            f64::NAN,
+            f64::INFINITY,
+            f64::NEG_INFINITY,
+        ] {
+            assert_eq!(millimetres(none), None, "{none}");
+        }
+        assert_eq!(hundredths(-15.5, wire::MAX_YAW), Some(-1550));
+        assert_eq!(hundredths(180.0, wire::MAX_YAW), Some(18_000));
+        assert_eq!(hundredths(-180.0, wire::MAX_YAW), Some(-18_000));
+        assert_eq!(hundredths(90.0, wire::MAX_PITCH), Some(9_000));
+        for none in [180.01, -181.0, f64::NAN, f64::INFINITY] {
+            assert_eq!(hundredths(none, wire::MAX_YAW), None, "{none}");
+        }
+        assert_eq!(hundredths(-90.01, wire::MAX_PITCH), None);
+        // What a request carries fits the wire.
+        let place = Command::Place {
+            pc: 255,
+            id: DisplayId(u32::MAX),
+            seen: u32::MAX,
+            at: Some(prostir_proto::request::Angles {
+                yaw: -18_000,
+                pitch: 9_000,
+            }),
+            distance: Some(1_000_000),
+            width: Some(1),
+            preview: false,
+        };
+        assert!(fits_the_wire(&place).is_ok());
+        assert!(fits_the_wire(&Command::Radius { radius: 1_000_000 }).is_ok());
+        assert!(fits_the_wire(&Command::Curve { curve: 2 }).is_ok());
     }
 
     /// A command whose arguments the protocol does not carry is refused before it

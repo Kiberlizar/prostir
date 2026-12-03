@@ -37,6 +37,7 @@ use crate::{i18n, keep_screens, outbox, pacing, pairing, platform, publish, requ
 
 mod handle;
 mod link;
+mod scene;
 mod ups;
 mod volume;
 
@@ -378,6 +379,26 @@ impl Session {
         self.publisher.caps()
     }
 
+    /// How the monitors stand, as the headset last said, if it shows its arrangement to
+    /// the PC (feature 80).
+    pub fn scene(&self) -> Option<&state::Scene> {
+        self.publisher
+            .headset
+            .scene
+            .as_deref()
+            .filter(|_| self.publisher.caps().has(caps::headset::SCENE))
+    }
+
+    /// The scene as the local API shows it, while this session is connected.
+    pub fn api_scene(&self) -> Option<api::Scene> {
+        self.scene().map(|s| scene::api_scene(s, true))
+    }
+
+    /// The main session: its arrangement is the desktop's, the PC's editor works on it.
+    pub fn is_main(&self) -> bool {
+        self.standing.main
+    }
+
     /// The headset is connected over USB.
     pub fn by_usb(&self) -> bool {
         self.via == via_name(Via::Usb)
@@ -592,6 +613,27 @@ impl Session {
                         CtlReply::failed(
                             ApiError::Unsupported,
                             i18n::t("pc-session-the-headset-takes-no-commands"),
+                        ),
+                    );
+                }
+                continue;
+            }
+            // The editor's commands go only to a headset that shows its arrangement (an
+            // older one would answer `UNSUPPORTED` as well).
+            if matches!(
+                &asked,
+                Asked::Known(
+                    Command::Place { .. } | Command::Curve { .. } | Command::Radius { .. }
+                )
+            ) && !self.publisher.caps().has(caps::headset::SCENE)
+            {
+                info!("{what}: the headset does not show its arrangement to the PC");
+                if let Some(r) = reply {
+                    self.answers.push(
+                        r,
+                        CtlReply::failed(
+                            ApiError::Unsupported,
+                            i18n::t("pc-local-the-headset-does-not-show-its-arrangement"),
                         ),
                     );
                 }

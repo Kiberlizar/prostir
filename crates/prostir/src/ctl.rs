@@ -174,6 +174,27 @@ pub fn parse(args: &[String]) -> Result<(Ctl, bool), String> {
             let preset = u8::try_from(n).map_err(|_| format!("preset: 0 to 255, not {n}"))?;
             ask(Request::Preset { preset })
         }
+        "curve" => {
+            takes = 1;
+            ask(Request::Curve {
+                curve: match rest.first().copied() {
+                    Some("flat") => api::SceneCurve::Flat,
+                    Some("gentle") => api::SceneCurve::Gentle,
+                    Some("strong") => api::SceneCurve::Strong,
+                    _ => return Err("expected curve flat, gentle or strong".into()),
+                },
+            })
+        }
+        "distance" => {
+            takes = 1;
+            ask(Request::Distance {
+                m: metres(rest.first(), "metres")?,
+            })
+        }
+        "place" => {
+            takes = rest.len();
+            place_around(rest)
+        }
         "monitor" => match rest.first().copied() {
             Some("list") => {
                 takes = 1;
@@ -305,6 +326,78 @@ pub fn parse(args: &[String]) -> Result<(Ctl, bool), String> {
     Ok((ctl, json))
 }
 
+/// A finite number (a length in metres, an angle in degrees) the word `w` says.
+fn metres(w: Option<&&str>, what: &str) -> Result<f64, String> {
+    let w = w.ok_or_else(|| format!("expected {what}"))?;
+    w.parse::<f64>()
+        .ok()
+        .filter(|n| n.is_finite())
+        .ok_or_else(|| format!("{what}: not a number: {w:?}"))
+}
+
+/// `place ID [YAW PITCH] [distance M] [width M] [pc N] [seen N]`: monitor `ID` of the
+/// headset's arrangement (`pc` N: of another PC, as `scene.pcs` numbers it), its centre
+/// at `YAW` degrees across (right above 0) and `PITCH` degrees up, its distance and
+/// width in metres; `seen N`: the arrangement's `seq` it goes by (the newest by
+/// default).
+fn place_around(rest: &[&str]) -> Result<Ctl, String> {
+    let number = |w: Option<&&str>, what: &str| -> Result<u32, String> {
+        let w = w.ok_or_else(|| format!("expected {what}"))?;
+        w.parse()
+            .map_err(|_| format!("{what}: not a number: {w:?}"))
+    };
+    let id = number(rest.first(), "a monitor's id")?;
+    let mut words = rest[1..].iter().peekable();
+    let (mut yaw, mut pitch) = (None, None);
+    // The angles come right after the id, as two numbers.
+    if words.peek().is_some_and(|w| w.parse::<f64>().is_ok()) {
+        yaw = Some(metres(words.next(), "the angle across")?);
+        pitch = Some(metres(words.next(), "the angle up")?);
+    }
+    let (mut distance_m, mut width_m, mut pc, mut seen) = (None, None, None, None);
+    while let Some(word) = words.next() {
+        let taken = |is_set: bool| {
+            if is_set {
+                Err(format!("{word} twice"))
+            } else {
+                Ok(())
+            }
+        };
+        match *word {
+            "distance" => {
+                taken(distance_m.is_some())?;
+                distance_m = Some(metres(words.next(), "a distance in metres")?);
+            }
+            "width" => {
+                taken(width_m.is_some())?;
+                width_m = Some(metres(words.next(), "a width in metres")?);
+            }
+            "pc" => {
+                taken(pc.is_some())?;
+                let n = number(words.next(), "the number of the PC")?;
+                pc = Some(u8::try_from(n).map_err(|_| format!("pc: 0 to 255, not {n}"))?);
+            }
+            "seen" => {
+                taken(seen.is_some())?;
+                seen = Some(number(words.next(), "the arrangement's number")?);
+            }
+            other => return Err(format!("unexpected {other:?}")),
+        }
+    }
+    if yaw.is_none() && distance_m.is_none() && width_m.is_none() {
+        return Err("expected YAW PITCH, distance METRES or width METRES".into());
+    }
+    Ok(Ctl::Ask(Request::PlaceAround {
+        pc: pc.unwrap_or(0),
+        id,
+        seen,
+        yaw,
+        pitch,
+        distance_m,
+        width_m,
+    }))
+}
+
 /// `2560x1440`, `2560x1440@1.25` or `2560x1440@125%`: the size and the scale in
 /// percent.
 fn size(text: &str) -> Result<(u32, u32, u16), String> {
@@ -340,6 +433,15 @@ prostir ctl COMMAND [--json]
                                  name NEW NAME; with none, its number again
   cinema | focus | follow | mic | nolimits | lock  on|off
   preset N
+  curve flat|gentle|strong       the curve of the monitors in the headset
+  distance METRES                the distance of the whole arrangement
+  place ID [YAW PITCH] [distance M] [width M] [pc N] [seen N]
+                                 puts monitor ID in the headset: its centre YAW degrees
+                                 across (right above 0) and PITCH degrees up, its
+                                 distance and width in metres; pc N: a monitor of
+                                 another PC, as `ctl status --json` numbers it; seen N:
+                                 the arrangement's number it goes by (the newest by
+                                 default)
   monitor list | add WxH[@1.25|@125%] | remove ID | retry ID | primary ID
   screen show ID | screen hide ID
   screenshot ID                  a picture of a monitor: where it was saved

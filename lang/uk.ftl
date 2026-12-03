@@ -202,6 +202,10 @@ pc-local-process = процес
 pc-local-prostir-is-already-running = Prostir уже працює
 pc-local-but-not-on-this-session-bus = , але не на цій сеансовій шині: його вікно відкривається з сеансу, де його запущено
 pc-local-this-prostir-was-started-by-another = цей Prostir запустив інший, який не знайшов запущеного: цей не запускає ще один
+pc-local-the-headset-does-not-show-its-arrangement = Шолом не показує свою розстановку на ПК
+pc-local-give-both-angles-or-neither = Вкажіть обидва кути, убік і вгору, або жодного
+pc-local-an-angle-is-out-of-range = Кут убік має бути в межах 180 градусів в обидва боки, кут угору чи вниз у межах 90
+pc-local-a-length-is-a-number-of-metres = Відстань і ширина: число метрів більше за 0
 
 ## src/pairing.rs
 
