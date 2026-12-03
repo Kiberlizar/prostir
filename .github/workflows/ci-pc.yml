@@ -80,18 +80,29 @@ jobs:
       - name: End-to-end tests
         run: cargo e2e --locked
 
-  # The crates that need nothing from the system (the protocol, the layout, the local
-  # API's types, the translations), built and tested where the PC app will run on
-  # Windows, on both of its processors. None of them uses GStreamer, so none is installed.
-  windows-shared:
-    name: Windows, shared crates (${{ matrix.os }})
+  # The PC part where it will run on Windows, on both of its processors: the crates
+  # that need nothing from the system (the protocol, the layout, the local API's
+  # types, the translations), built and tested; then the program and its settings
+  # window, built and checked with clippy against GStreamer's own Windows packages.
+  # The platform for Windows is a skeleton (crates/prostir/src/platform/windows), so
+  # the program's tests are built but not run here yet: most of what they check is
+  # the Linux platform's, and those of Windows come with its parts. The settings
+  # window's tests run as on Linux, without drawing.
+  windows:
+    name: Windows (${{ matrix.os }})
     runs-on: ${{ matrix.os }}
-    timeout-minutes: 30
+    # GStreamer's installer and a cold build of the program on Windows take a while.
+    timeout-minutes: 60
     strategy:
       # One processor failing does not hide what the other says.
       fail-fast: false
       matrix:
         os: [windows-latest, windows-11-arm]
+    env:
+      # GStreamer's MSVC package (runtime and development files in one installer since
+      # 1.28), pinned: a new version is a commit that changes these and the checksums
+      # below, taken from the `.sha256sum` next to each installer.
+      GSTREAMER_VERSION: 1.28.9
     steps:
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
         with:
@@ -112,5 +123,78 @@ jobs:
           toolchain: 1.100.0
           components: clippy
       - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
-      - run: cargo clippy -p prostir-proto -p prostir-layout -p prostir-api -p prostir-lang --all-targets --locked -- -D warnings
-      - run: cargo test -p prostir-proto -p prostir-layout -p prostir-api -p prostir-lang --locked
+      - name: Clippy, shared crates
+        run: cargo clippy -p prostir-proto -p prostir-layout -p prostir-api -p prostir-lang --all-targets --locked -- -D warnings
+      - name: Tests, shared crates
+        run: cargo test -p prostir-proto -p prostir-layout -p prostir-api -p prostir-lang --locked
+
+      # GStreamer for the program: the installer from gstreamer.freedesktop.org, kept
+      # in the cache between runs and checked against its checksum each time, then
+      # installed into a folder of the job's own (portable: no system variables, no
+      # Visual Studio templates). Only this job's PATH and PKG_CONFIG_PATH point at
+      # it; pkg-config.exe comes with its development files.
+      - name: GStreamer's installer, which
+        id: gst
+        shell: pwsh
+        run: |
+          $arch = if ('${{ runner.arch }}' -eq 'ARM64') { 'arm64' } else { 'x86_64' }
+          $sha = @{
+            'x86_64' = 'ce4008705e8c6fe92803535b82fb3d6551e183f438e6ef26682ac4d0aca61076'
+            'arm64'  = '53cc68ab3cd2b19af93acd0d197790ee1fd5a9f5e200afa2a48ca40fa4ae029a'
+          }[$arch]
+          $file = "gstreamer-1.0-msvc-$arch-$env:GSTREAMER_VERSION.exe"
+          "file=$file" >> $env:GITHUB_OUTPUT
+          "arch=$arch" >> $env:GITHUB_OUTPUT
+          "sha=$sha" >> $env:GITHUB_OUTPUT
+      - name: GStreamer's installer, from the cache
+        id: gst-cache
+        uses: actions/cache@0057852bfaa89a56745cba8c7296529d2fc39830 # v4.3.0
+        with:
+          path: ${{ runner.temp }}\gstreamer-installer
+          key: gstreamer-${{ steps.gst.outputs.file }}-${{ steps.gst.outputs.sha }}
+      - name: GStreamer's installer, downloaded
+        if: steps.gst-cache.outputs.cache-hit != 'true'
+        shell: pwsh
+        env:
+          FILE: ${{ steps.gst.outputs.file }}
+        run: |
+          $dir = Join-Path $env:RUNNER_TEMP 'gstreamer-installer'
+          New-Item -ItemType Directory -Force -Path $dir | Out-Null
+          $url = "https://gstreamer.freedesktop.org/data/pkg/windows/$env:GSTREAMER_VERSION/msvc/$env:FILE"
+          curl.exe --fail --location --retry 3 --silent --show-error --output (Join-Path $dir $env:FILE) $url
+          if ($LASTEXITCODE -ne 0) { throw "cannot download $url" }
+      - name: GStreamer, installed
+        shell: pwsh
+        env:
+          FILE: ${{ steps.gst.outputs.file }}
+          SHA: ${{ steps.gst.outputs.sha }}
+        run: |
+          $installer = Join-Path (Join-Path $env:RUNNER_TEMP 'gstreamer-installer') $env:FILE
+          $got = (Get-FileHash -Algorithm SHA256 -Path $installer).Hash.ToLowerInvariant()
+          if ($got -ne $env:SHA) { throw "$env:FILE has checksum $got, not $env:SHA" }
+          $root = Join-Path $env:RUNNER_TEMP 'gstreamer'
+          $setup = Start-Process -FilePath $installer -Wait -PassThru -ArgumentList @(
+            '/VERYSILENT', '/SUPPRESSMSGBOXES', '/NORESTART', '/SP-',
+            '/TYPE=devel', '/PORTABLE=1', "/DIR=$root"
+          )
+          if ($setup.ExitCode -ne 0) { throw "GStreamer's installer ended with $($setup.ExitCode)" }
+          if (-not (Test-Path "$root\bin\pkg-config.exe")) { throw "no pkg-config.exe in $root\bin" }
+          if (-not (Test-Path "$root\lib\pkgconfig\gstreamer-1.0.pc")) { throw "no gstreamer-1.0.pc in $root\lib\pkgconfig" }
+          Add-Content -Path $env:GITHUB_PATH -Value "$root\bin"
+          Add-Content -Path $env:GITHUB_ENV -Value "PKG_CONFIG_PATH=$root\lib\pkgconfig"
+      - name: GStreamer, found
+        shell: pwsh
+        run: |
+          pkg-config --modversion gstreamer-1.0 gstreamer-app-1.0 gstreamer-video-1.0
+          if ($LASTEXITCODE -ne 0) { throw 'pkg-config does not find GStreamer' }
+
+      - name: Clippy, the program and its window
+        run: cargo clippy -p prostir -p prostir-window -p prostir-testkit --all-targets --locked -- -D warnings
+      - name: Build, the program
+        run: cargo build -p prostir --locked
+      # The window driven without drawing, as on Linux.
+      - name: Tests, the settings window
+        run: cargo test -p prostir-window --locked --lib --test texts --test window
+      # Built and linked against GStreamer, not run (see the job's comment).
+      - name: Tests of the program, built
+        run: cargo test -p prostir --locked --no-run
