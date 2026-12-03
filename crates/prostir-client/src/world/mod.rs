@@ -141,7 +141,9 @@ struct Full {
 /// How many pairs of monitors one step of a resize may look at closely (see
 /// `layout::Apart`), four steps a frame at most: more and it does not fit, so a desk
 /// where everything is in each other's way takes no frame long. Of the steps that fit,
-/// half take 33 and one in a thousand more than 160.
+/// half take 33 and one in a thousand more than 160. A group scaled as one looks at
+/// pairs of its own too, which the steps after it in the frame take out of theirs (see
+/// [`World::kept_one_piece`]).
 const STEP_WORK: usize = 450;
 
 /// What the world keeps of one PC (step 7 note, 4.5: what belongs to each PC): whether
@@ -2736,42 +2738,60 @@ impl World {
     }
 
     /// `after`, where monitor `id` goes from `before` in a hand, at a size what goes
-    /// along with it can keep up with (see [`one_scale`]).
+    /// along with it can keep up with (see [`one_scale`]). With "All together" nothing
+    /// else is put apart in the frame (see [`World::makes_room`]), so the pairs a frame
+    /// may look at closely are all for this; with a group, which the others then make
+    /// room for, one step's, owed by the steps that follow (see [`layout::Apart::owe`]):
+    /// a frame looks at no more than its steps may. The caller clears what is owed once
+    /// they are done. A group of thirty or so nearly all near each other runs out of
+    /// pairs before it knows a size clear, and does not get larger or smaller as one.
     fn kept_one_piece(
-        &self,
+        &mut self,
         s: &Settings,
         id: DisplayKey,
         before: &Placement,
         after: Placement,
     ) -> Placement {
-        if self.carries_all(s, id) {
+        let (p, spent) = if self.carries_all(s, id) {
             let along = |other| other != id && !window(&self.listed, other);
             let p = one_scale(&self.placements, along, before, after);
-            return self.unbent(s, id, (before, p), along);
-        }
-        let Some(slot) = self.slot_of(id) else {
-            return after;
+            self.unbent(s, id, (before, p), along, 4 * STEP_WORK)
+        } else {
+            let Some(slot) = self.slot_of(id) else {
+                return after;
+            };
+            let group = &self.groups[slot];
+            let p = one_scale(&self.placements, |k| group.contains(&k), before, after);
+            let (p, spent) = self.unbent(s, id, (before, p), |k| group.contains(&k), STEP_WORK);
+            self.apart.owe(spent);
+            (p, spent)
         };
-        let group = &self.groups[slot];
-        let p = one_scale(&self.placements, |k| group.contains(&k), before, after);
-        self.unbent(s, id, (before, p), |k| group.contains(&k))
+        self.apart.counted(spent);
+        p
     }
 
     /// `after`, where monitor `id` goes from `before` with what goes `along` with it, one
     /// piece, at a size where none of them cuts into another as drawn that did not as
     /// they stand: everything grows or shrinks with it, but the cylinder curved ones are
     /// drawn on does not, so their bows may come to cut. Asked for a size where they
-    /// would, as near it as they do not (to a millimetre of its width).
+    /// would, as near it as they do not (to a millimetre of its width). And how many
+    /// pairs it looked at closely: no more than `allowed`. Where that is not enough to
+    /// know, it stops as large (or small) as it knows to be clear, as it stands where
+    /// it knows nothing: never through a cut.
     fn unbent(
         &self,
         s: &Settings,
         id: DisplayKey,
         (before, after): (&Placement, Placement),
         along: impl Fn(DisplayKey) -> bool,
-    ) -> Placement {
+        allowed: usize,
+    ) -> (Placement, usize) {
+        /// Pairs whose balls may come this near are looked at closely too: two faces
+        /// folded edge to edge may be a centimetre apart (`space::cut`).
+        const BEYOND: f32 = 0.02;
         let curve = self.curve_radius(s);
         if curve.is_none() || after.width == before.width {
-            return after;
+            return (after, 0);
         }
         let piece: Vec<(DisplayKey, Placement, f32)> = self
             .sizes
@@ -2781,11 +2801,11 @@ impl World {
                 Some((k, *self.placements.get(&k)?, h as f32 / w.max(1) as f32))
             })
             .collect();
-        // The pairs that cut with it `width` wide.
-        let cutting = |width: f32| {
+        // Each of them with it `width` wide.
+        let faces = |width: f32| -> Vec<Face> {
             let to = Placement { width, ..after };
             let scale = width / before.width.max(1e-3);
-            let faces: Vec<Face> = piece
+            piece
                 .iter()
                 .map(|&(k, p, aspect)| {
                     let p = if k == id {
@@ -2795,24 +2815,62 @@ impl World {
                     };
                     self.face(s, k, &p, p.width * aspect)
                 })
-                .collect();
+                .collect()
+        };
+        // Only pairs that may come near enough to cut at some size between the two are
+        // looked at closely. At `t` times the size, the middles of their chords are `t`
+        // times as far apart and their chords `t` times as large, their bows no deeper
+        // than at the larger size: the balls round them (see `Face::ball`) stay apart
+        // where `small * (apart - reach) > bows`.
+        let (now, large) = (faces(before.width), faces(before.width.max(after.width)));
+        let small = before.width.min(after.width) / before.width.max(1e-3);
+        let reach = |f: &Face| Vec2::new(f.at.width, f.height).length() / 2.0;
+        let mut near = Vec::new();
+        for i in 0..now.len() {
+            for j in i + 1..now.len() {
+                let apart = now[i].at.position.distance(now[j].at.position);
+                let bows = large[i].sagitta() + large[j].sagitta() + BEYOND;
+                if small * (apart - reach(&now[i]) - reach(&now[j])) <= bows {
+                    near.push((i, j));
+                }
+            }
+        }
+        let spent = std::cell::Cell::new(0);
+        // The pairs (but those of `known`) that cut with it `width` wide, or the first
+        // of them; `None` where the pairs allowed ran out before that was known.
+        let cutting = |width: f32, known: &[(usize, usize)], every: bool| {
+            let faces = faces(width);
             let mut out = Vec::new();
-            for i in 0..faces.len() {
-                for j in i + 1..faces.len() {
-                    if space::cut(&faces[i], &faces[j]) {
-                        out.push((i, j));
+            for &(i, j) in near.iter().filter(|c| !known.contains(c)) {
+                if spent.get() >= allowed {
+                    return None;
+                }
+                spent.set(spent.get() + 1);
+                if space::cut(&faces[i], &faces[j]) {
+                    out.push((i, j));
+                    if !every {
+                        break;
                     }
                 }
             }
-            out
+            Some(out)
         };
-        let was = cutting(before.width);
-        let fine = |width: f32| cutting(width).iter().all(|c| was.contains(c));
+        // Rigidly moved, as large as it stands, it cuts as it does now.
+        let Some(was) = cutting(before.width, &[], true) else {
+            return (
+                Placement {
+                    width: before.width,
+                    ..after
+                },
+                spent.get(),
+            );
+        };
+        let fine = |width: f32| cutting(width, &was, false).is_some_and(|c| c.is_empty());
         if fine(after.width) {
-            return after;
+            return (after, spent.get());
         }
         let (mut ok, mut no) = (before.width, after.width);
-        while (no - ok).abs() > 1e-3 {
+        while (no - ok).abs() > 1e-3 && spent.get() < allowed {
             let mid = (ok + no) / 2.0;
             if fine(mid) {
                 ok = mid;
@@ -2820,7 +2878,7 @@ impl World {
                 no = mid;
             }
         }
-        Placement { width: ok, ..after }
+        (Placement { width: ok, ..after }, spent.get())
     }
 
     /// "Move all together": monitor `id` went from `before` to `after` in the user's
@@ -3388,10 +3446,12 @@ impl World {
                     // With no room there, it stays where it was.
                     self.grow(s, id, slot, &before, bounded(p.width, before));
                 }
+                self.apart.owe(0);
                 self.dragged |= self.placements.get(&id) != Some(&before);
                 return;
             }
         }
+        self.apart.owe(0);
         let target = match thing {
             Thing::Menu => &mut self.menu,
             Thing::Keyboard => match &mut self.keyboard {
@@ -4117,9 +4177,11 @@ impl World {
                 let slot = self.slot_of(id);
                 self.grow(s, id, slot, &before, after);
             }
+            self.apart.owe(0);
             self.dragged |= self.placements.get(&id) != Some(&before);
             return;
         }
+        self.apart.owe(0);
         self.placements.insert(id, after);
         self.dragged |= before != after;
         self.carry_all(s, id, &before, &after);

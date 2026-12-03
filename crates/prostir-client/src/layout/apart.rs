@@ -337,6 +337,11 @@ pub struct Apart<K> {
     /// where the last step left them (see [`Apart::may_cut`]), by their places in the
     /// list, as worked out: the same until those places change.
     deep: RefCell<Deep>,
+    /// Pairs looked at closely elsewhere that the next step takes out of its own (see
+    /// [`Apart::owe`]).
+    owed: usize,
+    /// Pairs looked at closely elsewhere, ever (see [`Apart::counted`]).
+    elsewhere: usize,
 }
 
 /// How deep pairs cut into each other (see [`Apart::deep`]).
@@ -359,6 +364,8 @@ impl<K> Default for Apart<K> {
             allowed: 0,
             before: 0,
             deep: RefCell::default(),
+            owed: 0,
+            elsewhere: 0,
         }
     }
 }
@@ -375,6 +382,7 @@ impl<K: Key> Apart<K> {
         self.parts.clear();
         self.contacts.clear();
         self.strict = None;
+        self.owed = 0;
         self.forget_depths();
     }
 
@@ -387,9 +395,32 @@ impl<K: Key> Apart<K> {
 
     /// The steps from now on may look at so many pairs closely between them: one that
     /// needs more does not fit.
+    /// What is owed (see [`Apart::owe`]) comes out of it.
     pub fn allow(&mut self, pairs: usize) {
         self.before = self.before.wrapping_add(self.work.replace(0));
-        self.allowed = pairs;
+        let owed = self.owed.min(pairs);
+        self.owed -= owed;
+        self.allowed = pairs - owed;
+    }
+
+    /// So many pairs were looked at closely elsewhere (see `World::unbent`): counted
+    /// with these.
+    pub fn counted(&mut self, pairs: usize) {
+        self.before = self.before.wrapping_add(pairs);
+        self.elsewhere = self.elsewhere.wrapping_add(pairs);
+    }
+
+    /// The steps from now on look at `pairs` fewer between them, for those looked at
+    /// elsewhere in the same frame: what a frame looks at stays within what its steps
+    /// may. Nothing is owed once they are done (0).
+    pub fn owe(&mut self, pairs: usize) {
+        self.owed = pairs;
+    }
+
+    /// How many pairs were ever looked at closely elsewhere (see [`Apart::counted`]).
+    #[cfg(test)]
+    pub fn elsewhere(&self) -> usize {
+        self.elsewhere
     }
 
     /// How many pairs were ever looked at closely.
