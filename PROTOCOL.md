@@ -1964,10 +1964,13 @@ where a monitor is in a `Scene`.
   `(-sin h sin e, cos e, cos h sin e)`, its face's normal (out of the face)
   `(-sin h cos e, -sin e, cos h cos e)`. So `turn` above 0 takes its right edge further
   from the eye, `lean` above 0 its top edge; one facing the eye has both 0, one on a
-  wall straight ahead has `turn = yaw` and `lean = pitch`;
+  wall straight ahead has `turn = yaw` and `lean = pitch`. The sender wraps `turn`
+  and `lean` into ±180°;
 - its corners are the centre plus or minus `width / 2` along its right axis and
   `height / 2` along its up axis;
-- with `bend` above 0 (at least `width / 2`), its picture lies on a cylinder of that
+- with `bend` above 0 (at least `width / 2`; 1 mm less is taken, as the radius and the
+  width are rounded to millimetres apart, and a reader takes the radius as at least
+  `width / 2`), its picture lies on a cylinder of that
   radius whose axis is along its up axis: the arc through its two upright edges, behind
   the rectangle, its middle `bend - sqrt(bend^2 - (width / 2)^2)` behind the centre
   against the normal.
@@ -1983,7 +1986,7 @@ with bit 3; and for a command of the PC before its reply.
 number, of another by the PC and the number), each other PC named once and not 0, every
 monitor of `others` of a PC in `pcs`; `distance`, `width`, `height` and `radius` above
 0; `yaw` within ±180°, `pitch` and `tilt` within ±90°, `turn` and `lean` within ±180°;
-`bend` 0 or at least `width / 2`; `near < far` and `width_min < width_max`, both above
+`bend` 0 or `2 * bend + 2 >= width`; `near < far` and `width_min < width_max`, both above
 0. The largest `Scene` is under 8 KiB.
 
 For example a `Scene` with one monitor of this PC (number 2, 15° left, 1.4 m away,

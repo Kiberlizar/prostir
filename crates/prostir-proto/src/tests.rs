@@ -2466,7 +2466,7 @@ fn a_scene_is_checked() {
         |s| s.spots[0].yaw = 18_001,
         |s| s.spots[0].turn = -18_001,
         |s| s.others[0].spot.lean = 18_001,
-        |s| s.spots[0].bend = 449,
+        |s| s.spots[0].bend = 448,
         |s| s.radius = 0,
         |s| s.tilt = 9_001,
         |s| s.near = 0,
@@ -2493,6 +2493,12 @@ fn a_scene_is_checked() {
     edge.spots[0].turn = 18_000;
     edge.tilt = -9_000;
     edge.spots[0].bend = 450;
+    assert_eq!(edge.check(), Ok(()));
+    // Rounded to millimetres apart: a radius 1 mm short of half the width is taken.
+    edge.spots[0].bend = 449;
+    edge.spots[0].width = 899;
+    assert_eq!(edge.check(), Ok(()));
+    edge.spots[0].width = 900;
     assert_eq!(edge.check(), Ok(()));
     // One monitor too many cannot be written, and is refused when read.
     let mut many = scene_of(MAX_DISPLAYS, 0);
@@ -2849,4 +2855,31 @@ fn a_spot_gives_its_corners() {
     };
     let m = arc_middle(&curved);
     assert!(near(m, [0.0, 0.0, -2.0 - (1.0 - 0.75f64.sqrt())]), "{m:?}");
+}
+
+/// A curved monitor as the headset makes it (its radius at least half its width times
+/// 1.001, in metres as `f32`) and rounds it to millimetres: every such `Spot` is taken,
+/// also where the rounding makes twice the radius a millimetre short of the width.
+#[test]
+fn a_curve_rounded_to_millimetres_is_taken() {
+    let mut short = 0;
+    for tenths in 2_000..=20_000u32 {
+        let width = tenths as f32 / 10_000.0;
+        let half = width / 2.0;
+        let radius = half * 1.001;
+        let spot = Spot {
+            width: (width * 1000.0).round() as u32,
+            bend: (radius * 1000.0).round() as u32,
+            ..spot(1)
+        };
+        if spot.bend * 2 < spot.width {
+            short += 1;
+        }
+        let part = Scene {
+            spots: vec![spot],
+            ..scene_of(0, 0)
+        };
+        assert_eq!(part.check(), Ok(()), "{spot:?}");
+    }
+    assert!(short > 0, "no width rounded short: the case is not tested");
 }

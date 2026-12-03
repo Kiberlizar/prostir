@@ -1081,7 +1081,7 @@ wire_struct! {
         pub lean: i32,
         /// The radius of the cylinder (its axis along the monitor's up) it is curved on,
         /// the arc through its two upright edges and away from the eye, at least half
-        /// its `width`; 0: flat.
+        /// its `width` (less 1 mm, for rounding); 0: flat.
         pub bend: u32,
         /// See [`scene::spot`].
         pub flags: u8,
@@ -1167,7 +1167,8 @@ impl Spot {
         {
             return Err(WireError::Invalid("an angle of a monitor out of range"));
         }
-        if self.bend != 0 && u64::from(self.bend) * 2 < u64::from(self.width) {
+        // 2 mm of slack: the radius and the width are rounded to millimetres apart.
+        if self.bend != 0 && u64::from(self.bend) * 2 + 2 < u64::from(self.width) {
             return Err(WireError::Invalid("a curve tighter than half a cylinder"));
         }
         Ok(())
