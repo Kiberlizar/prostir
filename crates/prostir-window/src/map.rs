@@ -119,6 +119,13 @@ pub struct MapState {
     pan_from: Option<Vec2>,
 }
 
+impl MapState {
+    /// A monitor of the editor is held by the pointer now (its preview follows it).
+    pub fn holding(&self) -> bool {
+        self.hand.is_some()
+    }
+}
+
 fn bounds(tiles: &[Tile]) -> Rect {
     tiles.iter().fold(Rect::NOTHING, |b, t| {
         b.union(Rect::from_min_size(
@@ -212,14 +219,17 @@ struct Caption<'a> {
     main: bool,
 }
 
-fn label(ui: &Ui, tk: &Tk<'_>, r: Rect, t: &Caption<'_>, color: Color32) {
+/// The text of a tile: its name and the line under it, as large as fits. `ellipsis`: a
+/// name too long for the tile may be shortened with one; without, it is not drawn then.
+/// Whether any text was drawn.
+fn label(ui: &Ui, tk: &Tk<'_>, r: Rect, t: &Caption<'_>, color: Color32, ellipsis: bool) -> bool {
     // Inside the tile, above the main monitor's bar.
     let mut room = r.shrink2(vec2(6.0, 4.0));
     if t.main {
         room.max.y = (r.bottom() - 11.0).max(room.min.y);
     }
     if room.width() <= 0.0 || room.height() <= 0.0 {
-        return;
+        return false;
     }
     let painter = ui.painter().with_clip_rect(r.intersect(ui.clip_rect()));
     let font = |size: f32, name: bool| tk.font(size, name);
@@ -237,14 +247,17 @@ fn label(ui: &Ui, tk: &Tk<'_>, r: Rect, t: &Caption<'_>, color: Color32) {
         },
     );
     let Some(fit) = fit else {
-        return;
+        return false;
     };
+    if fit.elided && !ellipsis {
+        return false;
+    }
     let name = if fit.elided {
         let short = shortened(t.name, |s| {
             galley(s, fit.name, true).size().x <= room.width()
         });
         let Some(short) = short else {
-            return;
+            return false;
         };
         galley(&short, fit.name, true)
     } else {
@@ -262,6 +275,29 @@ fn label(ui: &Ui, tk: &Tk<'_>, r: Rect, t: &Caption<'_>, color: Color32) {
     if let Some(g) = size {
         painter.galley(pos2(x(g.size().x), y), g, color);
     }
+    true
+}
+
+/// A small monitor drawn in `color` in the middle of `r`, for a tile too small for its
+/// name (the name is in the tooltip). Nothing where not even that fits.
+fn screen_icon(ui: &Ui, r: Rect, color: Color32) {
+    let side = (r.width() / 1.6).min(r.height() * 0.6).min(18.0);
+    if side < 8.0 {
+        return;
+    }
+    let body = Rect::from_center_size(
+        r.center() - vec2(0.0, side * 0.1),
+        vec2(side * 1.4, side * 0.9),
+    );
+    let stroke = Stroke::new(1.5, color);
+    let painter = ui.painter();
+    painter.rect_stroke(body, CornerRadius::same(2), stroke, StrokeKind::Inside);
+    let foot = body.center_bottom() + vec2(0.0, side * 0.3);
+    painter.line_segment([body.center_bottom(), foot], stroke);
+    painter.line_segment(
+        [foot - vec2(side * 0.3, 0.0), foot + vec2(side * 0.3, 0.0)],
+        stroke,
+    );
 }
 
 /// A tile's fill and text colours; `hardware`: a screen of the PC itself.
@@ -409,7 +445,7 @@ pub fn flat(
             size: &t.size,
             main: t.main,
         };
-        label(ui, tk, r, &caption, faded(fg, k));
+        label(ui, tk, r, &caption, faded(fg, k), true);
         tk.focus_ring(ui, &resp, tk.th.shape.radius);
         resp.widget_info(|| egui::WidgetInfo::selected(egui::Role::Button, true, on, &t.name));
 
@@ -505,6 +541,8 @@ const STEP: f32 = 1.0;
 const BIG_STEP: f32 = 5.0;
 /// A drag shorter than this many degrees is no move.
 const LEAST_MOVE: f32 = 0.05;
+/// How much of its colour a monitor keeps in the editor when the headset is gone.
+const PALE: f32 = 0.55;
 
 /// An angle across, taken into the half circle either way from straight ahead, to a
 /// hundredth of a degree.
@@ -519,6 +557,22 @@ pub fn across(yaw: f32) -> f64 {
 /// An angle up, to within a quarter circle either way, to a hundredth of a degree.
 pub fn up(pitch: f32) -> f64 {
     (f64::from(pitch.clamp(-90.0, 90.0)) * 100.0).round() / 100.0 + 0.0
+}
+
+/// What the editor lets the person do now.
+#[derive(Clone, Copy, Debug)]
+pub struct Editing {
+    /// The monitors can be dragged and moved with the arrow keys.
+    pub movable: bool,
+    /// The monitors are shown pale: the headset is gone, and this is the last it said.
+    pub faded: bool,
+}
+
+/// How far an angle across goes from `from` to `to`, degrees, the short way round: from
+/// 170 to -170 is 20 (to 190), not -340, so a monitor asked to go over the back of the
+/// user is shown there on the side it was dragged to.
+pub fn shift_across(from: f32, to: f32) -> f32 {
+    (to - from + 180.0).rem_euclid(360.0) - 180.0
 }
 
 /// The editor greyed out: why nothing can be shown or changed here.
@@ -546,19 +600,21 @@ pub fn around_off(ui: &mut Ui, tk: &Tk<'_>, height: f32, why: &str) {
 /// the user unrolled, left and right across, up and down up. Straight ahead is the
 /// line down the middle, the level of the eyes the line across; a grid every 30
 /// degrees. The view fits every monitor (dragging an empty spot moves it, a double
-/// click brings it back). `movable`: the monitors can be dragged and moved with the
-/// arrow keys, one degree at a time, five with Shift.
+/// click brings it back). `edit.movable`: the monitors can be dragged and moved with
+/// the arrow keys, one degree at a time, five with Shift.
 ///
 /// A monitor dragged stays where it is, with a ghost of it under the pointer; let go,
 /// the move is an event, and the ghost stays (see `Spot::asked`) until the headset
-/// has said where it put the monitor.
+/// has said where it put the monitor. Escape while it is held, or the moves ending
+/// meanwhile (the headset gone, cinema on, a hand taking the monitor), puts it back
+/// and asks for nothing.
 pub fn around(
     ui: &mut Ui,
     tk: &Tk<'_>,
     st: &mut MapState,
     spots: &[Spot],
     selected: Option<(u8, u32)>,
-    movable: bool,
+    edit: Editing,
     height: f32,
 ) -> Vec<MapEvent> {
     let mut events = Vec::new();
@@ -574,34 +630,30 @@ pub fn around(
     {
         st.hand = None;
     }
+    // Escape puts a monitor held back where it was.
+    if st.hand.is_some() && ui.input(|i| i.key_pressed(Key::Escape)) {
+        st.hand = None;
+    }
 
     // Where a spot's rectangle would be moved to by its ghost, degrees.
     let shift_of = |s: &Spot| {
-        s.asked
-            .map_or(Vec2::ZERO, |a| vec2(a[0] - s.yaw, a[1] - s.pitch))
+        s.asked.map_or(Vec2::ZERO, |a| {
+            vec2(shift_across(s.yaw, a[0]), a[1] - s.pitch)
+        })
     };
     let (scale, origin) = if let Some(h) = &st.hand {
         (h.scale, h.origin)
     } else {
+        // The view fits the monitors where the scene has them: a ghost goes where it
+        // is asked to, and the view does not zoom out after it before the answer.
         let mut b = ALWAYS_SEEN;
         for s in spots {
-            let shift = shift_of(s);
-            for e in [
-                s.edges,
-                [
-                    s.edges[0] + shift.x,
-                    s.edges[1] + shift.x,
-                    s.edges[2] + shift.y,
-                    s.edges[3] + shift.y,
-                ],
-            ] {
-                b = [
-                    b[0].min(e[0]),
-                    b[1].max(e[1]),
-                    b[2].min(e[2]),
-                    b[3].max(e[3]),
-                ];
-            }
+            b = [
+                b[0].min(s.edges[0]),
+                b[1].max(s.edges[1]),
+                b[2].min(s.edges[2]),
+                b[3].max(s.edges[3]),
+            ];
         }
         let pad = tk.th.shape.padding * 2.0;
         let scale = ((rect.width() - pad * 2.0) / (b[1] - b[0]))
@@ -643,9 +695,13 @@ pub fn around(
     for s in order {
         let key = (s.pc, s.id);
         let id = ui.scope_id().with(("spot", s.pc, s.id));
+        let can_move = edit.movable && !s.held;
+        if !can_move && st.hand.as_ref().is_some_and(|h| h.key == key) {
+            // Moves ended while it was held: it goes back, nothing is asked.
+            st.hand = None;
+        }
         let held = st.hand.as_ref().filter(|h| h.key == key);
         let still = rect_of(s.edges).shrink(gap);
-        let can_move = movable && !s.held;
         let sense = if can_move {
             Sense::click_and_drag()
         } else {
@@ -676,7 +732,7 @@ pub fn around(
         } else {
             Stroke::NONE
         };
-        let k = if s.shown { 1.0 } else { 0.5 };
+        let k = if s.shown { 1.0 } else { 0.5 } * if edit.faded { PALE } else { 1.0 };
         // Where it is. While it is asked to go elsewhere, or held, it is dimmed.
         let away = held.is_some() || s.asked.is_some();
         let k_here = if away { k * 0.45 } else { k };
@@ -700,7 +756,11 @@ pub fn around(
             size: &s.detail,
             main: s.main,
         };
-        label(ui, tk, still, &caption, faded(fg, k_here));
+        // A tile too small for its name has a monitor drawn on it instead (the name is
+        // in its tooltip), never a name cut short.
+        if !label(ui, tk, still, &caption, faded(fg, k_here), false) {
+            screen_icon(ui, still, faded(fg, k_here));
+        }
         tk.focus_ring(ui, &resp, tk.th.shape.radius);
         resp.widget_info(|| egui::WidgetInfo::selected(egui::Role::Button, true, on, &s.name));
 
@@ -726,7 +786,9 @@ pub fn around(
                 Stroke::new(tk.th.shape.focus_width, p.focus),
                 StrokeKind::Inside,
             );
-            label(ui, tk, r, &caption, faded(fg, k));
+            if !label(ui, tk, r, &caption, faded(fg, k), false) {
+                screen_icon(ui, r, faded(fg, k));
+            }
         }
 
         let select = || {
@@ -851,13 +913,22 @@ fn grid(ui: &Ui, tk: &Tk<'_>, rect: Rect, origin: Pos2, scale: f32) {
         let line = if n == 0 { strong } else { thin };
         painter.line_segment([pos2(x, rect.top()), pos2(x, rect.bottom())], line);
         if n != 0 {
-            painter.text(
-                pos2(x + 3.0, rect.bottom() - 3.0),
-                Align2::LEFT_BOTTOM,
-                format!("{}°", n * GRID as i32),
-                font.clone(),
-                faded(p.text_muted, 0.8),
-            );
+            let text = format!("{}°", n * GRID as i32);
+            let galley = painter.layout_no_wrap(text, font.clone(), faded(p.text_muted, 0.8));
+            // After its line, and before it where there is no room after: never cut.
+            let after = x + 3.0;
+            let at = if after + galley.size().x <= rect.right() - 2.0 {
+                after
+            } else {
+                x - 3.0 - galley.size().x
+            };
+            if at >= rect.left() + 2.0 {
+                painter.galley(
+                    pos2(at, rect.bottom() - 3.0 - galley.size().y),
+                    galley,
+                    p.text_muted,
+                );
+            }
         }
     }
     for n in lines(bottom, top) {
@@ -924,6 +995,16 @@ mod tests {
         assert_eq!(across(14.996), 15.0);
         assert_eq!(across(-360.0), 0.0);
         assert!(across(-0.001).is_sign_positive(), "never -0.0");
+    }
+
+    /// Over the back of the user the ghost stays on the side the monitor was taken to.
+    #[test]
+    fn a_shift_across_goes_the_short_way_round() {
+        assert_eq!(shift_across(170.0, -170.0), 20.0);
+        assert_eq!(shift_across(-170.0, 170.0), -20.0);
+        assert_eq!(shift_across(0.0, 5.0), 5.0);
+        assert_eq!(shift_across(-30.0, 40.0), 70.0);
+        assert_eq!(shift_across(90.0, -90.0), -180.0);
     }
 
     #[test]

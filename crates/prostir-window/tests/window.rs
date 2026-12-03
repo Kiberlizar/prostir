@@ -1450,7 +1450,7 @@ fn reset_asks_first() {
     let calls = handle.calls().len();
     press_as(&mut h, Some(Role::Button), "Скинути");
     h.get_by_label(
-        "Скинути розстановку? Монітори стануть за режимом перед вами, стандартного розміру.",
+        "Скинути розстановку? Монітори стануть перед вами за розкладкою, стандартного розміру.",
     );
     assert_eq!(handle.calls().len(), calls);
     press(&mut h, "Скасувати");
@@ -1680,4 +1680,162 @@ fn a_monitor_that_was_clicked_is_moved_with_the_arrow_keys() {
         panic!("{calls:?}");
     };
     assert_eq!((*yaw, *pitch), (33.0, 1.0));
+}
+
+/// The pointer is down on `name` and has moved by `by`, not let go: where it began and
+/// where it is.
+fn hold_monitor(h: &mut Win, name: &str, by: egui::Vec2) -> (egui::Pos2, egui::Pos2) {
+    let from = tile(h, name).center();
+    h.hover_at(from);
+    h.run_steps(2);
+    h.drag_at(from);
+    h.run_steps(1);
+    for i in 1..=6 {
+        h.hover_at(from + by * (i as f32 / 6.0));
+        h.run_steps(1);
+    }
+    (from, from + by)
+}
+
+#[test]
+fn a_monitor_held_goes_back_and_asks_nothing_when_the_headset_goes_meanwhile() {
+    let (mut h, handle) = editor();
+    let (_, to) = hold_monitor(&mut h, "Prostir-3", egui::vec2(30.0, -20.0));
+    assert!(h.state().ui.map.holding());
+    handle.change(|s| s.scene.as_mut().unwrap().live = false);
+    h.run_steps(3);
+    assert!(!h.state().ui.map.holding(), "the preview is back");
+    release_at(&mut h, to);
+    assert!(placed(&handle.calls()).is_empty(), "{:?}", handle.calls());
+}
+
+#[test]
+fn a_monitor_held_goes_back_and_asks_nothing_when_cinema_comes_on_meanwhile() {
+    let (mut h, handle) = editor();
+    let (_, to) = hold_monitor(&mut h, "Prostir-3", egui::vec2(30.0, -20.0));
+    handle.change(|s| s.scene.as_mut().unwrap().cinema = true);
+    h.run_steps(3);
+    assert!(!h.state().ui.map.holding());
+    release_at(&mut h, to);
+    assert!(placed(&handle.calls()).is_empty(), "{:?}", handle.calls());
+}
+
+#[test]
+fn a_monitor_held_goes_back_and_asks_nothing_when_a_hand_takes_it_meanwhile() {
+    let (mut h, handle) = editor();
+    let (_, to) = hold_monitor(&mut h, "Prostir-3", egui::vec2(30.0, -20.0));
+    handle.hold(0, 3, true);
+    h.run_steps(3);
+    assert!(!h.state().ui.map.holding());
+    release_at(&mut h, to);
+    assert!(placed(&handle.calls()).is_empty(), "{:?}", handle.calls());
+}
+
+#[test]
+fn escape_while_a_monitor_is_held_puts_it_back_and_asks_nothing() {
+    let (mut h, handle) = editor();
+    let (_, to) = hold_monitor(&mut h, "Prostir-3", egui::vec2(30.0, -20.0));
+    assert!(h.state().ui.map.holding());
+    h.key_press(Key::Escape);
+    h.run_steps(2);
+    assert!(!h.state().ui.map.holding());
+    release_at(&mut h, to);
+    assert!(placed(&handle.calls()).is_empty(), "{:?}", handle.calls());
+    // The next drag is a drag like any other.
+    let at = tile(&h, "Prostir-3").center();
+    drag(&mut h, at, at + egui::vec2(30.0, 0.0));
+    assert_eq!(placed(&handle.calls()).len(), 1);
+}
+
+#[test]
+fn how_to_move_monitors_is_told_only_where_they_can_be_moved() {
+    let hint = "Перетягніть монітор або виберіть його й рухайте стрілками";
+    let (h, _) = editor();
+    h.get_by_label_contains(hint);
+    let cinema = Mock::connected()
+        .with_scene()
+        .edit(|s| s.scene.as_mut().unwrap().cinema = true);
+    let (mut h, _) = window(cinema, Setup::default());
+    open(&mut h, Page::Monitors);
+    assert!(h.query_by_label_contains(hint).is_none());
+    let (mut h, _) = window(Mock::waiting().with_scene(), Setup::default());
+    open(&mut h, Page::Monitors);
+    assert!(h.query_by_label_contains(hint).is_none());
+}
+
+#[test]
+fn a_request_the_headset_does_not_do_is_tried_again_when_the_headset_stands_otherwise() {
+    let (mut h, handle) = editor();
+    let lacks = "Цей шолом не дає ПК змінювати його розстановку. Оновіть Prostir у шоломі.";
+    focus_tile(&mut h, "Prostir-2");
+    handle.refuse_next(ClientError::Refused {
+        code: prostir_window::api::ApiError::Unsupported,
+        message: String::new(),
+    });
+    h.key_press(Key::ArrowRight);
+    h.run_steps(3);
+    h.get_by_label(lacks);
+    let asked = placed(&handle.calls()).len();
+    h.key_press(Key::ArrowRight);
+    h.run_steps(3);
+    assert_eq!(
+        placed(&handle.calls()).len(),
+        asked,
+        "nothing asked while it is not done"
+    );
+    // Another scene from the headset: the move is open again.
+    handle.hold(0, 3, false);
+    h.run_steps(3);
+    assert!(h.query_by_label(lacks).is_none());
+    h.key_press(Key::ArrowRight);
+    h.run_steps(3);
+    assert_eq!(placed(&handle.calls()).len(), asked + 1);
+}
+
+/// A monitor asked to go over the back of the user is shown there on the side it was
+/// taken to, and the view does not zoom out after it before the headset has answered.
+#[test]
+fn a_ghost_does_not_zoom_the_view_out() {
+    let (mut h, handle) = editor();
+    handle.hand_moves(0, 3, 170.0, 0.0);
+    h.run_steps(3);
+    let before = tile(&h, "Prostir-2");
+    h.state_mut().ui.edit.ask(
+        Request::PlaceAround {
+            pc: 0,
+            id: 3,
+            seen: None,
+            yaw: Some(-170.0),
+            pitch: Some(0.0),
+            distance_m: None,
+            width_m: None,
+        },
+        0.0,
+    );
+    h.run_steps(3);
+    assert_eq!(tile(&h, "Prostir-2"), before);
+}
+
+#[test]
+fn reset_asks_with_the_keyboard_on_its_button_and_the_question_does_not_outlive_the_view() {
+    let (mut h, handle) = editor();
+    press_as(&mut h, Some(Role::Button), "Скинути");
+    h.run_steps(3);
+    let question =
+        "Скинути розстановку? Монітори стануть перед вами за розкладкою, стандартного розміру.";
+    h.get_by_label(question);
+    // The keyboard is on the button that confirms.
+    h.key_press(Key::Enter);
+    h.run_steps(3);
+    assert_eq!(handle.calls().last(), Some(&Request::ResetArrangement));
+    assert!(h.query_by_label(question).is_none());
+    // Asked and left: another page, and the other view, close it.
+    press_as(&mut h, Some(Role::Button), "Скинути");
+    press_as(&mut h, Some(Role::Tab), "Огляд");
+    press_as(&mut h, Some(Role::Tab), "Монітори");
+    assert!(h.query_by_label(question).is_none());
+    press_as(&mut h, Some(Role::Button), "Скинути");
+    press_as(&mut h, Some(Role::RadioButton), "Пласка");
+    press_as(&mut h, Some(Role::RadioButton), "Навколо вас");
+    assert!(h.query_by_label(question).is_none());
 }

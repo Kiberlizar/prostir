@@ -36,6 +36,7 @@ pub(super) fn monitors(ui: &mut Ui, v: &mut View<'_, '_>, s: &State, _revision: 
     let views: Vec<&str> = views.iter().map(String::as_str).collect();
     if let Some(i) = w::segmented(ui, tk, &views, around as usize, true) {
         v.ui.arc_view = i == 1;
+        v.ui.reset_ask = false;
     }
     ui.add_space(tk.th.shape.spacing * 1.5);
 
@@ -50,13 +51,19 @@ pub(super) fn monitors(ui: &mut Ui, v: &mut View<'_, '_>, s: &State, _revision: 
                 let selected =
                     v.ui.selected_other
                         .or_else(|| v.ui.selected.map(|id| (0, id)));
-                let events =
-                    map::around(ui, tk, &mut v.ui.map, &spots, selected, st.movable, height);
+                let editing = map::Editing {
+                    movable: st.movable,
+                    faded: !scene.live,
+                };
+                let events = map::around(ui, tk, &mut v.ui.map, &spots, selected, editing, height);
                 for e in events {
                     arrange::on_event(v, Some(scene), &e);
                 }
                 ui.add_space(tk.th.shape.spacing);
-                text(ui, tk.t(hint), tk.small(), p.text_muted);
+                // How to move monitors is told only where they can be moved.
+                if st.movable {
+                    text(ui, tk.t(hint), tk.small(), p.text_muted);
+                }
                 arrange::notes(ui, v, &st);
             }
         }

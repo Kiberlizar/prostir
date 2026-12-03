@@ -520,11 +520,20 @@ fn switches(ui: &mut Ui, v: &mut View<'_, '_>, scene: &Scene, can: bool) {
 fn buttons(ui: &mut Ui, v: &mut View<'_, '_>, can: bool) {
     let tk = v.tk;
     let p = tk.p;
-    if v.ui.reset_ask && can {
+    if !can {
+        // The headset is gone: the question goes with it.
+        v.ui.reset_ask = false;
+    }
+    if v.ui.reset_ask {
         text(ui, tk.t("window-mon-reset-ask"), tk.body(), p.text);
         ui.add_space(tk.th.shape.spacing);
         ui.horizontal(|ui| {
-            if w::button(ui, tk, &tk.t("window-mon-reset"), Kind::Danger, true).clicked() {
+            let confirm = w::button(ui, tk, &tk.t("window-mon-reset"), Kind::Danger, true);
+            if std::mem::take(&mut v.ui.reset_focus) {
+                // The button that asked is gone: the keyboard goes on to this one.
+                confirm.request_focus();
+            }
+            if confirm.clicked() {
                 v.send(Request::ResetArrangement);
                 v.ui.reset_ask = false;
             }
@@ -543,6 +552,7 @@ fn buttons(ui: &mut Ui, v: &mut View<'_, '_>, can: bool) {
         }
         if w::button(ui, tk, &tk.t("window-mon-reset"), Kind::Danger, can).clicked() {
             v.ui.reset_ask = true;
+            v.ui.reset_focus = true;
         }
     });
 }

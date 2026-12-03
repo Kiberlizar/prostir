@@ -4,7 +4,7 @@
 //! bookkeeping: the pages say what they want, [`crate::app::App`] sends what this lets
 //! through and tells it what came back.
 
-use crate::api::{ApiError, ClientError, Request};
+use crate::api::{ApiError, ClientError, Request, Scene};
 
 /// A monitor of the arrangement: its PC (0: this one) and its number there.
 pub type Key = (u8, u32);
@@ -32,6 +32,30 @@ impl EditNote {
                 ..
             } => Some(Self::Busy),
             _ => None,
+        }
+    }
+}
+
+/// The requests of the editor that need a headset that shows its arrangement.
+pub const NEED_A_SCENE: [&str; 3] = ["place_around", "curve", "distance"];
+
+/// What of the headset the editor's requests depend on: a refusal as "not done" holds
+/// until this is not so any more (another scene, another headset, one that can now draw
+/// curves), not for as long as the window lives.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct Capability {
+    seq: Option<u32>,
+    live: bool,
+    curves: bool,
+}
+
+impl Capability {
+    /// As `scene` says it now (none: no headset shows one).
+    pub fn of(scene: Option<&Scene>) -> Self {
+        Self {
+            seq: scene.map(|s| s.seq),
+            live: scene.is_some_and(|s| s.live),
+            curves: scene.is_some_and(|s| s.curves),
         }
     }
 }

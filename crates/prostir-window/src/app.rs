@@ -12,7 +12,7 @@ use eframe::egui::{
 use prostir_lang::{Catalog, Language, Strings};
 
 use crate::api::*;
-use crate::edit::{EditNote, Key, Placements, Tuning};
+use crate::edit::{Capability, EditNote, Key, NEED_A_SCENE, Placements, Tuning};
 use crate::instance::Presented;
 use crate::link::{Link, Update};
 use crate::map::MapState;
@@ -143,6 +143,11 @@ pub struct UiState {
     pub whole_distance: Option<(f64, Option<u32>)>,
     /// "Reset" asked "Reset the arrangement?".
     pub reset_ask: bool,
+    /// The question is new: its button takes the keyboard.
+    pub reset_focus: bool,
+    /// How the headset stood when it said an editor's request is not done: that
+    /// request is tried again once it stands otherwise.
+    pub unsupported_at: Option<Capability>,
     /// Requests (by name) the service does not do yet: their controls are disabled
     /// with a reason, never reported as a failure.
     pub unsupported: BTreeSet<String>,
@@ -248,6 +253,8 @@ impl App {
                 slider: None,
                 whole_distance: None,
                 reset_ask: false,
+                reset_focus: false,
+                unsupported_at: None,
                 unsupported: BTreeSet::new(),
                 volume_drag: None,
                 forget_ask: None,
@@ -335,6 +342,17 @@ impl App {
                     self.ui.whole_distance = None;
                 }
                 self.ui.edit.state(snap.revision);
+                if self
+                    .ui
+                    .unsupported_at
+                    .is_some_and(|at| at != Capability::of(snap.state.scene.as_ref()))
+                {
+                    // Another scene or another headset: the editor tries again.
+                    for name in NEED_A_SCENE {
+                        self.ui.unsupported.remove(name);
+                    }
+                    self.ui.unsupported_at = None;
+                }
                 if !snap.state.scene.as_ref().is_some_and(|s| s.live) {
                     // The headset is gone: nothing asked of it is shown or sent.
                     self.ui.edit.lost();
@@ -385,7 +403,12 @@ impl App {
                 }
                 if e.unsupported() {
                     // Not done by this Prostir (yet): the control says so itself.
-                    self.ui.unsupported.insert(kind(&request));
+                    let name = kind(&request);
+                    if NEED_A_SCENE.contains(&name.as_str()) {
+                        self.ui.unsupported_at =
+                            Some(Capability::of(self.state().and_then(|s| s.scene.as_ref())));
+                    }
+                    self.ui.unsupported.insert(name);
                     self.ui.volume_drag = None;
                 } else if let Some(note) = EditNote::of(&e) {
                     // The headset's own answer to the editor: said under the map.
@@ -551,6 +574,7 @@ impl App {
             Action::Go(page) => {
                 self.ui.page = page;
                 self.ui.forget_ask = None;
+                self.ui.reset_ask = false;
             }
             Action::Look(look) => {
                 // Chosen now: one chosen before Prostir ran is not sent after it.
