@@ -44,6 +44,8 @@ lenient!(DisplayState: Starting, Running, Failed, Absent, Kept, Paused);
 lenient!(Codec: H264, H265, Av1);
 lenient!(MicState: Off, Ready, Failed);
 lenient!(Counting: Unasked, Yes, No);
+lenient!(SceneMode: Around, Wall, Lying);
+lenient!(SceneCurve: Flat, Gentle, Strong);
 
 /// The service's name on the session bus.
 pub const BUS_NAME: &str = "io.github.prostir_app.Prostir";
@@ -69,7 +71,7 @@ pub const STATE_VERSION: u32 = 1;
 
 /// Anything one can ask of Prostir. On the wire `{"request": "recenter"}`,
 /// `{"request": "add_monitor", "w": 2560, "h": 1440, "scale": 125}`.
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 #[serde(tag = "request", rename_all = "snake_case")]
 pub enum Request {
     // Commands for the headset: answered once the main headset answers, within
@@ -107,6 +109,44 @@ pub enum Request {
     },
     Preset {
         preset: u8,
+    },
+    /// Puts a monitor of the headset's arrangement where the editor asks: monitor `id`
+    /// of this PC (`pc` 0) or of another PC (`pc` as `scene.pcs` numbers it), its centre
+    /// at `yaw` degrees across (right above 0, within 180) and `pitch` degrees up
+    /// (within 90), as `scene.monitors` says them (both or neither), its `distance_m`
+    /// from the eye, its `width_m` (with no width it keeps the size it looks and grows
+    /// with the distance; with no distance the distance is kept); at least one of the
+    /// angles, the distance and the width. `seen` is the `scene.seq` the client went by
+    /// (`Stale` when the monitor was moved in the headset after it, or when it is a
+    /// number of an earlier session of the headset); left out, the newest the PC has.
+    /// The headset puts it as a hand would
+    /// (its limits, never inside another monitor, sticking to a neighbour): where it
+    /// ended up is in `scene`, which is shown before the answer.
+    PlaceAround {
+        #[serde(default)]
+        pc: u8,
+        id: u32,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        seen: Option<u32>,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        yaw: Option<f64>,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        pitch: Option<f64>,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        distance_m: Option<f64>,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        width_m: Option<f64>,
+    },
+    /// The curve of the monitors in the headset: `flat`, `gentle` or `strong`.
+    Curve {
+        curve: SceneCurve,
+    },
+    /// The distance of the whole arrangement, in metres: everything grows or shrinks
+    /// about the eye and looks the same; the headset cuts the change short where a
+    /// monitor would leave its limits; `distance_m` is within `scene.near_m` and
+    /// `far_m` (`BadArgument` otherwise).
+    Distance {
+        distance_m: f64,
     },
     // The PC's own state: answered in the same pass that changed it, after the
     // `StateChanged` that shows the change.
@@ -249,6 +289,9 @@ pub const REQUESTS: &[&str] = &[
     "no_limits",
     "lock",
     "preset",
+    "place_around",
+    "curve",
+    "distance",
     "add_monitor",
     "remove_monitor",
     "retry_monitor",
@@ -300,6 +343,15 @@ impl Request {
                 "counting: expected yes, no or unasked",
             ));
         }
+        if let Self::Curve {
+            curve: SceneCurve::Other,
+        } = request
+        {
+            return Err(Failure::new(
+                ApiError::BadArgument,
+                "curve: expected flat, gentle or strong",
+            ));
+        }
         Ok(request)
     }
 
@@ -323,6 +375,9 @@ impl Request {
                 | Self::NoLimits { .. }
                 | Self::Lock { .. }
                 | Self::Preset { .. }
+                | Self::PlaceAround { .. }
+                | Self::Curve { .. }
+                | Self::Distance { .. }
         )
     }
 }
@@ -618,6 +673,10 @@ pub struct State {
     /// The PC's Wi-Fi, when it reaches its network over Wi-Fi, as found when the last
     /// headset connected over the network; `null` on a cable or before.
     pub wifi: Option<Wifi>,
+    /// How the main headset's monitors stand around the user, and its arrangement's
+    /// settings (from a headset that shows them to the PC); `null` without one. After
+    /// the headset left, the last it said, with `live` false.
+    pub scene: Option<Scene>,
 }
 
 impl State {
@@ -1071,6 +1130,147 @@ impl<'de> Deserialize<'de> for PairResult {
     }
 }
 
+/// The arrangement's mode, as `preset` numbers it. A mode this build does not know
+/// reads as `other`.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Serialize)]
+#[serde(rename_all = "snake_case")]
+pub enum SceneMode {
+    /// On a circle around the user.
+    #[default]
+    Around,
+    /// On a flat wall in front.
+    Wall,
+    /// The frame tilted up, for lying down.
+    Lying,
+    Other,
+}
+
+/// The curve of the monitors, as `curve` names it. A curve this build does not know
+/// reads as `other`.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Serialize)]
+#[serde(rename_all = "snake_case")]
+pub enum SceneCurve {
+    #[default]
+    Flat,
+    Gentle,
+    Strong,
+    Other,
+}
+
+/// How the headset's monitors stand around the user: what an editor shows and what
+/// `place_around`, `curve`, `distance`, `preset`, `follow`, `cinema` and `lock` change.
+/// Angles are in degrees (right and up above 0, in the frame of the arrangement: the
+/// eye and "straight ahead" it keeps, which `recenter` and following the head move with
+/// the monitors in it), lengths in metres.
+#[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize)]
+#[serde(default)]
+pub struct Scene {
+    /// The number of this arrangement: it grows with each change the headset says, and
+    /// never goes back, also when the headset reconnects or another headset becomes the
+    /// main one (the PC numbers each session above the one before). What `place_around`
+    /// goes by (its `seen`).
+    pub seq: u32,
+    /// The headset is connected. `false`: the last it said before it left, kept until
+    /// Prostir restarts or another headset says its own.
+    pub live: bool,
+    pub mode: SceneMode,
+    pub curve: SceneCurve,
+    /// "Follow the head".
+    pub follow: bool,
+    pub cinema: bool,
+    /// "Locked".
+    pub locked: bool,
+    /// A hand moves a monitor now: more changes are coming.
+    pub moving: bool,
+    /// The headset shows curved monitors (`curve` does something).
+    pub curves: bool,
+    /// The distance of the arrangement: its circle's radius, or to the wall.
+    pub distance_m: f64,
+    /// How far the frame is tilted up (lying down); every angle here is in the tilted
+    /// frame.
+    pub tilt_deg: f64,
+    /// The headset's limits of a monitor's distance and width: the ends of a slider.
+    pub near_m: f64,
+    pub far_m: f64,
+    pub width_min_m: f64,
+    pub width_max_m: f64,
+    /// The monitors of this PC: its virtual monitors and the displays of it the headset
+    /// shows (`displays[].id`).
+    pub monitors: Vec<SceneMonitor>,
+    /// The other PCs with a session to the same headset, by the headset's number for
+    /// each.
+    pub pcs: Vec<ScenePc>,
+    /// The monitors of the other PCs. Any PC may move another's.
+    pub others: Vec<OtherMonitor>,
+}
+
+/// A monitor of the arrangement.
+#[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize)]
+#[serde(default)]
+pub struct SceneMonitor {
+    pub id: u32,
+    /// Where its centre is as the eye sees it, degrees: `yaw` across (right above 0,
+    /// within 180), `pitch` up (within 90).
+    pub yaw: f64,
+    pub pitch: f64,
+    /// From the eye to its centre.
+    pub distance_m: f64,
+    /// Its flat rectangle (a curved monitor's chord).
+    pub width_m: f64,
+    pub height_m: f64,
+    /// How far it is turned and leaned from facing the eye, degrees (on a wall or lying
+    /// down they are not 0).
+    pub turn: f64,
+    pub lean: f64,
+    /// The radius of the curve it is drawn on; 0: flat.
+    pub bend_m: f64,
+    /// In a hand now: it cannot be placed.
+    pub held: bool,
+    /// Shown in the headset: `false` for one with no picture or one that did not fit.
+    pub shown: bool,
+    /// As the eye sees it: the edges of its rectangle, degrees, worked out by the PC
+    /// from the numbers above.
+    pub seen: Edges,
+}
+
+/// A monitor's rectangle as the eye sees it, in degrees: `left` and `right` across
+/// (right above 0), `bottom` and `top` up from the eye's level.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Serialize, Deserialize)]
+#[serde(default)]
+pub struct Edges {
+    pub left: f64,
+    pub right: f64,
+    pub bottom: f64,
+    pub top: f64,
+}
+
+/// Another PC with a session to the same headset.
+#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(default)]
+pub struct ScenePc {
+    /// The headset's number for it (not 0), the same while the headset app runs: the
+    /// `pc` of `place_around` and of `others`.
+    pub pc: u8,
+    pub name: String,
+}
+
+/// A monitor of another PC.
+#[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize)]
+#[serde(default)]
+pub struct OtherMonitor {
+    /// Its PC, as `scene.pcs` numbers it.
+    pub pc: u8,
+    #[serde(flatten)]
+    pub monitor: SceneMonitor,
+}
+
+// The numbers of a scene are made from whole numbers (millimetres, hundredths of a
+// degree), so none is NaN: each equal to itself, as `State` needs.
+impl Eq for Edges {}
+impl Eq for SceneMonitor {}
+impl Eq for OtherMonitor {}
+impl Eq for Scene {}
+
 /// Something wrong: its name and its text in the PC's language.
 #[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(default)]
@@ -1102,6 +1302,19 @@ mod tests {
             Request::NoLimits { on: true },
             Request::Lock { on: true },
             Request::Preset { preset: 3 },
+            Request::PlaceAround {
+                pc: 1,
+                id: 103,
+                seen: Some(7),
+                yaw: Some(-15.5),
+                pitch: Some(2.0),
+                distance_m: Some(1.4),
+                width_m: Some(1.25),
+            },
+            Request::Curve {
+                curve: SceneCurve::Gentle,
+            },
+            Request::Distance { distance_m: 1.6 },
             Request::AddMonitor {
                 w: 2560,
                 h: 1440,
@@ -1181,6 +1394,31 @@ mod tests {
             .to_json(),
             r#"{"request":"add_monitor","w":1920,"h":1080,"scale":125}"#
         );
+        // What is left out of a placement stays out of its JSON.
+        assert_eq!(
+            Request::PlaceAround {
+                pc: 0,
+                id: 103,
+                seen: None,
+                yaw: Some(-15.5),
+                pitch: Some(2.0),
+                distance_m: None,
+                width_m: None,
+            }
+            .to_json(),
+            r#"{"request":"place_around","pc":0,"id":103,"yaw":-15.5,"pitch":2.0}"#
+        );
+        assert_eq!(
+            Request::Curve {
+                curve: SceneCurve::Strong
+            }
+            .to_json(),
+            r#"{"request":"curve","curve":"strong"}"#
+        );
+        assert_eq!(
+            Request::Distance { distance_m: 1.6 }.to_json(),
+            r#"{"request":"distance","distance_m":1.6}"#
+        );
     }
 
     /// The JSON as clients write it: fields with a default may be left out, unknown
@@ -1212,6 +1450,47 @@ mod tests {
         );
         assert_eq!(error("recenter"), ApiError::BadArgument);
         assert_eq!(error("{}"), ApiError::BadArgument);
+        // A placement needs only its monitor; the rest may be left out, whole numbers
+        // are numbers.
+        assert_eq!(
+            read(r#"{"request":"place_around","id":3,"yaw":10,"pitch":-5,"later":1}"#).unwrap(),
+            Request::PlaceAround {
+                pc: 0,
+                id: 3,
+                seen: None,
+                yaw: Some(10.0),
+                pitch: Some(-5.0),
+                distance_m: None,
+                width_m: None,
+            }
+        );
+        assert_eq!(
+            error(r#"{"request":"place_around","yaw":10}"#),
+            ApiError::BadArgument
+        );
+        assert_eq!(
+            error(r#"{"request":"place_around","id":3,"yaw":"left"}"#),
+            ApiError::BadArgument
+        );
+        // A curve is one of three names.
+        assert_eq!(
+            read(r#"{"request":"curve","curve":"flat"}"#).unwrap(),
+            Request::Curve {
+                curve: SceneCurve::Flat
+            }
+        );
+        assert_eq!(
+            error(r#"{"request":"curve","curve":"wavy"}"#),
+            ApiError::BadArgument
+        );
+        assert_eq!(error(r#"{"request":"curve"}"#), ApiError::BadArgument);
+        assert_eq!(error(r#"{"request":"distance"}"#), ApiError::BadArgument);
+        assert!(
+            Request::Curve {
+                curve: SceneCurve::Flat
+            }
+            .for_headset()
+        );
         // The answer about counting is one of three, and never left out.
         assert_eq!(
             read(r#"{"request":"set_counting","counting":"yes"}"#).unwrap(),
@@ -1420,6 +1699,7 @@ mod tests {
                 freq_mhz: 5180,
                 width_mhz: 80,
             }),
+            scene: None,
         }
     }
 
@@ -1455,7 +1735,8 @@ mod tests {
             r#""sound":{"to_headset":true,"volume":{"level":40,"muted":false},"mic_on":false,"#,
             r#""mic":"off","mic_failure":null},"pairing":null,"nearby":[],"counting":"unasked","#,
             r#""problems":[{"code":"Sound","text":"x"}],"#,
-            r#""wifi":{"interface":"wlan0","power_save":true,"freq_mhz":5180,"width_mhz":80}}"#,
+            r#""wifi":{"interface":"wlan0","power_save":true,"freq_mhz":5180,"width_mhz":80},"#,
+            r#""scene":null}"#,
         );
         assert_eq!(json, expected);
         assert_eq!(State::from_json(&json).unwrap(), state);
@@ -1532,5 +1813,108 @@ mod tests {
             let json = serde_json::to_string(&e).unwrap();
             assert_eq!(serde_json::from_str::<ApiError>(&json).unwrap(), e);
         }
+    }
+    fn scene_sample() -> Scene {
+        let monitor = SceneMonitor {
+            id: 2,
+            yaw: -15.0,
+            pitch: 0.0,
+            distance_m: 1.4,
+            width_m: 1.0,
+            height_m: 0.56,
+            turn: 0.0,
+            lean: 0.0,
+            bend_m: 2.8,
+            held: false,
+            shown: true,
+            seen: Edges {
+                left: -27.04,
+                right: -2.96,
+                bottom: -11.44,
+                top: 11.44,
+            },
+        };
+        Scene {
+            seq: 3,
+            live: true,
+            mode: SceneMode::Around,
+            curve: SceneCurve::Gentle,
+            follow: true,
+            cinema: false,
+            locked: false,
+            moving: false,
+            curves: true,
+            distance_m: 1.4,
+            tilt_deg: 0.0,
+            near_m: 0.35,
+            far_m: 6.0,
+            width_min_m: 0.2,
+            width_max_m: 8.0,
+            monitors: vec![monitor.clone()],
+            pcs: vec![ScenePc {
+                pc: 1,
+                name: "Laptop".into(),
+            }],
+            others: vec![OtherMonitor {
+                pc: 1,
+                monitor: SceneMonitor {
+                    id: 1,
+                    shown: false,
+                    held: true,
+                    ..monitor
+                },
+            }],
+        }
+    }
+
+    /// The scene as clients read it: a change of the format shows here in review.
+    #[test]
+    fn scene_on_the_wire() {
+        let scene = scene_sample();
+        let json = serde_json::to_string(&scene).unwrap();
+        let expected = concat!(
+            r#"{"seq":3,"live":true,"mode":"around","curve":"gentle","follow":true,"#,
+            r#""cinema":false,"locked":false,"moving":false,"curves":true,"#,
+            r#""distance_m":1.4,"tilt_deg":0.0,"near_m":0.35,"far_m":6.0,"#,
+            r#""width_min_m":0.2,"width_max_m":8.0,"#,
+            r#""monitors":[{"id":2,"yaw":-15.0,"pitch":0.0,"distance_m":1.4,"width_m":1.0,"#,
+            r#""height_m":0.56,"turn":0.0,"lean":0.0,"bend_m":2.8,"held":false,"shown":true,"#,
+            r#""seen":{"left":-27.04,"right":-2.96,"bottom":-11.44,"top":11.44}}],"#,
+            r#""pcs":[{"pc":1,"name":"Laptop"}],"#,
+            r#""others":[{"pc":1,"id":1,"yaw":-15.0,"pitch":0.0,"distance_m":1.4,"width_m":1.0,"#,
+            r#""height_m":0.56,"turn":0.0,"lean":0.0,"bend_m":2.8,"held":true,"shown":false,"#,
+            r#""seen":{"left":-27.04,"right":-2.96,"bottom":-11.44,"top":11.44}}]}"#,
+        );
+        assert_eq!(json, expected);
+        assert_eq!(serde_json::from_str::<Scene>(&json).unwrap(), scene);
+        let state = State {
+            scene: Some(scene),
+            ..State::default()
+        };
+        assert_eq!(State::from_json(&state.to_json()).unwrap(), state);
+    }
+
+    /// A newer headset's scene still reads: a mode or curve this build does not know is
+    /// `other`, a field it does not know is let be, a missing one takes its default.
+    #[test]
+    fn a_scene_reads_leniently() {
+        let scene: Scene = serde_json::from_str(
+            r#"{"seq":9,"mode":"ceiling","curve":{"bowl":2},"future":1,
+                "monitors":[{"id":4,"yaw":5,"roll":3}],
+                "others":[{"pc":2,"id":8}]}"#,
+        )
+        .unwrap();
+        assert_eq!(scene.seq, 9);
+        assert!(!scene.live, "a scene that does not say is not live");
+        assert_eq!(scene.mode, SceneMode::Other);
+        assert_eq!(scene.curve, SceneCurve::Other);
+        assert_eq!(scene.monitors[0].id, 4);
+        assert_eq!(scene.monitors[0].yaw, 5.0);
+        assert_eq!((scene.others[0].pc, scene.others[0].monitor.id), (2, 8));
+        let state = State::from_json(r#"{"v":1}"#).unwrap();
+        assert_eq!(
+            state.scene, None,
+            "no scene without a headset that shows one"
+        );
     }
 }

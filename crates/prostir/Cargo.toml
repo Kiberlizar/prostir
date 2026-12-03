@@ -51,6 +51,9 @@ required-features = ["fake-desktop"]
 [dependencies]
 prostir-proto.workspace = true
 prostir-layout.workspace = true
+# Where a monitor of the headset's arrangement is seen (vectors); points across a
+# monitor's picture in the end-to-end tests, as the headset app's hands give them.
+glam.workspace = true
 # The local API's types (JSON), shared with its clients.
 prostir-api.workspace = true
 # Texts with a count, in the plural form each language needs (Fluent).
@@ -93,8 +96,6 @@ reis = { version = "0.7", optional = true }
 prostir-testkit.workspace = true
 # The headset app's network code, run against the PC app in the end-to-end tests.
 headset = { package = "prostir-client", path = "../prostir-client" }
-# Points across a monitor's picture, as the headset app's hands give them.
-glam.workspace = true
 
 # Packages built in the release workflow: `cargo deb -p prostir` and
 # `cargo generate-rpm -p crates/prostir`, after scripts/package-release.sh (which writes

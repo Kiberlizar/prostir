@@ -9,6 +9,7 @@ mod asleep;
 mod control;
 mod cursor;
 mod desk;
+mod editor;
 mod encoders;
 mod failures;
 mod gaze;

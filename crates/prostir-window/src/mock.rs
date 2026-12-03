@@ -181,6 +181,7 @@ fn base() -> State {
         counting: Some(Counting::Yes),
         problems: Vec::new(),
         wifi: None,
+        scene: None,
     }
 }
 
@@ -540,7 +541,10 @@ impl Inner {
             | Request::Focus { .. }
             | Request::Follow { .. }
             | Request::Lock { .. }
-            | Request::Preset { .. } => {
+            | Request::Preset { .. }
+            | Request::PlaceAround { .. }
+            | Request::Curve { .. }
+            | Request::Distance { .. } => {
                 if !connected {
                     return Err(refused(ApiError::NotConnected, "Шолом не підключено."));
                 }

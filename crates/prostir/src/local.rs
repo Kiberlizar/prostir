@@ -18,6 +18,7 @@ use prostir_proto::request::{Asked, Command, Request as HeadsetRequest};
 use prostir_proto::state::{self as wire, DisplayId, HeadsetCaps, Limits, Mode, caps};
 
 use crate::api::{self, ApiError, CodecChoice, CtlReply, Failure, Reply, Request};
+use crate::events::SessionId;
 use crate::i18n::t;
 use crate::platform::{self, MonitorSpec};
 use crate::screen::ScreenId;
@@ -75,6 +76,22 @@ pub fn fits_the_wire(command: &Command) -> Result<(), Failure> {
             format!("{}: {e}", t("pc-local-the-command-does-not-fit")),
         )
     })
+}
+
+/// The most a distance or width in a request may be, metres: far past what a headset
+/// takes, so a number that is no millimetres of 32 bits never gets to the headset.
+const MOST_METRES: f64 = 1000.0;
+
+/// `m` metres as millimetres, if it is a length a monitor can have (above 0).
+fn millimetres(m: f64) -> Option<u32> {
+    (m.is_finite() && m > 0.0 && m <= MOST_METRES).then(|| (m * 1000.0).round().max(1.0) as u32)
+}
+
+/// `degrees` as hundredths of a degree, if they are within `most` (hundredths) either
+/// way.
+fn hundredths(degrees: f64, most: i32) -> Option<i32> {
+    let h = (degrees * 100.0).round();
+    (degrees.is_finite() && h.abs() <= f64::from(most)).then_some(h as i32)
 }
 
 /// What the PC itself can show: its own displays and window panels, any codec.
@@ -186,11 +203,50 @@ impl Shots {
     }
 }
 
+/// How the local API numbers the scenes of the main headset. A headset numbers its
+/// `Scene`s from 0 in each session, but a client's `seen` must not mean one scene in
+/// this session and another in the next (the headset reconnected, or another headset
+/// became the main one). So each session that is the main one is numbered from a base
+/// above every number shown before: `seq` in the state is the base and the headset's
+/// own number, and only grows. A `seen` below the base of the session now is `Stale`.
+#[derive(Debug, Default)]
+pub struct SceneEpoch {
+    /// The session numbered from `base`.
+    session: Option<SessionId>,
+    base: u32,
+    /// The largest `seq` shown so far.
+    top: Option<u32>,
+}
+
+impl SceneEpoch {
+    /// What the headset's own 0 is in the local API for session `id`: the base it has,
+    /// else the one it will get (above everything shown).
+    fn base_of(&self, id: SessionId) -> u32 {
+        if self.session == Some(id) {
+            self.base
+        } else {
+            self.top.map_or(0, |top| top.saturating_add(1))
+        }
+    }
+
+    /// Session `id` is the main one: its base, given to it if it had none.
+    pub fn take(&mut self, id: SessionId) -> u32 {
+        self.base = self.base_of(id);
+        self.session = Some(id);
+        self.base
+    }
+
+    /// `seq` was shown in the state.
+    pub fn shown(&mut self, seq: u32) {
+        self.top = Some(self.top.map_or(seq, |top| top.max(seq)));
+    }
+}
+
 impl Brain {
     /// One request of the local API.
     pub(crate) fn ctl(&mut self, request: Request, reply: Reply) {
         info!("local API: {}", logged(&request));
-        if let Some(command) = command_of(&request) {
+        if request.for_headset() {
             if self.sessions.is_empty() {
                 let text = t("pc-local-no-headset-is-connected");
                 return self.answer(reply, CtlReply::failed(ApiError::NotConnected, text));
@@ -199,6 +255,13 @@ impl Brain {
                 let text = t("pc-local-commands-from-the-pc-go-to");
                 return self.answer(reply, CtlReply::failed(ApiError::NotAllowed, text));
             }
+            let command = match command_of(&request) {
+                Some(command) => command,
+                None => match self.arrangement_command(&request) {
+                    Ok(command) => command,
+                    Err(why) => return self.answer(reply, CtlReply::Failed(why)),
+                },
+            };
             if let Err(why) = fits_the_wire(&command) {
                 return self.answer(reply, CtlReply::Failed(why));
             }
@@ -219,6 +282,98 @@ impl Brain {
             d.apply(&self.store.wanted());
         }
         self.answer(reply, result);
+    }
+
+    /// The command of the main headset an arrangement request is (`place_around`,
+    /// `curve`, `distance`), in the units of the protocol; what is wrong with it
+    /// otherwise: a number out of range or nothing to change (`BadArgument`), a headset
+    /// that does not show its arrangement to the PC, so that there is nothing to go by
+    /// (`Unsupported`), a placement that went by the scene of another session (`Stale`).
+    fn arrangement_command(&self, request: &Request) -> Result<Command, Failure> {
+        let bad = |text: &'static str| Failure::new(ApiError::BadArgument, t(text));
+        let range = || bad("pc-local-an-angle-is-out-of-range");
+        let length = || bad("pc-local-a-length-is-a-number-of-metres");
+        // The main headset and the arrangement it last said: what a request goes by.
+        let main = || {
+            let session = self.roles.main.and_then(|key| self.sessions.get(&key));
+            session
+                .and_then(|s| s.scene().map(|scene| (s.id, scene)))
+                .ok_or_else(|| {
+                    let text = t("pc-local-the-headset-does-not-show-its-arrangement");
+                    Failure::new(ApiError::Unsupported, text)
+                })
+        };
+        match request {
+            Request::PlaceAround {
+                pc,
+                id,
+                seen,
+                yaw,
+                pitch,
+                distance_m,
+                width_m,
+            } => {
+                let at = match (yaw, pitch) {
+                    (Some(yaw), Some(pitch)) => Some(prostir_proto::request::Angles {
+                        yaw: hundredths(*yaw, wire::MAX_YAW).ok_or_else(range)?,
+                        pitch: hundredths(*pitch, wire::MAX_PITCH).ok_or_else(range)?,
+                    }),
+                    (None, None) => None,
+                    _ => return Err(bad("pc-local-give-both-angles-or-neither")),
+                };
+                let mm = |m: &Option<f64>| m.map(|m| millimetres(m).ok_or_else(length)).transpose();
+                let (distance, width) = (mm(distance_m)?, mm(width_m)?);
+                if at.is_none() && distance.is_none() && width.is_none() {
+                    return Err(bad("pc-local-give-the-angles-a-distance-or-a-width"));
+                }
+                let (session, scene) = main()?;
+                // `seen` is in the local API's numbers; the headset counts its own.
+                let base = self.scene_epoch.base_of(session);
+                let seen = match seen {
+                    None => scene.seq,
+                    Some(seen) if *seen < base => {
+                        let text = t("pc-local-the-arrangement-is-not-the-one-this-went-by");
+                        return Err(Failure::new(ApiError::Stale, text));
+                    }
+                    Some(seen) => *seen - base,
+                };
+                Ok(Command::Place {
+                    pc: *pc,
+                    id: DisplayId(*id),
+                    seen,
+                    at,
+                    distance,
+                    width,
+                    preview: false,
+                })
+            }
+            Request::Curve { curve } => {
+                let curve = match curve {
+                    api::SceneCurve::Flat => wire::scene::curve::FLAT,
+                    api::SceneCurve::Gentle => wire::scene::curve::GENTLE,
+                    api::SceneCurve::Strong => wire::scene::curve::STRONG,
+                    api::SceneCurve::Other => {
+                        return Err(Failure::new(
+                            ApiError::BadArgument,
+                            "curve: expected flat, gentle or strong",
+                        ));
+                    }
+                };
+                main()?;
+                Ok(Command::Curve { curve })
+            }
+            Request::Distance { distance_m } => {
+                let radius = millimetres(*distance_m).ok_or_else(length)?;
+                let (_, scene) = main()?;
+                if !(scene.near..=scene.far).contains(&radius) {
+                    return Err(bad(
+                        "pc-local-the-distance-is-outside-what-the-headset-allows",
+                    ));
+                }
+                Ok(Command::Radius { radius })
+            }
+            _ => Err(Failure::new(ApiError::Other, "")),
+        }
     }
 
     /// The code a headset shows, typed in the settings window: it goes to the
@@ -568,7 +723,10 @@ impl Brain {
             | Request::Follow { .. }
             | Request::NoLimits { .. }
             | Request::Lock { .. }
-            | Request::Preset { .. } => unsupported(""),
+            | Request::Preset { .. }
+            | Request::PlaceAround { .. }
+            | Request::Curve { .. }
+            | Request::Distance { .. } => unsupported(""),
         }
     }
 
@@ -871,7 +1029,8 @@ impl Brain {
                 }));
             }
         }
-        let state = self.api_state();
+        let scene = self.shown_scene();
+        let state = self.api_state(scene);
         if self.shown.as_deref() != Some(&state) {
             let state = Arc::new(state);
             self.revision += 1;
@@ -884,8 +1043,21 @@ impl Brain {
         }
     }
 
-    /// Everything the local API shows, as it is now.
-    fn api_state(&self) -> api::State {
+    /// What `scene` of the state is now: the main headset's own while it is connected
+    /// (numbered above every scene shown before, see [`SceneEpoch`]); after it left,
+    /// what it last said.
+    fn shown_scene(&mut self) -> Option<api::Scene> {
+        let Some(main) = self.roles.main.and_then(|key| self.sessions.get(&key)) else {
+            return self.kept_scene.clone();
+        };
+        let base = self.scene_epoch.take(main.id);
+        let scene = main.api_scene(base)?;
+        self.scene_epoch.shown(scene.seq);
+        Some(scene)
+    }
+
+    /// Everything the local API shows, as it is now, with the `scene` it shows.
+    fn api_state(&self, scene: Option<api::Scene>) -> api::State {
         let wanted = self.store.wanted();
         let mut order: Vec<_> = self.sessions.iter().collect();
         order.sort_by_key(|(_, s)| s.id);
@@ -1125,6 +1297,7 @@ impl Brain {
             counting: crate::usage::possible().then_some(wanted.count),
             problems,
             wifi: self.wifi.clone(),
+            scene,
         }
     }
 
@@ -1414,6 +1587,75 @@ mod tests {
         assert_eq!(rx.try_recv(), Ok(2), "a reply dropped still answers");
         assert_eq!(shots.over(now, true).len(), 1);
         assert_eq!(shots.due(), None);
+    }
+
+    /// A request's lengths and angles in the units of the protocol: rounded, never 0
+    /// millimetres, and only what a monitor can have.
+    #[test]
+    fn lengths_and_angles_in_the_units_of_the_protocol() {
+        assert_eq!(millimetres(1.4), Some(1400));
+        assert_eq!(millimetres(0.0004), Some(1), "at least a millimetre");
+        assert_eq!(millimetres(1000.0), Some(1_000_000));
+        for none in [
+            0.0,
+            -1.0,
+            1000.1,
+            f64::NAN,
+            f64::INFINITY,
+            f64::NEG_INFINITY,
+        ] {
+            assert_eq!(millimetres(none), None, "{none}");
+        }
+        assert_eq!(hundredths(-15.5, wire::MAX_YAW), Some(-1550));
+        assert_eq!(hundredths(180.0, wire::MAX_YAW), Some(18_000));
+        assert_eq!(hundredths(-180.0, wire::MAX_YAW), Some(-18_000));
+        assert_eq!(hundredths(90.0, wire::MAX_PITCH), Some(9_000));
+        for none in [180.01, -181.0, f64::NAN, f64::INFINITY] {
+            assert_eq!(hundredths(none, wire::MAX_YAW), None, "{none}");
+        }
+        assert_eq!(hundredths(-90.01, wire::MAX_PITCH), None);
+        // What a request carries fits the wire.
+        let place = Command::Place {
+            pc: 255,
+            id: DisplayId(u32::MAX),
+            seen: u32::MAX,
+            at: Some(prostir_proto::request::Angles {
+                yaw: -18_000,
+                pitch: 9_000,
+            }),
+            distance: Some(1_000_000),
+            width: Some(1),
+            preview: false,
+        };
+        assert!(fits_the_wire(&place).is_ok());
+        assert!(fits_the_wire(&Command::Radius { radius: 1_000_000 }).is_ok());
+        assert!(fits_the_wire(&Command::Curve { curve: 2 }).is_ok());
+    }
+
+    /// A scene's number only grows: each session that is the main one is numbered above
+    /// every number shown before, also when an earlier session is the main one again.
+    #[test]
+    fn scene_numbers_only_grow() {
+        let mut epoch = SceneEpoch::default();
+        // The first session starts at 0, and keeps its base.
+        assert_eq!(epoch.base_of(1), 0);
+        assert_eq!(epoch.take(1), 0);
+        epoch.shown(0);
+        epoch.shown(7);
+        epoch.shown(3);
+        assert_eq!(epoch.take(1), 0, "its own base while it is the main one");
+        // Another session, or the same headset connected again: above 7.
+        assert_eq!(epoch.base_of(2), 8, "known before it is taken");
+        assert_eq!(epoch.take(2), 8);
+        epoch.shown(8 + 2);
+        // The first one the main headset again (it was not the main one): above all.
+        assert_eq!(epoch.take(1), 11);
+        assert_eq!(epoch.base_of(1), 11);
+        epoch.shown(11);
+        assert_eq!(epoch.take(3), 12);
+        // Without end: the top does not wrap.
+        epoch.shown(u32::MAX);
+        assert_eq!(epoch.take(4), u32::MAX);
     }
 
     /// A command whose arguments the protocol does not carry is refused before it

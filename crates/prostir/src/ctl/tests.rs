@@ -46,6 +46,37 @@ fn commands_read_as_requests() {
     assert_eq!(asks("nolimits on"), Request::NoLimits { on: true });
     assert_eq!(asks("lock on"), Request::Lock { on: true });
     assert_eq!(asks("preset 4"), Request::Preset { preset: 4 });
+    let curve = |curve| Request::Curve { curve };
+    assert_eq!(asks("curve flat"), curve(api::SceneCurve::Flat));
+    assert_eq!(asks("curve gentle"), curve(api::SceneCurve::Gentle));
+    assert_eq!(asks("curve strong"), curve(api::SceneCurve::Strong));
+    assert_eq!(asks("distance 1.4"), Request::Distance { distance_m: 1.4 });
+    assert_eq!(asks("distance 2"), Request::Distance { distance_m: 2.0 });
+    let place = |pc, id, seen, at: Option<(f64, f64)>, distance_m, width_m| Request::PlaceAround {
+        pc,
+        id,
+        seen,
+        yaw: at.map(|a| a.0),
+        pitch: at.map(|a| a.1),
+        distance_m,
+        width_m,
+    };
+    assert_eq!(
+        asks("place 3 -15 2.5"),
+        place(0, 3, None, Some((-15.0, 2.5)), None, None)
+    );
+    assert_eq!(
+        asks("place 3 distance 1.2"),
+        place(0, 3, None, None, Some(1.2), None)
+    );
+    assert_eq!(
+        asks("place 3 width 0.9 seen 7"),
+        place(0, 3, Some(7), None, None, Some(0.9))
+    );
+    assert_eq!(
+        asks("place 8 10 0 distance 1.5 width 1.25 pc 2 seen 9"),
+        place(2, 8, Some(9), Some((10.0, 0.0)), Some(1.5), Some(1.25))
+    );
     let monitor = |w, h, scale| Request::AddMonitor { w, h, scale };
     assert_eq!(asks("monitor add 2560x1440"), monitor(2560, 1440, 100));
     assert_eq!(asks("monitor add 2560x1440@1.25"), monitor(2560, 1440, 125));
@@ -155,6 +186,25 @@ fn wrong_arguments() {
         "cinema maybe",
         "recenter now",
         "preset 300",
+        "curve",
+        "curve wavy",
+        "curve flat gentle",
+        "distance",
+        "distance far",
+        "distance inf",
+        "distance 1 2",
+        "place",
+        "place 3",
+        "place x 10 0",
+        "place 3 10",
+        "place 3 10 up",
+        "place 3 nan 0",
+        "place 3 distance",
+        "place 3 distance near",
+        "place 3 10 0 distance 1 distance 2",
+        "place 3 10 0 pc 300",
+        "place 3 10 0 seen",
+        "place 3 10 0 height 1",
         "monitor add big",
         "monitor add 2560x1440@x",
         "monitor remove",
@@ -347,6 +397,41 @@ fn ctl(line: &str, client: &Fake) -> (i32, String, String) {
 
 fn refused(error: ApiError) -> Result<Answer, ClientError> {
     Err(ClientError::Refused(Failure::new(error, "why")))
+}
+
+/// What goes wrong with a placement is named, and ends as any command for the headset
+/// does: it did not happen (1), no headset (2), no answer (3).
+#[test]
+fn a_placement_that_went_wrong_is_named() {
+    for (error, code) in [
+        (ApiError::Busy, FAILED),
+        (ApiError::Stale, FAILED),
+        (ApiError::Unsupported, FAILED),
+        (ApiError::NotAllowed, FAILED),
+        (ApiError::Disconnected, FAILED),
+        (ApiError::NotConnected, NOT_RUNNING),
+        (ApiError::TimedOut, TIMED_OUT),
+    ] {
+        let client = Fake::answering(refused(error));
+        for line in ["place 3 10 0", "curve gentle", "distance 1.4"] {
+            let (got, _, err) = ctl(line, &client);
+            assert_eq!(got, code, "{line}: {error:?}");
+            assert!(err.contains(&format!("{}: why", error.name())), "{err}");
+        }
+        let (_, out, _) = ctl("place 3 10 0 --json", &client);
+        let json: serde_json::Value = serde_json::from_str(out.trim()).unwrap();
+        assert_eq!(json["error"], error.name());
+    }
+    let done = Fake::answering(Ok(Answer {
+        revision: 5,
+        ..Answer::default()
+    }));
+    let (code, out, _) = ctl("place 3 10 0 --json", &done);
+    assert_eq!((code, out.trim()), (DONE, r#"{"revision":5}"#));
+    assert!(matches!(
+        done.asked.borrow()[0],
+        Request::PlaceAround { id: 3, .. }
+    ));
 }
 
 /// Exit codes for each way a request ends.

@@ -989,7 +989,8 @@ static TOOLS: &[Tool] = &[
         description: "The whole state of Prostir as JSON with its revision: the PC, paired and \
                       connected headsets, displays (virtual monitors, the PC's own displays, window \
                       panels) with their state and place on the desktop, limits, encoding, sound, \
-                      pairing, problems. LOCAL-API.md describes every field. It includes the \
+                      pairing, problems, and how the monitors stand around the user in the \
+                      headset (scene). LOCAL-API.md describes every field. It includes the \
                       pairing code while one is shown.",
         args: &[],
         does: Does::State,
@@ -1136,6 +1137,60 @@ static TOOLS: &[Tool] = &[
         "preset",
         "Headset command: the headset's preset of this number.",
         &[Arg::of("preset", "integer", "the preset's number").within(0, 255)],
+    ),
+    asks(
+        "place_around",
+        "Headset command: puts a monitor of the headset's arrangement where its centre is yaw \
+         degrees across (right above 0) and pitch degrees up, at distance_m from the eye and \
+         width_m wide (give at least one of: both angles, distance_m, width_m). The headset \
+         puts it as a hand could, so it can end up elsewhere: see scene in the state, which \
+         shows it before the answer. pc: a monitor of another PC (scene.pcs); seen: the \
+         scene.seq the choice went by (Stale when the monitor was moved in the headset \
+         after it; left out, the newest). Busy while the monitor is in a hand or cinema \
+         mode is on; Unsupported while scene is null.",
+        &[
+            ID,
+            Arg::of(
+                "pc",
+                "integer",
+                "0 (default): a monitor of this PC; else another PC's number in scene.pcs",
+            )
+            .within(0, 255)
+            .optional(),
+            Arg::of(
+                "yaw",
+                "number",
+                "degrees across, right above 0 (give pitch too)",
+            )
+            .within(-180, 180)
+            .optional(),
+            Arg::of("pitch", "number", "degrees up (give yaw too)")
+                .within(-90, 90)
+                .optional(),
+            Arg::of("distance_m", "number", "metres from the eye, above 0")
+                .within(0, 1000)
+                .optional(),
+            Arg::of("width_m", "number", "metres wide, above 0")
+                .within(0, 1000)
+                .optional(),
+            Arg::of("seen", "integer", "the scene.seq the choice went by")
+                .within(0, u32::MAX as i64)
+                .optional(),
+        ],
+    ),
+    asks(
+        "curve",
+        "Headset command: the curve of the monitors in the headset (scene.curves says it shows \
+         curved ones).",
+        &[Arg::of("curve", "string", "the curve").one_of(&["flat", "gentle", "strong"])],
+    ),
+    asks(
+        "distance",
+        "Headset command: the distance of the whole arrangement, in metres: everything grows or \
+         shrinks about the eye and looks the same, cut short where a monitor would leave its \
+         limits. Within scene.near_m and far_m; Busy while a monitor is in a hand or cinema \
+         mode is on.",
+        &[Arg::of("distance_m", "number", "metres, above 0").within(0, 1000)],
     ),
     asks(
         "set_quality",

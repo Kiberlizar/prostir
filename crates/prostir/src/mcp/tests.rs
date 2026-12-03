@@ -169,7 +169,7 @@ fn every_tool_is_listed() {
     let reply = ask(&mut server, "tools/list", &json!({}));
     let tools = reply["result"]["tools"].as_array().unwrap();
     assert_eq!(tools.len(), TOOLS.len());
-    assert_eq!(tools.len(), 39);
+    assert_eq!(tools.len(), 42);
     let mut names = std::collections::BTreeSet::new();
     for t in tools {
         let name = t["name"].as_str().unwrap();
@@ -197,6 +197,9 @@ fn every_tool_is_listed() {
         "recenter",
         "no_limits",
         "lock",
+        "place_around",
+        "curve",
+        "distance",
         "set_quality",
         "set_codec",
         "pair_new_headset",
@@ -217,6 +220,14 @@ fn every_tool_is_listed() {
     assert_eq!(
         (&quality["minimum"], &quality["maximum"]),
         (&json!(5), &json!(100))
+    );
+    let place = &find("place_around")["inputSchema"];
+    assert_eq!(place["required"], json!(["id"]), "the rest is left out");
+    assert_eq!(place["properties"]["yaw"]["type"], "number");
+    assert_eq!(place["properties"]["pitch"]["maximum"], json!(90));
+    assert_eq!(
+        find("curve")["inputSchema"]["properties"]["curve"]["enum"],
+        json!(["flat", "gentle", "strong"])
     );
     let codec = &find("set_codec")["inputSchema"]["properties"]["codec"];
     assert_eq!(codec["enum"], json!(["h264", "h265", "auto"]));
@@ -254,6 +265,17 @@ fn tools_ask_for_their_requests() {
         &json!({"id": 7, "shown": false}),
     );
     tool(&mut server, "recenter", &json!({}));
+    let (failed, _) = tool(
+        &mut server,
+        "place_around",
+        &json!({"id": 3, "yaw": -15.5, "pitch": 2, "distance_m": 1.4, "seen": 7}),
+    );
+    assert!(!failed);
+    tool(&mut server, "curve", &json!({"curve": "gentle"}));
+    tool(&mut server, "distance", &json!({"distance_m": 1.6}));
+    // A curve that is none of the three is refused before it is asked.
+    let (failed, _) = tool(&mut server, "curve", &json!({"curve": "wavy"}));
+    assert!(failed);
     tool(
         &mut server,
         "call",
@@ -277,6 +299,19 @@ fn tools_ask_for_their_requests() {
                 shown: false
             },
             Request::Recenter,
+            Request::PlaceAround {
+                pc: 0,
+                id: 3,
+                seen: Some(7),
+                yaw: Some(-15.5),
+                pitch: Some(2.0),
+                distance_m: Some(1.4),
+                width_m: None,
+            },
+            Request::Curve {
+                curve: crate::api::SceneCurve::Gentle
+            },
+            Request::Distance { distance_m: 1.6 },
             Request::SetSharp { on: true },
         ]
     );
