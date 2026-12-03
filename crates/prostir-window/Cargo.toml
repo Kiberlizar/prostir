@@ -17,7 +17,6 @@ prostir-api.workspace = true
 # glow: the window needs nothing wgpu adds, and starts faster without it.
 # links and clipboard: "Open the releases page" and pasting the pairing code.
 eframe = { version = "0.37", default-features = false, features = ["glow", "wayland", "x11", "accesskit", "links", "clipboard"] }
-zbus.workspace = true
 serde = { workspace = true, features = ["derive"] }
 serde_json.workspace = true
 toml = "1"
@@ -25,6 +24,11 @@ toml = "1"
 skrifa = "0.44"
 log.workspace = true
 env_logger.workspace = true
+
+# The local API, one window per person, notifications and the desktop's light or dark,
+# all on the session bus (Linux). Windows has its own ways (named pipes, winit).
+[target.'cfg(unix)'.dependencies]
+zbus.workspace = true
 
 [dev-dependencies]
 # Pictures of every page without a screen: kittest renders with wgpu (lavapipe or the

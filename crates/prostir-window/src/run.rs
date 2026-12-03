@@ -5,16 +5,25 @@
 //!
 //! `--mock` (or `PROSTIR_SETTINGS_MOCK=1`) shows a made-up PC with a headset instead
 //! of talking to the Prostir running in the background, to try the window without one.
+//!
+//! On Linux the session bus gives the window its client of the service, one window per
+//! person, notifications and the desktop's light or dark. Windows has none of these
+//! yet: the window opens on its own and says the service cannot be reached.
 
 use std::time::Instant;
 
 use crate::api::Client;
-use crate::app::{CloseNote, Starter, start_prostir};
+#[cfg(unix)]
+use crate::app::CloseNote;
+use crate::app::{Starter, start_prostir};
+#[cfg(unix)]
+use crate::dbus;
+#[cfg(unix)]
 use crate::instance::{self, Start};
 use crate::launch::Started;
 use crate::mock::Mock;
 use crate::portal::SystemScheme;
-use crate::{App, NoBus, Options, dbus, theme};
+use crate::{App, NoBus, Options, theme};
 use eframe::egui;
 
 /// The window's app id: the name of Prostir's one desktop entry
@@ -45,8 +54,11 @@ pub fn run(mock: bool) -> eframe::Result {
     env_logger::Builder::from_env(env_logger::Env::default().default_filter_or("warn")).init();
     let mock = mock || std::env::var_os("PROSTIR_SETTINGS_MOCK").is_some_and(|v| v == "1");
 
+    #[cfg(unix)]
     let bus = dbus::session();
+    #[cfg_attr(not(unix), allow(unused_mut, reason = "set on the session bus"))]
     let mut presented = None;
+    #[cfg(unix)]
     if let Ok(conn) = &bus {
         let name = if mock {
             instance::MOCK_NAME
@@ -73,6 +85,7 @@ pub fn run(mock: bool) -> eframe::Result {
     let system = SystemScheme::default();
     // The note the first time the window closes while Prostir runs on, as a desktop
     // notification; remembered next to the window's theme file.
+    #[cfg(unix)]
     let close_note = match (&bus, mock) {
         (Ok(conn), false) => {
             let conn = conn.clone();
@@ -88,6 +101,8 @@ pub fn run(mock: bool) -> eframe::Result {
         }
         _ => None,
     };
+    #[cfg(not(unix))]
+    let close_note = None;
     let (client, start): (Box<dyn Client>, Starter) = if mock {
         let m = Mock::connected().live();
         let handle = m.handle();
@@ -99,6 +114,7 @@ pub fn run(mock: bool) -> eframe::Result {
             }),
         )
     } else {
+        #[cfg(unix)]
         let client: Box<dyn Client> = match &bus {
             Ok(conn) => match dbus::DbusClient::new(conn.clone()) {
                 Ok(c) => Box::new(c),
@@ -106,6 +122,10 @@ pub fn run(mock: bool) -> eframe::Result {
             },
             Err(e) => Box::new(NoBus(e.to_string())),
         };
+        #[cfg(not(unix))]
+        let client: Box<dyn Client> = Box::new(NoBus(
+            "the local API has no transport on this system yet".into(),
+        ));
         (client, Box::new(start_prostir))
     };
 
@@ -123,6 +143,7 @@ pub fn run(mock: bool) -> eframe::Result {
         "Prostir",
         options,
         Box::new(move |cc| {
+            #[cfg(unix)]
             if let Ok(conn) = bus {
                 let ctx = cc.egui_ctx.clone();
                 system.follow(conn, move || ctx.request_repaint());

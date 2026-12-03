@@ -1,11 +1,10 @@
 //! Programs the window starts: Prostir's service ("Start Prostir"), and the file manager
 //! for the theme's folder. Every child is waited for on a thread of its own, so none
-//! lingers as a zombie of the window.
+//! lingers as a zombie of the window. Finding another Prostir program that runs reads
+//! Linux's /proc; elsewhere none is found.
 
-use std::ffi::OsStr;
 use std::io;
-use std::os::unix::ffi::OsStrExt;
-use std::os::unix::fs::MetadataExt;
+#[cfg(unix)]
 use std::os::unix::process::CommandExt;
 use std::path::{Path, PathBuf};
 use std::process::{Child, Command, Stdio};
@@ -27,12 +26,12 @@ pub type Starter = Box<dyn FnMut() -> io::Result<Started>>;
 /// `cmd` detached from the window (its own process group, no terminal), reaped
 /// when it ends.
 pub fn spawn_reaped(cmd: &mut Command) -> io::Result<()> {
-    let child = cmd
-        .stdin(Stdio::null())
+    cmd.stdin(Stdio::null())
         .stdout(Stdio::null())
-        .stderr(Stdio::null())
-        .process_group(0)
-        .spawn()?;
+        .stderr(Stdio::null());
+    #[cfg(unix)]
+    cmd.process_group(0);
+    let child = cmd.spawn()?;
     reap(child);
     Ok(())
 }
@@ -61,11 +60,20 @@ pub fn this_program() -> io::Result<PathBuf> {
 
 /// `path` without the " (deleted)" that Linux adds to the file of a running program
 /// once that file was replaced or removed (`/proc/<pid>/exe`, `current_exe`).
+#[cfg(unix)]
 pub fn undeleted(path: &Path) -> PathBuf {
+    use std::ffi::OsStr;
+    use std::os::unix::ffi::OsStrExt;
     match path.as_os_str().as_bytes().strip_suffix(b" (deleted)") {
         Some(rest) => PathBuf::from(OsStr::from_bytes(rest)),
         None => path.to_path_buf(),
     }
+}
+
+/// `path` as it is: only Linux renames the file of a running program.
+#[cfg(not(unix))]
+pub fn undeleted(path: &Path) -> PathBuf {
+    path.to_path_buf()
 }
 
 /// Whether another Prostir program runs for this user: a process of this program's
@@ -73,6 +81,7 @@ pub fn undeleted(path: &Path) -> PathBuf {
 /// install), from /proc. This program's own processes (the service asleep or awake,
 /// another window) are not counted: `prostir` handles each of them; nor is one that
 /// still runs the file a package update replaced (its file reads " (deleted)").
+#[cfg(unix)]
 fn other_program_running() -> bool {
     let (Ok(name), Ok(exe)) = (
         std::fs::read_to_string("/proc/self/comm"),
@@ -83,8 +92,16 @@ fn other_program_running() -> bool {
     running_in(Path::new("/proc"), name.trim_end(), &exe)
 }
 
+/// Not looked for yet without /proc (Windows): the service's own lock says it runs.
+#[cfg(not(unix))]
+fn other_program_running() -> bool {
+    false
+}
+
 /// Whether a process of this user called `name` runs from a file other than `exe`.
+#[cfg(unix)]
 fn running_in(proc: &Path, name: &str, exe: &Path) -> bool {
+    use std::os::unix::fs::MetadataExt;
     let Ok(uid) = std::fs::metadata(proc.join("self")).map(|m| m.uid()) else {
         return false;
     };
@@ -116,7 +133,7 @@ pub fn start_prostir() -> io::Result<Started> {
     Ok(Started::Launched)
 }
 
-#[cfg(test)]
+#[cfg(all(test, unix))]
 mod tests {
     use super::*;
 
@@ -234,6 +251,7 @@ mod tests {
         let _ = child.kill();
         let _ = child.wait();
         std::fs::remove_dir_all(&dir).unwrap();
+        use std::os::unix::ffi::OsStrExt;
         assert!(
             replaced.as_os_str().as_bytes().ends_with(b" (deleted)"),
             "{replaced:?}"
