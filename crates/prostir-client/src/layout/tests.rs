@@ -489,7 +489,14 @@ fn the_magnet_needs_a_monitor_almost_against_another() {
     };
     // Let go 3 cm off: sticks back, edge to edge.
     let p = moved(Vec3::new(0.03, 0.01, 0.0));
-    let s = stick(&p, &two, (Vec3::ZERO, 0.0), 1, &mut StickScratch::default()).expect("sticks");
+    let s = stick(
+        &p,
+        (&two, None),
+        (Vec3::ZERO, 0.0),
+        1,
+        &mut StickScratch::default(),
+    )
+    .expect("sticks");
     assert!(s.across && s.side > 0.0);
     let mut after = p;
     after.insert(1, s.placement);
@@ -498,7 +505,7 @@ fn the_magnet_needs_a_monitor_almost_against_another() {
     assert!(
         stick(
             &moved(Vec3::new(0.4, 0.0, 0.0)),
-            &two,
+            (&two, None),
             (Vec3::ZERO, 0.0),
             1,
             &mut StickScratch::default()
@@ -509,7 +516,7 @@ fn the_magnet_needs_a_monitor_almost_against_another() {
     assert!(
         stick(
             &moved(Vec3::new(0.0, 0.0, 0.5)),
-            &two,
+            (&two, None),
             (Vec3::ZERO, 0.0),
             1,
             &mut StickScratch::default()
@@ -538,7 +545,7 @@ fn the_magnet_takes_the_neighbours_size() {
             let s = if wall {
                 stick_on_wall(&p, &two, (Vec3::ZERO, 0.0), 1, &mut scratch)
             } else {
-                stick(&p, &two, (Vec3::ZERO, 0.0), 1, &mut scratch)
+                stick(&p, (&two, None), (Vec3::ZERO, 0.0), 1, &mut scratch)
             }
             .expect("sticks");
             let want = if takes { w } else { w * k };
@@ -597,7 +604,7 @@ fn a_group_sticks_as_one_piece() {
     assert_eq!(group, [2], "apart now");
     let s = stick_group(
         &p,
-        &three,
+        (&three, None),
         (Vec3::ZERO, 0.0),
         far,
         &[next],
@@ -641,7 +648,7 @@ fn dropped_on_a_seam_it_joins_the_nearer_monitor() {
     );
     let s = stick(
         &p,
-        &three,
+        (&three, None),
         (Vec3::ZERO, 0.0),
         0,
         &mut StickScratch::default(),
@@ -1866,8 +1873,14 @@ fn glued(
             width,
         },
     );
-    let s = stick(p, m, (Vec3::ZERO, 0.0), id, &mut StickScratch::default())
-        .expect("the magnet takes it");
+    let s = stick(
+        p,
+        (m, None),
+        (Vec3::ZERO, 0.0),
+        id,
+        &mut StickScratch::default(),
+    )
+    .expect("the magnet takes it");
     assert!(
         !s.across,
         "{id} glued over or under {}, not beside",
@@ -2320,7 +2333,7 @@ fn line_up_keeps_a_monitor_glued_over_two_glued() {
     let mut glued_upright = upright.clone();
     let s = stick(
         &glued_upright,
-        &owner,
+        (&owner, None),
         (Vec3::ZERO, 0.0),
         6,
         &mut StickScratch::default(),

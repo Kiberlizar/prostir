@@ -5,10 +5,10 @@ use std::collections::HashMap;
 
 use glam::{Quat, Vec2, Vec3};
 
-use prostir_layout::space::{Frame, Monitor, PixelSize, Side, hidden_by, seen_over};
+use prostir_layout::space::{Face, Frame, Monitor, PixelSize, Side, cut, hidden_by, seen_over};
 use prostir_layout::view::relate_pair;
 
-use super::{Key, Placement, cuts};
+use super::{Key, Placement};
 
 /// A share of a monitor's face another may be seen over or behind that is only an edge
 /// they share and the last bits of a float.
@@ -463,19 +463,21 @@ fn seam_turn<K: Key>(
 }
 
 /// Whether `m` at `p` stands clear of every other of `all`: facing the eye, through
-/// none, and seen over or behind none, but for `n` and what it reaches over beside it
-/// (`under`), which may hide `cap` of it (never it any of them).
+/// none (as drawn, curved on the cylinder of `curve`), and seen over or behind none,
+/// but for `n` and what it reaches over beside it (`under`), which may hide `cap` of it
+/// (never it any of them).
 fn fits<K: Key>(
     p: &Placement,
     m: &Part<K>,
     under: &dyn Fn(&Part<K>) -> bool,
-    all: &[Part<K>],
+    (all, curve): (&[Part<K>], Option<f32>),
     eye: Vec3,
     cap: f64,
 ) -> bool {
+    let face = |p: &Placement, h: f32| Face::shown(*p, h, curve);
     p.normal().dot(eye - p.position) > 0.0
         && all.iter().filter(|o| o.0 != m.0).all(|o| {
-            !cuts(p, m.2, &o.1, o.2)
+            !cut(&face(p, m.2), &face(&o.1, o.2))
                 && if under(o) {
                     hidden_by(&o.1, o.2, p, m.2, eye) <= SEEN_SLACK
                         && hidden_by(p, m.2, &o.1, o.2, eye) <= cap
@@ -495,23 +497,23 @@ fn settle<K: Key>(
     at: Placement,
     (m, n): (&Part<K>, &Part<K>),
     b: &Beside,
-    all: &[Part<K>],
+    (all, curve): (&[Part<K>], Option<f32>),
     frame: &Frame,
     monitors: &[(K, u32, u32)],
 ) -> Option<Placement> {
     let eye = frame.eye;
     let over = |o: &Part<K>| over_the_seam(m, n, b, o, eye);
     if !all.iter().any(over) {
-        return fits(&at, m, &|o| o.0 == n.0, all, eye, SEEN_SLACK).then_some(at);
+        return fits(&at, m, &|o| o.0 == n.0, (all, curve), eye, SEEN_SLACK).then_some(at);
     }
     let under = |o: &Part<K>| o.0 == n.0 || over(o);
     if !b.across
         && let Some(turned) = seam_turn(&at, (m, n), b, &over, all, frame, monitors)
-        && fits(&turned, m, &under, all, eye, SEAM_TURNED)
+        && fits(&turned, m, &under, (all, curve), eye, SEAM_TURNED)
     {
         return Some(turned);
     }
-    fits(&at, m, &under, all, eye, SEAM_HUNG).then_some(at)
+    fits(&at, m, &under, (all, curve), eye, SEAM_HUNG).then_some(at)
 }
 
 /// Where a monitor being let go of would stick: the monitor it joins and the edge.
@@ -535,15 +537,24 @@ pub struct Stick<K> {
 /// or behind one as seen, or turn its back to the eye is joined to the next nearest
 /// instead, and with none it stays where it was let go (see [`settle`]). `center`: the
 /// eye and the way the arrangement faces (the headset's `center`; the magnet works
-/// only upright). Worked out in `scratch`.
+/// only upright). `curve`: the radius of the cylinder the monitors are drawn on (none
+/// flat), for what goes through what in the room. Worked out in `scratch`.
 pub fn stick<K: Key>(
     placements: &HashMap<K, Placement>,
-    monitors: &[(K, u32, u32)],
+    (monitors, curve): (&[(K, u32, u32)], Option<f32>),
     center: (Vec3, f32),
     id: K,
     scratch: &mut StickScratch<K>,
 ) -> Option<Stick<K>> {
-    stick_group(placements, monitors, center, id, &[], Some(&[]), scratch)
+    stick_group(
+        placements,
+        (monitors, curve),
+        center,
+        id,
+        &[],
+        Some(&[]),
+        scratch,
+    )
 }
 
 /// The magnet for monitor `id` carried with `followers`, a group glued to it (see
@@ -558,7 +569,7 @@ pub fn stick<K: Key>(
 #[allow(clippy::too_many_arguments)]
 pub fn stick_group<K: Key>(
     placements: &HashMap<K, Placement>,
-    monitors: &[(K, u32, u32)],
+    (monitors, curve): (&[(K, u32, u32)], Option<f32>),
     center: (Vec3, f32),
     id: K,
     followers: &[K],
@@ -578,7 +589,16 @@ pub fn stick_group<K: Key>(
     parts(placements, monitors, all);
     let anchor = *all.iter().find(|m| m.0 == id)?;
     if followers.is_empty() {
-        return stick_one(anchor, all, near, &frame, monitors, size_from, &|_| true).map(|s| s.0);
+        return stick_one(
+            anchor,
+            (all, curve),
+            near,
+            &frame,
+            monitors,
+            size_from,
+            &|_| true,
+        )
+        .map(|s| s.0);
     }
     rest.clear();
     moving.clear();
@@ -610,13 +630,13 @@ pub fn stick_group<K: Key>(
                     let p = carried_with(&f.1, &g.1, at);
                     p.normal().dot(eye - p.position) > 0.0
                         && rest.iter().all(|o| {
-                            !cuts(&p, f.2, &o.1, o.2)
+                            !cut(&Face::shown(p, f.2, curve), &Face::shown(o.1, o.2, curve))
                                 && seen_over(&p, f.2, &o.1, o.2, eye) <= SEEN_SLACK
                                 && seen_over(&o.1, o.2, &p, f.2, eye) <= SEEN_SLACK
                         })
                 })
         };
-        if let Some((s, gap)) = stick_one(g, alone, near, &frame, monitors, None, &clear)
+        if let Some((s, gap)) = stick_one(g, (alone, curve), near, &frame, monitors, None, &clear)
             && best.as_ref().is_none_or(|b| gap < b.1)
         {
             let placement = carried_with(&anchor.1, &g.1, &s.placement);
@@ -631,7 +651,7 @@ pub fn stick_group<K: Key>(
 /// moves with it may go: the stick and how far apart the two were as seen.
 fn stick_one<K: Key>(
     m: Part<K>,
-    all: &[Part<K>],
+    (all, curve): (&[Part<K>], Option<f32>),
     near: &mut Vec<(Part<K>, Beside)>,
     frame: &Frame,
     monitors: &[(K, u32, u32)],
@@ -670,7 +690,8 @@ fn stick_one<K: Key>(
             // Turned away from the eye, through another one, or seen over or behind
             // another one (hung from an edge in front of a monitor further away, or
             // folded back behind the one it hangs from): not there.
-            let Some(placement) = settle(placement, (&ms, &n), &b, all, frame, monitors) else {
+            let Some(placement) = settle(placement, (&ms, &n), &b, (all, curve), frame, monitors)
+            else {
                 continue;
             };
             if !clear(&placement) {

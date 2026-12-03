@@ -3054,7 +3054,7 @@ impl World {
         } else {
             layout::stick_group(
                 &self.placements,
-                &self.sizes,
+                (&self.sizes, self.curve_radius(s)),
                 self.center,
                 id,
                 followers,
