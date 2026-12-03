@@ -1,0 +1,63 @@
+name: Mac probe
+
+# The one-off macOS probe (crates/prostir-mac-probe): built as one program for both
+# processors and zipped with its instructions, then checked with clippy on macOS. A workflow
+# of its own because GitHub filters paths per workflow, not per job: the PC's CI
+# should not run for the probe, nor the probe for the PC. Only when the probe changes,
+# or by hand.
+on:
+  push:
+    paths:
+      - "crates/prostir-mac-probe/**"
+      - ".github/workflows/mac-probe.yml"
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+# A newer push to the same branch cancels the run in progress.
+concurrency:
+  group: ${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  mac-probe:
+    runs-on: macos-latest
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
+        with:
+          persist-credentials: false
+      - uses: dtolnay/rust-toolchain@39008827e6b4319a349e9a42dfc90579dd25f1ca # stable branch
+        with:
+          toolchain: 1.100.0
+          components: clippy
+          targets: aarch64-apple-darwin, x86_64-apple-darwin
+      - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
+      - name: Build, Apple silicon
+        run: cargo build -p prostir-mac-probe --release --locked --target aarch64-apple-darwin
+      - name: Build, Intel
+        run: cargo build -p prostir-mac-probe --release --locked --target x86_64-apple-darwin
+      # One file for both processors. Signed ad hoc again after joining them: Apple
+      # silicon runs no unsigned code, and the person running it has no developer tools.
+      # The zip keeps the program executable (an artifact by itself would not).
+      - name: Universal program, zipped
+        run: |
+          mkdir -p dist/prostir-mac-probe
+          lipo -create -output dist/prostir-mac-probe/prostir-mac-probe \
+            target/aarch64-apple-darwin/release/prostir-mac-probe \
+            target/x86_64-apple-darwin/release/prostir-mac-probe
+          codesign --force --sign - dist/prostir-mac-probe/prostir-mac-probe
+          lipo -info dist/prostir-mac-probe/prostir-mac-probe
+          cp crates/prostir-mac-probe/README.uk.md dist/prostir-mac-probe/
+          cd dist && zip -r prostir-mac-probe.zip prostir-mac-probe
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
+        with:
+          name: prostir-mac-probe
+          path: dist/prostir-mac-probe.zip
+          if-no-files-found: error
+      # Last, and not failing the job: the zip is what the run is for, and a lint that
+      # only shows on macOS should not keep it from being made.
+      - name: Clippy
+        continue-on-error: true
+        run: cargo clippy -p prostir-mac-probe --all-targets --locked -- -D warnings

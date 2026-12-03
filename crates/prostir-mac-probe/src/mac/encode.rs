@@ -1,0 +1,760 @@
+//! Check 5, video encoding with VideoToolbox: which encoders this Mac has, and how fast
+//! its hardware encodes the virtual display's frames in HEVC and H.264 with low-latency
+//! rate control, as Prostir would stream them.
+//!
+//! Frames are fed at 60 a second, as a stream would need them: the latest frame the
+//! capture gave (an unchanged desktop sends few new ones, so the same frame is often
+//! encoded again), then made-up moving frames (stripes that shift every frame) for the
+//! cost of a screen where everything changes. Without capture (no Screen Recording
+//! permission) only the made-up frames are encoded.
+
+use std::ffi::{c_int, c_void};
+use std::panic::{self, AssertUnwindSafe};
+use std::ptr::{self, NonNull};
+use std::sync::{Arc, Mutex};
+use std::thread;
+use std::time::{Duration, Instant};
+
+use objc2_core_foundation::{
+    CFArray, CFBoolean, CFDictionary, CFNumber, CFRetained, CFString, CFType,
+};
+use objc2_core_media::{
+    CMSampleBuffer, CMTime, CMVideoCodecType, CMVideoFormatDescriptionGetHEVCParameterSetAtIndex,
+    kCMSampleAttachmentKey_NotSync, kCMTimeInvalid, kCMVideoCodecType_AV1, kCMVideoCodecType_H264,
+    kCMVideoCodecType_HEVC,
+};
+use objc2_core_video::{
+    CVPixelBuffer, CVPixelBufferCreate, CVPixelBufferGetBaseAddress, CVPixelBufferGetBytesPerRow,
+    CVPixelBufferLockBaseAddress, CVPixelBufferLockFlags, CVPixelBufferUnlockBaseAddress,
+    kCVPixelBufferIOSurfacePropertiesKey, kCVPixelFormatType_32BGRA,
+};
+use objc2_screen_capture_kit::{SCFrameStatus, SCStreamOutputType};
+use objc2_video_toolbox::{
+    VTCompressionSession, VTCopyVideoEncoderList, VTEncodeInfoFlags, VTSessionSetProperty,
+    kVTCompressionPropertyKey_AllowFrameReordering, kVTCompressionPropertyKey_AverageBitRate,
+    kVTCompressionPropertyKey_ExpectedFrameRate, kVTCompressionPropertyKey_MaxKeyFrameInterval,
+    kVTCompressionPropertyKey_ProfileLevel, kVTCompressionPropertyKey_RealTime,
+    kVTProfileLevel_HEVC_Main_AutoLevel, kVTVideoEncoderList_CodecType,
+    kVTVideoEncoderList_DisplayName, kVTVideoEncoderList_IsHardwareAccelerated,
+    kVTVideoEncoderSpecification_EnableLowLatencyRateControl,
+    kVTVideoEncoderSpecification_RequireHardwareAcceleratedVideoEncoder,
+};
+
+use super::capture::{Stream, find_display, frame_image, frame_status, video_config};
+use super::report::Outcome;
+use super::system::pixel_size;
+use super::util::{SendBox, fourcc, mean_worst};
+use super::vdisplay::{Spec, VirtualDisplay};
+use super::{Ctx, write_beside};
+
+/// Frames a second fed to the encoder.
+const FPS: i32 = 60;
+/// The bit rate asked for, bits a second: plenty for a desktop at 4K.
+const BIT_RATE: i32 = 30_000_000;
+/// The saved video's file name, next to the report.
+const VIDEO_FILE: &str = "prostir-mac-probe-video.h265";
+/// An Annex B start code, which precedes each NAL unit in a raw .h265 stream.
+const START_CODE: [u8; 4] = [0, 0, 0, 1];
+
+struct EncoderInfo {
+    codec: u32,
+    name: String,
+    hardware: bool,
+}
+
+/// The encoders VideoToolbox offers.
+fn encoder_list() -> Result<Vec<EncoderInfo>, String> {
+    let mut list: *const CFArray = ptr::null();
+    // SAFETY: a valid out-pointer; no options.
+    let status = unsafe { VTCopyVideoEncoderList(None, NonNull::from(&mut list)) };
+    if status != 0 {
+        return Err(status_text(status));
+    }
+    let list = NonNull::new(list.cast_mut()).ok_or("VideoToolbox gave no list")?;
+    // SAFETY: a "Copy" function: the array is ours to release. It holds dictionaries
+    // of each encoder's properties.
+    let list = unsafe { CFRetained::from_raw(list) };
+    let list: &CFArray<CFDictionary<CFString, CFType>> = unsafe { list.cast_unchecked() };
+    // SAFETY: statics of VideoToolbox.
+    let (codec_key, name_key, hardware_key) = unsafe {
+        (
+            kVTVideoEncoderList_CodecType,
+            kVTVideoEncoderList_DisplayName,
+            kVTVideoEncoderList_IsHardwareAccelerated,
+        )
+    };
+    let mut out = Vec::new();
+    for dict in list {
+        let codec = dict
+            .get(codec_key)
+            .and_then(|v| v.downcast_ref::<CFNumber>().and_then(CFNumber::as_i64))
+            .unwrap_or(0);
+        let name = dict
+            .get(name_key)
+            .and_then(|v| v.downcast_ref::<CFString>().map(ToString::to_string))
+            .unwrap_or_default();
+        let hardware = dict
+            .get(hardware_key)
+            .and_then(|v| v.downcast_ref::<CFBoolean>().map(CFBoolean::as_bool))
+            .unwrap_or(false);
+        out.push(EncoderInfo {
+            codec: codec as u32,
+            name,
+            hardware,
+        });
+    }
+    Ok(out)
+}
+
+/// An OSStatus of VideoToolbox, with the name of the common ones.
+fn status_text(status: i32) -> String {
+    let name = match status {
+        -12902 => "bad parameter",
+        -12903 => "invalid session",
+        -12908 => "no such encoder",
+        -12915 => "encoder not available now",
+        -12911 => "encoder failed",
+        _ => "",
+    };
+    if name.is_empty() {
+        format!("OSStatus {status}")
+    } else {
+        format!("{name} (OSStatus {status})")
+    }
+}
+
+#[derive(Default)]
+struct EncState {
+    /// When each frame went in, by its number.
+    sent: Vec<Instant>,
+    /// How long the first frame took: it pays for whatever the encoder still sets up.
+    first_ms: Option<f64>,
+    /// How long each later frame took, in the order they came out.
+    ms: Vec<f64>,
+    bytes: u64,
+    out_frames: u32,
+    dropped: u32,
+    first_error: Option<i32>,
+    /// The stream as Annex B, when it is being kept.
+    annexb: Option<Vec<u8>>,
+}
+
+/// Called by VideoToolbox, on a thread of its own, for each encoded (or dropped)
+/// frame.
+unsafe extern "C-unwind" fn on_encoded(
+    refcon: *mut c_void,
+    frame: *mut c_void,
+    status: i32,
+    flags: VTEncodeInfoFlags,
+    sample: *mut CMSampleBuffer,
+) {
+    // A panic must not unwind into VideoToolbox.
+    let _ = panic::catch_unwind(AssertUnwindSafe(|| {
+        // SAFETY: `refcon` is the encoder's state, which it keeps alive until the
+        // session is invalidated (after which no callback comes).
+        let state = unsafe { &*refcon.cast::<Mutex<EncState>>() };
+        let Ok(mut s) = state.lock() else { return };
+        let n = frame.addr();
+        if let Some(t) = s.sent.get(n).copied() {
+            let ms = t.elapsed().as_secs_f64() * 1000.0;
+            if n == 0 {
+                s.first_ms = Some(ms);
+            } else {
+                s.ms.push(ms);
+            }
+        }
+        if status != 0 {
+            s.first_error.get_or_insert(status);
+            return;
+        }
+        if flags.contains(VTEncodeInfoFlags::FrameDropped) {
+            s.dropped += 1;
+            return;
+        }
+        // SAFETY: a valid sample buffer, or null for a dropped frame.
+        let Some(sample) = (unsafe { sample.as_ref() }) else {
+            return;
+        };
+        s.out_frames += 1;
+        // SAFETY: a valid sample buffer.
+        s.bytes += unsafe { sample.total_sample_size() } as u64;
+        if let Some(out) = s.annexb.as_mut() {
+            append_annexb(out, sample);
+        }
+    }));
+}
+
+/// Whether an encoded frame starts a new group (a keyframe): it has no "not sync"
+/// attachment.
+fn is_sync(sample: &CMSampleBuffer) -> bool {
+    // SAFETY: a valid sample buffer; its attachments are dictionaries.
+    unsafe {
+        let Some(array) = sample.sample_attachments_array(false) else {
+            return true;
+        };
+        let array: &CFArray<CFDictionary<CFString, CFType>> = array.cast_unchecked();
+        let Some(first) = array.get(0) else {
+            return true;
+        };
+        !first
+            .get(kCMSampleAttachmentKey_NotSync)
+            .and_then(|v| v.downcast_ref::<CFBoolean>().map(CFBoolean::as_bool))
+            .unwrap_or(false)
+    }
+}
+
+/// Appends an encoded HEVC frame as Annex B: its parameter sets first when it is a
+/// keyframe (so a player can start there), then each NAL unit after a start code
+/// instead of the length VideoToolbox puts before it.
+fn append_annexb(out: &mut Vec<u8>, sample: &CMSampleBuffer) {
+    // SAFETY: a valid sample buffer.
+    let Some(format) = (unsafe { sample.format_description() }) else {
+        return;
+    };
+    let mut count = 0usize;
+    let mut length_size: c_int = 4;
+    // SAFETY: valid out-pointers; asks only for the count and the length size.
+    let status = unsafe {
+        CMVideoFormatDescriptionGetHEVCParameterSetAtIndex(
+            &format,
+            0,
+            ptr::null_mut(),
+            ptr::null_mut(),
+            &raw mut count,
+            &raw mut length_size,
+        )
+    };
+    if status != 0 {
+        return;
+    }
+    if is_sync(sample) {
+        for i in 0..count {
+            let mut data: *const u8 = ptr::null();
+            let mut size = 0usize;
+            // SAFETY: valid out-pointers; the data lives as long as `format`.
+            let status = unsafe {
+                CMVideoFormatDescriptionGetHEVCParameterSetAtIndex(
+                    &format,
+                    i,
+                    &raw mut data,
+                    &raw mut size,
+                    ptr::null_mut(),
+                    ptr::null_mut(),
+                )
+            };
+            if status == 0 && !data.is_null() {
+                out.extend_from_slice(&START_CODE);
+                // SAFETY: `size` bytes at `data`, held by `format`.
+                out.extend_from_slice(unsafe { std::slice::from_raw_parts(data, size) });
+            }
+        }
+    }
+    // SAFETY: a valid sample buffer.
+    let Some(block) = (unsafe { sample.data_buffer() }) else {
+        return;
+    };
+    // SAFETY: a valid block buffer.
+    let len = unsafe { block.data_length() };
+    let mut bytes = vec![0u8; len];
+    let Some(dest) = NonNull::new(bytes.as_mut_ptr()) else {
+        return;
+    };
+    // SAFETY: `bytes` holds `len` bytes.
+    if unsafe { block.copy_data_bytes(0, len, dest.cast()) } != 0 {
+        return;
+    }
+    let length_size = usize::try_from(length_size).unwrap_or(4).clamp(1, 4);
+    let mut pos = 0;
+    while pos + length_size <= len {
+        let nal_len = bytes[pos..pos + length_size]
+            .iter()
+            .fold(0usize, |acc, b| (acc << 8) | usize::from(*b));
+        pos += length_size;
+        let end = (pos + nal_len).min(len);
+        out.extend_from_slice(&START_CODE);
+        out.extend_from_slice(&bytes[pos..end]);
+        pos = end;
+    }
+}
+
+/// A hardware compression session and what its frames did.
+struct Encoder {
+    session: CFRetained<VTCompressionSession>,
+    state: Arc<Mutex<EncState>>,
+    next: usize,
+}
+
+impl Drop for Encoder {
+    fn drop(&mut self) {
+        // No callback comes after this, so the state can go with the encoder.
+        // SAFETY: a valid session; invalidating twice is allowed.
+        unsafe { self.session.invalidate() };
+    }
+}
+
+impl Encoder {
+    fn new(
+        codec: CMVideoCodecType,
+        (w, h): (usize, usize),
+        low_latency: bool,
+        keep_stream: bool,
+    ) -> Result<Self, String> {
+        // SAFETY: statics of VideoToolbox.
+        let (hardware_key, low_latency_key) = unsafe {
+            (
+                kVTVideoEncoderSpecification_RequireHardwareAcceleratedVideoEncoder,
+                kVTVideoEncoderSpecification_EnableLowLatencyRateControl,
+            )
+        };
+        let mut keys = vec![hardware_key];
+        if low_latency {
+            keys.push(low_latency_key);
+        }
+        let values = vec![CFBoolean::new(true); keys.len()];
+        let spec = CFDictionary::<CFString, CFBoolean>::from_slices(&keys, &values);
+        let state = Arc::new(Mutex::new(EncState {
+            annexb: keep_stream.then(Vec::new),
+            ..EncState::default()
+        }));
+        let mut session: *mut VTCompressionSession = ptr::null_mut();
+        // SAFETY: the specification is a CFString to CFBoolean dictionary as
+        // documented; `on_encoded` matches the callback type, and its refcon is the
+        // state, kept alive by the encoder past the session's end.
+        let status = unsafe {
+            VTCompressionSession::create(
+                None,
+                i32::try_from(w).unwrap_or(3840),
+                i32::try_from(h).unwrap_or(2160),
+                codec,
+                Some(spec.as_opaque()),
+                None,
+                None,
+                Some(on_encoded),
+                Arc::as_ptr(&state).cast_mut().cast::<c_void>(),
+                NonNull::from(&mut session),
+            )
+        };
+        if status != 0 {
+            return Err(status_text(status));
+        }
+        let session = NonNull::new(session).ok_or("VideoToolbox gave no session")?;
+        // SAFETY: a "Create" function: the session is ours to release.
+        let session = unsafe { CFRetained::from_raw(session) };
+        let encoder = Self {
+            session,
+            state,
+            next: 0,
+        };
+        // SAFETY: statics of VideoToolbox.
+        let (realtime, reorder, bitrate, keyframes, rate, profile) = unsafe {
+            (
+                kVTCompressionPropertyKey_RealTime,
+                kVTCompressionPropertyKey_AllowFrameReordering,
+                kVTCompressionPropertyKey_AverageBitRate,
+                kVTCompressionPropertyKey_MaxKeyFrameInterval,
+                kVTCompressionPropertyKey_ExpectedFrameRate,
+                kVTCompressionPropertyKey_ProfileLevel,
+            )
+        };
+        // Real time, no B-frames (each frame out before the next goes in), a keyframe
+        // every second so a player can start anywhere.
+        encoder.set(realtime, CFBoolean::new(true));
+        encoder.set(reorder, CFBoolean::new(false));
+        encoder.set(bitrate, &CFNumber::new_i32(BIT_RATE));
+        encoder.set(keyframes, &CFNumber::new_i32(FPS));
+        encoder.set(rate, &CFNumber::new_i32(FPS));
+        if codec == kCMVideoCodecType_HEVC {
+            // SAFETY: a static of VideoToolbox.
+            encoder.set(profile, unsafe { kVTProfileLevel_HEVC_Main_AutoLevel });
+        }
+        // The encoder sets itself up now rather than on the first frame, as a stream
+        // would before its first frame is due.
+        // SAFETY: a valid session.
+        let status = unsafe { encoder.session.prepare_to_encode_frames() };
+        if status != 0 {
+            return Err(format!("preparing to encode: {}", status_text(status)));
+        }
+        Ok(encoder)
+    }
+
+    /// Sets a property; one the encoder does not take is left as it is (the timing
+    /// shows the result either way).
+    fn set(&self, key: &CFString, value: &CFType) {
+        // SAFETY: each key is set with the value type VideoToolbox documents for it.
+        let _ = unsafe { VTSessionSetProperty(&self.session, key, Some(value)) };
+    }
+
+    fn encode(&mut self, image: &CVPixelBuffer) -> Result<(), String> {
+        let n = self.next;
+        self.next += 1;
+        // Not held during the call: the callback may come before it returns.
+        if let Ok(mut s) = self.state.lock() {
+            s.sent.push(Instant::now());
+        }
+        // SAFETY: a valid session and image; the frame's number rides as its refcon
+        // (a number, never dereferenced).
+        let status = unsafe {
+            let pts = CMTime::new(n as i64, FPS);
+            let duration = CMTime::new(1, FPS);
+            self.session.encode_frame(
+                image,
+                pts,
+                duration,
+                None,
+                ptr::without_provenance_mut(n),
+                ptr::null_mut(),
+            )
+        };
+        if status == 0 {
+            Ok(())
+        } else {
+            Err(status_text(status))
+        }
+    }
+
+    /// Waits for every frame and gives what came out.
+    fn finish(&self) -> EncState {
+        // SAFETY: a valid session; an invalid time means all frames.
+        let _ = unsafe { self.session.complete_frames(kCMTimeInvalid) };
+        match self.state.lock() {
+            Ok(mut s) => std::mem::take(&mut *s),
+            Err(p) => std::mem::take(&mut *p.into_inner()),
+        }
+    }
+}
+
+/// The latest frame the capture gave, shared with the capture's queue.
+type Latest = Arc<Mutex<Option<SendBox<CFRetained<CVPixelBuffer>>>>>;
+
+/// Where frames come from.
+enum Source {
+    Captured {
+        latest: Latest,
+        stream: Stream,
+        _display: VirtualDisplay,
+    },
+    Made(Vec<CFRetained<CVPixelBuffer>>),
+}
+
+impl Source {
+    fn frame(&self, n: usize) -> Option<CFRetained<CVPixelBuffer>> {
+        match self {
+            Self::Captured { latest, .. } => latest.lock().ok()?.as_ref().map(|f| f.0.clone()),
+            Self::Made(frames) => frames.get(n % frames.len().max(1)).cloned(),
+        }
+    }
+}
+
+/// A virtual display being captured, its latest frame kept for the encoder.
+/// With `save_video` the pointer is left out of the frames: the video is shared.
+fn captured_source(save_video: bool) -> Result<(Source, (usize, usize)), String> {
+    let display = VirtualDisplay::ready(Spec::hidpi_1080(51))?;
+    let sc_display = find_display(display.id, Duration::from_secs(5))?;
+    let size = pixel_size(display.id).unwrap_or((3840, 2160));
+    let latest: Latest = Arc::new(Mutex::new(None));
+    let sink = Arc::clone(&latest);
+    let config = video_config(display.id);
+    if save_video {
+        // SAFETY: a plain setter.
+        unsafe { config.setShowsCursor(false) };
+    }
+    let stream = Stream::start(
+        &sc_display,
+        &config,
+        SCStreamOutputType::Screen,
+        Box::new(move |sample, _kind| {
+            if frame_status(sample) != Some(SCFrameStatus::Complete) {
+                return;
+            }
+            if let (Some(image), Ok(mut slot)) = (frame_image(sample), sink.lock()) {
+                *slot = Some(SendBox(image));
+            }
+        }),
+    )?;
+    // The first frame, so encoding does not start with nothing.
+    let start = Instant::now();
+    while latest.lock().is_ok_and(|l| l.is_none()) && start.elapsed() < Duration::from_secs(2) {
+        thread::sleep(Duration::from_millis(10));
+    }
+    Ok((
+        Source::Captured {
+            latest,
+            stream,
+            _display: display,
+        },
+        size,
+    ))
+}
+
+/// Four BGRA frames of diagonal stripes, each shifted from the one before, on
+/// IOSurfaces like captured frames.
+fn made_frames((w, h): (usize, usize)) -> Result<Vec<CFRetained<CVPixelBuffer>>, String> {
+    // SAFETY: a static of CoreVideo.
+    let key = unsafe { kCVPixelBufferIOSurfacePropertiesKey };
+    // An empty dictionary for this key asks for an IOSurface with default properties.
+    let empty = CFDictionary::<CFString, CFType>::empty();
+    let attributes =
+        CFDictionary::<CFString, CFDictionary<CFString, CFType>>::from_slices(&[key], &[&empty]);
+    let mut frames = Vec::new();
+    for k in 0..4 {
+        let mut buffer: *mut CVPixelBuffer = ptr::null_mut();
+        // SAFETY: valid attributes and out-pointer.
+        let status = unsafe {
+            CVPixelBufferCreate(
+                None,
+                w,
+                h,
+                kCVPixelFormatType_32BGRA,
+                Some(attributes.as_opaque()),
+                NonNull::from(&mut buffer),
+            )
+        };
+        let buffer = NonNull::new(buffer)
+            .filter(|_| status == 0)
+            .ok_or_else(|| format!("CVPixelBufferCreate error {status}"))?;
+        // SAFETY: a "Create" function: the buffer is ours to release.
+        let buffer = unsafe { CFRetained::from_raw(buffer) };
+        fill_stripes(&buffer, (w, h), k * 48);
+        frames.push(buffer);
+    }
+    Ok(frames)
+}
+
+fn fill_stripes(buffer: &CVPixelBuffer, (w, h): (usize, usize), shift: usize) {
+    // SAFETY: locked for writing; the rows are `stride` bytes apart, each with at least
+    // `w` BGRA pixels.
+    unsafe {
+        if CVPixelBufferLockBaseAddress(buffer, CVPixelBufferLockFlags::empty()) != 0 {
+            return;
+        }
+        let base = CVPixelBufferGetBaseAddress(buffer).cast::<u8>();
+        let stride = CVPixelBufferGetBytesPerRow(buffer);
+        if !base.is_null() && stride >= w * 4 {
+            for y in 0..h {
+                let row = std::slice::from_raw_parts_mut(base.add(y * stride), w * 4);
+                for (x, px) in row.as_chunks_mut::<4>().0.iter_mut().enumerate() {
+                    let stripe = ((x + y + shift) / 32).is_multiple_of(2);
+                    px[0] = (x * 255 / w.max(1)) as u8;
+                    px[1] = (y * 255 / h.max(1)) as u8;
+                    px[2] = if stripe { 220 } else { 40 };
+                    px[3] = 255;
+                }
+            }
+        }
+        CVPixelBufferUnlockBaseAddress(buffer, CVPixelBufferLockFlags::empty());
+    }
+}
+
+/// Feeds `source` to `encoder` at [`FPS`] for `seconds`; the first error, if any.
+fn feed(encoder: &mut Encoder, source: &Source, seconds: f64) -> Option<String> {
+    let start = Instant::now();
+    let frames = (seconds * f64::from(FPS)) as usize;
+    for n in 0..frames {
+        if let Some(frame) = source.frame(n)
+            && let Err(e) = encoder.encode(&frame)
+        {
+            return Some(e);
+        }
+        let next = start + Duration::from_secs_f64((n + 1) as f64 / f64::from(FPS));
+        if let Some(wait) = next.checked_duration_since(Instant::now()) {
+            thread::sleep(wait);
+        }
+    }
+    None
+}
+
+/// One run: a session for `codec`, fed for `seconds`, and its lines in the report.
+/// Whether the hardware encoder worked; the Annex B stream when `keep` asked for it.
+fn run(
+    out: &Outcome,
+    label: &str,
+    codec: CMVideoCodecType,
+    source: &Source,
+    size: (usize, usize),
+    seconds: f64,
+    keep: bool,
+) -> (bool, Option<Vec<u8>>) {
+    let session_line = format!("{label}: hardware session, low latency");
+    let mut encoder = match Encoder::new(codec, size, true, keep) {
+        Ok(e) => {
+            out.yes(&session_line, "");
+            e
+        }
+        Err(low_latency_error) => {
+            out.no(&session_line, &low_latency_error);
+            match Encoder::new(codec, size, false, keep) {
+                Ok(e) => {
+                    out.yes(format!("{label}: hardware session without low latency"), "");
+                    e
+                }
+                Err(e) => {
+                    out.no(format!("{label}: hardware session without low latency"), e);
+                    return (false, None);
+                }
+            }
+        }
+    };
+    let feed_error = feed(&mut encoder, source, seconds);
+    let s = encoder.finish();
+    if let Some(e) = feed_error {
+        out.error(format!("{label}: encoding"), e);
+    }
+    if let Some(status) = s.first_error {
+        out.error(format!("{label}: encoded frames"), status_text(status));
+    }
+    out.info(
+        format!("{label}: frames"),
+        format!(
+            "{} in, {} out, {} dropped, {}x{} px",
+            s.sent.len(),
+            s.out_frames,
+            s.dropped,
+            size.0,
+            size.1
+        ),
+    );
+    if let Some(first) = s.first_ms {
+        out.info(format!("{label}: first frame"), format!("{first:.2} ms"));
+    }
+    if let Some((mean, worst)) = mean_worst(&s.ms) {
+        out.info(
+            format!("{label}: time per later frame"),
+            format!("mean {mean:.2} ms, worst {worst:.2} ms"),
+        );
+    }
+    let mbit = s.bytes as f64 * 8.0 / seconds / 1_000_000.0;
+    out.info(
+        format!("{label}: output"),
+        format!(
+            "{} KB in {seconds:.1} s ({mbit:.1} Mbit/s), {} B a frame",
+            s.bytes / 1024,
+            s.bytes / u64::from(s.out_frames.max(1))
+        ),
+    );
+    (s.out_frames > 0, s.annexb)
+}
+
+pub fn check(ctx: &Ctx, out: &Outcome) {
+    match encoder_list() {
+        Ok(list) => {
+            out.info("Encoders listed", format!("{}", list.len()));
+            for (codec, name) in [
+                (kCMVideoCodecType_H264, "H.264"),
+                (kCMVideoCodecType_HEVC, "HEVC"),
+                (kCMVideoCodecType_AV1, "AV1"),
+            ] {
+                let hardware: Vec<_> = list
+                    .iter()
+                    .filter(|e| e.codec == codec && e.hardware)
+                    .map(|e| e.name.as_str())
+                    .collect();
+                out.check(
+                    format!("Hardware {name} encoder"),
+                    !hardware.is_empty(),
+                    hardware.join(", "),
+                );
+            }
+            let others: Vec<_> = list
+                .iter()
+                .map(|e| format!("{}{}", fourcc(e.codec), if e.hardware { " hw" } else { "" }))
+                .collect();
+            out.info("All encoders (codec)", others.join(" "));
+        }
+        Err(e) => out.error("Encoders listed", e),
+    }
+
+    let (captured, size) = match captured_source(ctx.save_video) {
+        Ok((source, size)) => {
+            out.yes("Frames from the captured virtual display", "");
+            (Some(source), size)
+        }
+        Err(e) => {
+            out.no(
+                "Frames from the captured virtual display",
+                format!("{e}; made-up frames only"),
+            );
+            (None, (3840, 2160))
+        }
+    };
+    let made = match made_frames(size) {
+        Ok(frames) => Some(Source::Made(frames)),
+        Err(e) => {
+            out.error("Made-up moving frames", e);
+            None
+        }
+    };
+
+    let mut hevc_ok = false;
+    let mut h264_ok = false;
+    if let Some(source) = &captured {
+        let (ok, stream) = run(
+            out,
+            "HEVC, desktop",
+            kCMVideoCodecType_HEVC,
+            source,
+            size,
+            3.0,
+            ctx.save_video,
+        );
+        hevc_ok |= ok;
+        if let Some(bytes) = stream {
+            match write_beside(VIDEO_FILE, &bytes) {
+                Ok(_) => out.yes(
+                    "Video saved",
+                    format!("{VIDEO_FILE}, {} KB", bytes.len() / 1024),
+                ),
+                Err(e) => out.error("Video saved", e.to_string()),
+            }
+        }
+        h264_ok |= run(
+            out,
+            "H.264, desktop",
+            kCMVideoCodecType_H264,
+            source,
+            size,
+            1.0,
+            false,
+        )
+        .0;
+    } else if ctx.save_video {
+        out.no(
+            "Video saved",
+            "no capture, so no video of the virtual display",
+        );
+    }
+    if let Some(Source::Captured { stream, .. }) = captured {
+        let _ = stream.stop();
+    }
+    if let Some(source) = &made {
+        hevc_ok |= run(
+            out,
+            "HEVC, moving",
+            kCMVideoCodecType_HEVC,
+            source,
+            size,
+            1.0,
+            false,
+        )
+        .0;
+        h264_ok |= run(
+            out,
+            "H.264, moving",
+            kCMVideoCodecType_H264,
+            source,
+            size,
+            1.0,
+            false,
+        )
+        .0;
+    }
+
+    out.mean(match (hevc_ok, h264_ok) {
+        (true, true) => {
+            "the hardware encodes both HEVC and H.264 here; the times per frame \
+                         above show whether 60 frames a second fit."
+        }
+        (true, false) => "the hardware encodes HEVC but not H.264 here.",
+        (false, true) => "the hardware encodes H.264 but not HEVC here.",
+        (false, false) => "no hardware encoding worked: Prostir could not stream from this Mac.",
+    });
+}
