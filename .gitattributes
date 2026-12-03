@@ -1,3 +1,6 @@
+# Every text file keeps LF line ends, also in a Windows checkout: tests compare saved
+# file samples, translations and golden hashes byte for byte.
+* text=auto eol=lf
 # Helper scripts, packaging and test tooling: not counted in GitHub's language stats.
 scripts/** linguist-detectable=false
 packaging/** linguist-detectable=false
