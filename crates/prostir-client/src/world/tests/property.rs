@@ -301,10 +301,10 @@ impl Trial {
         p.width * h as f32 / w as f32
     }
 
-    /// Every pair of displays cutting into each other. With `exact`, curved ones as
+    /// Every pair of displays cutting into each other. With `exact`, or curved, as
     /// drawn, by the brute-force test (`space::reference`), the deepest noted.
     fn cutting(&self) -> Vec<(u32, u32)> {
-        if self.exact {
+        if self.exact || self.sim.world.curve_radius(&self.sim.s).is_some() {
             return self.cutting_as_drawn();
         }
         // Further apart than both reach: they cannot.
@@ -325,7 +325,8 @@ impl Trial {
     }
 
     /// [`Trial::cutting`] with curved displays as drawn: each made `SHRINK` (times
-    /// `larger`) smaller on every side, along its arc, by lines a millimetre apart.
+    /// `larger`) smaller on every side, along its arc, by lines a millimetre apart. The
+    /// deepest cut (deeper than a tenth of a millimetre) is noted.
     fn cutting_as_drawn(&self) -> Vec<(u32, u32)> {
         use prostir_layout::space::{Face, reference};
         const STEP: f64 = 0.001;
@@ -339,16 +340,21 @@ impl Trial {
                 (n, Face::shown(p, h, curve))
             })
             .collect();
+        // Deeper than a tenth of a millimetre: how deep, noted.
+        const NOTED: f64 = 0.0001;
         let shrink = f64::from(SHRINK * self.larger);
         let mut out = Vec::new();
         for (i, a) in all.iter().enumerate() {
             for b in &all[i + 1..] {
+                if !reference::cuts_by_step(&a.1, &b.1, NOTED, STEP) {
+                    continue;
+                }
+                let depth = reference::depth(&a.1, &b.1, NOTED, STEP) as f32;
+                if depth > self.deepest.get().0 {
+                    self.deepest.set((depth, (a.0, b.0)));
+                }
                 if reference::cuts_by_step(&a.1, &b.1, shrink, STEP) {
                     out.push((a.0, b.0));
-                    let depth = reference::depth(&a.1, &b.1, shrink, STEP) as f32;
-                    if depth > self.deepest.get().0 {
-                        self.deepest.set((depth, (a.0, b.0)));
-                    }
                 }
             }
         }

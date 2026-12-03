@@ -120,10 +120,6 @@ fn tally_of(curve: Curve, cases: usize) -> Tally {
     for steps in STEP_SETS {
         curved_desks(curve, None, &SIZES, steps, cases, &mut tally);
         curved_desks(curve, None, &WIDE, steps, cases, &mut tally);
-        eprintln!(
-            "{curve:?} {steps:?}: {} desks, {} cut",
-            tally.desks, tally.cut
-        );
     }
     special_desks(curve, &mut tally);
     tally
@@ -231,18 +227,26 @@ fn special_desks(curve: Curve, tally: &mut Tally) {
 }
 
 /// No curved display cuts into another by more than a millimetre, on random desks and
-/// desks that stand just so, on "Gentle" and "Strong". (Release: `cargo test --release
-/// -p prostir-client -- --ignored curved_desks --nocapture`.)
+/// desks that stand just so, on "Gentle" and "Strong": 20 of each step set and sizes,
+/// `PROSTIR_CURVED_CASES` where set (more: `PROSTIR_CURVED_CASES=100 cargo test
+/// --release -p prostir-client curved_desks -- --nocapture`).
 #[test]
-#[ignore = "curved monitors cut until apart, the magnet and arrange use space::cut"]
 fn curved_desks_cut_into_nothing() {
+    let cases = std::env::var("PROSTIR_CURVED_CASES")
+        .ok()
+        .and_then(|c| c.parse().ok())
+        .unwrap_or(20);
+    let mut wrong = Vec::new();
     for curve in [Curve::Gentle, Curve::Strong] {
-        let tally = tally_of(curve, 20);
-        println!("{}", tally.line(&format!("{curve:?}")));
-        for f in &tally.first {
-            println!("  {f}");
+        let tally = tally_of(curve, cases);
+        let line = tally.line(&format!("{curve:?}"));
+        println!("{line}");
+        if tally.cut > 0 {
+            wrong.push(line);
+            wrong.extend(tally.first);
         }
     }
+    assert!(wrong.is_empty(), "{}", wrong.join("\n"));
 }
 
 /// Two flat monitors standing clear, one 10 cm behind the other's chord and half
