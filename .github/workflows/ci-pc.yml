@@ -79,3 +79,38 @@ jobs:
         run: cargo clippy -p prostir --no-default-features --features fake-desktop,prostir-proto/rekey-often --all-targets --locked -- -D warnings
       - name: End-to-end tests
         run: cargo e2e --locked
+
+  # The crates that need nothing from the system (the protocol, the layout, the local
+  # API's types, the translations), built and tested where the PC app will run on
+  # Windows, on both of its processors. None of them uses GStreamer, so none is installed.
+  windows-shared:
+    name: Windows, shared crates (${{ matrix.os }})
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 30
+    strategy:
+      # One processor failing does not hide what the other says.
+      fail-fast: false
+      matrix:
+        os: [windows-latest, windows-11-arm]
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
+        with:
+          persist-credentials: false
+      # The encryption (ring, through snow) compiles its C code with clang on Windows
+      # ARM64; the image has LLVM, which this puts on the PATH if it is not there yet.
+      - name: Find clang
+        if: runner.arch == 'ARM64'
+        shell: pwsh
+        run: |
+          if (-not (Get-Command clang -ErrorAction SilentlyContinue)) {
+            $llvm = 'C:\Program Files\LLVM\bin'
+            if (-not (Test-Path "$llvm\clang.exe")) { throw 'clang is not on this image' }
+            Add-Content -Path $env:GITHUB_PATH -Value $llvm
+          }
+      - uses: dtolnay/rust-toolchain@39008827e6b4319a349e9a42dfc90579dd25f1ca # stable branch
+        with:
+          toolchain: 1.100.0
+          components: clippy
+      - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
+      - run: cargo clippy -p prostir-proto -p prostir-layout -p prostir-api -p prostir-lang --all-targets --locked -- -D warnings
+      - run: cargo test -p prostir-proto -p prostir-layout -p prostir-api -p prostir-lang --locked
