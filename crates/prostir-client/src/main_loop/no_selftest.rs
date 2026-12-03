@@ -26,6 +26,7 @@ pub enum Act {
     OpenMenu,
     SwitchTab,
     CloseMenu,
+    ShowPalm,
     AddMonitor(u32, u32),
     RemoveMonitor(DisplayId),
     Inject(DisplayId, crate::video::Fault),
@@ -98,7 +99,14 @@ impl Selftest {
         match *self {}
     }
 
-    pub fn frame_end(&self, _: &FrameStart, _: i64, _: Duration, _: Option<Duration>, _: usize) {
+    pub fn frame_end(
+        &self,
+        _: &FrameStart,
+        _: i64,
+        _: Duration,
+        _: Option<Duration>,
+        _: (usize, usize),
+    ) {
         match *self {}
     }
 

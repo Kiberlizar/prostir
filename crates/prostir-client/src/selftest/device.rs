@@ -8,6 +8,11 @@
 //! times) and, at set moments, asks for what a person would do in the menu
 //! ([`Act`]), while the fake PC breaks things on purpose.
 //!
+//! With `scenario=layers` (step 9 note, 3.5) it measures the layers' budget of the
+//! model instead: the fake PC streams as many monitors as the headset takes at once
+//! (`streams_max`), the menu opens and the palm menu shows, and the calm part must
+//! keep every frame within its period with no monitor left out of the layers.
+//!
 //! With `pc=usb` (step 7 note, 10.3a) it runs against a real PC app instead, over USB
 //! (`127.0.0.1:47830`, which `adb reverse` takes to the PC): with the keys the script
 //! put in `selftest-usb/` of the external files, a monitor added and removed, a command
@@ -38,8 +43,8 @@ use prostir_proto::state::{DisplayId, Gen};
 use prostir_testkit::pc::{Clip, Event, FakePc, Happened, PcConfig, trust_each_other};
 
 use super::{
-    Exit, Measured, Options, Perf, Probe, Report, Samples, check, check_usb, end_to_end_ms,
-    is_app_thread, lock,
+    Exit, Measured, Options, Perf, Probe, Report, Samples, Scenario, check, check_layers,
+    check_usb, end_to_end_ms, is_app_thread, lock,
 };
 use crate::caps::Caps;
 use crate::net::NetEvent;
@@ -72,6 +77,9 @@ const EXTRA: Duration = Duration::from_secs(60);
 const FRAMES_KEPT: usize = 120 * 120;
 /// The monitors the fake PC streams (it picks clips for each).
 const MONITORS: usize = 2;
+/// `scenario=layers`: as many as a PC streams at most (a lane each), which the fake PC
+/// cuts down to what the headset says it takes (`HeadsetCaps.streams_max`).
+const LAYERS_MONITORS: usize = 30;
 /// Where the script's clock of the PC answers, over `adb reverse` (`pc=usb`).
 const CLOCK_PORT: u16 = 47931;
 /// How long the script gets to do what `selftest-ask.txt` asks (`pc=usb`).
@@ -105,6 +113,7 @@ const KEYS: &[&str] = &[
     "refresh_hz",
     "period_ms",
     "perf",
+    "scenario",
     "decoder_rate",
     "threads_left",
     "battery.start",
@@ -176,6 +185,7 @@ const KEYS: &[&str] = &[
     "frames_missed_moving",
     "focus_lost",
     "layers.max",
+    "layers.hidden.max",
     "persist_ms.max",
     "alloc_per_frame",
     "alloc_per_frame.max",
@@ -197,6 +207,9 @@ pub enum Act {
     /// Another tab of the menu (saved in the settings, and redrawn).
     SwitchTab,
     CloseMenu,
+    /// Show the palm menu from now on, held up in front of the head (`scenario=layers`:
+    /// the selftest has no hand to hold it).
+    ShowPalm,
     /// Add a monitor of this size, as the menu does (`pc=usb`).
     AddMonitor(u32, u32),
     /// Remove the monitor with this number on the PC, as the menu does (both presses).
@@ -217,6 +230,8 @@ enum Phase {
     Steady,
     Move,
     Menu,
+    /// `scenario=layers`: the menu and the palm menu opened, before the calm part.
+    Open,
     /// A frame its decoder cannot take, then waiting for the picture to come back.
     Broken,
     /// Its codec fails on purpose (the hook); until its picture comes back.
@@ -317,6 +332,10 @@ pub struct Selftest {
     missed_moving: u32,
     frames: u64,
     layers_max: usize,
+    /// The most monitors left out of the layers in a frame of the calm part, and how
+    /// many the headset streams at once.
+    layers_hidden_max: usize,
+    streams_max: usize,
     /// The main thread's allocations at the top of this pass of the main loop, and
     /// whether the pass before drew a calm frame (its allocations then count).
     allocs_at_top: Option<u64>,
@@ -330,6 +349,8 @@ pub struct Selftest {
     decoder_wakeups_per_s: Option<f64>,
     /// The menu's tab was switched (once, half way through its time).
     tab_switched: bool,
+    /// The palm menu was asked for (`scenario=layers`).
+    palm_asked: bool,
     /// The app's external files, where `selftest-ask.txt` tells the script what to do
     /// (`pc=usb`).
     external: Option<PathBuf>,
@@ -570,6 +591,8 @@ impl Selftest {
             missed_moving: 0,
             frames: 0,
             layers_max: 0,
+            layers_hidden_max: 0,
+            streams_max: 0,
             allocs_at_top: None,
             calm_frame: false,
             allocs_all: None,
@@ -577,6 +600,7 @@ impl Selftest {
             switches: None,
             decoder_wakeups_per_s: None,
             tab_switched: false,
+            palm_asked: false,
             external: app.external_data_path(),
             clock_offset_us: None,
             added: None,
@@ -605,6 +629,7 @@ impl Selftest {
         }
         test.report.set("seconds", test.options.seconds);
         test.report.set("perf", test.options.perf.name());
+        test.report.set("scenario", test.options.scenario.name());
         let max = test.options.decoder_rate_max;
         super::set_decoder_rate_max(max);
         test.report
@@ -716,7 +741,10 @@ impl Selftest {
             identity: pc_key,
             trusted: vec![headset],
             clips,
-            monitors: MONITORS,
+            monitors: match self.options.scenario {
+                Scenario::Usual => MONITORS,
+                Scenario::Layers => LAYERS_MONITORS,
+            },
             name: "Prostir selftest".into(),
             // Given in its first session: from the next one on, the headset finds it
             // by asking.
@@ -803,6 +831,7 @@ impl Selftest {
         // How the room behind the monitors is shown (see `caps::room_ways`).
         r.set("room", caps.room.map_or("none", |room| room.way.name()));
         r.set("streams_max", caps.streams_max);
+        self.streams_max = usize::from(caps.streams_max);
         r.set("layers_max", caps.layers_max);
         match caps.volume_steps {
             Some(steps) => r.set("volume_steps", steps),
@@ -987,14 +1016,15 @@ impl Selftest {
     }
 
     /// Right after `xrEndFrame` returned: the frame's work (`menu`: how long the menu
-    /// took to draw, if it was drawn), when it is shown, its period and its layers.
+    /// took to draw, if it was drawn), when it is shown, its period, its layers, and
+    /// the monitors left out of them.
     pub fn frame_end(
         &mut self,
         start: &FrameStart,
         display_ns: i64,
         period: Duration,
         menu: Option<Duration>,
-        layers: usize,
+        (layers, hidden): (usize, usize),
     ) {
         let cpu = thread_cpu().saturating_sub(start.cpu);
         let wall = start.wall.elapsed();
@@ -1017,6 +1047,7 @@ impl Selftest {
         match self.phase {
             Phase::Steady => {
                 self.missed_steady += u32::from(missed);
+                self.layers_hidden_max = self.layers_hidden_max.max(hidden);
                 if menu.is_none() {
                     self.frame_cpu.add(ms(cpu));
                     self.frame_wall.add(ms(wall));
@@ -1074,7 +1105,17 @@ impl Selftest {
                 }
                 Act::Nothing
             }
-            Phase::Settle if in_phase >= SETTLE => {
+            Phase::Settle if in_phase >= SETTLE && self.options.scenario == Scenario::Layers => {
+                self.next(Phase::Open, now);
+                Act::OpenMenu
+            }
+            Phase::Open if !self.palm_asked => {
+                // Once: the palm menu stays from here on.
+                self.palm_asked = true;
+                Act::ShowPalm
+            }
+            // The menus drawn meanwhile (`scenario=layers`).
+            Phase::Settle | Phase::Open if in_phase >= SETTLE.max(MENU_FOR) => {
                 self.allocs_all = crate::alloc_count::all().map(|n| (n, now));
                 self.switches = Some((decoder_switches(), now));
                 self.steady_period = self.period;
@@ -1098,6 +1139,10 @@ impl Selftest {
                         .filter_map(|(tid, n)| after.get(tid).map(|m| m.saturating_sub(*n)))
                         .sum();
                     self.decoder_wakeups_per_s = Some(woken as f64 / (now - at).as_secs_f64());
+                }
+                if self.options.scenario == Scenario::Layers {
+                    self.next(Phase::Done, now);
+                    return Act::Finish;
                 }
                 self.next(Phase::Move, now);
                 Act::MoveMonitor
@@ -1423,10 +1468,10 @@ impl Selftest {
         let exit = match self.exit {
             Some(exit) => exit,
             None => {
-                let mut fails = if self.options.pc_usb {
-                    check_usb(&self.measured())
-                } else {
-                    check(&self.measured())
+                let mut fails = match self.options.scenario {
+                    Scenario::Layers => check_layers(&self.measured()),
+                    Scenario::Usual if self.options.pc_usb => check_usb(&self.measured()),
+                    Scenario::Usual => check(&self.measured()),
                 };
                 if self.focus_lost > 0 {
                     fails.push(format!("the focus was lost {} times", self.focus_lost));
@@ -1475,6 +1520,16 @@ impl Selftest {
             unfreeze_ms: self.unfreeze_ms,
             frame_share_p95: self.frame_share.percentile(0.95),
             frame_share_p99: self.frame_share.percentile(0.99),
+            monitors_shown: self
+                .monitors
+                .iter()
+                .filter(|id| self.streams.get(id).is_some_and(|s| s.shown.is_some()))
+                .count(),
+            streams_max: self.streams_max,
+            frames_missed: self.missed_steady,
+            frame_wall_p95_ms: self.frame_wall.percentile(0.95),
+            period_ms: self.steady_period.map(ms),
+            layers_hidden_max: self.layers_hidden_max,
         }
     }
 
@@ -1554,6 +1609,7 @@ impl Selftest {
         r.set("frames_missed_moving", self.missed_moving);
         r.set("focus_lost", self.focus_lost);
         r.set("layers.max", self.layers_max);
+        r.set("layers.hidden.max", self.layers_hidden_max);
         r.set_ms("persist_ms.max", self.persist_ms.max());
         match self.allocs.mean() {
             Some(mean) => r.set("alloc_per_frame", format!("{mean:.1}")),
