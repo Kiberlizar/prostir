@@ -710,6 +710,7 @@ impl FakeHeadset {
                 ],
                 active: Some(1),
             }),
+            scene: None,
         }
     }
 

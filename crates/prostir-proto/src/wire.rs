@@ -8,7 +8,10 @@
 //!   `u16` count of items, then the items. Every string and list field states the most
 //!   it may hold ([`Limited`]).
 //! * A `[u8; N]` is N bytes, with no count.
-//! * A struct is its fields in declaration order, with nothing in between.
+//! * A struct is its fields in declaration order, with nothing in between. A *framed*
+//!   struct (`wire_struct! { framed ... }`) has a `u16` count of their bytes in front:
+//!   it is read from those bytes alone, so it takes a tail and may gain late fields,
+//!   even as an item of a list.
 //! * An enum is a `u8` tag written next to each variant, then that variant's fields.
 //!   Variants may be reordered without changing a byte.
 //!
@@ -499,6 +502,63 @@ macro_rules! get_field {
 /// }
 /// ```
 macro_rules! wire_struct {
+    // `wire_struct! { framed ... }`: the same struct with its length in front, a `u16`
+    // count of the bytes of its fields. It is read from those bytes alone, so the bytes
+    // after its fields within the count are its tail (a newer peer's fields, skipped)
+    // and it may gain late fields at its end even as an item of a list.
+    (
+        framed
+        $(#[$meta:meta])*
+        $vis:vis struct $name:ident {
+            $(
+                $(#[doc = $doc:literal])*
+                $(#[wire($($mode:tt)*)])?
+                $fvis:vis $field:ident : $ty:ty
+            ),* $(,)?
+        }
+    ) => {
+        $(#[$meta])*
+        $vis struct $name {
+            $( $(#[doc = $doc])* $fvis $field: $ty, )*
+        }
+
+        const _: () = $crate::wire::assert_late_last(
+            &[$( $crate::wire::is_late!($($($mode)*)?) ),*],
+        );
+        const _: () = $crate::wire::assert_nested_last(
+            &[$( $crate::wire::nested_late!($ty; $($($mode)*)?) ),*],
+        );
+
+        impl $crate::wire::Wire for $name {
+            // Its length says where it ends: it never ends early as a whole.
+            const HAS_LATE: bool = false;
+
+            fn put(&self, out: &mut Vec<u8>) -> Result<(), $crate::wire::WireError> {
+                let start = out.len();
+                out.extend_from_slice(&[0, 0]);
+                let Self { $($field),* } = self;
+                $( $crate::wire::put_field!(out, $field, $ty; $($($mode)*)?)?; )*
+                let len = out.len() - start - 2;
+                let count = u16::try_from(len).map_err(|_| $crate::wire::WireError::TooLong {
+                    len,
+                    max: usize::from(u16::MAX),
+                })?;
+                out[start..start + 2].copy_from_slice(&count.to_le_bytes());
+                Ok(())
+            }
+
+            fn get(
+                r: &mut $crate::wire::Reader<'_>,
+            ) -> Result<Self, $crate::wire::WireError> {
+                let len = usize::from(<u16 as $crate::wire::Wire>::get(r)?);
+                // What is left in `inner` after the fields is the tail.
+                let inner = &mut $crate::wire::Reader::new(r.take(len)?);
+                Ok(Self {
+                    $( $field: $crate::wire::get_field!(inner, $ty; $($($mode)*)?), )*
+                })
+            }
+        }
+    };
     (
         $(#[$meta:meta])*
         $vis:vis struct $name:ident {
@@ -963,6 +1023,84 @@ mod tests {
             },
         };
         assert_eq!(read_message::<Holds>(&[1, 2, 0]), Ok((held, 0)));
+    }
+
+    wire_struct! {
+        framed
+        /// An item as a first version has it.
+        #[derive(Debug, Clone, PartialEq)]
+        struct ItemV1 {
+            a: u16,
+        }
+    }
+
+    wire_struct! {
+        framed
+        /// The same item with a field added later.
+        #[derive(Debug, Clone, PartialEq)]
+        struct ItemV2 {
+            a: u16,
+            /// Missing: 7.
+            #[wire(late = 7)]
+            b: u8,
+        }
+    }
+
+    wire_struct! {
+        /// A list of items, then a field after it.
+        #[derive(Debug, Clone, PartialEq)]
+        struct ListV1 {
+            #[wire(max = 4)]
+            items: Vec<ItemV1>,
+            after: u8,
+        }
+    }
+
+    wire_struct! {
+        #[derive(Debug, Clone, PartialEq)]
+        struct ListV2 {
+            #[wire(max = 4)]
+            items: Vec<ItemV2>,
+            after: u8,
+        }
+    }
+
+    /// A framed item takes a tail inside a list: an older reader skips a newer item's
+    /// late field and reads on, a newer one reads an older item with the default, and a
+    /// count past the bytes is cut short.
+    #[test]
+    fn framed_items_grow_inside_a_list() {
+        const _: () = assert!(!ItemV2::HAS_LATE && !ListV2::HAS_LATE);
+        let v2 = ListV2 {
+            items: vec![ItemV2 { a: 1, b: 2 }, ItemV2 { a: 3, b: 4 }],
+            after: 9,
+        };
+        let bytes = encode(&v2).unwrap();
+        assert_eq!(bytes, [2, 0, 3, 0, 1, 0, 2, 3, 0, 3, 0, 4, 9]);
+        assert_eq!(decode::<ListV2>(&bytes), Ok(v2));
+        assert_eq!(
+            decode::<ListV1>(&bytes),
+            Ok(ListV1 {
+                items: vec![ItemV1 { a: 1 }, ItemV1 { a: 3 }],
+                after: 9,
+            })
+        );
+        let v1 = encode(&ListV1 {
+            items: vec![ItemV1 { a: 5 }],
+            after: 1,
+        })
+        .unwrap();
+        assert_eq!(v1, [1, 0, 2, 0, 5, 0, 1]);
+        assert_eq!(
+            decode::<ListV2>(&v1),
+            Ok(ListV2 {
+                items: vec![ItemV2 { a: 5, b: 7 }],
+                after: 1,
+            })
+        );
+        // A count past the bytes, or one too short for the fields.
+        assert_eq!(decode::<ItemV1>(&[9, 0, 1, 0]), Err(WireError::Truncated));
+        assert_eq!(decode::<ItemV1>(&[1, 0, 1]), Err(WireError::Truncated));
     }
 
     #[test]

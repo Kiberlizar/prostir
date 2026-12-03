@@ -29,7 +29,8 @@
 //! Inside values without a length (an item of a list, the fields of an enum's
 //! variant, an `Option`'s value) nothing may be added: bytes there make what follows
 //! misread, possibly silently, so a new field of a list's item comes as a new part
-//! beside it. Messages whose last
+//! beside it; only a framed item (see [`wire`]: `Spot`, `ScenePc`), which has its
+//! length in front, takes a tail of its own. Messages whose last
 //! field runs to the end of the payload (the frozen four, [`HostMsg::Frame`],
 //! [`HostMsg::Audio`], [`ClientMsg::Up`], [`HostMsg::CursorShape`]) have no tail: more
 //! bytes are more data. The tail counts toward the size limit of the message and
@@ -83,7 +84,8 @@ use request::{Asked, Command, Outcome, Request};
 use state::{
     Access, Battery, DecoderPixels, DisplayId, Displays, Encoding, ErrorCode, Focus, Gen,
     HeadsetCaps, HostCaps, MAX_DETAIL, MAX_DISPLAYS, MAX_GROWING, Part, PcInfo, Prefs, Presence,
-    Profiles, ReqId, Row, Sound, SoundFrom, UpFormat, UpKind, UpState, UpWanted, Volume, VolumeAsk,
+    Profiles, ReqId, Row, Scene, Sound, SoundFrom, UpFormat, UpKind, UpState, UpWanted, Volume,
+    VolumeAsk,
 };
 use wire::{Reader, Wire, WireError, wire_enum};
 
@@ -269,8 +271,9 @@ const MAX_SETUP_PAYLOAD: u32 = 64 * 1024;
 /// arrive, so this keeps what it can make the PC allocate small.
 const MAX_CLIENT_PAYLOAD: u32 = 64 * 1024;
 /// Largest message from the headset in the session, a frozen limit: the biggest real
-/// ones are `Open` with the headset's state (about 17 KiB with 255 profiles of the
-/// longest names, also as the `Profiles` part alone) and a slice of microphone sound
+/// ones are `Open` with the headset's state (about 21 KiB with 255 profiles of the
+/// longest names, about 17 KiB of it the `Profiles` part alone, and the largest
+/// `Scene`) and a slice of microphone sound
 /// (under 1 KiB); the rest is room for what later versions send (large data still goes
 /// in pieces).
 const MAX_CLIENT_SESSION_PAYLOAD: u32 = 1024 * 1024;
@@ -521,6 +524,10 @@ wire_enum! {
         /// Part: the profiles saved in the headset, their names and the one in use (from
         /// 0.2.0 step 7.10; an older PC skips it).
         161 => Profiles { part: Profiles },
+        /// Part: how the monitors stand around the user and the arrangement's settings,
+        /// for the PC's editor (see [`state::Scene`]; from a headset with feature 80, an
+        /// older PC skips it). Before the reply to a command that changed it.
+        162 => Scene { part: Scene },
         /// Part: the pixel budget of the headset's decoders (in `Open` only, from 0.2.0
         /// B6; an older PC skips it and goes by the decoders' sides alone).
         122 => DecoderPixels { part: DecoderPixels },
@@ -1183,6 +1190,7 @@ impl ClientMsg {
             Self::HeadsetCaps { part } => part.check(),
             Self::DecoderPixels { part } => part.check(),
             Self::Volume { part } => part.check(),
+            Self::Scene { part } => part.check(),
             Self::UpStart { format, .. } => format.check(),
             Self::Up { data, .. } => check_up(data),
             _ => Ok(()),

@@ -67,6 +67,11 @@ pub fn what_to_do(
         Command::Follow { on } => Does::Act(Action::Follow(*on)),
         Command::Lock { on } => Does::Act(Action::Lock(*on)),
         Command::NoLimits { on } => Does::Act(Action::NoLimits(*on)),
+        // The editor's commands go only to a headset that names feature 80; this one
+        // does not yet.
+        Command::Place { .. } | Command::Curve { .. } | Command::Radius { .. } => {
+            Does::Fail(ErrorCode::UNSUPPORTED, String::new())
+        }
     }
 }
 

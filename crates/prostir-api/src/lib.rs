@@ -33,7 +33,7 @@ macro_rules! lenient {
     };
 }
 
-lenient!(ApiError: Unsupported, NotAllowed, UnknownDisplay, Limit, BadSize, LastDisplay, NoWindow, Desktop, Encoder, Capture, Locked, SecureDesktop, Sound, NotOnDisplays, NoSuchProfile, BadArgument, NotConnected, TimedOut, Disconnected);
+lenient!(ApiError: Unsupported, NotAllowed, UnknownDisplay, Limit, BadSize, LastDisplay, NoWindow, Desktop, Encoder, Capture, Locked, SecureDesktop, Sound, NotOnDisplays, NoSuchProfile, Busy, Stale, BadArgument, NotConnected, TimedOut, Disconnected);
 lenient!(Via: Wifi, Usb);
 lenient!(Reason: Quit, TakenOff, Silence, Forgotten);
 lenient!(Phase: Idle, Live, Lingering);
@@ -359,6 +359,10 @@ pub enum ApiError {
     Sound,
     NotOnDisplays,
     NoSuchProfile,
+    /// Not now: the monitor is in a hand in the headset, or cinema mode is on.
+    Busy,
+    /// The monitor was moved in the headset after the arrangement the request went by.
+    Stale,
     BadArgument,
     /// No headset is connected for a command for the headset.
     NotConnected,
@@ -373,7 +377,7 @@ pub enum ApiError {
 
 impl ApiError {
     /// Every one of them.
-    pub const ALL: [Self; 20] = [
+    pub const ALL: [Self; 22] = [
         Self::Unsupported,
         Self::NotAllowed,
         Self::UnknownDisplay,
@@ -389,6 +393,8 @@ impl ApiError {
         Self::Sound,
         Self::NotOnDisplays,
         Self::NoSuchProfile,
+        Self::Busy,
+        Self::Stale,
         Self::BadArgument,
         Self::NotConnected,
         Self::TimedOut,
@@ -414,6 +420,8 @@ impl ApiError {
             Self::Sound => "Sound",
             Self::NotOnDisplays => "NotOnDisplays",
             Self::NoSuchProfile => "NoSuchProfile",
+            Self::Busy => "Busy",
+            Self::Stale => "Stale",
             Self::BadArgument => "BadArgument",
             Self::NotConnected => "NotConnected",
             Self::TimedOut => "TimedOut",
