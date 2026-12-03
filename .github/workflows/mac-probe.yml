@@ -1,7 +1,7 @@
 name: Mac probe
 
 # The one-off macOS probe (crates/prostir-mac-probe): built as one app, Prostir
-# Probe.app, for Apple silicon and zipped with its instructions, then checked with
+# Probe.app, for both processors and zipped with its instructions, then checked with
 # clippy on macOS. A workflow
 # of its own because GitHub filters paths per workflow, not per job: the PC's CI
 # should not run for the probe, nor the probe for the PC. Only when the probe changes,
@@ -25,7 +25,7 @@ concurrency:
 jobs:
   mac-probe:
     # The Intel machines: GitHub has had too few Apple Silicon ones (jobs on
-    # macos-latest were never picked up). Xcode builds for Apple silicon on them too.
+    # macos-latest were never picked up). Xcode builds for both processors on either.
     runs-on: macos-15-intel
     timeout-minutes: 30
     steps:
@@ -36,13 +36,13 @@ jobs:
         with:
           toolchain: 1.100.0
           components: clippy
-          targets: aarch64-apple-darwin
+          targets: aarch64-apple-darwin, x86_64-apple-darwin
       - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
-      # Apple silicon only: the Mac it is for has an A18, and the Intel machine this
-      # runs on builds for it all the same.
       - name: Build, Apple silicon
         run: cargo build -p prostir-mac-probe --release --locked --target aarch64-apple-darwin
-      # The app, Prostir Probe.app: the program for Apple silicon, the Info.plist of
+      - name: Build, Intel
+        run: cargo build -p prostir-mac-probe --release --locked --target x86_64-apple-darwin
+      # The app, Prostir Probe.app: one program for both processors, the Info.plist of
       # the crate with the workspace's version, and Prostir's icon from
       # packaging/prostir.svg. The icon is not worth failing for: without it the app
       # has the plain one. Signed ad hoc as a whole after it is put together: Apple
@@ -57,7 +57,9 @@ jobs:
           test -n "$version"
           app="dist/prostir-mac-probe/Prostir Probe.app"
           mkdir -p "$app/Contents/MacOS" "$app/Contents/Resources"
-          cp target/aarch64-apple-darwin/release/prostir-mac-probe "$app/Contents/MacOS/"
+          lipo -create -output "$app/Contents/MacOS/prostir-mac-probe" \
+            target/aarch64-apple-darwin/release/prostir-mac-probe \
+            target/x86_64-apple-darwin/release/prostir-mac-probe
           lipo -info "$app/Contents/MacOS/prostir-mac-probe"
           sed "s/@VERSION@/$version/g" "$crate/macos/Info.plist" > "$app/Contents/Info.plist"
           plutil -lint "$app/Contents/Info.plist"
