@@ -1,9 +1,10 @@
-//! Linux: KDE Plasma, Hyprland or Sway, picked at run time.
+//! Linux: KDE Plasma, GNOME, Hyprland or Sway, picked at run time.
 
 pub mod audio;
 pub mod autostart;
 mod desktop;
 pub mod dialogs;
+mod gnome;
 mod hyprland;
 mod input;
 mod kde;

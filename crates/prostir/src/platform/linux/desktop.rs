@@ -1,14 +1,17 @@
 //! The desktop Prostir adds monitors to, picked once when a session starts: KDE Plasma
-//! (KWin streams its outputs itself, see `kde/`), Hyprland or Sway (headless outputs
-//! captured with wlr-screencopy, see `hyprland/`, `sway/` and `wlroots/`).
+//! (KWin streams its outputs itself, see `kde/`), GNOME (Mutter streams them, see
+//! `gnome/`), Hyprland or Sway (headless outputs captured with wlr-screencopy, see
+//! `hyprland/`, `sway/` and `wlroots/`).
 //!
 //! Hyprland and Sway are asked first: some sessions of Sway say they are KDE
-//! (`XDG_CURRENT_DESKTOP=KDE`), and KDE is what is tried when nothing else is found.
+//! (`XDG_CURRENT_DESKTOP=KDE`). GNOME is found by Mutter's names on the session bus
+//! (Ubuntu says `ubuntu:GNOME`), and KDE is what is tried when nothing else is found.
 //! Wayfire and labwc are told apart, to say they are not supported yet.
 
 use anyhow::Result;
 use log::info;
 
+use super::gnome::{self, Gnome};
 use super::hyprland::{self, Hyprland};
 use super::kde::Kde;
 use super::sway::{self, Sway};
@@ -24,6 +27,12 @@ pub fn connect(gpu: &GpuDevices) -> Result<Box<dyn Desktop>> {
     } else if sway::running() {
         info!("desktop: Sway");
         Ok(Box::new(Sway::connect(gpu.clone())?))
+    } else if gnome::running() {
+        info!(
+            "desktop: GNOME ({})",
+            std::env::var("XDG_CURRENT_DESKTOP").unwrap_or_default()
+        );
+        Ok(Box::new(Gnome::connect(gpu.clone())?))
     } else if let Some(desktop) = not_yet(
         &std::env::var("XDG_CURRENT_DESKTOP").unwrap_or_default(),
         std::env::var_os("WAYFIRE_SOCKET").is_some(),

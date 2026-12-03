@@ -1,7 +1,9 @@
 //! Virtual input on Linux (see `Injector` in `contract.rs`), by desktop:
 //!
-//! - KDE Plasma (and GNOME): the RemoteDesktop portal with libei (`portal.rs`,
-//!   `ei.rs`): the desktop asks the person once, and keeps the answer.
+//! - KDE Plasma: the RemoteDesktop portal with libei (`portal.rs`, `ei.rs`): the
+//!   desktop asks the person once, and keeps the answer.
+//! - GNOME: Mutter's own RemoteDesktop with libei (`mutter.rs`), without a dialog;
+//!   the portal where Mutter's is not there.
 //! - Hyprland and other wlroots desktops: virtual pointers and keyboards (`wlr.rs`).
 //! - Otherwise, where the user may write `/dev/uinput`: devices of the kernel
 //!   (`uinput.rs`).
@@ -10,6 +12,7 @@
 //! devices open on the input thread when first needed.
 
 mod ei;
+mod mutter;
 mod portal;
 mod uinput;
 mod wlr;
@@ -34,6 +37,14 @@ pub fn for_kde() -> Found {
         return Some((ALL, Arc::new(portal::PortalOpen)));
     }
     fallback()
+}
+
+/// GNOME's: Mutter's RemoteDesktop, else the portal, else uinput.
+pub fn for_gnome() -> Found {
+    if let Some(types) = mutter::available() {
+        return Some((ALL, Arc::new(mutter::MutterOpen { types })));
+    }
+    for_kde()
 }
 
 /// A wlroots desktop's (Hyprland): its virtual pointers, else uinput.

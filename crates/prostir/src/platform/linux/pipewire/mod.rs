@@ -26,6 +26,7 @@
 
 mod format;
 mod frames;
+pub mod hold;
 pub mod meta;
 pub mod pointer;
 
@@ -191,7 +192,8 @@ impl Feed {
     /// Starts feeding KWin's PipeWire node `node` (`label` names it in the log) into
     /// `appsrc`, following the encoder's `pause`; the last picture goes again every
     /// `every` while the screen is still. With `cursor` (a stream made with the pointer
-    /// apart), what each buffer says of the pointer goes to it. Fails as the source
+    /// apart), what each buffer says of the pointer goes to it. With `size`, only
+    /// that size is offered (see [`format::pinned`]). Fails as the source
     /// ([`SourceFailed`]) when the stream cannot start.
     pub fn start(
         node: u32,
@@ -200,6 +202,7 @@ impl Feed {
         pause: Arc<Pause>,
         every: Duration,
         cursor: Option<CursorTap>,
+        size: Option<(u32, u32)>,
     ) -> Result<Self> {
         let (say, hear) = Mail::new()?;
         let (started, first) = mpsc::channel();
@@ -220,6 +223,7 @@ impl Feed {
                 started,
                 seen: seen.clone(),
                 cursor,
+                size,
             };
             std::thread::Builder::new()
                 .name(format!("pw-{label}"))
@@ -239,7 +243,7 @@ impl Feed {
         match first.recv_timeout(FIRST_WORD) {
             Ok(Ok(())) => Ok(feed),
             Err(mpsc::RecvTimeoutError::Timeout) => {
-                warn!("{label}: no format agreed with KWin's stream yet; going on");
+                warn!("{label}: no format agreed with the stream yet; going on");
                 Ok(feed)
             }
             Ok(Err(why)) => Err(SourceFailed(why).into()),
@@ -288,6 +292,7 @@ struct Setup {
     started: mpsc::Sender<Result<(), String>>,
     seen: Sightings,
     cursor: Option<CursorTap>,
+    size: Option<(u32, u32)>,
 }
 
 /// The feed's state, on its thread. Never borrowed across a call into PipeWire that
@@ -300,6 +305,8 @@ struct State {
     seen: Sightings,
     /// Where what each buffer says of the pointer goes (the pointer apart).
     cursor: Option<CursorTap>,
+    /// The only size offered, where the compositor takes the size it is offered.
+    size: Option<(u32, u32)>,
     /// Told once whether the stream started; none after.
     started: Option<mpsc::Sender<Result<(), String>>>,
     /// What the encoder takes, asked when connecting.
@@ -342,7 +349,11 @@ fn connect(stream: &Stream, state: &Shared, node: u32) -> Result<(), String> {
             .appsrc
             .static_pad("src")
             .ok_or("the encoder has no input")?;
-        format::sanitize(&pad.peer_query_caps(None))
+        let possible = format::sanitize(&pad.peer_query_caps(None));
+        match st.size {
+            Some((w, h)) => format::pinned(&possible, w, h),
+            None => possible,
+        }
     };
     let offers = format::offers(&possible);
     if offers.is_empty() {
@@ -350,7 +361,7 @@ fn connect(stream: &Stream, state: &Shared, node: u32) -> Result<(), String> {
             "the encoder takes no format of a PipeWire stream: {possible}"
         ));
     }
-    debug!("{}: offering KWin {possible}", state.borrow().label);
+    debug!("{}: offering {possible}", state.borrow().label);
     {
         let mut st = state.borrow_mut();
         st.possible = possible;
@@ -420,7 +431,7 @@ fn format_chosen(stream: &Stream, state: &Shared, format: Option<&Pod>) {
     };
     let started = {
         let mut st = state.borrow_mut();
-        debug!("{}: KWin sends {caps}", st.label);
+        debug!("{}: the stream sends {caps}", st.label);
         // A picture of the format before never goes again under these caps.
         if st.layout.as_ref() != Some(&layout) {
             st.pictures.forget();
@@ -432,7 +443,7 @@ fn format_chosen(stream: &Stream, state: &Shared, format: Option<&Pod>) {
     let params = format::buffer_params(format::has_modifier(format.as_bytes()));
     let mut pods: Vec<&Pod> = params.iter().filter_map(|b| Pod::from_bytes(b)).collect();
     if let Err(e) = stream.update_params(&mut pods) {
-        warn!("cannot ask KWin's stream for its buffers: {e}");
+        warn!("cannot ask the stream for its buffers: {e}");
     }
     if let Some(started) = started {
         let _ = started.send(Ok(()));
@@ -578,6 +589,7 @@ fn run(setup: Setup, hear: mpsc::Receiver<Say>) {
         started,
         seen,
         cursor,
+        size,
     } = setup;
     let fail = |why: String| {
         let _ = started.send(Err(why));
@@ -612,6 +624,7 @@ fn run(setup: Setup, hear: mpsc::Receiver<Say>) {
         pause: pause.clone(),
         seen,
         cursor,
+        size,
         started: Some(started),
         possible: gst::Caps::new_empty(),
         layout: None,

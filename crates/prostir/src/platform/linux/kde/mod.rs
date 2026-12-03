@@ -13,14 +13,14 @@ use std::time::{Duration, Instant};
 use anyhow::{Result, bail};
 use log::info;
 
+use super::pipewire::Feed;
+use super::pipewire::pointer::{CursorTap, SinkSlot};
 use crate::encoder::Encoder;
 use crate::platform::{
     AddModel, Cursor, CursorSink, CursorSource, DeskPlan, Desktop, DesktopCaps, FrameSource,
     GpuDevices, Injects, Memory, OpenInput, Origin, Output, OutputHealth, OutputKey, Outputs,
     PhysicalDisplay, Pointer, Scales, VirtualSpec, Windows,
 };
-use super::pipewire::Feed;
-use super::pipewire::pointer::{CursorTap, SinkSlot};
 use virtual_output::{Screencast, VirtualOutput};
 use windows::KdeWindows;
 

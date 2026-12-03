@@ -111,8 +111,12 @@
 //!   ([`Desktop::scales_for`]); it has a primary monitor ([`DesktopCaps::has_primary`]).
 //! - No way to move windows or find the mouse without a Shell extension:
 //!   [`Desktop::windows`] and [`Desktop::pointer`] give none, so there are no window
-//!   panels. The mouse is moved and clicked through the RemoteDesktop portal, as on
-//!   KDE ([`Desktop::input`]).
+//!   panels ([`Desktop::no_windows_why`] says so). The mouse is moved and clicked
+//!   through Mutter's RemoteDesktop with libei, without a dialog
+//!   ([`Desktop::input`]).
+//! - The lock screen closes the monitors: they are [`OutputHealth::Paused`] until it
+//!   is unlocked, then made again by the desktop. The panel's Stop closes them for
+//!   good: [`Desktop::stopped_on_pc`].
 //! - Without [`Windows`] there is no screenshot tool either: with
 //!   [`DesktopCaps::screenshot_one_output`] false, a monitor's picture comes from its
 //!   own stream.
@@ -620,10 +624,6 @@ pub enum OutputHealth {
     /// Exists, but sends no frames for a while, and comes back by itself: nothing to
     /// start over and nothing to lay out again. `error` says why for the headset
     /// (`LOCKED`, `SECURE_DESKTOP`, else `OTHER`), `why` for the log.
-    #[cfg_attr(
-        not(any(test, feature = "fake-desktop")),
-        expect(dead_code, reason = "no Linux desktop pauses an output")
-    )]
     Paused {
         error: prostir_proto::state::ErrorCode,
         why: String,

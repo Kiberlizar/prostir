@@ -49,6 +49,8 @@ pub enum UserError {
     NotOnDisplays,
     /// An argument out of range.
     BadArgument,
+    /// The PC's screen is locked.
+    Locked,
 }
 
 impl UserError {
@@ -67,6 +69,7 @@ impl UserError {
             Self::Sound => ErrorCode::SOUND,
             Self::NotOnDisplays => ErrorCode::NOT_ON_DISPLAYS,
             Self::BadArgument => ErrorCode::BAD_ARGUMENT,
+            Self::Locked => ErrorCode::LOCKED,
         }
     }
 }
@@ -99,6 +102,7 @@ impl std::fmt::Display for UserError {
             Self::Sound => f.write_str(t("pc-errors-the-sound-could-not-be-switched")),
             Self::NotOnDisplays => f.write_str(t("pc-errors-the-mouse-is-on-none-of")),
             Self::BadArgument => f.write_str(t("pc-errors-a-value-out-of-range")),
+            Self::Locked => f.write_str(t("pc-errors-the-pc-s-screen-is-locked")),
         }
     }
 }

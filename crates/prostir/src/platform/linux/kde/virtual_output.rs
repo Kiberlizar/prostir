@@ -714,6 +714,7 @@ impl VirtualOutput {
             pause,
             Duration::from_millis(KEEPALIVE_MS.into()),
             cursor,
+            None,
         )
     }
 
@@ -945,6 +946,7 @@ mod tests {
             encoder.paused(),
             Duration::from_millis(KEEPALIVE_MS.into()),
             None,
+            None,
         );
         let why = match &feed {
             Ok(_) => failure.recv_timeout(time).ok(),
@@ -1079,6 +1081,7 @@ mod tests {
                 encoder.paused(),
                 Duration::from_millis(KEEPALIVE_MS.into()),
                 None,
+                None,
             )
         }
     }
@@ -1171,6 +1174,7 @@ mod tests {
                     appsrc,
                     pause,
                     Duration::from_millis(750),
+                    None,
                     None,
                 )
                 .unwrap()

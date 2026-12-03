@@ -299,6 +299,22 @@ pub fn sanitize(caps: &gst::Caps) -> gst::Caps {
     kept
 }
 
+/// `caps` with the picture's size fixed at `w`x`h`: Mutter makes a virtual monitor
+/// the size its stream is offered (KWin chooses the size itself, and is offered what
+/// the encoder takes).
+pub fn pinned(caps: &gst::Caps, w: u32, h: u32) -> gst::Caps {
+    let mut caps = caps.clone();
+    let (w, h) = (
+        i32::try_from(w).unwrap_or(i32::MAX),
+        i32::try_from(h).unwrap_or(i32::MAX),
+    );
+    for s in caps.make_mut().iter_mut() {
+        s.set("width", w);
+        s.set("height", h);
+    }
+    caps
+}
+
 /// The `EnumFormat` params for the formats `caps` takes (raw video only): those in GPU
 /// buffers first, then those in plain memory.
 pub fn offers(caps: &gst::CapsRef) -> Vec<Vec<u8>> {
@@ -779,6 +795,36 @@ mod tests {
     /// A format the converter names in GPU buffers without `DMA_DRM` is offered as
     /// linear or as an implicit layout; one with no format at all in plain memory is
     /// any format.
+    /// A pinned size goes into every format offered, as one size.
+    #[test]
+    fn a_pinned_size_is_the_only_one_offered() {
+        init();
+        let caps = pinned(&caps(VA), 2560, 1440);
+        let offered = offers(&caps);
+        assert!(!offered.is_empty());
+        for pod in &offered {
+            let (_, _, _, props) = read(pod);
+            let size = props
+                .iter()
+                .find(|p| p.key == ss::SPA_FORMAT_VIDEO_size)
+                .expect("a size");
+            assert!(
+                matches!(
+                    size.value,
+                    Value::Choice(ChoiceValue::Rectangle(Choice(
+                        _,
+                        ChoiceEnum::None(Rectangle {
+                            width: 2560,
+                            height: 1440
+                        })
+                    )))
+                ),
+                "{:?}",
+                size.value
+            );
+        }
+    }
+
     #[test]
     fn plain_formats_in_gpu_buffers_and_any_format() {
         init();
