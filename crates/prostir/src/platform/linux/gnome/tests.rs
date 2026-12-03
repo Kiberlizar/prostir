@@ -502,6 +502,27 @@ fn the_only_display_unplugged_is_no_stop() {
     assert!(!g.stopped_on_pc());
 }
 
+/// A display of the PC shown, unplugged while the screen is locked: once it is
+/// unlocked, its output is closed at once, not after the 30 s of trying again.
+#[test]
+fn a_display_unplugged_while_locked_closes_on_unlock() {
+    let mutter = FakeMutter::new();
+    let mut g = gnome(&mutter);
+    let shown = g.show(&OutputKey::new("DP-1")).unwrap();
+    mutter.locked.store(true, Ordering::Relaxed);
+    mutter.events.set_locked(true);
+    mutter.close_all();
+    assert!(matches!(
+        shown.health(),
+        OutputHealth::Paused { error, .. } if error == prostir_proto::state::ErrorCode::LOCKED
+    ));
+    mutter.unplug("DP-1");
+    mutter.locked.store(false, Ordering::Relaxed);
+    mutter.events.set_locked(false);
+    assert_eq!(shown.health(), OutputHealth::Closed);
+    assert!(!g.stopped_on_pc());
+}
+
 /// Made again after the lock screen is given up on 30 s from the unlock, however long
 /// the lock lasted.
 #[test]

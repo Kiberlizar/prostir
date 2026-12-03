@@ -805,6 +805,16 @@ impl GnomeOutput {
         self.feed(live)
     }
 
+    /// A display of the PC that Mutter no longer lists (unplugged while the screen was
+    /// locked): it will not be shown again.
+    fn unplugged(&self, live: &Live) -> bool {
+        self.made == Made::Display
+            && self
+                .mutter
+                .state()
+                .is_ok_and(|s| s.monitor(&live.connector).is_none())
+    }
+
     /// Its size and scale as Mutter lists them, asked again only after the displays
     /// changed.
     fn look(&self, live: &mut Live) -> (Option<(u32, u32)>, Option<u16>) {
@@ -842,9 +852,9 @@ impl Output for GnomeOutput {
         self.look(&mut live).1
     }
 
-    /// Paused while the screen is locked, and made again once it is unlocked; closed
-    /// when the person stopped it on the PC, or when Mutter closed it alone (a display
-    /// unplugged). Closed a moment ago for a reason not known yet, it is paused too:
+    /// Paused while the screen is locked, and made again once it is unlocked (a display
+    /// of the PC unplugged meanwhile is closed then); closed when the person stopped it
+    /// on the PC, or when Mutter closed it alone (a display unplugged). Closed a moment ago for a reason not known yet, it is paused too:
     /// its stream breaking meanwhile makes nothing anew.
     fn health(&self) -> OutputHealth {
         let mut live = self.live.borrow_mut();
@@ -875,7 +885,8 @@ impl Output for GnomeOutput {
                 return paused;
             }
             if let Err(e) = self.remake(live) {
-                if given_up(since, events.unlocked_at(), Instant::now()) {
+                if self.unplugged(live) || given_up(since, events.unlocked_at(), Instant::now())
+                {
                     warn!("{}: not made again after the lock screen: {e:#}", self.key);
                     return OutputHealth::Closed;
                 }
