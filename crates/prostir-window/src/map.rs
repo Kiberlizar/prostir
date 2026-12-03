@@ -739,6 +739,10 @@ pub fn around(
         if resp.clicked() {
             events.push(select());
         }
+        if resp.clicked() || resp.drag_started() {
+            // A monitor taken with the pointer has the arrow keys, as one reached with Tab.
+            resp.request_focus();
+        }
         if resp.has_focus() {
             ui.memory_mut(|m| {
                 m.set_focus_lock_filter(

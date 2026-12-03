@@ -1657,3 +1657,27 @@ fn a_headset_that_is_slow_to_answer_is_said_to_be_slow_and_then_is_not() {
         h.query_by_label("Шолом не відповідає.").is_none()
     });
 }
+
+/// A monitor clicked on the map has the keyboard: the arrow keys move it, as they move
+/// the one reached with Tab.
+#[test]
+fn a_monitor_that_was_clicked_is_moved_with_the_arrow_keys() {
+    let (mut h, handle) = editor();
+    press(&mut h, "Prostir-3");
+    h.run_steps(3);
+    h.key_press(Key::ArrowUp);
+    h.run_steps(3);
+    let calls = handle.calls();
+    let [
+        Request::PlaceAround {
+            id: 3,
+            yaw: Some(yaw),
+            pitch: Some(pitch),
+            ..
+        },
+    ] = placed(&calls)[..]
+    else {
+        panic!("{calls:?}");
+    };
+    assert_eq!((*yaw, *pitch), (33.0, 1.0));
+}
