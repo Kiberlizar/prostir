@@ -295,7 +295,7 @@ fn connecting_puts_monitors_where_the_file_says() {
 fn a_new_monitor_takes_its_placeholders_place() {
     let mut sim = Sim::at_desk();
     sim.world
-        .adding_started(Some(ReqId(5)), QHD, sim.head.1, sim.now);
+        .adding_started(&sim.s, Some(ReqId(5)), QHD, sim.head.1, sim.now);
     let shown = *sim.world.adding().unwrap();
     assert_eq!(
         shown.thing(),
@@ -323,7 +323,7 @@ fn a_new_monitor_takes_its_placeholders_place() {
 
     // Display 5 never streams: its placeholder waits 15 s, then goes.
     sim.world
-        .adding_started(Some(ReqId(6)), QHD, sim.head.1, sim.now);
+        .adding_started(&sim.s, Some(ReqId(6)), QHD, sim.head.1, sim.now);
     sim.world.adding_made(PC, ReqId(6), Some(k(5)));
     list.push(starting(monitor(5, QHD)));
     sim.list(list.clone());
@@ -336,7 +336,7 @@ fn a_new_monitor_takes_its_placeholders_place() {
 
     // Display 6 could not start: the menu says why, and its placeholder goes.
     sim.world
-        .adding_started(Some(ReqId(7)), QHD, sim.head.1, sim.now);
+        .adding_started(&sim.s, Some(ReqId(7)), QHD, sim.head.1, sim.now);
     list.push(failed(monitor(6, QHD)));
     sim.list(list);
     sim.world.adding_due(sim.now, true);
@@ -347,7 +347,7 @@ fn a_new_monitor_takes_its_placeholders_place() {
 
     // Asked, and the request failed before the PC made it (nothing waits for it).
     sim.world
-        .adding_started(Some(ReqId(8)), QHD, sim.head.1, sim.now);
+        .adding_started(&sim.s, Some(ReqId(8)), QHD, sim.head.1, sim.now);
     sim.world.adding_due(sim.now, true);
     assert!(sim.world.adding().is_some(), "waits for its answer");
     sim.world.adding_due(sim.now, false);
@@ -660,7 +660,7 @@ fn of_two_as_near_the_higher_is_hit() {
     // A placeholder right in front of a monitor.
     let mut sim = Sim::at_desk();
     sim.world
-        .adding_started(Some(ReqId(9)), QHD, sim.head.1, sim.now);
+        .adding_started(&sim.s, Some(ReqId(9)), QHD, sim.head.1, sim.now);
     let mut adding = *sim.world.adding().unwrap();
     let m = sim.place(k(2));
     adding.place = Placement {
@@ -899,7 +899,7 @@ fn answers_are_known_by_their_pc() {
     sim.stream(1, QHD);
     sim.settled();
     sim.world
-        .adding_started(Some(ReqId(5)), QHD, sim.head.1, sim.now);
+        .adding_started(&sim.s, Some(ReqId(5)), QHD, sim.head.1, sim.now);
     let theirs = DisplayKey::new(OTHER_PC, DisplayId(4));
     // The world's main PC is the first in a session, by number.
     let main = sim.world.pc().unwrap();
@@ -1803,8 +1803,10 @@ fn two_monitors_added_at_once_each_get_a_place() {
     sim.stream(2, QHD);
     sim.settled();
     let gaze = sim.head.1;
-    sim.world.adding_started(Some(ReqId(1)), QHD, gaze, sim.now);
-    sim.world.adding_started(Some(ReqId(2)), QHD, gaze, sim.now);
+    sim.world
+        .adding_started(&sim.s, Some(ReqId(1)), QHD, gaze, sim.now);
+    sim.world
+        .adding_started(&sim.s, Some(ReqId(2)), QHD, gaze, sim.now);
     sim.world.adding_made(PC, ReqId(1), Some(k(3)));
     sim.world.adding_made(PC, ReqId(2), Some(k(4)));
     let mut list = vec![monitor(1, QHD), monitor(2, QHD), monitor(3, QHD)];
@@ -2011,7 +2013,7 @@ fn a_wide_monitor_waits_where_it_covers_nothing() {
     const WIDE: (u32, u32) = (5120, 1440);
     let mut sim = Sim::at_desk();
     sim.world
-        .adding_started(Some(ReqId(1)), WIDE, sim.head.1, sim.now);
+        .adding_started(&sim.s, Some(ReqId(1)), WIDE, sim.head.1, sim.now);
     let waiting = *sim.world.adding().expect("a placeholder");
     assert!(waiting.into_row, "into the row once it comes");
     let at = (sim.world.center, sim.world.tilt);
@@ -2023,7 +2025,7 @@ fn a_wide_monitor_waits_where_it_covers_nothing() {
             k(4),
             WIDE,
             &waiting.place,
-            at
+            (at, None)
         ),
         "the placeholder covers none of the three"
     );
@@ -2164,7 +2166,7 @@ fn a_monitor_added_over_a_row_is_in_view() {
     sim.stream(1, ULTRA);
     sim.settled();
     sim.world
-        .adding_started(Some(ReqId(1)), UHD, sim.head.1, sim.now);
+        .adding_started(&sim.s, Some(ReqId(1)), UHD, sim.head.1, sim.now);
     let waiting = *sim.world.adding().expect("a placeholder");
     let at = (sim.world.center, sim.world.tilt);
     assert!(

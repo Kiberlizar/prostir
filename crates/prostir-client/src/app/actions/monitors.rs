@@ -38,8 +38,13 @@ impl Model {
                 );
                 // Shown at once where it will appear; the monitor takes that place once
                 // its picture comes (not in cinema, where new monitors are not placed).
-                self.world
-                    .adding_started(req, (width, height), self.head.1, self.now);
+                self.world.adding_started(
+                    &self.settings,
+                    req,
+                    (width, height),
+                    self.head.1,
+                    self.now,
+                );
                 if let Some(req) = req {
                     self.leave_profile();
                     // Chosen by hand: taken out of Auto once made.

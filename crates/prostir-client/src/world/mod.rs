@@ -1623,12 +1623,12 @@ impl World {
                             m.0,
                             (m.1, m.2),
                             &a.place,
-                            (self.center, self.tilt),
+                            ((self.center, self.tilt), self.curve_radius(s)),
                         ) =>
                 {
                     (a.place, false)
                 }
-                _ => self.place_for_new((m.1, m.2), gaze),
+                _ => self.place_for_new(s, (m.1, m.2), gaze),
             };
             info!("monitor {} placed next to the others", m.0);
             self.placements.insert(m.0, at);
@@ -1643,7 +1643,7 @@ impl World {
             // A placeholder still waiting (another monitor asked for meanwhile) moves
             // to where its monitor goes now, out of the way of this one.
             if let Some(a) = self.adding.filter(|a| a.id != Some(m.0)) {
-                let (place, into_row) = self.waiting_place(a.size, a.gaze);
+                let (place, into_row) = self.waiting_place(s, a.size, a.gaze);
                 if let Some(a) = &mut self.adding {
                     a.place = place;
                     a.into_row = into_row;
@@ -1668,16 +1668,16 @@ impl World {
     /// yet), near where the head looks (`gaze`), in view; `true` when that is in the
     /// main row and its neighbours there are to make room (see `layout::place_in_view`):
     /// any monitor, as over a row it may be out of view.
-    fn place_for_new(&self, size: (u32, u32), gaze: Vec3) -> (Placement, bool) {
-        self.place_in_view(size, gaze, true)
+    fn place_for_new(&self, s: &Settings, size: (u32, u32), gaze: Vec3) -> (Placement, bool) {
+        self.place_in_view(s, size, gaze, true)
     }
 
     /// Where the placeholder of a new monitor of `size` pixels waits for its picture:
     /// where the monitor goes (see [`Self::place_for_new`]); but where that is in the
     /// main row, whose monitors make room only once it comes, where it covers nothing
     /// (see `layout::place_waiting`), and then `true`.
-    fn waiting_place(&self, size: (u32, u32), gaze: Vec3) -> (Placement, bool) {
-        let (place, into_row) = self.place_for_new(size, gaze);
+    fn waiting_place(&self, s: &Settings, size: (u32, u32), gaze: Vec3) -> (Placement, bool) {
+        let (place, into_row) = self.place_for_new(s, size, gaze);
         if !into_row {
             return (place, false);
         }
@@ -1689,7 +1689,7 @@ impl World {
             self.tilt,
             gaze,
             self.sent_rows(),
-            self.circle(),
+            self.circle(s),
             place,
         );
         (waits, true)
@@ -1697,7 +1697,13 @@ impl World {
 
     /// [`Self::place_for_new`]; `any`: any monitor may go into the main row, not only
     /// one too wide for its circle.
-    fn place_in_view(&self, size: (u32, u32), gaze: Vec3, any: bool) -> (Placement, bool) {
+    fn place_in_view(
+        &self,
+        s: &Settings,
+        size: (u32, u32),
+        gaze: Vec3,
+        any: bool,
+    ) -> (Placement, bool) {
         layout::place_in_view(
             &self.placements,
             &self.sizes,
@@ -1706,16 +1712,18 @@ impl World {
             self.tilt,
             gaze,
             self.sent_rows(),
-            self.circle(),
+            self.circle(s),
             any,
         )
     }
 
-    /// The circle new monitors go on, and how large they are made.
-    fn circle(&self) -> layout::Circle {
+    /// The circle new monitors go on, how large they are made, and the cylinder they
+    /// are drawn on.
+    fn circle(&self, s: &Settings) -> layout::Circle {
         layout::Circle {
             radius: self.radius,
             sizes: self.sized,
+            curve: self.curve_radius(s),
         }
     }
 
@@ -1726,6 +1734,7 @@ impl World {
     fn make_room_for(&mut self, s: &Settings, id: DisplayKey) {
         self.pc_clear_due = true;
         let group = self.placed_group();
+        let curve = self.curve_radius(s);
         layout::make_room(
             &mut self.placements,
             &self.sizes,
@@ -1733,6 +1742,7 @@ impl World {
             s.preset == Preset::Wall,
             &group,
             id,
+            curve,
         );
     }
 
@@ -2178,13 +2188,14 @@ impl World {
     /// room for it only then, waits where it covers none of them.
     pub fn adding_started(
         &mut self,
+        s: &Settings,
         req: Option<ReqId>,
         size: (u32, u32),
         gaze: Vec3,
         now: Instant,
     ) {
         self.adding = req.filter(|_| !self.cinema).and_then(|req| {
-            let (place, into_row) = self.waiting_place(size, gaze);
+            let (place, into_row) = self.waiting_place(s, size, gaze);
             Some(Adding {
                 req,
                 pc: self.pc()?,
@@ -2333,9 +2344,9 @@ impl World {
             self.arrange_all(s, now);
             return;
         }
-        let lined = self.line_up_rows();
+        let lined = self.line_up_rows(s);
         let glued = if self.bring_into_view(s) {
-            self.line_up_rows()
+            self.line_up_rows(s)
         } else {
             lined
         };
@@ -2373,7 +2384,7 @@ impl World {
                 continue;
             };
             let gaze = layout::level_towards(&was, at);
-            let (p, push) = self.place_in_view((w, h), gaze, true);
+            let (p, push) = self.place_in_view(s, (w, h), gaze, true);
             // Only for a place in view: else it stays where the person left it.
             if !push && !layout::in_view(&p, at) {
                 self.placements.insert(id, was);
@@ -2485,7 +2496,7 @@ impl World {
         let gaps_was = layout::seam_gaps(&was, &laid, at, &pairs);
         let radius = (hi + MORE).min(layout::VIEW_RADIUS);
         carry(radius, &mut self.placements);
-        self.line_up_keeping(&pairs);
+        self.line_up_keeping(s, &pairs);
         let gaps = layout::seam_gaps(&self.placements, &laid, at, &pairs);
         // Open, or no longer one over the other.
         let opened = gaps
@@ -2509,7 +2520,7 @@ impl World {
         if !opened
             && !hides
             && !unseen(&self.placements)
-            && !layout::cut_any(&self.placements, &laid)
+            && !layout::cut_any(&self.placements, &laid, self.curve_radius(s))
         {
             info!("out of view: the arrangement taken {radius:.2} m away");
             self.radius = radius;
@@ -2553,17 +2564,19 @@ impl World {
 
     /// Every row of the desk arrangement lined up (see `layout::line_up`), the PC's own
     /// displays with the first of them.
-    fn line_up_rows(&mut self) -> Vec<(DisplayKey, DisplayKey)> {
-        self.line_up_keeping(&[])
+    fn line_up_rows(&mut self, s: &Settings) -> Vec<(DisplayKey, DisplayKey)> {
+        self.line_up_keeping(s, &[])
     }
 
     /// [`Self::line_up_rows`], each of `glued` kept glued as well (see
     /// `layout::line_up_keeping`). The pairs it kept glued.
     fn line_up_keeping(
         &mut self,
+        s: &Settings,
         glued: &[(DisplayKey, DisplayKey)],
     ) -> Vec<(DisplayKey, DisplayKey)> {
         let mut kept = Vec::new();
+        let curve = self.curve_radius(s);
         // The first display of the PC itself that shows is lined up as a laptop's
         // screen; the others go with it, standing to it as they stood (they are not
         // lined up, and so cover no monitor the first one does not).
@@ -2583,8 +2596,8 @@ impl World {
             self.primary(),
             self.sent_rows(),
             lid,
-            glued,
-            Some(&mut kept),
+            (glued, Some(&mut kept)),
+            curve,
         );
         // Window panels (and anything not laid out) stay as they are.
         self.placements.extend(lined);
@@ -2612,7 +2625,7 @@ impl World {
             .filter_map(|id| {
                 let p = *self.placements.get(id)?;
                 let h = self.height_at(*id, &p)?;
-                Some(layout::clear_along_up(p, h, &rest, &frame, -1.0))
+                Some(layout::clear_along_up(p, h, (&rest, curve), &frame, -1.0))
             })
             .fold(0.0f32, f32::max);
         if down > 0.0 {
@@ -2658,7 +2671,7 @@ impl World {
             self.placements.insert(id, to_b);
             self.placements.insert(other, to_a);
             self.rearranged = true;
-            let group = self.placed_group();
+            let (group, curve) = (self.placed_group(), self.curve_radius(s));
             for moved in [other, id] {
                 layout::make_room(
                     &mut self.placements,
@@ -2667,6 +2680,7 @@ impl World {
                     wall,
                     &group,
                     moved,
+                    curve,
                 );
             }
             self.pc_clear_due = true;
@@ -4499,16 +4513,16 @@ impl World {
         larger.sort_unstable();
         let group = self.placed_group();
         let at = (self.center, self.tilt);
-        let wall = s.preset == Preset::Wall;
+        let (wall, curve) = (s.preset == Preset::Wall, self.curve_radius(s));
         for id in larger {
-            layout::make_room(&mut self.placements, &back, at, wall, &group, id);
+            layout::make_room(&mut self.placements, &back, at, wall, &group, id, curve);
         }
         let in_the_way: Vec<DisplayKey> = added
             .iter()
             .filter(|&&(id, w, h)| {
-                self.placements
-                    .get(&id)
-                    .is_some_and(|p| layout::covers_any(&self.placements, &back, id, (w, h), p, at))
+                self.placements.get(&id).is_some_and(|p| {
+                    layout::covers_any(&self.placements, &back, id, (w, h), p, (at, curve))
+                })
             })
             .map(|m| m.0)
             .collect();

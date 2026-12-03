@@ -2596,6 +2596,7 @@ fn a_monitor_grown_pushes_past_the_pcs_displays() {
         false,
         &[101, 102],
         1,
+        None,
     );
     let frame = frame(center, 0.0);
     let all = placed(&placements, &monitors);
@@ -2661,7 +2662,7 @@ fn a_wide_monitor_goes_into_the_row_in_view() {
         all.push(wide);
         if push {
             let group: Vec<u32> = mirror.iter().map(|l| l.0).collect();
-            make_room(&mut p, &all, (center, 0.0), false, &group, wide.0);
+            make_room(&mut p, &all, (center, 0.0), false, &group, wide.0, None);
         }
         let seen = |p: &HashMap<u32, Placement>, what: &str| {
             assert!(

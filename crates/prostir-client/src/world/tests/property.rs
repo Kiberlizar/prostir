@@ -557,7 +557,7 @@ impl Trial {
             let req = ReqId(self.req);
             let sim = &mut self.sim;
             sim.world
-                .adding_started(Some(req), size, sim.head.1, sim.now);
+                .adding_started(&sim.s, Some(req), size, sim.head.1, sim.now);
             made.push((req, self.next, size));
             self.next += 1;
         }
@@ -1787,7 +1787,7 @@ fn further_into_view_opens_no_seam() {
                 *p = layout::further(*p, &frame, 0.8, preset == Preset::Wall);
             }
             world.radius *= 0.8;
-            let glued = world.line_up_rows();
+            let glued = world.line_up_rows(&sim.s);
             let at = (world.center, world.tilt);
             let laid = world.sizes.clone();
             let meeting = layout::meeting_pairs(&world.placements, &laid, at, MEETING);

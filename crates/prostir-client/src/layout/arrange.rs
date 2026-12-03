@@ -7,7 +7,7 @@ use glam::{Quat, Vec3};
 use log::debug;
 use prostir_layout::circle::{self, Limits};
 use prostir_layout::size::Sizes;
-use prostir_layout::space::{Frame, Monitor, azimuth, covers, cuts, see};
+use prostir_layout::space::{Face, Frame, Monitor, azimuth, covers, cut, see};
 use prostir_layout::view::Room;
 use prostir_layout::{place, rows, tidy};
 
@@ -60,19 +60,22 @@ pub fn preset_radius_sized<K: Key>(
     )
 }
 
-/// The circle new monitors go on: its radius, and how large they are made.
+/// The circle new monitors go on: its radius, how large they are made, and the radius
+/// of the cylinder monitors are drawn on (none flat).
 #[derive(Debug, Clone, Copy, PartialEq)]
 pub struct Circle {
     pub radius: f32,
     pub sizes: Sizes,
+    pub curve: Option<f32>,
 }
 
-/// A circle of this radius, the monitors of the standard size.
+/// A circle of this radius, the monitors of the standard size, flat.
 impl From<f32> for Circle {
     fn from(radius: f32) -> Self {
         Self {
             radius,
             sizes: Sizes::default(),
+            curve: None,
         }
     }
 }
@@ -82,9 +85,15 @@ impl Circle {
         Limits {
             radius: self.radius,
             sizes: self.sizes,
+            curve: self.curve,
             ..Limits::default()
         }
     }
+}
+
+/// A face as drawn on the cylinder of `curve` (none flat).
+fn shown(p: &Placement, height: f32, curve: Option<f32>) -> Face {
+    Face::shown(*p, height, curve)
 }
 
 /// The largest scale at which `preset` lays out `monitors` (and the PC's own displays
@@ -349,7 +358,7 @@ pub fn line_up<K: Key>(
         primary,
         previous,
         lid,
-        &[],
+        (&[], None),
         None,
     )
 }
@@ -357,6 +366,7 @@ pub fn line_up<K: Key>(
 /// [`line_up`], each of `glued` kept glued as well (see
 /// `prostir_layout::tidy::line_up_keeping`): pairs [`glued_pairs`] gave before the
 /// monitors were carried away from the eye. The pairs it keeps glued go into `kept`.
+/// `curve`: the radius of the cylinder the monitors are drawn on (none flat).
 #[allow(clippy::too_many_arguments)]
 pub fn line_up_keeping<K: Key>(
     placements: &HashMap<K, Placement>,
@@ -366,13 +376,13 @@ pub fn line_up_keeping<K: Key>(
     primary: Option<K>,
     previous: &[Vec<K>],
     lid: Option<K>,
-    glued: &[(K, K)],
-    kept: Option<&mut Vec<(K, K)>>,
+    (glued, kept): (&[(K, K)], Option<&mut Vec<(K, K)>>),
+    curve: Option<f32>,
 ) -> HashMap<K, Placement> {
     let all = placed(placements, monitors);
     let frame = frame(center, tilt);
     let rows = rows_seen(&Room::new(&frame, &all), &all, previous);
-    tidy::line_up_keeping(&all, &frame, primary, Some(&rows), lid, glued, kept)
+    tidy::line_up_keeping(&all, &frame, primary, Some(&rows), lid, glued, kept, curve)
         .into_iter()
         .collect()
 }
@@ -461,7 +471,7 @@ pub fn place_in_view<K: Key>(
     if let Some(p) = place::into_row(&all, &frame, gaze, px, Some(&rows), false, new) {
         return (p, true);
     }
-    if let Some(p) = back_into_view(at, px, &all, &frame) {
+    if let Some(p) = back_into_view(at, px, &all, &frame, circle.curve) {
         return (p, false);
     }
     if any && let Some(p) = place::into_row(&all, &frame, gaze, px, Some(&rows), true, new) {
@@ -492,12 +502,14 @@ const SLIVER: f64 = 0.03;
 /// carried away from the eye as if its circle were larger (see [`further`]), its
 /// bottom (top) edge seen where it was, on the row: seen nearer eye level, and smaller.
 /// The nearest such place where its middle is in view and it covers and goes through
-/// none of `monitors`, its edges no further than `circle::VIEW_RADIUS` from the eye.
+/// none of `monitors` (as drawn on the cylinder of `curve`), its edges no further than
+/// `circle::VIEW_RADIUS` from the eye.
 fn back_into_view<K: Key>(
     at: Placement,
     px: prostir_layout::space::PixelSize,
     monitors: &[Monitor<K>],
     frame: &Frame,
+    curve: Option<f32>,
 ) -> Option<Placement> {
     let local = frame.unplace(at);
     let height = local.width * px.aspect();
@@ -544,9 +556,10 @@ fn back_into_view<K: Key>(
     }
     let clear = |p: &Placement| {
         let mine = p.corners(height);
-        others
-            .iter()
-            .all(|(o, oh)| !covers(&o.corners(*oh), &mine, SLACK) && !cuts(o, *oh, p, height))
+        others.iter().all(|(o, oh)| {
+            !covers(&o.corners(*oh), &mine, SLACK)
+                && !cut(&shown(o, *oh, curve), &shown(p, height, curve))
+        })
     };
     (0..=20)
         .map(|i| hi + (most - hi) * i as f32 / 20.0)
@@ -578,15 +591,20 @@ pub fn place_waiting<K: Key>(
     let all = placed(placements, monitors);
     let rows = rows_seen(&Room::new(&frame, &all), &all, previous);
     let px = prostir_layout::space::PixelSize::new(size.0, size.1);
-    let limits = circle.into().limits();
+    let circle = circle.into();
+    let limits = circle.limits();
     let far = place::place_within(&all, &frame, gaze, px, Some(&rows), &limits, FAR_ONE);
     if in_view(&far, (center, tilt)) {
         return far;
     }
     let height = into.width * px.aspect();
     let clear = |p: &Placement| {
-        all.iter()
-            .all(|m| !cuts(&m.placement, m.height(), p, height))
+        all.iter().all(|m| {
+            !cut(
+                &shown(&m.placement, m.height(), circle.curve),
+                &shown(p, height, circle.curve),
+            )
+        })
     };
     (1..=40)
         .map(|i| further(into, &frame, 1.0 + 0.05 * i as f32, false))
@@ -665,14 +683,14 @@ const SLACK: f64 = 0.01;
 
 /// Whether a monitor of `size` pixels at `p` would cover one of the placed ones of
 /// `monitors` (other than itself, `id`) as seen from `center` tilted up by `tilt`, or go
-/// through one in the room: no place for it.
+/// through one in the room (as drawn on the cylinder of `curve`): no place for it.
 pub fn covers_any<K: Key>(
     placements: &HashMap<K, Placement>,
     monitors: &[(K, u32, u32)],
     id: K,
     size: (u32, u32),
     p: &Placement,
-    (center, tilt): ((Vec3, f32), f32),
+    ((center, tilt), curve): (((Vec3, f32), f32), Option<f32>),
 ) -> bool {
     let frame = frame(center, tilt);
     let height = p.width * size.1 as f32 / size.0.max(1) as f32;
@@ -684,7 +702,8 @@ pub fn covers_any<K: Key>(
         .any(|m| {
             let o = frame.unplace(m.placement);
             let oh = m.height();
-            covers(&o.corners(oh), &corners, SLACK) || cuts(&o, oh, &mine, height)
+            covers(&o.corners(oh), &corners, SLACK)
+                || cut(&shown(&o, oh, curve), &shown(&mine, height, curve))
         })
 }
 
@@ -716,14 +735,18 @@ pub fn hidden_pairs<K: Key>(
     out
 }
 
-/// Whether two of the placed ones of `monitors` go through each other in the room.
-pub fn cut_any<K: Key>(placements: &HashMap<K, Placement>, monitors: &[(K, u32, u32)]) -> bool {
+/// Whether two of the placed ones of `monitors` go through each other in the room (as
+/// drawn on the cylinder of `curve`).
+pub fn cut_any<K: Key>(
+    placements: &HashMap<K, Placement>,
+    monitors: &[(K, u32, u32)],
+    curve: Option<f32>,
+) -> bool {
     let all = placed(placements, monitors);
-    all.iter().enumerate().any(|(i, a)| {
-        all[i + 1..]
-            .iter()
-            .any(|b| cuts(&a.placement, a.height(), &b.placement, b.height()))
-    })
+    let face = |m: &Monitor<K>| shown(&m.placement, m.height(), curve);
+    all.iter()
+        .enumerate()
+        .any(|(i, a)| all[i + 1..].iter().any(|b| cut(&face(a), &face(b))))
 }
 
 /// How far apart each of `pairs` (one over or under the other, as [`glued_pairs`] gives
@@ -893,7 +916,8 @@ const SEAM: f64 = 1e-5;
 /// over where it was not (the new monitor `id` was nowhere: a large one near the eye
 /// under a row over it), moves up or down out of its way (see
 /// [`clear_above_and_below`]). The displays of `group` (the PC's own,
-/// shown as one group) move as one piece, all the same way.
+/// shown as one group) move as one piece, all the same way. `curve`: the radius of the
+/// cylinder the monitors are drawn on (none flat).
 pub fn make_room<K: Key>(
     placements: &mut HashMap<K, Placement>,
     monitors: &[(K, u32, u32)],
@@ -901,6 +925,7 @@ pub fn make_room<K: Key>(
     wall: bool,
     group: &[K],
     id: K,
+    curve: Option<f32>,
 ) {
     let frame = frame(center, tilt);
     let piece = |k: K| -> Vec<K> {
@@ -977,7 +1002,7 @@ pub fn make_room<K: Key>(
     // The new one stood nowhere: whatever it is seen over or behind is new.
     let mut stood = before;
     stood.remove(&id);
-    clear_above_and_below(placements, monitors, &frame, group, moved, &stood);
+    clear_above_and_below(placements, (monitors, curve), &frame, group, moved, &stood);
 }
 
 /// Monitor `k` of `monitors` where it stands, if it has a place.
@@ -1003,16 +1028,16 @@ pub fn lifted(p: Placement, frame: &Frame, up: f32) -> Placement {
 }
 
 /// How far `p` (`ph` high) must go along the frame's up (`dir` 1) or down (-1) to cut
-/// into none of `others` (place, height), to a tenth of a millimetre: none of them
-/// further than both heights together.
+/// into none of `others` (place, height) as drawn on the cylinder of `curve`, to a
+/// tenth of a millimetre: none of them further than both heights together.
 pub fn clear_along_up(
     p: Placement,
     ph: f32,
-    others: &[(Placement, f32)],
+    (others, curve): (&[(Placement, f32)], Option<f32>),
     frame: &Frame,
     dir: f32,
 ) -> f32 {
-    clear_up_of(p, ph, others, frame, dir, false)
+    clear_up_of(p, ph, (others, curve), frame, dir, false)
 }
 
 /// [`clear_along_up`]; with `seen`, seen over or behind none of `others` from the
@@ -1022,7 +1047,7 @@ pub fn clear_along_up(
 fn clear_up_of(
     p: Placement,
     ph: f32,
-    others: &[(Placement, f32)],
+    (others, curve): (&[(Placement, f32)], Option<f32>),
     frame: &Frame,
     dir: f32,
     seen: bool,
@@ -1031,7 +1056,7 @@ fn clear_up_of(
     let cut_any = |t: f32| {
         let at = lifted(p, frame, dir * t);
         others.iter().any(|(o, oh)| {
-            cuts(&at, ph, o, *oh)
+            cut(&shown(&at, ph, curve), &shown(o, *oh, curve))
                 || (seen
                     && (seen_over(&at, ph, o, *oh, frame.eye) > 0.0
                         || seen_over(o, *oh, &at, ph, frame.eye) > 0.0))
@@ -1100,7 +1125,7 @@ fn seen_apart(a: &Placement, ah: f32, b: &Placement, bh: f32, frame: &Frame) -> 
 /// row may be seen over it a little, as "Line up" leaves it: that stays.
 fn clear_above_and_below<K: Key>(
     placements: &mut HashMap<K, Placement>,
-    monitors: &[(K, u32, u32)],
+    (monitors, curve): (&[(K, u32, u32)], Option<f32>),
     frame: &Frame,
     group: &[K],
     moved: Vec<K>,
@@ -1150,7 +1175,7 @@ fn clear_above_and_below<K: Key>(
                     (Some(ms), Some(os)) => seen_apart(ms, mh, os, oh, frame),
                     _ => false,
                 };
-            if !cuts(&mp, mh, &op, oh) && !newly_seen {
+            if !cut(&shown(&mp, mh, curve), &shown(&op, oh, curve)) && !newly_seen {
                 continue;
             }
             let up = frame.to_local(op.position).y >= frame.to_local(mp.position).y;
@@ -1163,7 +1188,7 @@ fn clear_above_and_below<K: Key>(
                     lifted(
                         p,
                         frame,
-                        dir * clear_up_of(p, oh, &[(mp, mh)], frame, dir, newly_seen),
+                        dir * clear_up_of(p, oh, (&[(mp, mh)], curve), frame, dir, newly_seen),
                     )
                 };
                 let seen = |p: &Placement| prostir_layout::space::in_view(&frame.unplace(*p));
@@ -1186,7 +1211,7 @@ fn clear_above_and_below<K: Key>(
                     Some(clear_up_of(
                         p,
                         height(k, &p)?,
-                        &[(mp, mh)],
+                        (&[(mp, mh)], curve),
                         frame,
                         dir,
                         newly_seen,

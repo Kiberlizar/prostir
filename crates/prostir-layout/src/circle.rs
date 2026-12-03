@@ -75,6 +75,9 @@ pub struct Limits {
     pub gap: f32,
     /// How large the monitors are made for their pixels, on [`Limits::radius`].
     pub sizes: Sizes,
+    /// The radius of the cylinder curved monitors are drawn on (none flat): a new one
+    /// goes into none as drawn (see `space::cut`).
+    pub curve: Option<f32>,
 }
 
 impl Default for Limits {
@@ -86,6 +89,7 @@ impl Default for Limits {
             max_rows: MAX_ROWS,
             gap: 0.0,
             sizes: Sizes::default(),
+            curve: None,
         }
     }
 }
