@@ -80,25 +80,30 @@ fn a_real_mutter() {
         scale,
         refresh: 60,
     };
+    // The physical layout mode (Mutter before 50 without fractional scaling) has
+    // whole scales only, the sizes of the modes on the desktop: 100 % then.
+    let logical = g.caps().scales_in_place;
+    eprintln!("layout: {}", if logical { "logical" } else { "physical" });
+    let (scale, small) = if logical { (125, 1536) } else { (100, 1920) };
     let started = Instant::now();
     let mut one = g.make(&spec(1, 2560, 1440, 100)).expect("a monitor");
     eprintln!("made in {:?}", started.elapsed());
     let started = Instant::now();
     let two = g
-        .make(&spec(2, 1920, 1080, 125))
-        .expect("a monitor at 125 %");
-    eprintln!("made at 125 % in {:?}", started.elapsed());
+        .make(&spec(2, 1920, 1080, scale))
+        .expect("a monitor at its scale");
+    eprintln!("made at {scale} % in {:?}", started.elapsed());
     let outputs = g.outputs();
     eprintln!("outputs: {outputs:?}");
     let (k1, k2) = (one.key().clone(), two.key().clone());
     assert_eq!((outputs[&k1].w, outputs[&k1].h), (2560, 1440));
-    assert_eq!((outputs[&k2].w, outputs[&k2].h), (1536, 864));
-    assert_eq!(two.desk_scale(), Some(125));
+    assert_eq!(outputs[&k2].w, small);
+    assert_eq!(two.desk_scale(), Some(scale));
 
     // Ours on the left and primary, the others to the right.
     let others: Vec<OutputKey> = before.keys().cloned().collect();
     let mut positions = vec![(k1.clone(), 0, 0), (k2.clone(), 2560, 0)];
-    let mut x = 2560 + 1536;
+    let mut x = 2560 + small;
     for o in &others {
         positions.push((o.clone(), x, 0));
         x += before[o].w;
@@ -113,19 +118,21 @@ fn a_real_mutter() {
     eprintln!("placed: {outputs:?}");
     assert_eq!((outputs[&k1].x, outputs[&k1].priority), (0, Some(1)));
     assert_eq!(outputs[&k2].x, 2560);
-    // A scale in place.
-    let plan = DeskPlan {
-        scales: vec![(k2.clone(), 200)],
-        positions: plan
-            .positions
-            .iter()
-            .map(|(k, x, y)| (k.clone(), if *x > 2560 { x - 1536 + 960 } else { *x }, *y))
-            .collect(),
-        primary: Some(k1.clone()),
-    };
-    g.place(&plan, &outputs).expect("scaled");
-    assert_eq!(two.desk_scale(), Some(200));
-    assert_eq!(g.outputs()[&k2].w, 960);
+    if logical {
+        // A scale in place.
+        let plan = DeskPlan {
+            scales: vec![(k2.clone(), 200)],
+            positions: plan
+                .positions
+                .iter()
+                .map(|(k, x, y)| (k.clone(), if *x > 2560 { x - small + 960 } else { *x }, *y))
+                .collect(),
+            primary: Some(k1.clone()),
+        };
+        g.place(&plan, &outputs).expect("scaled");
+        assert_eq!(two.desk_scale(), Some(200));
+        assert_eq!(g.outputs()[&k2].w, 960);
+    }
 
     // The mouse, through Mutter's RemoteDesktop, onto the monitor.
     let mut input = g.input().map(|open| open.open().expect("Mutter's input"));

@@ -570,8 +570,10 @@ pub mod tests {
         assert_eq!((l.x, l.y), (2048, 0));
     }
 
-    /// The scales offered are among those Mutter gives each mode it lists, and are all
-    /// the steps of 25 % among them down to 800x480 in area.
+    /// The scales offered are among those Mutter gives each mode it lists, and are
+    /// all the steps of 25 % among them (exactly so: 48 also gives scales near the
+    /// steps, 1.4953 for 2560x1440, whose logical sizes are not whole) down to 800x480
+    /// in area.
     #[test]
     fn the_scales_offered_are_mutters() {
         for (name, s) in all_fixtures() {
@@ -588,15 +590,65 @@ pub mod tests {
                     let quarters: Vec<u16> = mode
                         .scales
                         .iter()
+                        .filter(|s| ((*s * 4.0).round() - *s * 4.0).abs() < 1e-4)
                         .map(|s| (s * 100.0).round() as u16)
-                        .filter(|p| p % 25 == 0 && area(*p) >= MIN_AREA as f64)
+                        .filter(|p| area(*p) >= MIN_AREA as f64)
                         .collect();
                     assert_eq!(ours, quarters, "{name}: {}x{}", mode.w, mode.h);
                     for p in ours {
-                        assert!(mutter_scale(mode, p).is_some(), "{name} {p}");
+                        let exact = mutter_scale(mode, p).unwrap();
+                        assert!((exact * 100.0 - f64::from(p)).abs() < 1e-3, "{name} {p}");
                     }
                 }
             }
+        }
+    }
+
+    /// Mutter 46 (Ubuntu 24.04 without its session's settings) lays out in physical
+    /// pixels: a logical monitor is its mode's size whatever its scale, and only whole
+    /// scales are given.
+    #[test]
+    fn the_physical_layout_mode() {
+        let s = fixture("46.2/placed-scaled");
+        assert_eq!(s.layout, Layout::Physical);
+        assert!(!s.layout_settable, "Mutter 46 says nothing of changing it");
+        let l = s.logical_of("Meta-1").unwrap();
+        assert!(l.primary);
+        assert_eq!(s.size_of(l), (2560, 1440));
+        let l = s.logical_of("Meta-2").unwrap();
+        assert_eq!((l.x, l.y), (2560 + 1920, 300));
+        let mode = s.monitor("Meta-1").unwrap().current().unwrap();
+        assert_eq!(mode.scales, [1.0, 2.0, 3.0]);
+        assert!(mutter_scale(mode, 125).is_none());
+        // At 200 % its size on the desktop stays the mode's.
+        let c = configure(
+            &s,
+            &Changes {
+                scales: vec![("Meta-1", 200)],
+                ..Changes::default()
+            },
+            &["Meta-1", "Meta-2"],
+        )
+        .unwrap();
+        assert_eq!(c.rects[1], (0, 0, 2560, 1440));
+        assert!(
+            c.props.is_empty(),
+            "no layout mode given where it cannot change"
+        );
+    }
+
+    /// Every recorded reply is read, with our monitors among the monitors.
+    #[test]
+    fn every_version_is_read() {
+        let names: Vec<String> = all_fixtures().into_iter().map(|(n, _)| n).collect();
+        for v in ["46.2", "48.7", "49.8", "51.2"] {
+            let s = fixture(&format!("{v}/two-virtual"));
+            assert_eq!(
+                s.monitors.iter().filter(|m| m.is_recorded()).count(),
+                2,
+                "{v}"
+            );
+            assert!(names.contains(&format!("{v}/sizes")), "{v}");
         }
     }
 
