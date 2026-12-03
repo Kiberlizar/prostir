@@ -141,8 +141,9 @@ struct Full {
 /// How many pairs of monitors one step of a resize may look at closely (see
 /// `layout::Apart`), four steps a frame at most: more and it does not fit, so a desk
 /// where everything is in each other's way takes no frame long. Of the steps that fit,
-/// half take 33 and one in a thousand more than 160. A piece scaled as one looks at
-/// pairs of its own too (see [`World::unbent`]).
+/// half take 33 and one in a thousand more than 160. A group scaled as one looks at
+/// pairs of its own too, which the steps after it in the frame take out of theirs (see
+/// [`World::kept_one_piece`]).
 const STEP_WORK: usize = 450;
 
 /// What the world keeps of one PC (step 7 note, 4.5: what belongs to each PC): whether
@@ -2740,7 +2741,10 @@ impl World {
     /// along with it can keep up with (see [`one_scale`]). With "All together" nothing
     /// else is put apart in the frame (see [`World::makes_room`]), so the pairs a frame
     /// may look at closely are all for this; with a group, which the others then make
-    /// room for, one step's (see [`World::unbent`]).
+    /// room for, one step's, owed by the steps that follow (see [`layout::Apart::owe`]):
+    /// a frame looks at no more than its steps may. The caller clears what is owed once
+    /// they are done. A group of thirty or so nearly all near each other runs out of
+    /// pairs before it knows a size clear, and does not get larger or smaller as one.
     fn kept_one_piece(
         &mut self,
         s: &Settings,
@@ -2758,7 +2762,9 @@ impl World {
             };
             let group = &self.groups[slot];
             let p = one_scale(&self.placements, |k| group.contains(&k), before, after);
-            self.unbent(s, id, (before, p), |k| group.contains(&k), STEP_WORK)
+            let (p, spent) = self.unbent(s, id, (before, p), |k| group.contains(&k), STEP_WORK);
+            self.apart.owe(spent);
+            (p, spent)
         };
         self.apart.counted(spent);
         p
@@ -3440,10 +3446,12 @@ impl World {
                     // With no room there, it stays where it was.
                     self.grow(s, id, slot, &before, bounded(p.width, before));
                 }
+                self.apart.owe(0);
                 self.dragged |= self.placements.get(&id) != Some(&before);
                 return;
             }
         }
+        self.apart.owe(0);
         let target = match thing {
             Thing::Menu => &mut self.menu,
             Thing::Keyboard => match &mut self.keyboard {
@@ -4169,9 +4177,11 @@ impl World {
                 let slot = self.slot_of(id);
                 self.grow(s, id, slot, &before, after);
             }
+            self.apart.owe(0);
             self.dragged |= self.placements.get(&id) != Some(&before);
             return;
         }
+        self.apart.owe(0);
         self.placements.insert(id, after);
         self.dragged |= before != after;
         self.carry_all(s, id, &before, &after);

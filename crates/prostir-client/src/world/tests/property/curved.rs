@@ -392,3 +392,54 @@ fn all_together_on_the_largest_desk_takes_little_work() {
         }
     }
 }
+
+/// [`all_together_on_the_largest_desk_takes_little_work`] with a group: half the
+/// stacked desk goes with the one resized, the rest makes room. The check that no bow
+/// of the group comes to cut looks at a step's worth of pairs, and the steps after it
+/// take that out of theirs: no frame looks at more pairs than four steps may.
+#[test]
+fn a_group_on_the_largest_desk_takes_little_work() {
+    use prostir_proto::state::MAX_DISPLAYS;
+    const QHD: (u32, u32) = (2560, 1440);
+    let mut desk = Trial::curved(&[QHD; MAX_DISPLAYS], &SIZES, None, Curve::Strong);
+    let front = desk.sim.place(k(1));
+    for n in 2..=MAX_DISPLAYS as u32 {
+        let back = front.normal() * 0.12 * (n - 1) as f32;
+        let side = front.rotation * Vec3::X * front.width * 0.6 * (n % 2) as f32;
+        let p = Placement {
+            position: front.position - back + side,
+            ..front
+        };
+        desk.sim.world.placements.insert(k(n), p);
+    }
+    desk.sim.after(1000);
+    let before = desk.cutting();
+    let thing = Thing::Display(k(1));
+    let sim = &mut desk.sim;
+    (sim.s.magnet, sim.s.drag) = (false, Drag::Row);
+    let from = sim.world.hold(thing, &sim.s).expect("taken");
+    sim.world.resize_start(k(1)).expect("resized");
+    let slot = sim.world.slot_of(k(1)).expect("held");
+    sim.world.groups[slot] = (2..=MAX_DISPLAYS as u32 / 2).map(k).collect();
+    let (head, mut most, mut unbent) = (sim.head.0, 0, 0);
+    for i in 1..=20 {
+        let (was, elsewhere) = (sim.world.apart.work(), sim.world.apart.elsewhere());
+        let width = from.width * (1.0 + 1.5 * i as f32 / 20.0);
+        sim.world.resize(&sim.s, width, head);
+        let p = sim.world.place(thing).expect("held");
+        sim.world.drag(&sim.s, thing, p, head);
+        let work = sim.world.apart.work() - was;
+        assert!(work <= 4 * STEP_WORK, "frame {i}: {work}");
+        most = most.max(work);
+        unbent = unbent.max(sim.world.apart.elsewhere() - elsewhere);
+    }
+    let grown = sim.place(k(1)).width / from.width;
+    sim.world.resize_end();
+    sim.world.let_go(thing, &sim.s, sim.now);
+    sim.after(1000);
+    let mut cut = desk.cutting();
+    cut.retain(|c| !before.contains(c));
+    eprintln!("the most in a frame: {most} pairs, {unbent} for the group's bows; x{grown}");
+    assert_eq!(cut, [], "x{grown}");
+    assert_eq!(unbent, STEP_WORK, "the group's bows take all a step may");
+}
