@@ -59,10 +59,9 @@ pub fn fits_the_wire(command: &Command) -> Result<(), Failure> {
     if too_long {
         return Err(Failure::new(
             ApiError::BadArgument,
-            format!(
-                "{} {}",
-                t("pc-local-a-profile-s-name-is-too"),
-                wire::MAX_DISPLAY_NAME
+            crate::i18n::f(
+                "pc-local-a-profile-s-name-is-too",
+                &[("max", wire::MAX_DISPLAY_NAME.into())],
             ),
         ));
     }
@@ -73,7 +72,10 @@ pub fn fits_the_wire(command: &Command) -> Result<(), Failure> {
     msg.encode().map(drop).map_err(|e| {
         Failure::new(
             ApiError::BadArgument,
-            format!("{}: {e}", t("pc-local-the-command-does-not-fit")),
+            crate::i18n::f(
+                "pc-local-the-command-does-not-fit",
+                &[("why", e.to_string().into())],
+            ),
         )
     })
 }
@@ -702,7 +704,7 @@ impl Brain {
                 None => unsupported(t("pc-local-monitors-are-placed-while-they-are")),
             },
             Request::Volume { level } if level > 100 => {
-                CtlReply::failed(ApiError::BadArgument, "level: 0 to 100")
+                CtlReply::failed(ApiError::BadArgument, t("pc-local-volume-0-to-100"))
             }
             Request::Volume { level } => match self.lead_mut().map(|s| s.volume_from_pc(level)) {
                 None => unsupported(t("pc-local-the-headset-s-volume-is-changed")),
@@ -733,7 +735,7 @@ impl Brain {
     /// limits (else what any headset gets).
     fn pc_request(&mut self, request: HeadsetRequest) -> CtlReply {
         let Some(displays) = self.displays.as_mut() else {
-            return CtlReply::failed(ApiError::Other, "no monitors");
+            return CtlReply::failed(ApiError::Other, t("pc-local-no-monitors-yet"));
         };
         let lead = self
             .roles
@@ -970,7 +972,7 @@ impl Brain {
             [key] => Ok(*key),
             [] => Err(CtlReply::failed(
                 ApiError::BadArgument,
-                format!("{} {which}", t("pc-local-no-paired-headset")),
+                crate::i18n::f("pc-local-no-paired-headset", &[("which", which.into())]),
             )),
             _ => Err(CtlReply::failed(
                 ApiError::BadArgument,
@@ -1446,14 +1448,13 @@ pub fn wake_running(pid: Option<u32>) -> std::io::Result<crate::ctl::Woken> {
 
 /// What says that Prostir (`pid`, where known) runs, but not on this session bus.
 pub fn not_on_this_bus(pid: Option<u32>) -> String {
-    let who = pid.map_or_else(String::new, |pid| {
-        format!(" ({} {pid})", t("pc-local-process"))
-    });
-    format!(
-        "{}{who}{}",
-        t("pc-local-prostir-is-already-running"),
-        t("pc-local-but-not-on-this-session-bus"),
-    )
+    match pid {
+        Some(pid) => crate::i18n::f(
+            "pc-local-prostir-is-already-running-pid",
+            &[("pid", pid.into())],
+        ),
+        None => t("pc-local-prostir-is-already-running").to_owned(),
+    }
 }
 
 /// Wakes Prostir for an agent (the tool `start` of `prostir mcp`), as for the window,

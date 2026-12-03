@@ -916,11 +916,22 @@ To add a language:
 1. Copy `lang/en.ftl` to `lang/<code>.ftl` (`de.ftl`, `pt-BR.ftl`) and translate the
    text after each `=`. Keep the ids and the `{ $placeholders }`; a message you leave out
    is shown in English. Set `language-name` to what the language calls itself.
-2. To try it without building, put the file in the program's folder: the settings window
-   reads `~/.local/share/prostir/lang/settings/<code>.ftl` (also under the folders of
-   `$XDG_DATA_DIRS`), the headset reads `Android/data/dev.prostir.client/files/lang/<code>.ftl`.
+2. To try it without building, put the file in the program's folder: the PC app (the
+   tray, the notices, `prostir ctl`, `prostir --help`) and the settings window share one,
+   `~/.local/share/prostir/lang/settings/<code>.ftl` (also under the folders of
+   `$XDG_DATA_DIRS`); the headset reads `Android/data/dev.prostir.client/files/lang/<code>.ftl`.
    A file for a language that is already built in replaces its messages one by one.
+   The PC app shows the language chosen in the settings window (under Look), else the
+   one of the desktop, and changes it when the choice changes, with no restart; a
+   terminal command speaks the language of the terminal (`LANGUAGE`, `LC_ALL`, `LANG`).
 3. To ship it, add the file to `lang/` and to `BUILTIN` in `crates/prostir-lang/src/lib.rs`.
+
+A message of the PC app is a whole sentence with its values as placeholders, never a
+piece to be joined to another (`cargo test -p prostir` checks that, and that the help
+of `ctl`, the lines of `ctl status` and the tray fit when a language is longer). The code
+holds no text for a person: `crates/prostir/tests/texts.rs` finds one written as a
+string, and the few that may stay are listed in `crates/prostir/texts-allow.txt`, each
+with why.
 
 `cargo test -p prostir-lang` checks the files: each parses, has only ids of English
 (Ukrainian has all of them) with the same placeholders, every id starts with a program's

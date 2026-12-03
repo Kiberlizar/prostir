@@ -10,9 +10,10 @@
 #
 # A new language: copy this file as <code>.ftl (for example de.ftl), translate the text
 # after each "=", and put it in the folder of the program that should use it:
-#   settings window: ~/.local/share/prostir/lang/settings/
-#   headset app:     Android/data/dev.prostir.client/files/lang/
-# A file can keep only the messages of that program.
+#   PC app and settings window: ~/.local/share/prostir/lang/settings/
+#   headset app:                Android/data/dev.prostir.client/files/lang/
+# A file can keep only the messages of that program. A message is a whole sentence: its
+# values are placeholders, so a language can put them where it needs them.
 
 language-name = English
 
@@ -41,17 +42,20 @@ pc-limit-streams = At most { $n } { $n ->
 ## src/ctl.rs
 
 pc-ctl-waiting-for-the-headset-asleep = Waiting for the headset (asleep)
-pc-ctl-not-running-port = Not running: port
-pc-ctl-is-taken-by-another-program = is taken by another program
+# $port (Number): the port Prostir listens on
+pc-ctl-port-taken = Not running: port { $port } is taken by another program
 pc-ctl-not-running = Not running
-pc-ctl-no-session-bus = No session bus
+# $why: what the system said
+pc-ctl-no-session-bus = No session bus: { $why }
 pc-ctl-prostir-is-not-running = Prostir is not running
 pc-ctl-no-answer-in-time = No answer in time
-pc-ctl-whole-desktop = { " (whole desktop)" }
-pc-ctl-saved = Saved:
-pc-ctl-added-id = Added, id
-pc-ctl-pairing-is-open-for = Pairing is open for
-pc-ctl-s = s
+# $path: the file the picture is in
+pc-ctl-saved-whole = Saved: { $path } (whole desktop)
+pc-ctl-saved = Saved: { $path }
+# $id (Number): the new monitor's id
+pc-ctl-added-id = Added, id { $id }
+# $n (Number): seconds left
+pc-ctl-pairing-is-open-for = Pairing is open for { $n } s
 pc-ctl-done = Done
 pc-ctl-yes = yes
 pc-ctl-no = no
@@ -60,43 +64,137 @@ pc-ctl-unknown = unknown
 pc-ctl-not-available = not available
 pc-ctl-on = on
 pc-ctl-off = off
-pc-ctl-taken-off = , taken off
-pc-ctl-connected = Connected:
-pc-ctl-monitors = monitors
-pc-ctl-waiting-for-the-headset-monitors = Waiting for the headset, monitors kept
+# $name: the headset's name, $via: USB or Wi-Fi, $n (Number): its virtual monitors
+pc-ctl-connected = Connected: { $name } ({ $via }), monitors: { $n }
+pc-ctl-connected-taken-off = Connected: { $name } ({ $via }, taken off), monitors: { $n }
+# $n (Number): the virtual monitors kept
+pc-ctl-waiting-for-the-headset-monitors = Waiting for the headset, monitors kept: { $n }
 pc-ctl-waiting-for-a-headset = Waiting for a headset
-pc-ctl-power-saving-is-on-for-this = Power saving is on for this PC's Wi-Fi
-pc-ctl-it-can-hold-the-picture-back = it can hold the picture back by tens of ms. A cable helps, or `nmcli connection modify <connection> 802-11-wireless.powersave 2`
+# $interface: the network interface, like wlp3s0
+pc-ctl-power-saving-is-on-for-this = Power saving is on for this PC's Wi-Fi ({ $interface }): it can hold the picture back by tens of ms. A cable helps, or `nmcli connection modify <connection> 802-11-wireless.powersave 2`
 pc-ctl-monitor = monitor
 pc-ctl-pc-display = PC display
 pc-ctl-window = window
-pc-ctl-starting = starting
-pc-ctl-running = running
-pc-ctl-failed = failed
-pc-ctl-not-connected = not connected
-pc-ctl-paused = paused
-pc-ctl-kept-for-the-headset = kept for the headset
-pc-ctl-shown = , shown
-pc-ctl-hidden = , hidden
-pc-ctl-primary = , primary
-pc-ctl-frames-s = frames/s
-pc-ctl-repeated = repeated
-pc-ctl-mbit-s = Mbit/s
-pc-ctl-encoder = encoder
-pc-ctl-ms = ms
-pc-ctl-max = max
-pc-ctl-guest = guest
-pc-ctl-main = main
-pc-ctl-connected-2 = , connected
-pc-ctl-input-allowed = , mouse and keyboard
+# The state of a display in `monitor list`.
+# $state: starting, running, failed, absent, kept, paused or other
+# $shown: yes or no for a display of the PC, none for any other
+# $primary: yes or no
+pc-ctl-display-state = { $state ->
+    [starting] starting
+    [running] running
+    [failed] failed
+    [absent] not connected
+    [kept] kept for the headset
+    [paused] paused
+   *[other] { "" }
+}{ $shown ->
+    [yes] , shown
+    [no] , hidden
+   *[none] { "" }
+}{ $primary ->
+    [yes] , primary
+   *[no] { "" }
+}
+# What a display's encoder made, in `monitor list`; each a number with one decimal.
+# $fps: frames a second, $repeats: of them repeated, $mbit: the bitrate, $encode: the time to encode a frame, $max: the longest
+pc-ctl-stats = { $fps } frames/s ({ $repeats } repeated), { $mbit } Mbit/s, encoder { $encode } ms (max { $max })
+# A headset in `headsets`.
+# $role: guest or main, $input: yes or no (the mouse and keyboard are allowed), $connected: yes or no
+pc-ctl-headset-state = { $role ->
+    [guest] guest
+   *[main] main
+}{ $input ->
+    [yes] , mouse and keyboard
+   *[no] { "" }
+}{ $connected ->
+    [yes] , connected
+   *[no] { "" }
+}
 pc-ctl-prostir-is-not-running-waiting = Prostir is not running, waiting
 pc-ctl-prostir-is-running = Prostir is running
-pc-ctl-headset-connected = Headset connected:
-pc-ctl-headset-disconnected = Headset disconnected:
-pc-ctl-headset-put-on = Headset put on:
-pc-ctl-headset-taken-off = Headset taken off:
+# $name: the headset's name, $headset: its key, $via: how it connected
+pc-ctl-headset-connected = Headset connected: { $name } ({ $headset }, { $via })
+# $headset: its key, $reason: why it left
+pc-ctl-headset-disconnected = Headset disconnected: { $headset } ({ $reason })
+pc-ctl-headset-put-on = Headset put on: { $headset }
+pc-ctl-headset-taken-off = Headset taken off: { $headset }
 pc-ctl-prostir-did-not-come-on-the = Prostir did not come on the bus in time
-pc-ctl-prostir-ended-before-it-started = Prostir ended before it started
+# $how: how it ended, like exit status: 1
+pc-ctl-prostir-ended-before-it-started = Prostir ended before it started ({ $how })
+# A mistake in the words after `prostir ctl`.
+# $what: what was expected, one of the keys below
+# $given: yes when $word, what came instead (in quotes), is said, else no
+pc-ctl-error-expected = Expected { $what ->
+    [on-off] on or off
+    [preset] a preset number
+    [preset-range] a preset from 0 to 255
+    [display] a display's id
+    [mbit] the bitrate in Mbit/s
+    [metres] a number of metres
+    [monitor] a monitor's id
+    [yaw] the angle across, in degrees
+    [pitch] the angle up, in degrees
+    [distance] a distance in metres
+    [width] a width in metres
+    [pc] the number of the PC
+    [range-of-pc] a PC number from 0 to 255
+    [seen] the arrangement's number
+    [profile] the profile's name, or its number as the headset menu lists them
+    [profile-rename] the profile's number or name, then its new name
+    [curve] curve flat, gentle or strong
+    [monitor-size] WxH
+    [monitor-size-scale] WxH, WxH@1.25 or WxH@125%
+    [monitor-command] monitor list, add WxH, remove ID, retry ID or primary ID
+    [screen] screen show ID or screen hide ID
+    [codec] codec h264, hevc or auto
+    [sound] sound headset or sound pc
+    [forget] a headset (its key or name) or --all
+    [input] input on|off HEADSET (its key or name)
+    [count] yes, no, unasked or status
+   *[place] YAW PITCH, distance METRES or width METRES
+}{ $given ->
+    [yes] , not { $word }
+   *[no] { "" }
+}
+# $word: what came, in quotes
+pc-ctl-error-unexpected = Unexpected { $word }
+pc-ctl-error-no-command = No command { $word }
+pc-ctl-error-twice = { $word } is given twice
+pc-ctl-error-flags = --cpu goes with codec, --all with forget
+# The help of `prostir ctl`: what each command does, beside the command, which stays as it is.
+pc-ctl-help-status = what Prostir is doing
+pc-ctl-help-watch = what happens, a line each, until Ctrl+C
+pc-ctl-help-profile = a profile of the headset: its number as its menu lists them, or its name
+pc-ctl-help-profile-rename = gives profile N (its number, or a one-word name) the name NEW NAME; with none, its number again
+pc-ctl-help-curve = the curve of the monitors in the headset
+pc-ctl-help-distance = the distance of the whole arrangement
+pc-ctl-help-place = puts monitor ID in the headset: its centre YAW degrees across (right above 0) and PITCH degrees up, its distance and width in metres; pc N: a monitor of another PC, as `ctl status --json` numbers it; seen N: the arrangement's number it goes by (the newest by default)
+pc-ctl-help-screenshot = a picture of a monitor: where it was saved
+pc-ctl-help-input = the mouse and keyboard from that headset (its key or name), allowed or not
+pc-ctl-help-count = count this PC among users (unasked: ask again)
+pc-ctl-help-exit-codes = Exit codes: 0 done, 1 failed, 2 Prostir not running or no headset connected, 3 no answer in time, 64 wrong arguments.
+
+## src/cli.rs
+
+# `prostir --help`
+pc-cli-about = Virtual monitors for KDE Plasma and Hyprland, streamed to a Meta Quest 3
+pc-cli-about-long =
+    Virtual monitors for KDE Plasma and Hyprland, streamed to a Meta Quest 3.
+
+    Without a command: opens the settings window, starting Prostir in the background if it is not running.
+pc-cli-serve = Run in the background: wait for the headset and serve it (autostart and systemd start it so).
+pc-cli-ctl = Ask the running Prostir something (`prostir ctl help` lists the commands).
+pc-cli-mcp = The same over the Model Context Protocol on stdin and stdout, for an agent (`claude mcp add prostir -- prostir mcp`).
+
+## src/platform/mod.rs
+
+# A monitor given as `-m 2560x1440` or `-m 3840x2160@1.5`
+pc-spec-expected = Expected WIDTHxHEIGHT, like 2560x1440, or WIDTHxHEIGHT@SCALE, like 3840x2160@1.5
+pc-spec-bad-width = The width is not a number: { $word }
+pc-spec-bad-height = The height is not a number: { $word }
+pc-spec-bad-scale = The scale is not a number: { $word }
+# $w, $h (Number): the size in pixels, $scale (Number): the scale, 1 for 100%
+pc-spec-out-of-range = Monitor { $w }x{ $h }@{ $scale } is out of range
 
 ## src/control.rs
 
@@ -107,26 +205,31 @@ pc-control-no-headset-is-connected = No headset is connected
 pc-main-prostir-in-the-hyprland-config = Prostir in the Hyprland config
 pc-main-change-exec-once-prostir-to-exec = Change exec-once = prostir to exec-once = prostir serve: a bare prostir now opens the settings window.
 pc-main-prostir-is-not-running = Prostir is not running
-pc-main-port = Port
-pc-main-is-taken-by-another-program = is taken by another program.
+# $port (Number): the port Prostir listens on
+pc-main-port-taken = Port { $port } is taken by another program.
+# $why: what the window said
+pc-main-window-failed = The settings window stopped: { $why }
+pc-main-a-monitor-or-encoder-stopped = A virtual monitor or encoder stopped on the PC
 
 ## src/platform/linux/tray.rs
 
-pc-tray-on = on
-pc-tray-off = off
 pc-tray-headset-taken-off-streaming-paused = Headset taken off, streaming paused
-pc-tray-headset-connected = Headset connected
+# $via: how it is connected, USB or Wi-Fi
+pc-tray-headset-connected = Headset connected ({ $via })
 pc-tray-waiting-for-the-headset = Waiting for the headset…
-pc-tray-a-pc-display-in-the-headset = , a PC display in the headset
 pc-tray-no-virtual-monitors = No virtual monitors
-pc-tray-virtual-monitors = Virtual monitors
-pc-tray-pairing-code = Pairing code
-pc-tray-other-headsets = Other headsets
+# $n (Number): how many
+pc-tray-virtual-monitors = Virtual monitors: { $n }
+pc-tray-virtual-monitors-mirror = Virtual monitors: { $n }, a PC display in the headset
+# $code: the code to type in the headset
+pc-tray-pairing-code = Pairing code: { $code }
+pc-tray-other-headsets = Other headsets: { $n }
 pc-tray-the-desktop-does-not-respond = The desktop does not respond
 pc-tray-no-access-to-the-desktop = No access to the desktop: see the settings window
 pc-tray-headset-microphone-no-permission = Headset microphone: no permission
-pc-tray-headset-battery = Headset battery:
-pc-tray-charging = , charging
+# $percent (Number): 0 to 100
+pc-tray-headset-battery = Headset battery: { $percent }%
+pc-tray-headset-battery-charging = Headset battery: { $percent }%, charging
 pc-tray-bring-the-monitors-in-front = Bring the monitors in front
 pc-tray-no-limits = No limits
 pc-tray-video-quality = Video quality
@@ -143,6 +246,11 @@ pc-tray-quality-economy = Economy: 15 Mbit/s
 pc-tray-quality-normal = Normal: 30 Mbit/s
 pc-tray-quality-high = High: 50 Mbit/s
 pc-tray-quality-usb-large = Over USB: { $n } Mbit/s for monitors of 2560x1440 and larger
+# $label: the name of a menu item, $state: `on` or `off`
+pc-tray-with-state = { $label }: { $state ->
+    [on] on
+   *[off] off
+}
 
 ## src/platform/linux/kde/access.rs
 
@@ -188,8 +296,13 @@ pc-local-api-prostir-is-quitting = Prostir is quitting
 
 ## src/local.rs
 
-pc-local-a-profile-s-name-is-too = A profile's name is too long, bytes at most:
-pc-local-the-command-does-not-fit = The command does not fit
+# $max (Number): the longest name, in bytes
+pc-local-a-profile-s-name-is-too = A profile's name is too long: { $max } { $max ->
+    [one] byte
+   *[other] bytes
+} at most
+# $why: what the encoder of the command said
+pc-local-the-command-does-not-fit = The command does not fit: { $why }
 pc-local-it-did-not-work = It did not work
 pc-local-no-headset-is-connected = No headset is connected
 pc-local-commands-from-the-pc-go-to = Commands from the PC go to the main headset; a guest is connected
@@ -203,14 +316,15 @@ pc-local-the-headset-microphone-is-switched = The headset microphone is switched
 pc-local-monitors-are-placed-while-they-are = Monitors are placed while they are on the desktop
 pc-local-the-headset-s-volume-is-changed = The headset's volume is changed while it is connected
 pc-local-this-headset-s-volume-is-not = This headset's volume is not changed from the PC, only with its buttons
-pc-local-no-paired-headset = No paired headset
+# $which: the key or name that was asked for
+pc-local-no-paired-headset = No paired headset: { $which }
 pc-local-several-headsets-have-this-name-give = Several headsets have this name: give its key
 pc-local-access-line-mistyped = This headset's access line in settings.txt has a mistake: correct it first
 pc-local-the-headset-s-system-does-not = The headset's system does not let it record its microphone
-pc-local-process = process
-pc-local-prostir-is-already-running = Prostir is already running
-pc-local-but-not-on-this-session-bus = , but not on this session bus: its window opens from the session it was started in
-pc-local-this-prostir-was-started-by-another = this Prostir was started by another one, which found none running: it starts no other
+# $pid (Number): the program's process number
+pc-local-prostir-is-already-running-pid = Prostir is already running (process { $pid }), but not on this session bus: its window opens from the session it was started in
+pc-local-prostir-is-already-running = Prostir is already running, but not on this session bus: its window opens from the session it was started in
+pc-local-this-prostir-was-started-by-another = This Prostir was started by another one, which found none running: it starts no other
 pc-local-the-headset-does-not-show-its-arrangement = The headset does not show its arrangement to the PC
 pc-local-give-both-angles-or-neither = Give both angles, across and up, or neither
 pc-local-an-angle-is-out-of-range = The angle across is within 180 degrees either way, the angle up within 90
@@ -218,30 +332,33 @@ pc-local-a-length-is-a-number-of-metres = A distance or a width is a number of m
 pc-local-give-the-angles-a-distance-or-a-width = Nothing to change: give the angles, a distance or a width
 pc-local-the-arrangement-is-not-the-one-this-went-by = The arrangement is no longer the one this request went by
 pc-local-the-distance-is-outside-what-the-headset-allows = The distance is outside what the headset allows
+pc-local-no-monitors-yet = The PC has no monitors yet
+pc-local-volume-0-to-100 = The volume is a number from 0 to 100
 
 ## src/pairing.rs
 
 pc-pairing-wrong-pairing-codes = Wrong pairing codes
 pc-pairing-someone-typed-wrong-codes-several = Someone typed wrong codes several times. New attempts now have to wait.
-pc-pairing-too-many-wrong-codes-try-again = Too many wrong codes. Try again in
-pc-pairing-min = min.
+# $n (Number): minutes
+pc-pairing-too-many-wrong-codes-try-again = Too many wrong codes. Try again in { $n } min.
 pc-pairing-another-headset-is-pairing-with-this = Another headset is pairing with this PC right now. Try again in a minute.
 pc-pairing-no-code-was-typed-on-the = No code was typed on the PC
 pc-pairing-the-pc-has-no-dialog-for = The PC has no dialog for the code. Choose "The other way: code on the PC, type it here".
 pc-pairing-headset = Headset
 pc-pairing-headset-paired = Headset paired
-pc-pairing-can-connect-now = can connect now.
+# $name: the headset's name
+pc-pairing-can-connect-now = { $name } can connect now.
 pc-pairing-pairing-a-headset = Pairing a headset
-pc-pairing-type-this-code-in-the-headset = Type this code in the headset:
-pc-pairing-older = older
+pc-pairing-type-this-code-in-the-headset = Type this code in the headset: { $code }
 pc-pairing-update-prostir-on-the-pc = Update Prostir on the PC
-pc-pairing-the-headset-app-is-newer = The headset app is newer:
-pc-pairing-the-pc-has = the PC has
+# $headset, $pc: the versions of the app in the headset and on the PC
+pc-pairing-the-headset-app-is-newer = The headset app is newer: { $headset }, the PC has { $pc }. prostir.ishawyha.dev
 pc-pairing-update-prostir-in-the-headset = Update Prostir in the headset
-pc-pairing-the-headset-app-is-older = The headset app is older:
+pc-pairing-the-headset-app-is-older = The headset app is older: { $headset }, the PC has { $pc }.
+# $pc: the version on the PC; the headset did not say its own
+pc-pairing-the-headset-app-is-older-unknown = The headset app is older. The PC has { $pc }.
 pc-pairing-the-headset-and-pc-builds-are = The headset and PC builds are from different versions of the branch
-pc-pairing-the-headset-has = The headset has
-pc-pairing-update-both = Update both.
+pc-pairing-the-headset-has = The headset has { $headset }, the PC has { $pc }. Update both.
 
 ## src/sessions.rs
 
@@ -250,7 +367,8 @@ pc-sessions-another-headset-is-already-connected = Another headset is already co
 
 ## src/session/mod.rs
 
-pc-session-headset-battery = Headset battery:
+# $percent (Number): 0 to 100
+pc-session-headset-battery = Headset battery: { $percent }%.
 pc-session-the-headset-battery-is-low = The headset battery is low
 pc-session-the-headset-takes-no-commands = The headset takes no commands
 pc-session-the-headset-does-not-answer = The headset does not answer
@@ -280,7 +398,8 @@ pc-wake-to-pair-it-choose-pair-a = To pair it, choose "Pair a new headset" in th
 pc-errors-the-pc-cannot-do-this = The PC cannot do this
 pc-errors-this-headset-is-not-allowed-to = This headset is not allowed to do this
 pc-errors-no-such-display = No such display
-pc-errors-the-pc-does-not-make-a = The PC does not make a monitor of
+# $w, $h (Number): the size in pixels, $scale (Number): the scale in percent
+pc-errors-the-pc-does-not-make-a = The PC does not make a monitor of { $w }x{ $h } { $scale }%
 pc-errors-the-last-monitor-cannot-be-removed = The last monitor cannot be removed
 pc-errors-no-active-window-on-the-pc = No active window on the PC
 pc-errors-the-pc-s-desktop-did-not = The PC's desktop did not do it
@@ -297,12 +416,15 @@ pc-displays-arrange-the-order-does-not-match-the = The order does not match the 
 
 ## src/displays/encoding.rs
 
-pc-displays-encoding-more = more
-pc-displays-encoding-is-larger-than-the-headset-decodes = is larger than the headset decodes in
+# $n (Number): how many more displays have a note
+pc-displays-encoding-more = (+{ $n } more)
+# $w, $h (Number): the picture's size in pixels, $codec: the codec's name
+pc-displays-encoding-is-larger-than-the-headset-decodes = { $w }x{ $h } is larger than the headset decodes in { $codec }
 
 ## src/displays/parts.rs
 
-pc-displays-parts-more-streams-than-the-headset-takes = more streams than the headset takes
+# $n (Number): how many it takes
+pc-displays-parts-more-streams-than-the-headset-takes = more streams than the headset takes ({ $n })
 
 ## src/displays/sound.rs
 
@@ -310,12 +432,27 @@ pc-displays-sound-the-microphone-is-not-ready-yet = The microphone is not ready 
 
 ## src/encoder/choice.rs
 
-pc-encoder-choice-already-has = already has
-pc-encoder-choice-sessions-open-the-most-it-opens = sessions open, the most it opens
-pc-encoder-choice-did-not-start = did not start
+# $encoder: the encoder's name, $max (Number): the sessions it opens at most
+pc-encoder-choice-already-has = { $encoder }: already has { $max } { $max ->
+    [one] session
+   *[other] sessions
+} open, the most it opens
+# $encoder: the encoder's name, $why: what it said
+pc-encoder-choice-did-not-start = { $encoder }: did not start: { $why }
 pc-encoder-cannot-turn-over = this graphics card cannot turn the picture over for the headset
-pc-encoder-choice-encoding-on-the-cpu = encoding on the CPU
-pc-encoder-choice-frames-go-through-the-cpu = frames go through the CPU
+# What a display's encoder is, when it is not the best for it.
+# $encoder: its name, with the codec; $cpu, $copies, $reasons: yes or no
+# $why: the encoders passed over and why, separated by semicolons
+pc-encoder-note = { $encoder }{ $cpu ->
+    [yes] , encoding on the CPU
+   *[no] { "" }
+}{ $copies ->
+    [yes] , frames go through the CPU
+   *[no] { "" }
+}{ $reasons ->
+    [yes] { " " }({ $why })
+   *[no] { "" }
+}
 
 ## src/encoder/probe.rs
 
@@ -323,21 +460,29 @@ pc-encoder-probe-no-video-encoder-on-the-pc = No video encoder on the PC. Intel 
 
 ## src/worker/run/encoders.rs
 
-pc-worker-run-encoders-encoders-do-not-respond-no-more = encoders do not respond: no more are started
-pc-worker-run-encoders-did-not-respond-times = did not respond, times:
+# $n (Number): how many
+pc-worker-run-encoders-encoders-do-not-respond-no-more = { $n ->
+    [one] { $n } encoder does not respond: no more are started
+   *[other] { $n } encoders do not respond: no more are started
+}
+# $n (Number): how many times
+pc-worker-run-encoders-did-not-respond-times = did not respond { $n } { $n ->
+    [one] time
+   *[other] times
+}
 pc-worker-run-encoders-the-source-of-the-frames-fails = the source of the frames fails
 pc-worker-run-encoders-no-encoder-for-this-output = no encoder for this output
-pc-worker-run-encoders-another-program-keeps-changing-the = Another program keeps changing the size of monitor
-pc-worker-run-encoders-share-an-app-window-in-it = Share an app window in it instead of the monitor, then take the headset off and put it on again.
+# $number (Number): the monitor's number
+pc-worker-run-encoders-another-program-keeps-changing-the = Another program keeps changing the size of monitor { $number }. Share an app window in it instead of the monitor, then take the headset off and put it on again.
 pc-worker-run-encoders-monitor-size = Monitor size
-pc-worker-run-encoders-kept = kept
-pc-worker-run-encoders-did-not-start = did not start
+# $used, $asked: codec names, like H.264 and HEVC
+pc-worker-run-encoders-kept = kept { $used }: { $asked } did not start
 
 ## src/worker/run/outputs.rs
 
 pc-worker-run-outputs-its-output-on-the-desktop-is = its output on the desktop is gone
-pc-worker-run-outputs-a-screen-sharing-program-changed-the = A screen sharing program changed the size of monitor
-pc-worker-run-outputs-its-size-is-back-but-the = Its size is back, but the share may jump. To avoid that, share an app window instead of the monitor.
+# $number (Number): the monitor's number
+pc-worker-run-outputs-a-screen-sharing-program-changed-the = A screen sharing program changed the size of monitor { $number }. Its size is back, but the share may jump. To avoid that, share an app window instead of the monitor.
 pc-worker-run-outputs-screen-sharing = Screen sharing
 
 ## src/worker/run/tests.rs

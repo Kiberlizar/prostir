@@ -496,7 +496,7 @@ fn exit_codes() {
     );
     let (code, _, err) = ctl("cinema maybe", &done);
     assert_eq!(code, USAGE);
-    assert!(err.contains("on or off"), "{err}");
+    assert!(err.contains(&expected("on-off", Some("maybe"))), "{err}");
 }
 
 /// `status` and `monitor list` from the state.
@@ -526,11 +526,17 @@ fn state_for_people() {
     assert_eq!(code, DONE);
     assert_eq!(out.trim(), t("pc-ctl-waiting-for-a-headset"));
     let (_, out, _) = ctl("monitor list", &client);
+    let state = i18n::f(
+        "pc-ctl-display-state",
+        &[
+            ("state", "running".into()),
+            ("shown", "none".into()),
+            ("primary", "yes".into()),
+        ],
+    );
     let line = format!(
-        "103\tProstir-1\t{}\t640x360 100%\t{}{}",
-        t("pc-ctl-monitor"),
-        t("pc-ctl-running"),
-        t("pc-ctl-primary")
+        "103\tProstir-1\t{}\t640x360 100%\t{state}",
+        t("pc-ctl-monitor")
     );
     assert_eq!(out.trim(), line);
     let (_, out, _) = ctl("autostart status --json", &client);
@@ -568,4 +574,104 @@ fn open_starts_prostir_first() {
     assert_eq!(open(&gone, &ends), NOT_RUNNING);
     assert!(began.elapsed() < Duration::from_secs(5));
     assert!(gone.asked.borrow().is_empty(), "no window asked of nobody");
+}
+
+/// The help of `ctl`: whole in each language (the commands as they are, the descriptions
+/// in the language), with no line wider than the limit even in a language two fifths
+/// longer than English, and the one `ctl help` prints is the language now's.
+#[test]
+fn the_help_fits_in_every_language() {
+    use crate::i18n::{Texts, pseudo};
+    let built_in = || {
+        Texts::new(prostir_lang::Catalog::with_dirs(
+            prostir_lang::BUILTIN,
+            vec![],
+        ))
+    };
+    let mut helps = Vec::new();
+    for (name, texts) in [
+        ("en", {
+            let t = built_in();
+            t.use_language("en");
+            t
+        }),
+        ("uk", {
+            let t = built_in();
+            t.use_language("uk");
+            t
+        }),
+        ("pseudo", pseudo::texts()),
+    ] {
+        let help = help_with(&|id| texts.t(id).to_owned());
+        for line in help.lines() {
+            let width = line.chars().count();
+            assert!(width <= HELP_WIDTH, "{name}: {width} wide: {line}");
+        }
+        // Every command is there, and what says what each does is not a message id.
+        for (syntax, what) in COMMANDS {
+            assert!(help.contains(syntax), "{name}: {syntax}");
+            if let Some(what) = what {
+                assert!(!help.contains(what), "{name}: {what} has no text");
+            }
+        }
+        assert!(
+            help.ends_with('\n') && help.contains("64"),
+            "{name}: {help}"
+        );
+        helps.push(help);
+    }
+    // The languages say it in their own words, the commands the same.
+    assert_ne!(helps[0], helps[1]);
+    assert!(helps[1].contains("що зараз робить Prostir"), "{}", helps[1]);
+    assert!(helps[0].contains("what Prostir is doing"), "{}", helps[0]);
+    assert!(helps[1].contains("quality MBIT | sharp on|off"));
+    // `ctl help` prints the help of the language now.
+    let (mut out, mut err) = (Vec::new(), Vec::new());
+    let code = run(
+        &args("help"),
+        Err(ClientError::NotRunning),
+        &mut Output {
+            out: &mut out,
+            err: &mut err,
+        },
+    );
+    assert_eq!(code, DONE);
+    assert_eq!(String::from_utf8(out).unwrap(), help());
+}
+
+/// A mistake in the arguments is said in the language now, with what was expected and
+/// what came instead.
+#[test]
+fn a_mistake_in_the_arguments_says_what_was_expected() {
+    let error = |line: &str| parse(&args(line)).unwrap_err();
+    let say = |what: &str, got: Option<&str>| expected(what, got);
+    assert_eq!(error("cinema maybe"), say("on-off", Some("maybe")));
+    assert_eq!(error("cinema"), say("on-off", None));
+    assert_eq!(error("preset 300"), say("preset-range", Some("300")));
+    assert_eq!(error("preset x"), say("preset", Some("x")));
+    assert_eq!(
+        error("monitor add 10"),
+        say("monitor-size-scale", Some("10"))
+    );
+    assert_eq!(error("place 3 distance"), say("distance", None));
+    assert_eq!(error("place 3 pc 300"), say("range-of-pc", Some("300")));
+    assert_eq!(error("frobnicate"), unexpected_command("frobnicate"));
+    assert_eq!(error("status now"), unexpected("now"));
+    assert_eq!(error("place 3 pc 1 pc 2"), twice("pc"));
+    assert_eq!(error("status --cpu"), t("pc-ctl-error-flags"));
+    // What was expected and what came instead are in the text.
+    let text = error("cinema maybe");
+    assert!(text.contains("maybe"), "{text}");
+    assert_ne!(text, error("cinema"));
+}
+
+fn unexpected_command(word: &str) -> String {
+    i18n::f(
+        "pc-ctl-error-no-command",
+        &[("word", format!("{word:?}").into())],
+    )
+}
+
+fn twice(word: &str) -> String {
+    i18n::f("pc-ctl-error-twice", &[("word", word.into())])
 }

@@ -32,17 +32,20 @@ pc-limit-streams = Щонайбільше { $n } { $n ->
 ## src/ctl.rs
 
 pc-ctl-waiting-for-the-headset-asleep = Чекає на шолом (спить)
-pc-ctl-not-running-port = Не працює: порт
-pc-ctl-is-taken-by-another-program = зайнятий іншою програмою
+# $port (Number): the port Prostir listens on
+pc-ctl-port-taken = Не працює: порт { $port } зайнятий іншою програмою
 pc-ctl-not-running = Не працює
-pc-ctl-no-session-bus = Немає сеансової шини
+# $why: what the system said
+pc-ctl-no-session-bus = Немає сеансової шини: { $why }
 pc-ctl-prostir-is-not-running = Prostir не працює
 pc-ctl-no-answer-in-time = Немає відповіді вчасно
-pc-ctl-whole-desktop = { " (уся стільниця)" }
-pc-ctl-saved = Збережено:
-pc-ctl-added-id = Додано, номер
-pc-ctl-pairing-is-open-for = Сполучення відкрите ще
-pc-ctl-s = с
+# $path: the file the picture is in
+pc-ctl-saved-whole = Збережено: { $path } (уся стільниця)
+pc-ctl-saved = Збережено: { $path }
+# $id (Number): the new monitor's id
+pc-ctl-added-id = Додано, номер { $id }
+# $n (Number): seconds left
+pc-ctl-pairing-is-open-for = Сполучення відкрите ще { $n } с
 pc-ctl-done = Зроблено
 pc-ctl-yes = так
 pc-ctl-no = ні
@@ -51,43 +54,137 @@ pc-ctl-unknown = невідомо
 pc-ctl-not-available = недоступно
 pc-ctl-on = увімкнено
 pc-ctl-off = вимкнено
-pc-ctl-taken-off = , знято
-pc-ctl-connected = Підключено
-pc-ctl-monitors = моніторів
-pc-ctl-waiting-for-the-headset-monitors = Чекає на шолом, монітори лишаються
+# $name: the headset's name, $via: USB or Wi-Fi, $n (Number): its virtual monitors
+pc-ctl-connected = Підключено: { $name } ({ $via }), моніторів: { $n }
+pc-ctl-connected-taken-off = Підключено: { $name } ({ $via }, знято), моніторів: { $n }
+# $n (Number): the virtual monitors kept
+pc-ctl-waiting-for-the-headset-monitors = Чекає на шолом, монітори лишаються: { $n }
 pc-ctl-waiting-for-a-headset = Чекає на шолом
-pc-ctl-power-saving-is-on-for-this = На Wi-Fi цього ПК увімкнено енергозбереження
-pc-ctl-it-can-hold-the-picture-back = воно може затримувати картинку на десятки мс. Допоможе кабель або `nmcli connection modify <з'єднання> 802-11-wireless.powersave 2`
+# $interface: the network interface, like wlp3s0
+pc-ctl-power-saving-is-on-for-this = На Wi-Fi цього ПК ({ $interface }) увімкнено енергозбереження: воно може затримувати картинку на десятки мс. Допоможе кабель або `nmcli connection modify <з'єднання> 802-11-wireless.powersave 2`
 pc-ctl-monitor = монітор
 pc-ctl-pc-display = екран ПК
 pc-ctl-window = вікно
-pc-ctl-starting = запускається
-pc-ctl-running = працює
-pc-ctl-failed = не вдалося
-pc-ctl-not-connected = не під'єднано
-pc-ctl-paused = на паузі
-pc-ctl-kept-for-the-headset = чекає на шолом
-pc-ctl-shown = , показано
-pc-ctl-hidden = , приховано
-pc-ctl-primary = , головний
-pc-ctl-frames-s = кадрів/с
-pc-ctl-repeated = повторених
-pc-ctl-mbit-s = Мбіт/с
-pc-ctl-encoder = кодування
-pc-ctl-ms = мс
-pc-ctl-max = макс.
-pc-ctl-guest = гість
-pc-ctl-main = головний
-pc-ctl-connected-2 = , підключено
-pc-ctl-input-allowed = , миша й клавіатура
+# The state of a display in `monitor list`.
+# $state: starting, running, failed, absent, kept, paused or other
+# $shown: yes or no for a display of the PC, none for any other
+# $primary: yes or no
+pc-ctl-display-state = { $state ->
+    [starting] запускається
+    [running] працює
+    [failed] не вдалося
+    [absent] не під'єднано
+    [kept] чекає на шолом
+    [paused] на паузі
+   *[other] { "" }
+}{ $shown ->
+    [yes] , показано
+    [no] , приховано
+   *[none] { "" }
+}{ $primary ->
+    [yes] , головний
+   *[no] { "" }
+}
+# What a display's encoder made, in `monitor list`; each a number with one decimal.
+# $fps: frames a second, $repeats: of them repeated, $mbit: the bitrate, $encode: the time to encode a frame, $max: the longest
+pc-ctl-stats = { $fps } кадрів/с ({ $repeats } повторених), { $mbit } Мбіт/с, кодування { $encode } мс (макс. { $max })
+# A headset in `headsets`.
+# $role: guest or main, $input: yes or no (the mouse and keyboard are allowed), $connected: yes or no
+pc-ctl-headset-state = { $role ->
+    [guest] гість
+   *[main] головний
+}{ $input ->
+    [yes] , миша й клавіатура
+   *[no] { "" }
+}{ $connected ->
+    [yes] , підключено
+   *[no] { "" }
+}
 pc-ctl-prostir-is-not-running-waiting = Prostir не працює, чекаю
 pc-ctl-prostir-is-running = Prostir працює
-pc-ctl-headset-connected = Шолом підключився:
-pc-ctl-headset-disconnected = Шолом відключився:
-pc-ctl-headset-put-on = Шолом вдягнули:
-pc-ctl-headset-taken-off = Шолом зняли:
+# $name: the headset's name, $headset: its key, $via: how it connected
+pc-ctl-headset-connected = Шолом підключився: { $name } ({ $headset }, { $via })
+# $headset: its key, $reason: why it left
+pc-ctl-headset-disconnected = Шолом відключився: { $headset } ({ $reason })
+pc-ctl-headset-put-on = Шолом вдягнули: { $headset }
+pc-ctl-headset-taken-off = Шолом зняли: { $headset }
 pc-ctl-prostir-did-not-come-on-the = Prostir не з'явився на шині вчасно
-pc-ctl-prostir-ended-before-it-started = Prostir завершився, не запустившись
+# $how: how it ended, like exit status: 1
+pc-ctl-prostir-ended-before-it-started = Prostir завершився, не запустившись ({ $how })
+# A mistake in the words after `prostir ctl`.
+# $what: what was expected, one of the keys below
+# $given: yes when $word, what came instead (in quotes), is said, else no
+pc-ctl-error-expected = Очікується { $what ->
+    [on-off] on або off
+    [preset] номер пресета
+    [preset-range] номер пресета від 0 до 255
+    [display] номер екрана
+    [mbit] швидкість у Мбіт/с
+    [metres] число метрів
+    [monitor] номер монітора
+    [yaw] кут убік у градусах
+    [pitch] кут угору у градусах
+    [distance] відстань у метрах
+    [width] ширина в метрах
+    [pc] номер ПК
+    [range-of-pc] номер ПК від 0 до 255
+    [seen] номер розстановки
+    [profile] назва профілю або його номер, як у меню шолома
+    [profile-rename] номер або назва профілю, потім його нова назва
+    [curve] curve flat, gentle або strong
+    [monitor-size] WxH
+    [monitor-size-scale] WxH, WxH@1.25 або WxH@125%
+    [monitor-command] monitor list, add WxH, remove ID, retry ID або primary ID
+    [screen] screen show ID або screen hide ID
+    [codec] codec h264, hevc або auto
+    [sound] sound headset або sound pc
+    [forget] шолом (його ключ або назва) чи --all
+    [input] input on|off HEADSET (його ключ або назва)
+    [count] yes, no, unasked або status
+   *[place] YAW PITCH, distance METRES або width METRES
+}{ $given ->
+    [yes] , а не { $word }
+   *[no] { "" }
+}
+# $word: what came, in quotes
+pc-ctl-error-unexpected = Несподіване { $word }
+pc-ctl-error-no-command = Немає команди { $word }
+pc-ctl-error-twice = { $word } указано двічі
+pc-ctl-error-flags = --cpu вживається з codec, --all з forget
+# The help of `prostir ctl`: what each command does, beside the command, which stays as it is.
+pc-ctl-help-status = що зараз робить Prostir
+pc-ctl-help-watch = що відбувається, по рядку на подію, до Ctrl+C
+pc-ctl-help-profile = профіль шолома: його номер, як у меню шолома, або назва
+pc-ctl-help-profile-rename = дає профілю N (його номер або назва з одного слова) назву NEW NAME; без неї повертає номер
+pc-ctl-help-curve = вигин моніторів у шоломі
+pc-ctl-help-distance = відстань до всієї розстановки
+pc-ctl-help-place = ставить монітор ID у шоломі: його центр на YAW градусів убік (праворуч більше за 0) і на PITCH градусів угору, його відстань і ширина в метрах; pc N: монітор іншого ПК, як його нумерує `ctl status --json`; seen N: номер розстановки, за якою зроблено запит (за замовчуванням найновіша)
+pc-ctl-help-screenshot = знімок монітора: де його збережено
+pc-ctl-help-input = миша й клавіатура з цього шолома (його ключ або назва): дозволено чи ні
+pc-ctl-help-count = рахувати цей ПК серед користувачів (unasked: спитати знову)
+pc-ctl-help-exit-codes = Коди виходу: 0 зроблено, 1 не вдалося, 2 Prostir не працює або шолом не підключено, 3 немає відповіді вчасно, 64 неправильні аргументи.
+
+## src/cli.rs
+
+# `prostir --help`
+pc-cli-about = Віртуальні монітори для KDE Plasma і Hyprland, що транслюються на Meta Quest 3
+pc-cli-about-long =
+    Віртуальні монітори для KDE Plasma і Hyprland, що транслюються на Meta Quest 3.
+
+    Без команди: відкриває вікно налаштувань, за потреби запускаючи Prostir у фоні.
+pc-cli-serve = Працювати у фоні: чекати на шолом і обслуговувати його (так запускають автозапуск і systemd).
+pc-cli-ctl = Спитати щось у запущеного Prostir (`prostir ctl help` показує команди).
+pc-cli-mcp = Те саме через Model Context Protocol на stdin і stdout, для агента (`claude mcp add prostir -- prostir mcp`).
+
+## src/platform/mod.rs
+
+# A monitor given as `-m 2560x1440` or `-m 3840x2160@1.5`
+pc-spec-expected = Очікується ШИРИНАxВИСОТА, наприклад 2560x1440, або ШИРИНАxВИСОТА@МАСШТАБ, наприклад 3840x2160@1.5
+pc-spec-bad-width = Ширина не є числом: { $word }
+pc-spec-bad-height = Висота не є числом: { $word }
+pc-spec-bad-scale = Масштаб не є числом: { $word }
+# $w, $h (Number): the size in pixels, $scale (Number): the scale, 1 for 100%
+pc-spec-out-of-range = Монітор { $w }x{ $h }@{ $scale } поза допустимими межами
 
 ## src/control.rs
 
@@ -98,26 +195,31 @@ pc-control-no-headset-is-connected = Шолом не підключено
 pc-main-prostir-in-the-hyprland-config = Prostir у конфігу Hyprland
 pc-main-change-exec-once-prostir-to-exec = Замініть exec-once = prostir на exec-once = prostir serve: сам prostir тепер відкриває вікно налаштувань.
 pc-main-prostir-is-not-running = Prostir не працює
-pc-main-port = Порт
-pc-main-is-taken-by-another-program = зайнятий іншою програмою.
+# $port (Number): the port Prostir listens on
+pc-main-port-taken = Порт { $port } зайнятий іншою програмою.
+# $why: what the window said
+pc-main-window-failed = Вікно налаштувань зупинилося: { $why }
+pc-main-a-monitor-or-encoder-stopped = На ПК зупинився віртуальний монітор або кодувальник
 
 ## src/platform/linux/tray.rs
 
-pc-tray-on = увімкнено
-pc-tray-off = вимкнено
 pc-tray-headset-taken-off-streaming-paused = Шолом знято, трансляцію призупинено
-pc-tray-headset-connected = Шолом підключено
+# $via: how it is connected, USB or Wi-Fi
+pc-tray-headset-connected = Шолом підключено ({ $via })
 pc-tray-waiting-for-the-headset = Чекаю на шолом…
-pc-tray-a-pc-display-in-the-headset = , екран ПК у шоломі
 pc-tray-no-virtual-monitors = Віртуальних моніторів немає
-pc-tray-virtual-monitors = Віртуальних моніторів
-pc-tray-pairing-code = Код сполучення
-pc-tray-other-headsets = Інших шоломів
+# $n (Number): how many
+pc-tray-virtual-monitors = Віртуальних моніторів: { $n }
+pc-tray-virtual-monitors-mirror = Віртуальних моніторів: { $n }, екран ПК у шоломі
+# $code: the code to type in the headset
+pc-tray-pairing-code = Код сполучення: { $code }
+pc-tray-other-headsets = Інших шоломів: { $n }
 pc-tray-the-desktop-does-not-respond = Стільниця не відповідає
 pc-tray-no-access-to-the-desktop = Немає доступу до стільниці: дивіться вікно налаштувань
 pc-tray-headset-microphone-no-permission = Мікрофон шолома: немає дозволу
-pc-tray-headset-battery = Заряд шолома:
-pc-tray-charging = , заряджається
+# $percent (Number): 0 to 100
+pc-tray-headset-battery = Заряд шолома: { $percent }%
+pc-tray-headset-battery-charging = Заряд шолома: { $percent }%, заряджається
 pc-tray-bring-the-monitors-in-front = Монітори перед собою
 pc-tray-no-limits = Без обмежень
 pc-tray-video-quality = Якість відео
@@ -134,6 +236,11 @@ pc-tray-quality-economy = Економна: 15 Мбіт/с
 pc-tray-quality-normal = Звичайна: 30 Мбіт/с
 pc-tray-quality-high = Висока: 50 Мбіт/с
 pc-tray-quality-usb-large = По USB: { $n } Мбіт/с для моніторів 2560x1440 і більших
+# $label: the name of a menu item, $state: `on` or `off`
+pc-tray-with-state = { $label }: { $state ->
+    [on] увімкнено
+   *[off] вимкнено
+}
 
 ## src/platform/linux/kde/access.rs
 
@@ -179,8 +286,14 @@ pc-local-api-prostir-is-quitting = Prostir завершує роботу
 
 ## src/local.rs
 
-pc-local-a-profile-s-name-is-too = Назва профілю задовга, байтів щонайбільше:
-pc-local-the-command-does-not-fit = Команда не годиться
+# $max (Number): the longest name, in bytes
+pc-local-a-profile-s-name-is-too = Назва профілю задовга: щонайбільше { $max } { $max ->
+    [one] байт
+    [few] байти
+   *[many] байтів
+}
+# $why: what the encoder of the command said
+pc-local-the-command-does-not-fit = Команда не годиться: { $why }
 pc-local-it-did-not-work = Не вдалося
 pc-local-no-headset-is-connected = Шолом не підключено
 pc-local-commands-from-the-pc-go-to = Команди з ПК виконує лише головний шолом, а підключено гостя
@@ -194,14 +307,15 @@ pc-local-the-headset-microphone-is-switched = Мікрофон шолома вм
 pc-local-monitors-are-placed-while-they-are = Монітори розставляються, поки вони є на стільниці
 pc-local-the-headset-s-volume-is-changed = Гучність шолома змінюється, поки він підключений
 pc-local-this-headset-s-volume-is-not = Гучність цього шолома з ПК не змінюється: лише його кнопками
-pc-local-no-paired-headset = Немає сполученого шолома
+# $which: the key or name that was asked for
+pc-local-no-paired-headset = Немає сполученого шолома: { $which }
 pc-local-several-headsets-have-this-name-give = Так названо кілька шоломів: назвіть ключем
 pc-local-access-line-mistyped = Рядок access цього шолома в settings.txt має помилку: спершу виправте його
 pc-local-the-headset-s-system-does-not = Система шолома не дозволяє записувати мікрофон
-pc-local-process = процес
-pc-local-prostir-is-already-running = Prostir уже працює
-pc-local-but-not-on-this-session-bus = , але не на цій сеансовій шині: його вікно відкривається з сеансу, де його запущено
-pc-local-this-prostir-was-started-by-another = цей Prostir запустив інший, який не знайшов запущеного: цей не запускає ще один
+# $pid (Number): the program's process number
+pc-local-prostir-is-already-running-pid = Prostir уже працює (процес { $pid }), але не на цій сеансовій шині: його вікно відкривається з сеансу, де його запущено
+pc-local-prostir-is-already-running = Prostir уже працює, але не на цій сеансовій шині: його вікно відкривається з сеансу, де його запущено
+pc-local-this-prostir-was-started-by-another = Цей Prostir запустив інший, який не знайшов запущеного: цей не запускає ще один
 pc-local-the-headset-does-not-show-its-arrangement = Шолом не показує свою розстановку на ПК
 pc-local-give-both-angles-or-neither = Вкажіть обидва кути, убік і вгору, або жодного
 pc-local-an-angle-is-out-of-range = Кут убік має бути в межах 180 градусів в обидва боки, кут угору чи вниз у межах 90
@@ -209,30 +323,33 @@ pc-local-a-length-is-a-number-of-metres = Відстань і ширина: чи
 pc-local-give-the-angles-a-distance-or-a-width = Нічого міняти: вкажіть кути, відстань або ширину
 pc-local-the-arrangement-is-not-the-one-this-went-by = Розстановка вже не та, за якою зроблено запит
 pc-local-the-distance-is-outside-what-the-headset-allows = Відстань поза межами, які дозволяє шолом
+pc-local-no-monitors-yet = На ПК ще немає моніторів
+pc-local-volume-0-to-100 = Гучність: число від 0 до 100
 
 ## src/pairing.rs
 
 pc-pairing-wrong-pairing-codes = Неправильні коди сполучення
 pc-pairing-someone-typed-wrong-codes-several = Хтось кілька разів ввів неправильний код. Нові спроби тепер чекають.
-pc-pairing-too-many-wrong-codes-try-again = Забагато неправильних кодів. Спробуйте за
-pc-pairing-min = хв.
+# $n (Number): minutes
+pc-pairing-too-many-wrong-codes-try-again = Забагато неправильних кодів. Спробуйте за { $n } хв.
 pc-pairing-another-headset-is-pairing-with-this = Інший шолом саме сполучається з цим ПК. Спробуйте за хвилину.
 pc-pairing-no-code-was-typed-on-the = На ПК код не введено
 pc-pairing-the-pc-has-no-dialog-for = На ПК немає вікна для коду. Виберіть «Навпаки: код на ноутбуці, ввести тут».
 pc-pairing-headset = Шолом
 pc-pairing-headset-paired = Шолом сполучено
-pc-pairing-can-connect-now = тепер може підключатися.
+# $name: the headset's name
+pc-pairing-can-connect-now = { $name } тепер може підключатися.
 pc-pairing-pairing-a-headset = Сполучення шолома
-pc-pairing-type-this-code-in-the-headset = Введіть у шоломі код
-pc-pairing-older = старіша
+pc-pairing-type-this-code-in-the-headset = Введіть у шоломі код { $code }
 pc-pairing-update-prostir-on-the-pc = Оновіть Prostir на ПК
-pc-pairing-the-headset-app-is-newer = Застосунок у шоломі новіший:
-pc-pairing-the-pc-has = а на ПК
+# $headset, $pc: the versions of the app in the headset and on the PC
+pc-pairing-the-headset-app-is-newer = Застосунок у шоломі новіший: { $headset }, а на ПК { $pc }. prostir.ishawyha.dev
 pc-pairing-update-prostir-in-the-headset = Оновіть Prostir у шоломі
-pc-pairing-the-headset-app-is-older = Застосунок у шоломі старіший:
+pc-pairing-the-headset-app-is-older = Застосунок у шоломі старіший: { $headset }, а на ПК { $pc }.
+# $pc: the version on the PC; the headset did not say its own
+pc-pairing-the-headset-app-is-older-unknown = Застосунок у шоломі старіший. На ПК { $pc }.
 pc-pairing-the-headset-and-pc-builds-are = Збірки шолома й ПК з різних версій гілки
-pc-pairing-the-headset-has = У шоломі
-pc-pairing-update-both = Оновіть обидві.
+pc-pairing-the-headset-has = У шоломі { $headset }, а на ПК { $pc }. Оновіть обидві.
 
 ## src/sessions.rs
 
@@ -241,7 +358,8 @@ pc-sessions-another-headset-is-already-connected = До ПК уже підклю
 
 ## src/session/mod.rs
 
-pc-session-headset-battery = Заряд шолома:
+# $percent (Number): 0 to 100
+pc-session-headset-battery = Заряд шолома: { $percent }%.
 pc-session-the-headset-battery-is-low = Шолом скоро розрядиться
 pc-session-the-headset-takes-no-commands = Шолом не виконує команд
 pc-session-the-headset-does-not-answer = Шолом не відповідає
@@ -271,7 +389,8 @@ pc-wake-to-pair-it-choose-pair-a = Щоб сполучити, виберіть �
 pc-errors-the-pc-cannot-do-this = ПК цього не вміє
 pc-errors-this-headset-is-not-allowed-to = Цьому шолому це не дозволено
 pc-errors-no-such-display = Такого екрана немає
-pc-errors-the-pc-does-not-make-a = ПК не створює монітор
+# $w, $h (Number): the size in pixels, $scale (Number): the scale in percent
+pc-errors-the-pc-does-not-make-a = ПК не створює монітор { $w }x{ $h } { $scale }%
 pc-errors-the-last-monitor-cannot-be-removed = Останній монітор прибрати не можна
 pc-errors-no-active-window-on-the-pc = Немає активного вікна на ПК
 pc-errors-the-pc-s-desktop-did-not = Стільниця ПК цього не зробила
@@ -288,12 +407,15 @@ pc-displays-arrange-the-order-does-not-match-the = Порядок не збіг�
 
 ## src/displays/encoding.rs
 
-pc-displays-encoding-more = ще
-pc-displays-encoding-is-larger-than-the-headset-decodes = більше, ніж шолом декодує в
+# $n (Number): how many more displays have a note
+pc-displays-encoding-more = (+{ $n } ще)
+# $w, $h (Number): the picture's size in pixels, $codec: the codec's name
+pc-displays-encoding-is-larger-than-the-headset-decodes = { $w }x{ $h }: більше, ніж шолом декодує в { $codec }
 
 ## src/displays/parts.rs
 
-pc-displays-parts-more-streams-than-the-headset-takes = більше потоків, ніж шолом бере
+# $n (Number): how many it takes
+pc-displays-parts-more-streams-than-the-headset-takes = більше потоків, ніж шолом бере ({ $n })
 
 ## src/displays/sound.rs
 
@@ -301,12 +423,28 @@ pc-displays-sound-the-microphone-is-not-ready-yet = Мікрофон ще не �
 
 ## src/encoder/choice.rs
 
-pc-encoder-choice-already-has = уже відкрито
-pc-encoder-choice-sessions-open-the-most-it-opens = сеансів, більше не відкривається
-pc-encoder-choice-did-not-start = не запустився
+# $encoder: the encoder's name, $max (Number): the sessions it opens at most
+pc-encoder-choice-already-has = { $encoder }: уже відкрито { $max } { $max ->
+    [one] сеанс
+    [few] сеанси
+   *[many] сеансів
+}, більше не відкривається
+# $encoder: the encoder's name, $why: what it said
+pc-encoder-choice-did-not-start = { $encoder }: не запустився: { $why }
 pc-encoder-cannot-turn-over = ця відеокарта не може перевернути картинку для шолома
-pc-encoder-choice-encoding-on-the-cpu = кодування процесором
-pc-encoder-choice-frames-go-through-the-cpu = кадри йдуть через процесор
+# What a display's encoder is, when it is not the best for it.
+# $encoder: its name, with the codec; $cpu, $copies, $reasons: yes or no
+# $why: the encoders passed over and why, separated by semicolons
+pc-encoder-note = { $encoder }{ $cpu ->
+    [yes] , кодування процесором
+   *[no] { "" }
+}{ $copies ->
+    [yes] , кадри йдуть через процесор
+   *[no] { "" }
+}{ $reasons ->
+    [yes] { " " }({ $why })
+   *[no] { "" }
+}
 
 ## src/encoder/probe.rs
 
@@ -314,21 +452,31 @@ pc-encoder-probe-no-video-encoder-on-the-pc = На ПК немає відеок�
 
 ## src/worker/run/encoders.rs
 
-pc-worker-run-encoders-encoders-do-not-respond-no-more = кодувальників не відповідають: нових не запускаю
-pc-worker-run-encoders-did-not-respond-times = не відповідав разів:
+# $n (Number): how many
+pc-worker-run-encoders-encoders-do-not-respond-no-more = { $n ->
+    [one] { $n } кодувальник не відповідає: нових не запускаю
+    [few] { $n } кодувальники не відповідають: нових не запускаю
+   *[many] { $n } кодувальників не відповідають: нових не запускаю
+}
+# $n (Number): how many times
+pc-worker-run-encoders-did-not-respond-times = не відповідав { $n } { $n ->
+    [one] раз
+    [few] рази
+   *[many] разів
+}
 pc-worker-run-encoders-the-source-of-the-frames-fails = джерело кадрів не працює
 pc-worker-run-encoders-no-encoder-for-this-output = немає кодувальника для цього виходу
-pc-worker-run-encoders-another-program-keeps-changing-the = Інша програма раз у раз змінює розмір монітора
-pc-worker-run-encoders-share-an-app-window-in-it = Покажіть у ній вікно програми замість монітора, а тоді зніміть і знову вдягніть шолом.
+# $number (Number): the monitor's number
+pc-worker-run-encoders-another-program-keeps-changing-the = Інша програма раз у раз змінює розмір монітора { $number }. Покажіть у ній вікно програми замість монітора, а тоді зніміть і знову вдягніть шолом.
 pc-worker-run-encoders-monitor-size = Розмір монітора
-pc-worker-run-encoders-kept = лишився
-pc-worker-run-encoders-did-not-start = не запустився
+# $used, $asked: codec names, like H.264 and HEVC
+pc-worker-run-encoders-kept = лишився { $used }: { $asked } не запустився
 
 ## src/worker/run/outputs.rs
 
 pc-worker-run-outputs-its-output-on-the-desktop-is = його вихід на стільниці зник
-pc-worker-run-outputs-a-screen-sharing-program-changed-the = Програма, що показує екран, змінила розмір монітора
-pc-worker-run-outputs-its-size-is-back-but-the = Розмір повернено, але показ може стрибати. Щоб цього не було, показуйте вікно програми, а не монітор.
+# $number (Number): the monitor's number
+pc-worker-run-outputs-a-screen-sharing-program-changed-the = Програма, що показує екран, змінила розмір монітора { $number }. Розмір повернено, але показ може стрибати. Щоб цього не було, показуйте вікно програми, а не монітор.
 pc-worker-run-outputs-screen-sharing = Показ екрана
 
 ## src/worker/run/tests.rs

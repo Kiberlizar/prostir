@@ -342,12 +342,28 @@ impl Strings {
     /// has it (the primary one, else English); empty for a text that is whole without
     /// them. For a check that the texts shown without arguments are sound.
     pub fn errors_without_args(&self, id: &str) -> Vec<String> {
+        self.errors(id, &[])
+    }
+
+    /// What Fluent reports when `id` is rendered with `args`, in the language that has
+    /// it (the primary one, else English); empty for a text that comes out whole.
+    pub fn errors(&self, id: &str, args: &[(&str, Arg)]) -> Vec<String> {
+        let args = (!args.is_empty()).then(|| {
+            let mut a = FluentArgs::new();
+            for (k, v) in args {
+                match v {
+                    Arg::Text(s) => a.set(*k, FluentValue::from(s.clone())),
+                    Arg::Number(n) => a.set(*k, FluentValue::from(*n)),
+                }
+            }
+            a
+        });
         for bundle in self.primary.iter().chain(std::iter::once(&self.fallback)) {
             let Some(pattern) = bundle.get_message(id).and_then(|m| m.value()) else {
                 continue;
             };
             let mut errors = Vec::new();
-            bundle.format_pattern(pattern, None, &mut errors);
+            bundle.format_pattern(pattern, args.as_ref(), &mut errors);
             return errors.iter().map(ToString::to_string).collect();
         }
         vec![format!("{id}: no such message")]
@@ -423,6 +439,19 @@ pub fn data_dirs(domain: &str) -> Vec<PathBuf> {
 pub fn system_language(available: &[&str]) -> String {
     let vars = ["LANGUAGE", "LC_ALL", "LC_MESSAGES", "LANG"].map(|v| std::env::var(v).ok());
     pick_language(&vars, available)
+}
+
+/// The language a program shows, in the one order every program of Prostir follows (the
+/// settings window, the tray and the notices of the PC app): the one `chosen` in the
+/// settings window, if there is a file for it; else the `desktop`'s, if given and there
+/// is a file for it; else the one the desktop's locale names ([`system_language`]);
+/// else English.
+pub fn choose_language(chosen: Option<&str>, desktop: Option<&str>, available: &[&str]) -> String {
+    let known = |c: &&str| available.contains(c);
+    chosen
+        .filter(known)
+        .or_else(|| desktop.filter(known))
+        .map_or_else(|| system_language(available), str::to_owned)
 }
 
 fn pick_language(vars: &[Option<String>], available: &[&str]) -> String {
@@ -774,6 +803,18 @@ mod tests {
             pick_language(&[None, None, None, None], &["en", "uk"]),
             "en"
         );
+    }
+
+    #[test]
+    fn the_chosen_language_comes_before_the_desktops() {
+        let langs = ["en", "uk", "pl"];
+        assert_eq!(choose_language(Some("pl"), Some("uk"), &langs), "pl");
+        // No file for the choice: the desktop's language the program was given.
+        assert_eq!(choose_language(Some("de"), Some("uk"), &langs), "uk");
+        assert_eq!(choose_language(None, Some("uk"), &langs), "uk");
+        // Neither: the environment's, which is English for no match.
+        assert_eq!(choose_language(Some("de"), Some("fr"), &["en"]), "en");
+        assert_eq!(choose_language(None, None, &["en"]), "en");
     }
 
     #[test]

@@ -849,15 +849,11 @@ impl eframe::App for App {
     }
 }
 
-/// The language chosen in the window, else the desktop's, among those there are.
+/// The language chosen in the window, else the desktop's, among those there are: the
+/// order the PC app's tray and notices follow too (`prostir_lang::choose_language`).
 fn pick_language(desktop: Option<&str>, look: &WindowLook, langs: &[Language]) -> String {
     let codes: Vec<&str> = langs.iter().map(|l| l.code.as_str()).collect();
-    let known = |c: &String| codes.contains(&c.as_str());
-    look.language
-        .clone()
-        .filter(known)
-        .or_else(|| desktop.map(str::to_owned).filter(known))
-        .unwrap_or_else(|| prostir_lang::system_language(&codes))
+    prostir_lang::choose_language(look.language.as_deref(), desktop, &codes)
 }
 
 /// egui's own look from the theme, for what egui draws itself (scroll bars, text

@@ -228,10 +228,15 @@ impl MonitorSpec {
             || !(0.5..=4.0).contains(&self.scale)
         {
             bail!(
-                "monitor {}x{}@{} is out of range",
-                self.width,
-                self.height,
-                self.scale
+                "{}",
+                crate::i18n::f(
+                    "pc-spec-out-of-range",
+                    &[
+                        ("w", self.width.into()),
+                        ("h", self.height.into()),
+                        ("scale", self.scale.into())
+                    ]
+                )
             );
         }
         Ok(())
@@ -246,14 +251,23 @@ impl std::str::FromStr for MonitorSpec {
         let (size, scale) = match s.split_once('@') {
             Some((a, b)) => (
                 a,
-                whole_percent(b.parse::<f64>().map_err(|e| format!("bad scale: {e}"))?),
+                whole_percent(
+                    b.parse::<f64>()
+                        .map_err(|_| crate::i18n::f("pc-spec-bad-scale", &[("word", b.into())]))?,
+                ),
             ),
             None => (s, 1.0),
         };
-        let (w, h) = size.split_once(['x', 'X']).ok_or("expected WIDTHxHEIGHT")?;
+        let (w, h) = size
+            .split_once(['x', 'X'])
+            .ok_or_else(|| crate::i18n::t("pc-spec-expected").to_owned())?;
         let spec = MonitorSpec {
-            width: w.parse().map_err(|e| format!("bad width: {e}"))?,
-            height: h.parse().map_err(|e| format!("bad height: {e}"))?,
+            width: w
+                .parse()
+                .map_err(|_| crate::i18n::f("pc-spec-bad-width", &[("word", w.into())]))?,
+            height: h
+                .parse()
+                .map_err(|_| crate::i18n::f("pc-spec-bad-height", &[("word", h.into())]))?,
             scale,
         };
         spec.validate().map_err(|e| e.to_string())?;

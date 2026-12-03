@@ -160,8 +160,11 @@ impl Worker {
         let behind = self.behind.total();
         if behind >= BEHIND_AT_MOST {
             bail!(
-                "{behind} {}",
-                t("pc-worker-run-encoders-encoders-do-not-respond-no-more")
+                "{}",
+                crate::i18n::f(
+                    "pc-worker-run-encoders-encoders-do-not-respond-no-more",
+                    &[("n", behind.into())]
+                )
             );
         }
         // A window panel keeps the pointer in its frames (see `CursorSource`); any other
@@ -198,9 +201,9 @@ impl Worker {
             let kind = (choice.backend, choice.adapter);
             let hangs = self.behind.hangs(kind);
             if hangs >= HANGS_OF_A_KIND {
-                let why = format!(
-                    "{} {hangs}",
-                    t("pc-worker-run-encoders-did-not-respond-times")
+                let why = crate::i18n::f(
+                    "pc-worker-run-encoders-did-not-respond-times",
+                    &[("n", hangs.into())],
                 );
                 tried.push((choice, why));
                 continue;
@@ -317,7 +320,7 @@ impl Worker {
         let mut why: Vec<String> = ranked
             .skipped
             .iter()
-            .map(|((b, _), skip)| format!("{}: {}", b.label(), skip.text()))
+            .map(|((b, _), skip)| skip.text(b.label()))
             .chain(tried.iter().map(|(c, e)| format!("{c}: {e}")))
             .collect();
         if why.is_empty() {
@@ -399,11 +402,9 @@ impl Worker {
                 }
                 SizeAction::GiveUp => {
                     warn!("{name} keeps being resized by another program: leaving it at {w}x{h}");
-                    let body = format!(
-                        "{} {}. {}",
-                        t("pc-worker-run-encoders-another-program-keeps-changing-the"),
-                        number,
-                        t("pc-worker-run-encoders-share-an-app-window-in-it")
+                    let body = crate::i18n::f(
+                        "pc-worker-run-encoders-another-program-keeps-changing-the",
+                        &[("number", number.into())],
                     );
                     dialogs::notify(t("pc-worker-run-encoders-monitor-size"), &body);
                 }
@@ -556,11 +557,8 @@ pub(super) fn restart_due(
 /// start: "kept H.264: HEVC did not start".
 pub(super) fn kept_note(used: Codec, asked: Codec) -> String {
     let name = crate::encoder::codec_label;
-    format!(
-        "{} {}: {} {}",
-        t("pc-worker-run-encoders-kept"),
-        name(used),
-        name(asked),
-        t("pc-worker-run-encoders-did-not-start")
+    crate::i18n::f(
+        "pc-worker-run-encoders-kept",
+        &[("used", name(used).into()), ("asked", name(asked).into())],
     )
 }

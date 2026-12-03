@@ -114,11 +114,18 @@ fn with_state(label: &str, on: bool) -> String {
     let plasma = std::env::var("XDG_CURRENT_DESKTOP").is_ok_and(|d| d.contains("KDE"));
     if plasma {
         label.to_owned()
-    } else if on {
-        format!("{label}: {}", t("pc-tray-on"))
     } else {
-        format!("{label}: {}", t("pc-tray-off"))
+        let state = if on { "on" } else { "off" };
+        crate::i18n::f(
+            "pc-tray-with-state",
+            &[("label", label.into()), ("state", state.into())],
+        )
     }
+}
+
+/// The line that shows the code to type in the headset.
+fn pairing_code_line(code: &str) -> String {
+    crate::i18n::f("pc-tray-pairing-code", &[("code", code.into())])
 }
 
 /// The app icon when installed (see `scripts/install.sh`), otherwise a stock one.
@@ -141,20 +148,20 @@ impl Tray {
     fn status_line(&self) -> String {
         match self.status.connected {
             Some(_) if self.status.paused => t("pc-tray-headset-taken-off-streaming-paused").into(),
-            Some(via) => format!("{} ({via})", t("pc-tray-headset-connected")),
+            Some(via) => crate::i18n::f("pc-tray-headset-connected", &[("via", via.into())]),
             None => t("pc-tray-waiting-for-the-headset").into(),
         }
     }
 
     fn monitors_line(&self) -> String {
-        let mirror = if self.status.mirror {
-            t("pc-tray-a-pc-display-in-the-headset")
+        let id = if self.status.mirror {
+            "pc-tray-virtual-monitors-mirror"
         } else {
-            ""
+            "pc-tray-virtual-monitors"
         };
         match self.status.monitors {
             0 => t("pc-tray-no-virtual-monitors").into(),
-            n => format!("{}: {n}{mirror}", t("pc-tray-virtual-monitors")),
+            n => crate::i18n::f(id, &[("n", n.into())]),
         }
     }
 }
@@ -192,7 +199,7 @@ impl ksni::Tray for Tray {
         ToolTip {
             title: format!("Prostir {}", env!("CARGO_PKG_VERSION")),
             description: match &self.pairing_code {
-                Some(code) => format!("{}: {code}", t("pc-tray-pairing-code")),
+                Some(code) => pairing_code_line(code),
                 None => format!("{}\n{}", self.status_line(), self.monitors_line()),
             },
             ..Default::default()
@@ -214,7 +221,7 @@ impl ksni::Tray for Tray {
         if let Some(code) = &self.pairing_code {
             items.push(
                 StandardItem {
-                    label: format!("{}: {code}", t("pc-tray-pairing-code")),
+                    label: pairing_code_line(code),
                     enabled: false,
                     ..Default::default()
                 }
@@ -253,7 +260,10 @@ impl ksni::Tray for Tray {
         if self.status.others > 0 {
             items.push(
                 StandardItem {
-                    label: format!("{}: {}", t("pc-tray-other-headsets"), self.status.others),
+                    label: crate::i18n::f(
+                        "pc-tray-other-headsets",
+                        &[("n", self.status.others.into())],
+                    ),
                     enabled: false,
                     ..Default::default()
                 }
@@ -303,10 +313,13 @@ impl ksni::Tray for Tray {
         if let Some((percent, charging)) = self.battery {
             items.push(
                 StandardItem {
-                    label: format!(
-                        "{} {percent}%{}",
-                        t("pc-tray-headset-battery"),
-                        if charging { t("pc-tray-charging") } else { "" }
+                    label: crate::i18n::f(
+                        if charging {
+                            "pc-tray-headset-battery-charging"
+                        } else {
+                            "pc-tray-headset-battery"
+                        },
+                        &[("percent", percent.into())],
                     ),
                     enabled: false,
                     ..Default::default()

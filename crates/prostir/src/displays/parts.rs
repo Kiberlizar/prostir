@@ -218,9 +218,9 @@ impl Displays {
                 let streams_here = matches!(state, DisplayState::Running | DisplayState::Starting)
                     && (!s.is_physical() || s.is_shown_physical());
                 let state = if streams_here && streams >= streams_max {
-                    let why = format!(
-                        "{} ({streams_max})",
-                        t("pc-displays-parts-more-streams-than-the-headset-takes")
+                    let why = crate::i18n::f(
+                        "pc-displays-parts-more-streams-than-the-headset-takes",
+                        &[("n", streams_max.into())],
                     );
                     DisplayState::Failed {
                         error: state::ErrorCode::LIMIT,

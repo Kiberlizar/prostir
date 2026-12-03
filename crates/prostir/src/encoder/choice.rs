@@ -23,11 +23,8 @@
 //! wider than its H.264 takes (4096) down, as it always did, which is better than x264
 //! at that size.
 
-use std::fmt::Write as _;
-
 use prostir_proto::Codec;
 
-use crate::i18n::t;
 use crate::platform::{AdapterId, Memory};
 
 /// Which hardware (or the CPU) encodes.
@@ -273,18 +270,23 @@ pub enum Skip {
     Failed { why: String },
 }
 
+/// "VA-API: did not start: why", what an encoder said.
+fn did_not_start(encoder: &str, why: &str) -> String {
+    crate::i18n::f(
+        "pc-encoder-choice-did-not-start",
+        &[("encoder", encoder.into()), ("why", why.into())],
+    )
+}
+
 impl Skip {
-    /// For people: why, after the encoder's name.
-    pub fn text(&self) -> String {
+    /// For people: the encoder `encoder` and why it was passed over.
+    pub fn text(&self, encoder: &str) -> String {
         match self {
-            Self::Limit { max } => format!(
-                "{} {max} {}",
-                t("pc-encoder-choice-already-has"),
-                t("pc-encoder-choice-sessions-open-the-most-it-opens")
+            Self::Limit { max } => crate::i18n::f(
+                "pc-encoder-choice-already-has",
+                &[("encoder", encoder.into()), ("max", (*max).into())],
             ),
-            Self::Failed { why } => {
-                format!("{}: {why}", t("pc-encoder-choice-did-not-start"))
-            }
+            Self::Failed { why } => did_not_start(encoder, why),
         }
     }
 }
@@ -347,6 +349,21 @@ pub fn rank(
     ranked
 }
 
+/// The note of an encoder, with the reasons: one message, in the language now.
+fn encoder_note(encoder: &str, cpu: bool, copies: bool, why: &[String]) -> String {
+    let yes_no = |yes: bool| if yes { "yes" } else { "no" };
+    crate::i18n::f(
+        "pc-encoder-note",
+        &[
+            ("encoder", encoder.into()),
+            ("cpu", yes_no(cpu).into()),
+            ("copies", yes_no(copies).into()),
+            ("reasons", yes_no(!why.is_empty()).into()),
+            ("why", why.join("; ").into()),
+        ],
+    )
+}
+
 /// What to say of `chosen` for an output, for the log, the tray and the local API:
 /// the encoders passed over, those that did not open (`tried`), frames copied through
 /// the CPU on their way to a hardware encoder, and x264 when the graphics card was
@@ -360,35 +377,15 @@ pub fn note(
 ) -> Option<String> {
     let why: Vec<String> = skipped
         .iter()
-        .map(|((b, _), skip)| format!("{}: {}", b.label(), skip.text()))
-        .chain(tried.iter().map(|(c, why)| {
-            format!(
-                "{}: {}: {why}",
-                c.label(),
-                t("pc-encoder-choice-did-not-start")
-            )
-        }))
+        .map(|((b, _), skip)| skip.text(b.label()))
+        .chain(tried.iter().map(|(c, why)| did_not_start(&c.label(), why)))
         .collect();
     let cpu = !chosen.backend.hardware() && !wanted.software;
     let copies = chosen.copies() && chosen.backend.hardware();
     if why.is_empty() && !cpu && !copies {
         return None;
     }
-    let mut text = chosen.label();
-    if cpu {
-        let _ = write!(text, ", {}", t("pc-encoder-choice-encoding-on-the-cpu"));
-    }
-    if copies {
-        let _ = write!(
-            text,
-            ", {}",
-            t("pc-encoder-choice-frames-go-through-the-cpu")
-        );
-    }
-    if !why.is_empty() {
-        let _ = write!(text, " ({})", why.join("; "));
-    }
-    Some(text)
+    Some(encoder_note(&chosen.label(), cpu, copies, &why))
 }
 
 #[cfg(test)]
@@ -535,12 +532,14 @@ mod tests {
         assert_eq!((first.backend, first.codec), (Backend::Nvenc, Codec::H264));
         assert!(first.copies());
         let said = note(&first, wanted, &ranked.skipped, &[]).unwrap();
-        let through = t("pc-encoder-choice-frames-go-through-the-cpu");
-        assert!(said.contains("NVENC") && said.contains(through), "{said}");
+        assert_eq!(said, encoder_note(&first.label(), false, true, &[]));
+        assert!(said.contains("NVENC"), "{said}");
         let cpu = rank_for(&nvidia[1..], Memory::DmaBuf, wanted, &none, &[]);
         let said = note(&cpu.choices[0], wanted, &cpu.skipped, &[]).unwrap();
-        let on_cpu = t("pc-encoder-choice-encoding-on-the-cpu");
-        assert!(said.contains(on_cpu), "{said}");
+        assert_eq!(
+            said,
+            encoder_note(&cpu.choices[0].label(), true, false, &[])
+        );
     }
 
     /// An encoder with as many sessions open as it opens is passed over for the next,
