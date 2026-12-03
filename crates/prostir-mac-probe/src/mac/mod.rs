@@ -21,6 +21,7 @@ mod encode;
 mod input;
 mod modes;
 mod mouse;
+mod mp4;
 mod multi;
 mod network;
 mod permissions;
@@ -51,16 +52,19 @@ use report::{Found, Outcome};
 /// Most need a few seconds; the ones below make several displays, encode for a while
 /// or wait for the user.
 const CHECK_TIMEOUT: Duration = Duration::from_secs(15);
-/// Four encoders for six seconds in all, after making a display.
-const ENCODE_TIMEOUT: Duration = Duration::from_secs(30);
-/// Three displays to appear and to go.
-const DISPLAYS_TIMEOUT: Duration = Duration::from_secs(25);
+/// Six encoders, up to twice their eight seconds of feeding if each frame is held
+/// until it is out, a few frames one at a time each, after making a display.
+const ENCODE_TIMEOUT: Duration = Duration::from_secs(45);
+/// Three displays to appear (the 4K one up to 8 s), their modes read (up to 2 s each)
+/// and the displays to go.
+const DISPLAYS_TIMEOUT: Duration = Duration::from_secs(40);
 /// In the app, up to 10 s of retries while macOS asks for Local Network access.
 const NETWORK_TIMEOUT: Duration = Duration::from_secs(20);
 /// Three displays made, captured and encoded at once.
 const MULTI_TIMEOUT: Duration = Duration::from_secs(40);
-/// Four displays made, one of them changed, each waited for.
-const MODES_TIMEOUT: Duration = Duration::from_secs(25);
+/// Four displays made, one of them changed, each waited for, their modes read (up to
+/// 2 s each).
+const MODES_TIMEOUT: Duration = Duration::from_secs(35);
 /// One display moved twice.
 const POSITION_TIMEOUT: Duration = Duration::from_secs(15);
 /// Two phases of capture, idle and with the pointer moving.

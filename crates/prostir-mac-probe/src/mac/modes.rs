@@ -12,7 +12,7 @@ use objc2_core_graphics::{
 
 use super::Ctx;
 use super::report::Outcome;
-use super::system::{active_displays, mode_text};
+use super::system::{active_displays, mode_text, wait_mode};
 use super::vdisplay::{Spec, VirtualDisplay};
 
 /// How long a changed display may take to show its new mode.
@@ -38,6 +38,7 @@ fn try_spec(out: &Outcome, label: &str, spec: Spec, want: (usize, usize, f64)) -
             return false;
         }
     };
+    wait_mode(display.id);
     let ok = current(display.id)
         .is_some_and(|(w, h, hz)| w == want.0 && h == want.1 && (hz - want.2).abs() < 1.0);
     out.check(label, ok, format!("in use: {}", mode_text(display.id)));
