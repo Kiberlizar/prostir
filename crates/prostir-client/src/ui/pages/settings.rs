@@ -259,16 +259,16 @@ fn settings_page(
             }
         }
         Section::Help => {
-            hints(l, items, cx, ctop + 10.0);
+            let y = hints(l, items, cx, cw, ctop + 10.0, wrap);
             items.push(button(
-                rect(cx, ctop + 170.0, 300.0, 50.0),
+                rect(cx, y + 40.0, 300.0, 50.0),
                 l.t("headset-help-show-tips"),
                 Style::Normal,
                 Some(Action::ShowTips),
             ));
             items.push(text(
                 cx,
-                ctop + 270.0,
+                y + 140.0,
                 19.0,
                 false,
                 MUTED,

@@ -1241,3 +1241,144 @@ fn a_hand_that_touched_keeps_the_pointer_while_near() {
         "moved before the hand went back: {journal:#?}"
     );
 }
+
+/// A hand typing (palm down on the keyboard) rests: its ray moves no mouse, and it is
+/// drawn short and faded, so it does not look like a pointer. Raised to point, the
+/// ray is whole again; with step 8's modes off it never rests.
+#[test]
+fn a_resting_hand_shows_its_ray_faded() {
+    let mut s = Script::new();
+    s.monitors(Take::Hold);
+    typing(&mut s, ON_KEYS, 20, 0);
+    let typed = s.frames.len();
+    typing(&mut s, [ON_KEYS[0], ON_KEYS[1] + Vec3::Y * 0.45], 20, 0);
+    let seen = watch(&s, |h| (h.ray_rests(1), h.ray(1).map(|(_, l)| l)));
+    for (i, &(rests, length)) in seen.iter().enumerate() {
+        let typing = i < typed;
+        assert_eq!(rests, typing, "frame {i}");
+        let length = length.expect("a ray");
+        if typing {
+            assert!(length <= 0.25, "frame {i}: {length}");
+        } else {
+            assert!(length > 1.0, "frame {i}: {length}");
+        }
+    }
+    s.modes = Modes::default();
+    assert!(
+        watch(&s, |h| h.ray_rests(1)).iter().all(|&r| !r),
+        "modes off"
+    );
+}
+
+/// The keyboard window raised to a standing desk, just below the hands (palms 30 cm
+/// below the eyes, too high to rest by that alone): over it the hands rest; with the
+/// window turned off (its place kept) they point, and the mouse goes.
+#[test]
+fn the_rest_over_the_keyboard_window_is_only_where_it_shows() {
+    let palms = ON_KEYS.map(|p| Vec3::new(p.x, HEAD.y - 0.3, p.z));
+    let mut s = Script::new();
+    s.monitors(Take::Hold);
+    typing(&mut s, palms, 30, 0);
+    let play = |shown: bool| {
+        play_with(&s, |i, _, stage| {
+            if i == 0 {
+                let k = stage
+                    .pieces
+                    .iter_mut()
+                    .find(|p| p.thing == Thing::Keyboard)
+                    .expect("the keyboard window");
+                k.place.position.y = HEAD.y - 0.4;
+                stage.keyboard_hidden = !shown;
+            }
+        })
+    };
+    let moved = |journal: &[String]| journal.iter().any(|l| l.contains("mouse"));
+    let over = play(true);
+    assert!(!moved(&over), "{over:#?}");
+    let none = play(false);
+    assert!(moved(&none), "{none:#?}");
+}
+
+/// A pinch dragging from monitor 1 across to monitor 2 of the same PC: the pointer
+/// goes on onto it, as a mouse crosses to the next screen, and lets go there. Monitor
+/// 2 another PC's: the pointer stays on monitor 1 and lets go there.
+#[test]
+fn a_drag_crosses_onto_a_monitor_of_the_same_pc_only() {
+    let palm = Vec3::new(0.0, 1.3, -0.3);
+    let mut s = Script::new();
+    s.monitors(Take::Hold).pose(1, palm, Pose::Open);
+    s.ray_from(1, palm, monitor(1))
+        .frames(3)
+        .select(1, 1.0)
+        .frames(3);
+    for i in 1..=30 {
+        let aim = monitor(1).lerp(monitor(2), i as f32 / 30.0);
+        s.ray_from(1, palm, aim).frames(1);
+    }
+    s.frames(3).select(1, 0.0).frames(3);
+
+    let same = play_with(&s, |_, _, _| {});
+    let text = same.join("\n");
+    assert!(text.contains("left down display 1"), "{text}");
+    assert!(text.contains("mouse display 2"), "{text}");
+    assert!(text.contains("left up display 2"), "{text}");
+
+    let other = DisplayKey::new(PcId([8; 8]), DisplayId(9));
+    let apart = play_with(&s, |i, _, stage| {
+        if i == 0 {
+            for p in &mut stage.pieces {
+                if p.thing == Thing::Display(display(2)) {
+                    p.thing = Thing::Display(other);
+                }
+            }
+        }
+    });
+    let text = apart.join("\n");
+    let up = apart
+        .iter()
+        .position(|l| l.contains("left up"))
+        .expect("let go");
+    assert!(apart[up].contains("display 1"), "{text}");
+    assert!(
+        apart[..up].iter().all(|l| !l.contains("display 9")),
+        "{text}"
+    );
+}
+
+/// A pinch dragging from monitor 1 across to a window panel of the same PC: the
+/// pointer stays on monitor 1 and lets go there (a window panel shows one window, not
+/// a screen the mouse goes on to).
+#[test]
+fn a_drag_does_not_cross_onto_a_window_panel() {
+    let palm = Vec3::new(0.0, 1.3, -0.3);
+    let mut s = Script::new();
+    s.monitors(Take::Hold).pose(1, palm, Pose::Open);
+    s.ray_from(1, palm, monitor(1))
+        .frames(3)
+        .select(1, 1.0)
+        .frames(3);
+    for i in 1..=30 {
+        let aim = monitor(1).lerp(monitor(2), i as f32 / 30.0);
+        s.ray_from(1, palm, aim).frames(1);
+    }
+    s.frames(3).select(1, 0.0).frames(3);
+    let journal = play_with(&s, |i, _, stage| {
+        if i == 0 {
+            for p in &mut stage.pieces {
+                if p.thing == Thing::Display(display(2)) {
+                    p.window = true;
+                }
+            }
+        }
+    });
+    let text = journal.join("\n");
+    let up = journal
+        .iter()
+        .position(|l| l.contains("left up"))
+        .expect("let go");
+    assert!(journal[up].contains("display 1"), "{text}");
+    assert!(
+        journal[..up].iter().all(|l| !l.contains("display 2")),
+        "{text}"
+    );
+}

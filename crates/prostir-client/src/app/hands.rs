@@ -95,6 +95,10 @@ impl Scene for Model {
         self.world.place(thing)
     }
 
+    fn keyboard_window(&self) -> Option<Placement> {
+        Model::keyboard_window(self)
+    }
+
     fn holds(&self, thing: Thing) -> bool {
         self.world.holds(thing)
     }

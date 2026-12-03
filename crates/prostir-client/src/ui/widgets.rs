@@ -51,17 +51,32 @@ pub(super) fn pager(
     ));
 }
 
-/// A row with a title, a muted note and one button on the right.
-pub(super) fn hints(l: &Texts, items: &mut Vec<Item>, lx: f32, mut y: f32) {
-    for line in [
+/// The hints of Help, each wrapped to `w` (by `wrap`: text, size, width) from `y`
+/// down: where the next would go.
+pub(super) fn hints(
+    l: &Texts,
+    items: &mut Vec<Item>,
+    lx: f32,
+    w: f32,
+    mut y: f32,
+    wrap: &dyn Fn(&str, f32, f32) -> Vec<String>,
+) -> f32 {
+    for hint in [
         l.t("headset-hint-finger"),
         l.t("headset-hint-hand"),
+        l.t("headset-hint-rest"),
         l.t("headset-hint-controller"),
         l.t("headset-hint-stick"),
     ] {
-        items.push(text(lx, y, 19.0, false, MUTED, line));
+        for (k, line) in wrap(hint, 19.0, w).iter().enumerate() {
+            if k > 0 {
+                y += 24.0;
+            }
+            items.push(text(lx, y, 19.0, false, MUTED, line));
+        }
         y += 30.0;
     }
+    y
 }
 
 /// A titled group of buttons where one option is selected:

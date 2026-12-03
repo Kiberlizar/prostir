@@ -186,6 +186,10 @@ pub trait Scene {
     fn wrist(&self) -> Option<Placement>;
     /// Where `thing` goes now, for a hand to move it from.
     fn place(&self, thing: Thing) -> Option<Placement>;
+    /// Where the keyboard window is, while it shows (`None`: it does not).
+    fn keyboard_window(&self) -> Option<Placement> {
+        None
+    }
     /// `thing` is in a hand, as the room sees it.
     fn holds(&self, thing: Thing) -> bool;
     /// The monitor resized with both hands, as the room sees it.

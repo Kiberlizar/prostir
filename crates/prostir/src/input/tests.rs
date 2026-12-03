@@ -586,3 +586,67 @@ fn a_finger_lifted_on_a_display_gone_is_cancelled_where_it_was() {
     run.event(touch(TouchPhase::Up, None), now);
     assert!(told(&o).is_empty());
 }
+
+/// A button held down while the mouse goes onto the next output (a window dragged to
+/// another monitor of the PC, as a real mouse carries it): the move goes there, the
+/// button stays down and is let go where the mouse is.
+#[test]
+fn a_held_button_crosses_onto_the_next_output() {
+    let o = opener(false, false);
+    let mut run = opened(&o);
+    let (left, right) = (
+        DeskRect {
+            x: 0,
+            y: 0,
+            w: 640,
+            h: 360,
+        },
+        DeskRect {
+            x: 640,
+            y: 0,
+            w: 640,
+            h: 360,
+        },
+    );
+    let desk = DeskRect {
+        x: 0,
+        y: 0,
+        w: 1280,
+        h: 360,
+    };
+    let spot = |output: &str, rect: DeskRect, x: f64| Spot {
+        output: OutputKey::new(output),
+        rect,
+        desk,
+        open: crate::platform::Sides::default(),
+        x,
+        y: 10.0,
+    };
+    let now = Instant::now();
+    let button = |at: Spot, down: bool| Ev::Button {
+        from: 1,
+        at: Some(at),
+        button: MouseButton::Left,
+        down,
+    };
+    run.event(button(spot("Fake-1", left, 600.0), true), now);
+    run.event(
+        Ev::To {
+            from: 1,
+            at: spot("Fake-2", right, 700.0),
+        },
+        now,
+    );
+    assert!(run.held.any(), "still held");
+    run.event(button(spot("Fake-2", right, 700.0), false), now);
+    assert_eq!(
+        told(&o),
+        [
+            "to 600,10",
+            "Left down",
+            "to 700,10",
+            "to 700,10",
+            "Left up"
+        ]
+    );
+}
