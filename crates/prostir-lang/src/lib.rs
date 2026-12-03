@@ -425,6 +425,19 @@ pub fn system_language(available: &[&str]) -> String {
     pick_language(&vars, available)
 }
 
+/// The language a program shows, in the one order every program of Prostir follows (the
+/// settings window, the tray and the notices of the PC app): the one `chosen` in the
+/// settings window, if there is a file for it; else the `desktop`'s, if given and there
+/// is a file for it; else the one the desktop's locale names ([`system_language`]);
+/// else English.
+pub fn choose_language(chosen: Option<&str>, desktop: Option<&str>, available: &[&str]) -> String {
+    let known = |c: &&str| available.contains(c);
+    chosen
+        .filter(known)
+        .or_else(|| desktop.filter(known))
+        .map_or_else(|| system_language(available), str::to_owned)
+}
+
 fn pick_language(vars: &[Option<String>], available: &[&str]) -> String {
     let wanted: Vec<&str> = match vars.iter().flatten().find(|s| !s.is_empty()) {
         Some(s) => s.split(':').collect(),
@@ -774,6 +787,18 @@ mod tests {
             pick_language(&[None, None, None, None], &["en", "uk"]),
             "en"
         );
+    }
+
+    #[test]
+    fn the_chosen_language_comes_before_the_desktops() {
+        let langs = ["en", "uk", "pl"];
+        assert_eq!(choose_language(Some("pl"), Some("uk"), &langs), "pl");
+        // No file for the choice: the desktop's language the program was given.
+        assert_eq!(choose_language(Some("de"), Some("uk"), &langs), "uk");
+        assert_eq!(choose_language(None, Some("uk"), &langs), "uk");
+        // Neither: the environment's, which is English for no match.
+        assert_eq!(choose_language(Some("de"), Some("fr"), &["en"]), "en");
+        assert_eq!(choose_language(None, None, &["en"]), "en");
     }
 
     #[test]

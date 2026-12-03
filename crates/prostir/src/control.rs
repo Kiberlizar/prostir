@@ -62,6 +62,13 @@ impl Control {
             desktop_unusable,
             input_ask: self.input_ask.clone(),
         };
+        let wanted = store.wanted();
+        // The language chosen in the settings window, from now on in the tray and the
+        // notices; the menu is built anew in it, which the tray does for any change it
+        // is told of.
+        if i18n::follow_window(wanted.window.language.as_deref()) {
+            self.shown_settings = None;
+        }
         if self.shown.as_ref() != Some(&status) {
             tray::set_status(self.tray.as_ref(), status.clone());
             self.shown = Some(status);
@@ -70,7 +77,6 @@ impl Control {
             tray::set_battery(self.tray.as_ref(), headset.battery);
             self.shown_battery = Some(headset.battery);
         }
-        let wanted = store.wanted();
         let counting = wanted.count == prostir_api::Counting::Yes;
         let settings = (wanted.bitrate, wanted.clear_text(), counting);
         if self.shown_settings != Some(settings) {
