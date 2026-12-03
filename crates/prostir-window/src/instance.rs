@@ -91,6 +91,8 @@ impl Presented {
 #[cfg(unix)]
 struct Window {
     presented: Presented,
+    /// The name it owns.
+    name: String,
 }
 
 #[cfg(unix)]
@@ -103,9 +105,14 @@ impl Window {
         self.presented.ask(activation_token);
     }
 
-    /// Closes the window: Prostir quits, and the window goes with it.
-    fn close(&self) {
+    /// Closes the window: Prostir quits, and the window goes with it. Its name goes at
+    /// once, so a window opened meanwhile (Prostir started again) is a new one, not
+    /// this one that is closing.
+    async fn close(&self, #[zbus(connection)] conn: &zbus::Connection) {
         self.presented.close();
+        if let Err(e) = conn.release_name(self.name.as_str()).await {
+            log::warn!("could not let go of {}: {e}", self.name);
+        }
     }
 }
 
@@ -125,6 +132,7 @@ pub fn claim(conn: &Connection, name: &str) -> zbus::Result<Start> {
         PATH,
         Window {
             presented: presented.clone(),
+            name: name.to_owned(),
         },
     )?;
     // zbus reports a name someone else has as an error rather than as `Exists`.
@@ -189,5 +197,8 @@ mod tests {
         assert!(closed.try_recv().is_err());
         // Coming forward is no closing.
         assert!(!presented.take());
+        // The name went with the closing: a window opened now is a new one.
+        let next = crate::dbus::tests::connect(&bus);
+        assert!(matches!(claim(&next, NAME).unwrap(), Start::First(_)));
     }
 }

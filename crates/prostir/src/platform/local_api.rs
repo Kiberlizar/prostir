@@ -59,12 +59,13 @@ pub struct Service {
 
 impl Service {
     /// Leaves the bus once every reply given so far went out (`quit` is answered
-    /// too), a second at most; requests from now on are told Prostir is quitting. The
-    /// settings window is asked to close: it goes with Prostir.
-    pub fn finish(self) {
+    /// too), a second at most; requests from now on are told Prostir is quitting.
+    /// `for_good`: Prostir quits (not to be started again), and the settings window is
+    /// asked to close with it.
+    pub fn finish(self, for_good: bool) {
         let shared = &self.shared;
         shared.quitting.store(true, Ordering::Release);
-        if let Some(bus) = shared.bus() {
+        if for_good && let Some(bus) = shared.bus() {
             close_the_window(&bus);
         }
         let (tx, rx) = std::sync::mpsc::channel();

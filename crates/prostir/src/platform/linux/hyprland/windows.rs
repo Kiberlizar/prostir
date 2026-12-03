@@ -176,10 +176,18 @@ fn fullscreen(v: Option<&Value>) -> bool {
 /// Sends one dispatcher call ([`Dispatcher::send`]): whether Hyprland took it.
 type Send<'s> = dyn FnMut(&Cmd<'_>) -> bool + 's;
 
+/// Focuses window `w`: the dispatchers act on the active window. An error where
+/// Hyprland refused (the window is gone), so no other window is moved instead.
+fn focus(send: &mut Send<'_>, w: &ActiveWindow) -> Result<()> {
+    if !send(&Cmd::Focus(&w.id)) {
+        bail!("Hyprland did not focus the window (closed?)");
+    }
+    Ok(())
+}
+
 /// Moves window `w` to `output`; `fill`: full screen there (a window panel).
 fn move_window(send: &mut Send<'_>, w: &ActiveWindow, output: &str, fill: bool) -> Result<()> {
-    // Focus it first: the dispatchers act on the active window.
-    send(&Cmd::Focus(&w.id));
+    focus(send, w)?;
     if !send(&Cmd::MoveWindow(output)) {
         bail!("Hyprland did not move the window");
     }
@@ -195,7 +203,7 @@ fn move_window(send: &mut Send<'_>, w: &ActiveWindow, output: &str, fill: bool) 
 /// Puts window `w` back on `output` as it was when taken: an ordinary window, or full
 /// screen where `w.fullscreen`.
 fn put_window_back(send: &mut Send<'_>, w: &ActiveWindow, output: &str) -> Result<()> {
-    send(&Cmd::Focus(&w.id));
+    focus(send, w)?;
     send(&Cmd::ExitFullscreen);
     move_window(send, w, output, w.fullscreen)
 }
@@ -534,6 +542,35 @@ mod tests {
                 "fullscreen 0",
             ]
         );
+    }
+
+    /// A window that is gone (Hyprland refuses to focus it) is not put back: whatever
+    /// window is active stays where it is.
+    #[test]
+    fn a_window_that_is_gone_is_not_put_back() {
+        let w = ActiveWindow {
+            id: "0xgone".into(),
+            width: 800,
+            height: 600,
+            scale: 1.0,
+            output: Some(OutputKey::new("DP-1")),
+            fullscreen: true,
+        };
+        let mut seen = Vec::new();
+        let mut d = Dispatcher::new();
+        let mut hyprland = |c: &str| {
+            seen.push(c.to_owned());
+            Ok(if c.contains("focus") {
+                "No such window"
+            } else {
+                "ok"
+            }
+            .to_owned())
+        };
+        let mut send = |c: &Cmd<'_>| d.send_with(sig("a"), c, &mut hyprland);
+        assert!(put_window_back(&mut send, &w, "DP-1").is_err());
+        assert!(move_window(&mut send, &w, "HEADLESS-2", true).is_err());
+        assert!(seen.iter().all(|c| c.contains("focus")), "{seen:?}");
     }
 
     #[test]
