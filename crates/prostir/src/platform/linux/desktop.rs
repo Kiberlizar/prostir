@@ -4,8 +4,11 @@
 //! `hyprland/`, `sway/` and `wlroots/`).
 //!
 //! Hyprland and Sway are asked first: some sessions of Sway say they are KDE
-//! (`XDG_CURRENT_DESKTOP=KDE`). GNOME is found by Mutter's names on the session bus
-//! (Ubuntu says `ubuntu:GNOME`), and KDE is what is tried when nothing else is found.
+//! (`XDG_CURRENT_DESKTOP=KDE`). GNOME is the session that says so
+//! (`XDG_CURRENT_DESKTOP`, Ubuntu's `ubuntu:GNOME` too) with Mutter on its bus, or one
+//! that names no desktop with Mutter there: a session that names another (KDE on a bus
+//! a GNOME session shares) is not taken for GNOME. KDE is what is tried when nothing
+//! else is found.
 //! Wayfire and labwc are told apart, to say they are not supported yet.
 
 use anyhow::Result;
@@ -27,7 +30,10 @@ pub fn connect(gpu: &GpuDevices) -> Result<Box<dyn Desktop>> {
     } else if sway::running() {
         info!("desktop: Sway");
         Ok(Box::new(Sway::connect(gpu.clone())?))
-    } else if gnome::running() {
+    } else if is_gnome(
+        &std::env::var("XDG_CURRENT_DESKTOP").unwrap_or_default(),
+        gnome::running,
+    ) {
         info!(
             "desktop: GNOME ({})",
             std::env::var("XDG_CURRENT_DESKTOP").unwrap_or_default()
@@ -48,6 +54,14 @@ pub fn connect(gpu: &GpuDevices) -> Result<Box<dyn Desktop>> {
     }
 }
 
+/// Whether the session is GNOME's: it says so, or names no desktop; and Mutter is on
+/// the session bus (`mutter_on_bus`, asked only then).
+fn is_gnome(desktops: &str, mutter_on_bus: impl FnOnce() -> bool) -> bool {
+    let named: Vec<&str> = desktops.split(':').filter(|d| !d.is_empty()).collect();
+    let says = named.is_empty() || named.iter().any(|d| d.eq_ignore_ascii_case("GNOME"));
+    says && mutter_on_bus()
+}
+
 /// A wlroots desktop Prostir does not support yet (Wayfire, labwc), as its session says
 /// it (`XDG_CURRENT_DESKTOP`, or the variable it gives its programs): said plainly,
 /// rather than trying KDE's way.
@@ -65,6 +79,22 @@ fn not_yet(desktops: &str, wayfire: bool, labwc: bool) -> Option<&'static str> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn gnome_is_the_session_that_says_so() {
+        assert!(is_gnome("GNOME", || true));
+        assert!(is_gnome("ubuntu:GNOME", || true));
+        assert!(
+            is_gnome("", || true),
+            "no desktop named: Mutter on the bus decides"
+        );
+        assert!(!is_gnome("GNOME", || false));
+        assert!(
+            !is_gnome("KDE", || panic!("not asked")),
+            "a KDE session on a bus GNOME shares"
+        );
+        assert!(!is_gnome("sway", || panic!("not asked")));
+    }
 
     #[test]
     fn wayfire_and_labwc_are_named_not_tried_as_kde() {

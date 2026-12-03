@@ -795,36 +795,6 @@ mod tests {
     /// A format the converter names in GPU buffers without `DMA_DRM` is offered as
     /// linear or as an implicit layout; one with no format at all in plain memory is
     /// any format.
-    /// A pinned size goes into every format offered, as one size.
-    #[test]
-    fn a_pinned_size_is_the_only_one_offered() {
-        init();
-        let caps = pinned(&caps(VA), 2560, 1440);
-        let offered = offers(&caps);
-        assert!(!offered.is_empty());
-        for pod in &offered {
-            let (_, _, _, props) = read(pod);
-            let size = props
-                .iter()
-                .find(|p| p.key == ss::SPA_FORMAT_VIDEO_size)
-                .expect("a size");
-            assert!(
-                matches!(
-                    size.value,
-                    Value::Choice(ChoiceValue::Rectangle(Choice(
-                        _,
-                        ChoiceEnum::None(Rectangle {
-                            width: 2560,
-                            height: 1440
-                        })
-                    )))
-                ),
-                "{:?}",
-                size.value
-            );
-        }
-    }
-
     #[test]
     fn plain_formats_in_gpu_buffers_and_any_format() {
         init();
@@ -869,6 +839,36 @@ mod tests {
              video/x-raw, format=(string)NV12",
         ));
         assert_eq!(kept.size(), 2, "{kept}");
+    }
+
+    /// A pinned size goes into every format offered, as one size.
+    #[test]
+    fn a_pinned_size_is_the_only_one_offered() {
+        init();
+        let caps = pinned(&caps(VA), 2560, 1440);
+        let offered = offers(&caps);
+        assert!(!offered.is_empty());
+        for pod in &offered {
+            let (_, _, _, props) = read(pod);
+            let size = props
+                .iter()
+                .find(|p| p.key == ss::SPA_FORMAT_VIDEO_size)
+                .expect("a size");
+            assert!(
+                matches!(
+                    size.value,
+                    Value::Choice(ChoiceValue::Rectangle(Choice(
+                        _,
+                        ChoiceEnum::None(Rectangle {
+                            width: 2560,
+                            height: 1440
+                        })
+                    )))
+                ),
+                "{:?}",
+                size.value
+            );
+        }
     }
 
     /// A `Format` as KWin fixates it.

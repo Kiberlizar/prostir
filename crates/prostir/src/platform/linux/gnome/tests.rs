@@ -13,7 +13,7 @@ use crate::screen::ScreenId;
 /// Mutter as the tests have it: a display `DP-1` of 1920x1080, and the monitors made.
 struct FakeMutter {
     state: Mutex<State>,
-    /// Sessions: what each recorded, and the monitor it made.
+    /// Sessions: the monitor each made, or `shown CONNECTOR` for a display shown.
     sessions: Mutex<HashMap<String, Option<String>>>,
     next: AtomicU32,
     /// Monitors made appear (else the reader waits in vain).
@@ -106,13 +106,38 @@ impl FakeMutter {
             self.sessions.lock().unwrap().drain().collect();
         let mut state = self.state.lock().unwrap();
         for (session, monitor) in sessions {
-            if let Some(m) = monitor {
+            if let Some(m) = monitor.filter(|m| !m.starts_with("shown ")) {
                 state.monitors.retain(|x| x.connector() != m);
                 state.logical.retain(|l| l.monitors[0].0 != m);
             }
             self.events.session_closed(&session);
         }
         self.changed(&mut state);
+    }
+
+    /// Display `connector` unplugged: it goes, and Mutter closes the sessions that
+    /// showed it.
+    fn unplug(&self, connector: &str) {
+        let mut state = self.state.lock().unwrap();
+        state.monitors.retain(|m| m.connector() != connector);
+        state.logical.retain(|l| l.monitors[0].0 != connector);
+        if let Some(l) = state.logical.first_mut() {
+            l.primary = true;
+        }
+        self.changed(&mut state);
+        drop(state);
+        let gone: Vec<String> = self
+            .sessions
+            .lock()
+            .unwrap()
+            .iter()
+            .filter(|(_, m)| m.as_deref() == Some(format!("shown {connector}").as_str()))
+            .map(|(s, _)| s.clone())
+            .collect();
+        for s in gone {
+            self.sessions.lock().unwrap().remove(&s);
+            self.events.session_closed(&s);
+        }
     }
 
     fn connectors(&self) -> Vec<String> {
@@ -186,7 +211,12 @@ impl Mutter for FakeMutter {
         }
         let n = self.next.fetch_add(1, Ordering::Relaxed);
         let session = format!("/s/{n}");
-        self.sessions.lock().unwrap().insert(session.clone(), None);
+        // A monitor of ours stays when such a session stops; a display is not ours.
+        let shows = (!connector.starts_with("Meta-")).then(|| connector.to_owned());
+        self.sessions
+            .lock()
+            .unwrap()
+            .insert(session.clone(), shows.map(|c| format!("shown {c}")));
         Ok(Cast { session, node: n })
     }
 
@@ -196,7 +226,7 @@ impl Mutter for FakeMutter {
             return;
         };
         self.events.session_closed(session);
-        if let Some(m) = monitor {
+        if let Some(m) = monitor.filter(|m| !m.starts_with("shown ")) {
             let mut state = self.state.lock().unwrap();
             state.monitors.retain(|x| x.connector() != m);
             state.logical.retain(|l| l.monitors[0].0 != m);
@@ -430,12 +460,58 @@ fn the_panels_stop_ends_it() {
     let mutter = FakeMutter::new();
     let mut g = gnome(&mutter);
     let out = g.make(&spec(1, 1920, 1080, 100)).unwrap();
+    let shown = g.show(&OutputKey::new("DP-1")).unwrap();
     mutter.close_all();
-    assert_eq!(out.health(), OutputHealth::Live, "a lock may still be said");
+    assert!(
+        matches!(out.health(), OutputHealth::Paused { .. }),
+        "a lock may still be said: nothing is made anew meanwhile"
+    );
     mutter.events.age_closings();
     assert_eq!(out.health(), OutputHealth::Closed);
-    assert!(g.stopped_on_pc());
+    assert!(g.stopped_on_pc(), "DP-1, shown, is still there");
+    assert_eq!(shown.health(), OutputHealth::Closed);
     assert!(g.make(&spec(2, 1920, 1080, 100)).is_err());
+}
+
+/// A display of the PC unplugged while shown: Mutter closes its session alone. Its
+/// output ends; nothing else does.
+#[test]
+fn a_shown_display_unplugged_is_no_stop() {
+    let mutter = FakeMutter::new();
+    let mut g = gnome(&mutter);
+    let out = g.make(&spec(1, 1920, 1080, 100)).unwrap();
+    let shown = g.show(&OutputKey::new("DP-1")).unwrap();
+    mutter.unplug("DP-1");
+    mutter.events.age_closings();
+    assert_eq!(shown.health(), OutputHealth::Closed);
+    assert_eq!(out.health(), OutputHealth::Live);
+    assert!(!g.stopped_on_pc());
+    assert!(g.make(&spec(2, 1920, 1080, 100)).is_ok());
+}
+
+/// The only session a shown display's, the display unplugged: all of ours closed at
+/// once, but the display is gone: no Stop.
+#[test]
+fn the_only_display_unplugged_is_no_stop() {
+    let mutter = FakeMutter::new();
+    let mut g = gnome(&mutter);
+    let shown = g.show(&OutputKey::new("DP-1")).unwrap();
+    mutter.unplug("DP-1");
+    mutter.events.age_closings();
+    assert_eq!(shown.health(), OutputHealth::Closed);
+    assert!(!g.stopped_on_pc());
+}
+
+/// Made again after the lock screen is given up on 30 s from the unlock, however long
+/// the lock lasted.
+#[test]
+fn giving_up_counts_from_the_unlock() {
+    let now = Instant::now();
+    let lost = now - Duration::from_secs(600);
+    assert!(!given_up(lost, Some(now - Duration::from_secs(5)), now));
+    assert!(given_up(lost, Some(now - REMAKE_GIVE_UP), now));
+    assert!(given_up(lost, None, now), "unlocked before it was lost");
+    assert!(!given_up(now, Some(lost), now));
 }
 
 /// Another program read our monitor's stream at another size: Mutter resized it.

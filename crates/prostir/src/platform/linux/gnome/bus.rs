@@ -153,6 +153,7 @@ impl Bus {
         let session = session.as_str().to_owned();
         let started = (|| {
             let stream = record(&session)?;
+            self.events.await_node(stream.as_str());
             self.call::<_, ()>(&session, SESSION, "Start", &())?;
             self.events
                 .node_of(stream.as_str(), NODE_WITHIN)

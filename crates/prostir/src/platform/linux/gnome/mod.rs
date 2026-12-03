@@ -78,9 +78,17 @@ const REFRESH: u32 = 60_000;
 const PRIMARY_SETTLE: Duration = Duration::from_secs(2);
 const PRIMARY_ANYWAY: Duration = Duration::from_secs(10);
 /// After the screen is unlocked, an output lost to the lock is made again, tried this
-/// often; after this long without it, it counts as closed (the core makes it anew).
+/// often; after this long from the unlock without it, it counts as closed (the core
+/// makes it anew).
 const REMAKE_EVERY: Duration = Duration::from_secs(1);
 const REMAKE_GIVE_UP: Duration = Duration::from_secs(30);
+
+/// Whether an output lost to the lock screen at `lost` is not made again any more:
+/// [`REMAKE_GIVE_UP`] from the unlock (`unlocked`, the last one), however long the lock.
+fn given_up(lost: Instant, unlocked: Option<Instant>, now: Instant) -> bool {
+    let from = unlocked.map_or(lost, |u| u.max(lost));
+    now.saturating_duration_since(from) >= REMAKE_GIVE_UP
+}
 
 /// What the core knows of GNOME's monitors of ours, shared by the desktop and its
 /// outputs.
@@ -600,7 +608,7 @@ struct Live {
 
 impl GnomeOutput {
     fn new(key: OutputKey, made: Made, cast: Cast, connector: String, gnome: &Gnome) -> Self {
-        Self {
+        let output = Self {
             key,
             made,
             mutter: gnome.mutter.clone(),
@@ -618,7 +626,18 @@ impl GnomeOutput {
                 next_try: Instant::now(),
                 seen: (None, None, None),
             }),
+        };
+        {
+            let live = output.live.borrow();
+            output.own(live.cast.as_ref().expect("made with it"), &live.connector);
         }
+        output
+    }
+
+    /// Session `cast` is this output's, of `connector`: Mutter closing it is news.
+    fn own(&self, cast: &Cast, connector: &str) {
+        let shows = (self.made == Made::Display).then_some(connector);
+        self.mutter.events().ours(&cast.session, shows);
     }
 
     /// The pointer mode of its own stream: apart for a monitor of ours (Mutter sends
@@ -694,6 +713,7 @@ impl GnomeOutput {
                         },
                         cast.node
                     );
+                    self.own(&cast, &live.connector);
                     live.other = Some(cast);
                 }
                 Err(e) => warn!("{}: no second stream: {e:#}", self.key),
@@ -721,7 +741,12 @@ impl GnomeOutput {
         let events = self.mutter.events();
         let mut why = Closed::No;
         for cast in [&live.cast, &live.other].into_iter().flatten() {
-            match events.why_closed(&cast.session, || self.mutter.locked_now()) {
+            let still_there = |shown: &[String]| {
+                self.mutter
+                    .state()
+                    .is_ok_and(|s| shown.iter().all(|c| s.monitor(c).is_some()))
+            };
+            match events.why_closed(&cast.session, || self.mutter.locked_now(), still_there) {
                 Closed::No => {}
                 Closed::NotYet if why == Closed::No => why = Closed::NotYet,
                 Closed::NotYet => {}
@@ -773,6 +798,7 @@ impl GnomeOutput {
             "{}: made again on {}, PipeWire node {}",
             self.key, live.connector, cast.node
         );
+        self.own(&cast, &live.connector);
         live.node = cast.node;
         live.cast = Some(cast);
         live.lost = None;
@@ -817,14 +843,22 @@ impl Output for GnomeOutput {
     }
 
     /// Paused while the screen is locked, and made again once it is unlocked; closed
-    /// when the person stopped it on the PC.
+    /// when the person stopped it on the PC, or when Mutter closed it alone (a display
+    /// unplugged). Closed a moment ago for a reason not known yet, it is paused too:
+    /// its stream breaking meanwhile makes nothing anew.
     fn health(&self) -> OutputHealth {
         let mut live = self.live.borrow_mut();
         let live = &mut *live;
         if live.lost.is_none() {
             match self.why_closed(live) {
-                Closed::No | Closed::NotYet => {}
-                Closed::Stopped => return OutputHealth::Closed,
+                Closed::No => {}
+                Closed::NotYet => {
+                    return OutputHealth::Paused {
+                        error: prostir_proto::state::ErrorCode::OTHER,
+                        why: "Mutter closed its stream; why is not known yet".into(),
+                    };
+                }
+                Closed::Stopped | Closed::Gone => return OutputHealth::Closed,
                 Closed::Locked => self.lose(live),
             }
         }
@@ -841,7 +875,7 @@ impl Output for GnomeOutput {
                 return paused;
             }
             if let Err(e) = self.remake(live) {
-                if since.elapsed() >= REMAKE_GIVE_UP {
+                if given_up(since, events.unlocked_at(), Instant::now()) {
                     warn!("{}: not made again after the lock screen: {e:#}", self.key);
                     return OutputHealth::Closed;
                 }

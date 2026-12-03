@@ -4,14 +4,16 @@
 //!
 //! The screen locked, gnome-shell closes every session of `ScreenCast` (our monitors
 //! go, their windows move to the PC's displays) and refuses new ones until it is
-//! unlocked. A session closed while the screen is not locked was stopped by the person
-//! (the panel's Stop): this is told apart only a moment later, as the two signals come
-//! in either order (see [`Events::why_closed`]).
+//! unlocked. Every session of ours closed at once while the screen is not locked, the
+//! displays they show still there, was stopped by the person (the panel's Stop); one
+//! closed alone (a display unplugged) is that output's end only. This is told apart a
+//! moment later, as the signals come in any order (see [`Events::why_closed`]). Only
+//! Prostir's own sessions count: other programs' are not heard.
 //!
 //! Mutter gone from the bus (the person logged out, or it crashed), Prostir quits as on
 //! Sway, telling the headsets; systemd's socket starts it again after the next login.
 
-use std::collections::HashMap;
+use std::collections::{HashMap, HashSet};
 use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
 use std::sync::{Arc, Condvar, Mutex};
 use std::time::{Duration, Instant};
@@ -22,9 +24,6 @@ use zbus::blocking::{Connection, MessageIterator};
 use zbus::message::Type;
 
 use super::bus::{DISPLAY_CONFIG, SCREEN_SAVER, SCREENCAST, SESSION, STREAM, wait_for};
-
-/// How many sessions being stopped by Prostir are kept, waiting for Mutter's word.
-const STOPPING_KEPT: usize = 32;
 
 /// How long after a session closed the lock still explains it.
 pub const LOCK_WITHIN: Duration = Duration::from_secs(2);
@@ -38,20 +37,25 @@ pub enum Closed {
     NotYet,
     /// The screen is locked.
     Locked,
-    /// The person stopped it.
+    /// The person stopped every session of ours.
     Stopped,
+    /// It alone closed (the display it showed is gone): its output's end.
+    Gone,
 }
 
 /// What was heard, shared with the desktop and its outputs.
 #[derive(Default)]
 pub struct Events {
-    /// PipeWire nodes said, by stream path, until taken.
+    /// PipeWire nodes said, by stream path, until taken; and the streams of ours
+    /// whose node is awaited.
     nodes: Mutex<HashMap<String, u32>>,
+    awaited: Mutex<HashSet<String>>,
     node_said: Condvar,
-    /// Sessions closed by Mutter, by path, and when.
+    /// Prostir's sessions now, by path, each with the display it shows (which a
+    /// panel's Stop leaves where it is), if it shows one.
+    ours: Mutex<HashMap<String, Option<String>>>,
+    /// Sessions of ours closed by Mutter, by path, and when.
     closed: Mutex<HashMap<String, Instant>>,
-    /// Sessions being stopped by Prostir itself.
-    ours_stopping: Mutex<Vec<String>>,
     /// How many times the displays changed.
     changes: AtomicU64,
     locked: AtomicBool,
@@ -140,7 +144,15 @@ impl Events {
         debug!("GNOME: no more events");
     }
 
+    /// Stream `stream` of ours will say its node.
+    pub fn await_node(&self, stream: &str) {
+        self.awaited.lock().unwrap().insert(stream.to_owned());
+    }
+
     pub fn node_said(&self, stream: &str, node: u32) {
+        if !self.awaited.lock().unwrap().remove(stream) {
+            return;
+        }
         self.nodes.lock().unwrap().insert(stream.to_owned(), node);
         self.node_said.notify_all();
     }
@@ -150,14 +162,19 @@ impl Events {
         wait_for(&self.nodes, &self.node_said, stream, within)
     }
 
-    /// Session `path` closed: Prostir's own doing, or Mutter's.
+    /// Session `path` is Prostir's, showing display `shows` if it shows one.
+    pub fn ours(&self, path: &str, shows: Option<&str>) {
+        self.ours
+            .lock()
+            .unwrap()
+            .insert(path.to_owned(), shows.map(str::to_owned));
+    }
+
+    /// Session `path` closed: news when it is one of ours that Prostir did not stop.
     pub fn session_closed(&self, path: &str) {
-        let mut stopping = self.ours_stopping.lock().unwrap();
-        if let Some(i) = stopping.iter().position(|p| p == path) {
-            stopping.swap_remove(i);
+        if !self.ours.lock().unwrap().contains_key(path) {
             return;
         }
-        drop(stopping);
         debug!("GNOME: Mutter closed {path}");
         self.closed
             .lock()
@@ -165,16 +182,10 @@ impl Events {
             .insert(path.to_owned(), Instant::now());
     }
 
-    /// Prostir stops session `path` itself: its closing is no news. The newest few
-    /// are kept (a session Mutter closed already says nothing more).
+    /// Prostir stops session `path` itself: it is no longer one of ours, and its
+    /// closing is no news.
     pub fn stopping(&self, path: &str) {
-        if self.closed.lock().unwrap().remove(path).is_none() {
-            let mut stopping = self.ours_stopping.lock().unwrap();
-            if stopping.len() >= STOPPING_KEPT {
-                stopping.remove(0);
-            }
-            stopping.push(path.to_owned());
-        }
+        self.forget(path);
     }
 
     pub fn monitors_changed(&self) {
@@ -197,11 +208,24 @@ impl Events {
         self.locked.load(Ordering::Relaxed)
     }
 
+    /// When the screen was last unlocked.
+    pub fn unlocked_at(&self) -> Option<Instant> {
+        *self.unlocked_at.lock().unwrap()
+    }
+
     /// Why session `path` closed, as far as is known now; `locked_now` asks whether
-    /// the screen is locked, where the signal did not say it yet. A session Mutter
-    /// closed while the screen was neither locked nor just unlocked was stopped by
-    /// the person: from then on every session counts as stopped.
-    pub fn why_closed(&self, path: &str, locked_now: impl FnOnce() -> Option<bool>) -> Closed {
+    /// the screen is locked, where the signal did not say it yet; `still_there`
+    /// whether all the displays given are still connected. Sessions Mutter closed
+    /// while the screen was neither locked nor just unlocked were stopped by the
+    /// person when every session of ours closed within [`LOCK_WITHIN`] and the
+    /// displays they showed are still there: from then on every session counts as
+    /// stopped. Else the session alone is gone.
+    pub fn why_closed(
+        &self,
+        path: &str,
+        locked_now: impl FnOnce() -> Option<bool>,
+        still_there: impl FnOnce(&[String]) -> bool,
+    ) -> Closed {
         let Some(at) = self.closed.lock().unwrap().get(path).copied() else {
             return Closed::No;
         };
@@ -211,12 +235,12 @@ impl Events {
         if self.locked() {
             return Closed::Locked;
         }
-        if at.elapsed() < LOCK_WITHIN {
-            return Closed::NotYet;
-        }
         if locked_now() == Some(true) {
             self.set_locked(true);
             return Closed::Locked;
+        }
+        if at.elapsed() < LOCK_WITHIN {
+            return Closed::NotYet;
         }
         // Closed by the lock that ended since: still the lock's.
         if self
@@ -227,14 +251,34 @@ impl Events {
         {
             return Closed::Locked;
         }
-        if !self.stopped.swap(true, Ordering::Relaxed) {
-            info!("GNOME: the screen sharing was stopped on the PC");
+        let shown: Option<Vec<String>> = {
+            let ours = self.ours.lock().unwrap();
+            let closed = self.closed.lock().unwrap();
+            let times: Option<Vec<Instant>> = ours.keys().map(|s| closed.get(s).copied()).collect();
+            let together = times.is_some_and(|t| {
+                let first = t.iter().min().copied();
+                let last = t.iter().max().copied();
+                first.zip(last).is_some_and(|(f, l)| l - f < LOCK_WITHIN)
+            });
+            together.then(|| ours.values().flatten().cloned().collect())
+        };
+        match shown {
+            Some(shown) if shown.is_empty() || still_there(&shown) => {
+                if !self.stopped.swap(true, Ordering::Relaxed) {
+                    info!("GNOME: the screen sharing was stopped on the PC");
+                }
+                Closed::Stopped
+            }
+            _ => {
+                info!("GNOME: Mutter closed {path} alone");
+                Closed::Gone
+            }
         }
-        Closed::Stopped
     }
 
-    /// Forgets that session `path` closed (it is made anew).
+    /// Forgets session `path` (stopped, or made anew).
     pub fn forget(&self, path: &str) {
+        self.ours.lock().unwrap().remove(path);
         self.closed.lock().unwrap().remove(path);
     }
 
@@ -274,9 +318,19 @@ impl Events {
 mod tests {
     use super::*;
 
+    /// Every closing of `e` as if it were `ago` back.
+    fn age(e: &Events, ago: Duration) {
+        for at in e.closed.lock().unwrap().values_mut() {
+            *at = Instant::now() - ago;
+        }
+    }
+
+    const NEVER: fn(&[String]) -> bool = |_| panic!("no display to look for");
+
     #[test]
     fn a_node_said_before_it_is_asked_for_is_kept() {
         let e = Events::default();
+        e.await_node("/s/1");
         e.node_said("/s/1", 41);
         assert_eq!(e.node_of("/s/1", Duration::ZERO), Some(41));
         assert_eq!(e.node_of("/s/1", Duration::ZERO), None, "taken once");
@@ -286,6 +340,7 @@ mod tests {
     #[test]
     fn a_node_said_while_waiting_is_heard() {
         let e = Arc::new(Events::default());
+        e.await_node("/s/1");
         let said = e.clone();
         let t = std::thread::spawn(move || {
             std::thread::sleep(Duration::from_millis(50));
@@ -295,67 +350,126 @@ mod tests {
         t.join().unwrap();
     }
 
+    /// Other programs' streams and sessions are not kept.
+    #[test]
+    fn other_programs_are_not_heard() {
+        let e = Events::default();
+        e.node_said("/s/other", 9);
+        assert!(e.nodes.lock().unwrap().is_empty());
+        e.session_closed("/s/other");
+        assert!(e.closed.lock().unwrap().is_empty());
+        assert_eq!(e.why_closed("/s/other", || None, NEVER), Closed::No);
+    }
+
     #[test]
     fn our_own_stop_is_no_news() {
         let e = Events::default();
+        e.ours("/s/1", None);
         e.stopping("/s/1");
         e.session_closed("/s/1");
-        assert_eq!(e.why_closed("/s/1", || None), Closed::No);
+        assert_eq!(e.why_closed("/s/1", || None, NEVER), Closed::No);
         assert!(!e.stopped());
     }
 
     #[test]
     fn closed_while_locked_is_the_lock() {
         let e = Events::default();
+        e.ours("/s/1", None);
         e.set_locked(true);
         e.session_closed("/s/1");
-        assert_eq!(e.why_closed("/s/1", || None), Closed::Locked);
+        assert_eq!(e.why_closed("/s/1", || None, NEVER), Closed::Locked);
         assert!(!e.stopped());
     }
 
-    /// The lock said after the sessions closed: a moment is waited for it, and
-    /// gnome-shell is asked.
+    /// The lock said after the sessions closed: gnome-shell is asked, and a moment
+    /// is waited for it.
     #[test]
     fn closed_before_the_lock_is_said() {
         let e = Events::default();
+        e.ours("/s/1", None);
         e.session_closed("/s/1");
-        assert_eq!(e.why_closed("/s/1", || Some(false)), Closed::NotYet);
-        e.closed
-            .lock()
-            .unwrap()
-            .insert("/s/1".into(), Instant::now() - LOCK_WITHIN);
-        assert_eq!(e.why_closed("/s/1", || Some(true)), Closed::Locked);
+        assert_eq!(e.why_closed("/s/1", || Some(false), NEVER), Closed::NotYet);
+        assert_eq!(e.why_closed("/s/1", || Some(true), NEVER), Closed::Locked);
         assert!(e.locked());
     }
 
-    /// Closed with the screen unlocked, and no lock said: the person stopped it, and
-    /// every other session counts as stopped too.
+    /// Every session of ours closed at once with the screen unlocked, the display
+    /// shown still there: the person stopped it, and every session counts as stopped.
     #[test]
-    fn closed_without_a_lock_is_the_persons_stop() {
+    fn all_closed_at_once_is_the_persons_stop() {
         let e = Events::default();
+        e.ours("/s/1", None);
+        e.ours("/s/2", Some("DP-1"));
         e.session_closed("/s/1");
+        e.session_closed("/s/2");
+        age(&e, LOCK_WITHIN);
+        let asked = std::cell::RefCell::new(Vec::new());
+        let there = |d: &[String]| {
+            asked.borrow_mut().extend_from_slice(d);
+            true
+        };
+        assert_eq!(e.why_closed("/s/1", || Some(false), there), Closed::Stopped);
+        assert_eq!(*asked.borrow(), ["DP-1"]);
+        assert!(e.stopped());
+        assert_eq!(e.why_closed("/s/2", || Some(false), NEVER), Closed::Stopped);
+    }
+
+    /// A display of the PC unplugged closes its session alone: that output ends,
+    /// the others go on.
+    #[test]
+    fn one_closed_alone_is_its_end() {
+        let e = Events::default();
+        e.ours("/s/1", None);
+        e.ours("/s/2", Some("DP-1"));
+        e.session_closed("/s/2");
+        age(&e, LOCK_WITHIN);
+        assert_eq!(e.why_closed("/s/2", || Some(false), NEVER), Closed::Gone);
+        assert!(!e.stopped());
+        assert_eq!(e.why_closed("/s/1", || Some(false), NEVER), Closed::No);
+    }
+
+    /// The only session a display's, closed with the display gone (unplugged): its
+    /// end, no Stop.
+    #[test]
+    fn the_only_display_unplugged_is_no_stop() {
+        let e = Events::default();
+        e.ours("/s/1", Some("HDMI-A-1"));
+        e.session_closed("/s/1");
+        age(&e, LOCK_WITHIN);
+        assert_eq!(
+            e.why_closed("/s/1", || Some(false), |_| false),
+            Closed::Gone
+        );
+        assert!(!e.stopped());
+    }
+
+    /// Sessions closed far apart are no Stop either.
+    #[test]
+    fn closed_apart_is_no_stop() {
+        let e = Events::default();
+        e.ours("/s/1", None);
+        e.ours("/s/2", None);
+        e.session_closed("/s/1");
+        age(&e, LOCK_WITHIN * 3);
         e.session_closed("/s/2");
         e.closed
             .lock()
             .unwrap()
-            .insert("/s/1".into(), Instant::now() - LOCK_WITHIN);
-        assert_eq!(e.why_closed("/s/1", || Some(false)), Closed::Stopped);
-        assert!(e.stopped());
-        assert_eq!(e.why_closed("/s/2", || Some(false)), Closed::Stopped);
+            .insert("/s/2".into(), Instant::now() - LOCK_WITHIN);
+        assert_eq!(e.why_closed("/s/2", || Some(false), NEVER), Closed::Gone);
+        assert!(!e.stopped());
     }
 
     /// Closed by a lock that ended before it was looked at: still the lock's.
     #[test]
     fn closed_by_a_lock_already_over() {
         let e = Events::default();
+        e.ours("/s/1", None);
         e.set_locked(true);
         e.session_closed("/s/1");
         e.set_locked(false);
-        e.closed
-            .lock()
-            .unwrap()
-            .insert("/s/1".into(), Instant::now() - LOCK_WITHIN);
-        assert_eq!(e.why_closed("/s/1", || Some(false)), Closed::Locked);
+        age(&e, LOCK_WITHIN);
+        assert_eq!(e.why_closed("/s/1", || Some(false), NEVER), Closed::Locked);
         assert!(!e.stopped());
     }
 }

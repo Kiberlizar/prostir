@@ -219,6 +219,9 @@ struct Slot {
     /// Its output said it is paused (see [`OutputHealth::Paused`]), and the control
     /// loop was told.
     paused: bool,
+    /// Its stream broke while it was paused (the source gone with the lock screen):
+    /// its encoder starts over once it is back, instead of the output being made anew.
+    broke_paused: bool,
 }
 
 impl Slot {
@@ -239,6 +242,7 @@ impl Slot {
             scale_seen: None,
             seen_own: false,
             paused: false,
+            broke_paused: false,
         }
     }
 

@@ -432,10 +432,11 @@ fn overlap(a: (i32, i32, i32, i32), b: (i32, i32, i32, i32)) -> bool {
     a.0 < b.0 + b.2 && b.0 < a.0 + a.2 && a.1 < b.1 + b.3 && b.1 < a.1 + a.3
 }
 
-/// Whether two rectangles touch along a side (a corner counts too).
+/// Whether two rectangles touch along a side (a corner alone does not count, as for
+/// Mutter).
 fn touch(a: (i32, i32, i32, i32), b: (i32, i32, i32, i32)) -> bool {
-    let rows = a.1 <= b.1 + b.3 && b.1 <= a.1 + a.3;
-    let columns = a.0 <= b.0 + b.2 && b.0 <= a.0 + a.2;
+    let rows = a.1 < b.1 + b.3 && b.1 < a.1 + a.3;
+    let columns = a.0 < b.0 + b.2 && b.0 < a.0 + a.2;
     (rows && (a.0 + a.2 == b.0 || b.0 + b.2 == a.0))
         || (columns && (a.1 + a.3 == b.1 || b.1 + b.3 == a.1))
 }
@@ -735,7 +736,7 @@ pub mod tests {
         let a = (0, 0, 100, 100);
         assert!(touch(a, (100, 50, 10, 10)));
         assert!(touch(a, (0, 100, 10, 10)));
-        assert!(touch(a, (100, 100, 10, 10)), "a corner");
+        assert!(!touch(a, (100, 100, 10, 10)), "a corner");
         assert!(!touch(a, (101, 0, 10, 10)));
         assert!(!overlap(a, (100, 0, 10, 10)));
         assert!(overlap(a, (99, 99, 10, 10)));

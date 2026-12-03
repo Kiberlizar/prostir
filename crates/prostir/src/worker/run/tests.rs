@@ -454,6 +454,7 @@ struct Harness {
     scale: DeskScale,
     refuse_scales: Arc<AtomicBool>,
     paused: Arc<AtomicBool>,
+    router: Arc<Router>,
     /// What the worker told of pauses, in order: the screen, and whether it paused.
     pauses: Mutex<Vec<(ScreenId, bool)>>,
     inbox: Arc<Inbox<Wanted, Job>>,
@@ -495,10 +496,11 @@ impl Harness {
         };
         let (events, received) = crate::events::channel();
         let inbox: Arc<Inbox<Wanted, Job>> = Arc::default();
+        let router = Arc::new(Router::new());
         let shared = Shared {
             inbox: inbox.clone(),
             steps: Arc::default(),
-            router: Arc::new(Router::new()),
+            router: router.clone(),
             events,
             generation: 1,
         };
@@ -509,6 +511,7 @@ impl Harness {
             scale,
             refuse_scales,
             paused,
+            router,
             pauses: Mutex::default(),
             inbox,
             received,
@@ -598,6 +601,28 @@ fn a_paused_output_removed_is_told_not_paused() {
         "the removed one is not paused any more"
     );
     harness.end();
+}
+
+/// A stream that breaks while its output is paused (its source gone with the lock
+/// screen, as on GNOME), by its source or not: nothing is made anew, the output
+/// comes back by itself.
+#[test]
+fn a_stream_broken_while_paused_waits_for_its_output() {
+    let harness = Harness::start();
+    harness.settle(wanted(&[(1, 1, 640)]));
+    harness.paused.store(true, Ordering::Relaxed);
+    harness.router.broke(ScreenId::saved(1), true);
+    harness.tick();
+    harness.router.broke(ScreenId::saved(1), false);
+    harness.tick();
+    harness.paused.store(false, Ordering::Relaxed);
+    harness.tick();
+    harness.tick();
+    let calls = harness.calls.lock().unwrap().clone();
+    harness.end();
+    let made = calls.iter().filter(|c| *c == "make Prostir-1").count();
+    assert_eq!(made, 1, "{calls:?}");
+    assert!(!calls.iter().any(|c| c == "remove Prostir-1"), "{calls:?}");
 }
 
 /// A window panel asked for is tried once, however long the state asks for it, and
