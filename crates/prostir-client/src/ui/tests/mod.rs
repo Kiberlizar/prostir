@@ -2,8 +2,20 @@
 //! place (`overflow`), its notes (`notes`), drawing only what changed (`damage`), the
 //! map of the monitors (`map`), and the golden test of how it all looks (`golden`).
 
+use std::collections::HashMap;
+
+use prostir_proto::Codec;
+use prostir_proto::state::{Encoding, Limits};
+use tiny_skia::{Pixmap, Rect};
+
+use crate::clarity::Dev;
+use crate::ids::DisplayKey;
+use crate::lang::{Language, Moment, Texts};
+use crate::note::Note;
 use crate::platform::store::{NoStore, Store as _};
+use crate::settings::{Background, Curve, Drag, HandMode, Preset, Settings, Sky};
 use crate::ui::*;
+use crate::ui::{Canvas, Item, NOTE_GAP, NOTE_SIZE, NOTE_TOP, Style, overlap};
 
 mod damage;
 mod golden;
