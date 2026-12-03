@@ -231,7 +231,7 @@ impl Trial {
     }
 
     /// `n` of the PC's own 1920x1080 displays shown side by side.
-    fn with_pc_displays(mut self, n: u32) -> Self {
+    pub(super) fn with_pc_displays(mut self, n: u32) -> Self {
         for i in 0..n {
             let rect = [1920 * i as i32, 0, 1920, 1080];
             self.pcs.push((101 + i, (1920, 1080), rect));

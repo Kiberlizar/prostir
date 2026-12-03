@@ -155,13 +155,38 @@ fn through(a: &Shape, b: &Shape, step: f64) -> bool {
     })
 }
 
-/// Whether the line of `a` from `from` (on `b`) has some length within both.
+/// Whether the line of `a` from `from` (on `b`: along its axis, or in its plane) has
+/// some length within both: along it, where it is within `b` is where its coordinates
+/// on `b` (each linear in how far along it) are.
 fn lies_on(a: &Shape, b: &Shape, from: DVec3) -> bool {
-    const SAMPLES: usize = 2000;
-    (0..SAMPLES).any(|i| {
-        let v = ((i as f64 + 0.5) / SAMPLES as f64 * 2.0 - 1.0) * a.hh;
-        b.holds(from + a.y * v)
-    })
+    let (mut lo, mut hi) = (-a.hh, a.hh);
+    let mut keep = |at: f64, way: f64, half: f64| {
+        // |at + way v| < half.
+        if way.abs() < 1e-12 {
+            if at.abs() >= half {
+                hi = lo;
+            }
+            return;
+        }
+        let (p, q) = ((-half - at) / way, (half - at) / way);
+        lo = lo.max(p.min(q));
+        hi = hi.min(p.max(q));
+    };
+    match b.arc {
+        None => {
+            let d = from - b.o;
+            keep(d.dot(b.x), a.y.dot(b.x), b.hw);
+            keep(d.dot(b.y), a.y.dot(b.y), b.hh);
+        }
+        Some((axis, _, half)) => {
+            let d = from - axis;
+            if d.dot(b.x).atan2(-d.dot(b.z)).abs() >= half {
+                return false;
+            }
+            keep(d.dot(b.y), a.y.dot(b.y), b.hh);
+        }
+    }
+    hi > lo
 }
 
 /// Whether `a` and `b`, each made `shrink` smaller on every side (a curved one along its
@@ -193,17 +218,18 @@ pub fn settled(a: &Face, b: &Face, shrink: f64, by: f64) -> bool {
     cuts(a, b, shrink - by) == at && cuts(a, b, shrink + by) == at
 }
 
-/// How deep `a` and `b` cut into each other by [`cuts`] (metres, to a tenth of a
-/// millimetre): the least each has to be made smaller on every side not to; 0 where
+/// How deep `a` and `b` cut into each other by [`cuts_by_step`] (metres, to a tenth of
+/// a millimetre): the least each has to be made smaller on every side not to; 0 where
 /// they do not at `from`.
-pub fn depth(a: &Face, b: &Face, from: f64) -> f64 {
-    if !cuts(a, b, from) {
+pub fn depth(a: &Face, b: &Face, from: f64, step: f64) -> f64 {
+    let cuts = |by: f64| cuts_by_step(a, b, by, step);
+    if !cuts(from) {
         return 0.0;
     }
     let (mut lo, mut hi) = (from, f64::from(a.at.width.max(b.at.width)));
     while hi - lo > 1e-4 {
         let mid = (lo + hi) / 2.0;
-        if cuts(a, b, mid) {
+        if cuts(mid) {
             lo = mid;
         } else {
             hi = mid;

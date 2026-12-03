@@ -59,6 +59,8 @@ prostir-testkit = { workspace = true, optional = true }
 [dev-dependencies]
 # The shipped selftest clips are checked against the fake PC that plays them.
 prostir-testkit.workspace = true
+# A brute-force cut of two faces, flat or curved, for the random desks.
+prostir-layout = { workspace = true, features = ["testkit"] }
 tiny-skia = { version = "0.12", features = ["png-format"] }
 
 [lints]
