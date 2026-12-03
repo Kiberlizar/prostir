@@ -10,7 +10,8 @@
 //!   [`dbus`] talks to the service on the session bus, [`mock`] is one in memory.
 //! - [`link`]: the client on its own thread, so the window never waits for it.
 //! - [`theme`], [`fonts`]: the look as data; [`portal`]: the desktop's light or dark.
-//! - [`app`], [`pages`], [`widgets`], [`map`], [`snap`]: the window itself.
+//! - [`app`], [`pages`], [`widgets`], [`map`], [`snap`]: the window itself; [`edit`]: what
+//!   the editor of the headset's arrangement has asked and waits for.
 //! - [`instance`]: one window per person.
 //! - [`run()`]: the window as a program.
 //!
@@ -20,6 +21,7 @@
 pub mod api;
 pub mod app;
 pub mod dbus;
+pub mod edit;
 pub mod fonts;
 pub mod instance;
 pub mod launch;

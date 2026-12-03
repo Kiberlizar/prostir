@@ -446,6 +446,65 @@ pub fn slider(
     width: f32,
     enabled: bool,
 ) -> Option<(u8, bool)> {
+    let span = Span {
+        min: 0.0,
+        max: 100.0,
+        step: 5.0,
+        log: false,
+    };
+    slider_in(ui, tk, label, f64::from(value), span, width, enabled)
+        .map(|(v, done)| (v.round() as u8, done))
+}
+
+/// What a slider's ends are, and how far an arrow key moves it.
+#[derive(Clone, Copy, Debug)]
+pub struct Span {
+    pub min: f64,
+    pub max: f64,
+    pub step: f64,
+    /// The ends are far apart (a monitor from 9 to 360 inches): the middle of the slider
+    /// is where the ends' geometric mean is, so the sizes people use are not squeezed
+    /// into one end.
+    pub log: bool,
+}
+
+impl Span {
+    /// Where `v` is on the slider, from 0 to 1.
+    fn position(&self, v: f64) -> f64 {
+        let f = if self.log {
+            (v.max(self.min) / self.min).ln() / (self.max / self.min).ln()
+        } else {
+            (v - self.min) / (self.max - self.min)
+        };
+        if f.is_finite() {
+            f.clamp(0.0, 1.0)
+        } else {
+            0.0
+        }
+    }
+
+    /// The value at `f` from 0 to 1 of the slider.
+    fn at(&self, f: f64) -> f64 {
+        let f = f.clamp(0.0, 1.0);
+        if self.log {
+            self.min * (self.max / self.min).powf(f)
+        } else {
+            self.min + f * (self.max - self.min)
+        }
+    }
+}
+
+/// A slider over `span`; the arrow keys move it by its step. Returns the value while it
+/// is being moved and whether the move is over (released, or a key press).
+pub fn slider_in(
+    ui: &mut Ui,
+    tk: &Tk<'_>,
+    label: &str,
+    value: f64,
+    span: Span,
+    width: f32,
+    enabled: bool,
+) -> Option<(f64, bool)> {
     let hgt = tk.th.shape.control_height;
     let sense = if enabled {
         Sense::click_and_drag()
@@ -461,11 +520,8 @@ pub fn slider(
     let mut out = if let Some(pos) = resp.interact_pointer_pos()
         && (resp.dragged() || resp.clicked() || resp.drag_stopped())
     {
-        let v = ((pos.x - track.left()) / track.width()).clamp(0.0, 1.0);
-        Some((
-            (v * 100.0).round() as u8,
-            resp.clicked() || resp.drag_stopped(),
-        ))
+        let f = f64::from((pos.x - track.left()) / track.width());
+        Some((span.at(f), resp.clicked() || resp.drag_stopped()))
     } else {
         None
     };
@@ -483,18 +539,21 @@ pub fn slider(
             i.num_presses(Key::ArrowRight) as i32 - i.num_presses(Key::ArrowLeft) as i32
         });
         if step != 0 {
-            let v = ((value as i32 / 5 + step) * 5).clamp(0, 100) as u8;
+            // From the step the value is on (or just under).
+            let on = (value / span.step + 1e-6).floor();
+            let v = ((on + f64::from(step)) * span.step).clamp(span.min, span.max);
             out = Some((v, true));
         }
     }
-    let shown = out.map_or(value, |(v, _)| v) as f32 / 100.0;
+    let shown = out.map_or(value, |(v, _)| v);
+    let at = span.position(shown) as f32;
     let p = tk.p;
     let k = if enabled { 1.0 } else { DISABLED };
     let h = if enabled { tk.hover(ui, &resp) } else { 0.0 };
     ui.painter()
         .rect_filled(track, CornerRadius::same(3), faded(p.control_hover, k));
     let mut fill = track;
-    fill.set_right(track.left() + track.width() * shown);
+    fill.set_right(track.left() + track.width() * at);
     ui.painter()
         .rect_filled(fill, CornerRadius::same(3), faded(p.accent, k));
     let c = pos2(fill.right(), track.center().y);
@@ -508,7 +567,7 @@ pub fn slider(
         ui.painter()
             .circle_stroke(c, knob + 5.0, Stroke::new(tk.th.shape.focus_width, p.focus));
     }
-    resp.widget_info(|| WidgetInfo::slider(enabled, shown as f64 * 100.0, label));
+    resp.widget_info(|| WidgetInfo::slider(enabled, shown, label));
     out
 }
 
@@ -789,4 +848,62 @@ pub fn code_display(ui: &mut Ui, tk: &Tk<'_>, code: &str) {
         code.get(3..).unwrap_or("")
     );
     resp.widget_info(|| WidgetInfo::labeled(Role::Label, true, spoken.clone()));
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn a_slider_is_read_where_it_was_put() {
+        for span in [
+            Span {
+                min: 0.35,
+                max: 6.0,
+                step: 0.1,
+                log: false,
+            },
+            Span {
+                min: 9.0,
+                max: 361.0,
+                step: 1.0,
+                log: true,
+            },
+        ] {
+            for f in [0.0, 0.2, 0.5, 0.9, 1.0] {
+                let v = span.at(f);
+                assert!((span.position(v) - f).abs() < 1e-9, "{span:?} at {f}");
+            }
+            // Past the ends, it stays on them.
+            assert_eq!(span.position(span.min - 1.0), 0.0);
+            assert_eq!(span.position(span.max * 2.0), 1.0);
+            assert_eq!(span.at(-1.0), span.min);
+        }
+    }
+
+    /// Where the sizes people use are: a monitor's diagonal from 9 to 361 inches has the
+    /// usual 24 to 55 inches well inside the slider, not squeezed into its first tenth.
+    #[test]
+    fn a_wide_span_puts_the_usual_sizes_in_the_middle() {
+        let span = Span {
+            min: 9.0,
+            max: 361.0,
+            step: 1.0,
+            log: true,
+        };
+        assert!(span.position(24.0) > 0.25 && span.position(55.0) < 0.6);
+    }
+
+    #[test]
+    fn a_span_with_no_room_does_not_break_the_slider() {
+        for log in [false, true] {
+            let span = Span {
+                min: 0.0,
+                max: 0.0,
+                step: 0.1,
+                log,
+            };
+            assert!(span.position(1.0).is_finite());
+        }
+    }
 }

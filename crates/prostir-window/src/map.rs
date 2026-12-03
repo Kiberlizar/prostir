@@ -1,11 +1,13 @@
-//! The monitor map. Flat (the main view): the displays as the PC's desktop has them,
-//! moved by dragging or with the arrow keys, each landing against a neighbour
-//! ([`crate::snap`]). Around you: the same displays on an arc around the viewer, to
-//! look at only; dragging an empty spot turns the view.
+//! The monitor map. Flat: the displays as the PC's desktop has them, moved by dragging
+//! or with the arrow keys, each landing against a neighbour ([`crate::snap`]). Around
+//! you, the editor of the headset's arrangement: the monitors as the eye sees them,
+//! the circle around the user unrolled (degrees across and up, the same on both
+//! axes), moved by dragging or with the arrow keys; where a monitor stands is the
+//! headset's to say, so a move is asked for and the map shows what came of it.
 
 use eframe::egui::{
-    self, Color32, CornerRadius, Key, Pos2, Rect, Sense, Shape, Stroke, StrokeKind, Ui, Vec2, pos2,
-    vec2,
+    self, Align2, Color32, CornerRadius, Key, Pos2, Rect, Sense, Stroke, StrokeKind, Ui, Vec2,
+    pos2, vec2,
 };
 
 use prostir_lang::shortened;
@@ -29,11 +31,56 @@ pub struct Tile {
     pub main: bool,
 }
 
+/// One monitor of the headset's arrangement as the editor draws it.
+#[derive(Clone, Debug, PartialEq)]
+pub struct Spot {
+    /// Its PC (0: this one) and its number there.
+    pub pc: u8,
+    pub id: u32,
+    pub name: String,
+    /// Under the name: how far it is.
+    pub detail: String,
+    /// Where its centre is, degrees across (right above 0) and up.
+    pub yaw: f32,
+    pub pitch: f32,
+    /// The rectangle the eye sees it as, degrees: left, right, bottom, top.
+    pub edges: [f32; 4],
+    /// Shown in the headset; dimmed when not.
+    pub shown: bool,
+    /// In a hand in the headset: it cannot be moved from here.
+    pub held: bool,
+    /// The main monitor of the PC.
+    pub main: bool,
+    /// A screen of the PC itself (drawn with an outline: hardware, not a stream).
+    pub screen: bool,
+    /// Of another PC (greyer).
+    pub other: bool,
+    /// Where it was asked to go and the scene does not have it yet: its centre.
+    pub asked: Option<[f32; 2]>,
+}
+
 /// What happened on the map.
-#[derive(Clone, Debug, PartialEq, Eq)]
+#[derive(Clone, Debug, PartialEq)]
 pub enum MapEvent {
     Select(u32),
-    Place { id: u32, x: i32, y: i32 },
+    /// A monitor of another PC.
+    SelectOther {
+        pc: u8,
+        id: u32,
+    },
+    Place {
+        id: u32,
+        x: i32,
+        y: i32,
+    },
+    /// Monitor `id` of PC `pc` is wanted with its centre at `yaw` degrees across and
+    /// `pitch` up.
+    Around {
+        pc: u8,
+        id: u32,
+        yaw: f64,
+        pitch: f64,
+    },
 }
 
 /// The tile being dragged: its id, where the pointer has it, where it would land.
@@ -51,20 +98,25 @@ struct Drag {
 /// Pulled into line within this many points on screen.
 const MAGNET_POINTS: f32 = 10.0;
 
-pub struct MapState {
-    drag: Option<Drag>,
-    yaw: f32,
-    pitch: f32,
+/// A monitor of the editor held by the pointer.
+struct Hand {
+    key: (u8, u32),
+    /// Points per degree and where 0, 0 is, kept while it is held so the view does not
+    /// swim.
+    scale: f32,
+    origin: Pos2,
+    from: Pos2,
+    at: Pos2,
 }
 
-impl Default for MapState {
-    fn default() -> Self {
-        Self {
-            drag: None,
-            yaw: 0.0,
-            pitch: 0.28,
-        }
-    }
+#[derive(Default)]
+pub struct MapState {
+    drag: Option<Drag>,
+    hand: Option<Hand>,
+    /// The editor's view moved by dragging an empty spot, in degrees (across, down).
+    pan: Vec2,
+    /// `pan` when that drag began.
+    pan_from: Option<Vec2>,
 }
 
 fn bounds(tiles: &[Tile]) -> Rect {
@@ -144,15 +196,23 @@ pub fn fit_label(
 }
 
 /// A tile's name and size, in full.
-fn hover_text(t: &Tile) -> String {
-    if t.size.is_empty() {
-        t.name.clone()
+fn hover_text(name: &str, size: &str) -> String {
+    if size.is_empty() {
+        name.to_owned()
     } else {
-        format!("{}\n{}", t.name, t.size)
+        format!("{name}\n{size}")
     }
 }
 
-fn label(ui: &Ui, tk: &Tk<'_>, r: Rect, t: &Tile, color: Color32) {
+/// What a tile says about itself: its name, the line under it, and whether it is the
+/// PC's main monitor (a bar at its foot).
+struct Caption<'a> {
+    name: &'a str,
+    size: &'a str,
+    main: bool,
+}
+
+fn label(ui: &Ui, tk: &Tk<'_>, r: Rect, t: &Caption<'_>, color: Color32) {
     // Inside the tile, above the main monitor's bar.
     let mut room = r.shrink2(vec2(6.0, 4.0));
     if t.main {
@@ -172,7 +232,7 @@ fn label(ui: &Ui, tk: &Tk<'_>, r: Rect, t: &Tile, color: Color32) {
         tk.th.type_.size_small,
         !t.size.is_empty(),
         |name, size| {
-            let text = if name { &t.name } else { &t.size };
+            let text = if name { t.name } else { t.size };
             galley(text, size, name).size()
         },
     );
@@ -180,7 +240,7 @@ fn label(ui: &Ui, tk: &Tk<'_>, r: Rect, t: &Tile, color: Color32) {
         return;
     };
     let name = if fit.elided {
-        let short = shortened(&t.name, |s| {
+        let short = shortened(t.name, |s| {
             galley(s, fit.name, true).size().x <= room.width()
         });
         let Some(short) = short else {
@@ -188,11 +248,11 @@ fn label(ui: &Ui, tk: &Tk<'_>, r: Rect, t: &Tile, color: Color32) {
         };
         galley(&short, fit.name, true)
     } else {
-        galley(&t.name, fit.name, true)
+        galley(t.name, fit.name, true)
     };
     let size = fit
         .size
-        .map(|s| painter.layout_no_wrap(t.size.clone(), font(s, false), faded(color, 0.85)));
+        .map(|s| painter.layout_no_wrap(t.size.to_owned(), font(s, false), faded(color, 0.85)));
     let height = name.size().y + size.as_ref().map_or(0.0, |g| LINE_GAP + g.size().y);
     let mut y = room.center().y - height / 2.0;
     let x = |w: f32| room.center().x - w / 2.0;
@@ -204,18 +264,20 @@ fn label(ui: &Ui, tk: &Tk<'_>, r: Rect, t: &Tile, color: Color32) {
     }
 }
 
-fn colors(tk: &Tk<'_>, t: &Tile, selected: bool, hover: f32) -> (Color32, Color32) {
+/// A tile's fill and text colours; `hardware`: a screen of the PC itself.
+fn colors(tk: &Tk<'_>, hardware: bool, selected: bool, hover: f32) -> (Color32, Color32) {
     let p = tk.p;
     if selected {
         (p.accent, p.accent_text)
-    } else if t.pc {
+    } else if hardware {
         (p.screen_pc, p.screen_text)
     } else {
         (mix(p.screen, p.control_hover, hover * 0.5), p.screen_text)
     }
 }
 
-/// The flat map.
+/// The flat map; `editable`: the displays can be moved (not while a headset arranges
+/// them).
 pub fn flat(
     ui: &mut Ui,
     tk: &Tk<'_>,
@@ -223,6 +285,7 @@ pub fn flat(
     tiles: &[Tile],
     selected: Option<u32>,
     height: f32,
+    editable: bool,
 ) -> Vec<MapEvent> {
     let mut events = Vec::new();
     let (rect, _) = ui.allocate_exact_size(vec2(ui.available_width(), height), Sense::hover());
@@ -293,10 +356,15 @@ pub fn flat(
             None => to_screen(t.rect),
         }
         .shrink(gap);
-        let mut resp = ui.interact(r, id, Sense::click_and_drag());
+        let sense = if editable {
+            Sense::click_and_drag()
+        } else {
+            Sense::click()
+        };
+        let mut resp = ui.interact(r, id, sense);
         if st.drag.is_none() {
             // The whole name and size, also where the tile has room for less.
-            resp = resp.on_hover_text(hover_text(t));
+            resp = resp.on_hover_text(hover_text(&t.name, &t.size));
         }
         let h = ui.ctx().animate_bool_with_time(
             id.with("h"),
@@ -304,7 +372,7 @@ pub fn flat(
             tk.secs(tk.th.motion.hover_ms),
         );
         let on = selected == Some(t.id);
-        let (fill, fg) = colors(tk, t, on, h);
+        let (fill, fg) = colors(tk, t.pc, on, h);
         if dragging.is_some() {
             // The one lifted thing on the page: it is in the hand, not on the desk.
             ui.painter().add(
@@ -336,14 +404,19 @@ pub fn flat(
             ui.painter()
                 .rect_filled(bar, CornerRadius::same(2), faded(fg, 0.7));
         }
-        label(ui, tk, r, t, faded(fg, k));
+        let caption = Caption {
+            name: &t.name,
+            size: &t.size,
+            main: t.main,
+        };
+        label(ui, tk, r, &caption, faded(fg, k));
         tk.focus_ring(ui, &resp, tk.th.shape.radius);
         resp.widget_info(|| egui::WidgetInfo::selected(egui::Role::Button, true, on, &t.name));
 
         if resp.clicked() {
             events.push(MapEvent::Select(t.id));
         }
-        if resp.has_focus() {
+        if resp.has_focus() && editable {
             ui.memory_mut(|m| {
                 m.set_focus_lock_filter(
                     id,
@@ -420,202 +493,381 @@ pub fn flat(
     events
 }
 
-type V3 = [f32; 3];
+/// Always in the editor's view, whatever the monitors are: left, right, bottom, top in
+/// degrees. A single monitor straight ahead is not blown up to the whole view.
+const ALWAYS_SEEN: [f32; 4] = [-40.0, 40.0, -22.0, 22.0];
+/// The most the view zooms in, in points per degree.
+const MAX_SCALE: f32 = 12.0;
+/// Between the lines of the grid, degrees.
+const GRID: f32 = 30.0;
+/// An arrow key moves a monitor this many degrees, and with Shift this many.
+const STEP: f32 = 1.0;
+const BIG_STEP: f32 = 5.0;
+/// A drag shorter than this many degrees is no move.
+const LEAST_MOVE: f32 = 0.05;
 
-fn sub(a: V3, b: V3) -> V3 {
-    [a[0] - b[0], a[1] - b[1], a[2] - b[2]]
+/// An angle across, taken into the half circle either way from straight ahead, to a
+/// hundredth of a degree.
+pub fn across(yaw: f32) -> f64 {
+    let wrapped = (yaw + 180.0).rem_euclid(360.0) - 180.0;
+    // 180 is behind: it stays +180, never -180.
+    let wrapped = if wrapped <= -180.0 { 180.0 } else { wrapped };
+    // `+ 0.0`: never `-0.0`, which a request would write as it is.
+    (f64::from(wrapped) * 100.0).round() / 100.0 + 0.0
 }
 
-fn dot3(a: V3, b: V3) -> f32 {
-    a[0] * b[0] + a[1] * b[1] + a[2] * b[2]
+/// An angle up, to within a quarter circle either way, to a hundredth of a degree.
+pub fn up(pitch: f32) -> f64 {
+    (f64::from(pitch.clamp(-90.0, 90.0)) * 100.0).round() / 100.0 + 0.0
 }
 
-fn cross(a: V3, b: V3) -> V3 {
-    [
-        a[1] * b[2] - a[2] * b[1],
-        a[2] * b[0] - a[0] * b[2],
-        a[0] * b[1] - a[1] * b[0],
-    ]
+/// The editor greyed out: why nothing can be shown or changed here.
+pub fn around_off(ui: &mut Ui, tk: &Tk<'_>, height: f32, why: &str) {
+    let (rect, _) = ui.allocate_exact_size(vec2(ui.available_width(), height), Sense::hover());
+    ui.painter().rect_filled(rect, tk.r_large(), tk.p.well);
+    let label = egui::Label::new(
+        egui::RichText::new(why)
+            .font(tk.body())
+            .color(tk.p.text_muted),
+    )
+    .selectable(false);
+    // In a child of its own: the page goes on below the well, not below the text.
+    let mut inside = ui.new_child(
+        egui::UiBuilder::new()
+            .max_rect(rect.shrink(tk.th.shape.padding * 2.0))
+            .layout(egui::Layout::centered_and_justified(
+                egui::Direction::TopDown,
+            )),
+    );
+    inside.add(label);
 }
 
-fn norm(a: V3) -> V3 {
-    let l = dot3(a, a).sqrt();
-    [a[0] / l, a[1] / l, a[2] / l]
-}
-
-fn inside(pts: &[Pos2], at: Pos2) -> bool {
-    let n = pts.len();
-    let side = |i: usize| {
-        let (a, b) = (pts[i], pts[(i + 1) % n]);
-        (b - a).x * (at - a).y - (b - a).y * (at - a).x
-    };
-    (0..n).all(|i| side(i) >= 0.0) || (0..n).all(|i| side(i) <= 0.0)
-}
-
-/// The displays on an arc around the viewer, seen from behind and above.
-pub fn arc(
+/// The monitors of the headset's arrangement as the eye sees them: the circle around
+/// the user unrolled, left and right across, up and down up. Straight ahead is the
+/// line down the middle, the level of the eyes the line across; a grid every 30
+/// degrees. The view fits every monitor (dragging an empty spot moves it, a double
+/// click brings it back). `movable`: the monitors can be dragged and moved with the
+/// arrow keys, one degree at a time, five with Shift.
+///
+/// A monitor dragged stays where it is, with a ghost of it under the pointer; let go,
+/// the move is an event, and the ghost stays (see `Spot::asked`) until the headset
+/// has said where it put the monitor.
+pub fn around(
     ui: &mut Ui,
     tk: &Tk<'_>,
     st: &mut MapState,
-    tiles: &[Tile],
-    selected: Option<u32>,
+    spots: &[Spot],
+    selected: Option<(u8, u32)>,
+    movable: bool,
     height: f32,
 ) -> Vec<MapEvent> {
     let mut events = Vec::new();
-    let (rect, resp) =
+    let (rect, bg) =
         ui.allocate_exact_size(vec2(ui.available_width(), height), Sense::click_and_drag());
     let p = tk.p;
     ui.painter().rect_filled(rect, tk.r_large(), p.well);
-    resp.widget_info(|| egui::WidgetInfo::labeled(egui::Role::Image, true, tk.t("window-mon-arc")));
-    if resp.dragged() {
-        let d = resp.drag_delta();
-        st.yaw = (st.yaw - d.x * 0.006).clamp(-1.2, 1.2);
-        st.pitch = (st.pitch + d.y * 0.004).clamp(0.05, 1.1);
+    bg.widget_info(|| egui::WidgetInfo::labeled(egui::Role::Image, true, tk.t("window-mon-arc")));
+    if st
+        .hand
+        .as_ref()
+        .is_some_and(|h| !spots.iter().any(|s| (s.pc, s.id) == h.key))
+    {
+        st.hand = None;
     }
-    if resp.double_clicked() {
-        *st = MapState::default();
-    }
-    let Some(centre) = tiles.iter().find(|t| t.main).or_else(|| tiles.first()) else {
-        return events;
-    };
 
-    // Desktop pixels to metres: a 2560 wide monitor is about 0.95 m on a 1.25 m arc.
-    let k = 0.95 / 2560.0;
-    let radius = 1.25;
-    let cx0 = centre.rect.x as f32 + centre.rect.w as f32 / 2.0;
-    let cy0 = centre.rect.y as f32 + centre.rect.h as f32 / 2.0;
-    let quad = |t: &Tile| -> [V3; 4] {
-        let r = t.rect;
-        // A little more angle, so neighbours on the arc do not cut into each other.
-        let s = (r.x as f32 + r.w as f32 / 2.0 - cx0) * k * 1.04;
-        let th = s / radius;
-        let y = -(r.y as f32 + r.h as f32 / 2.0 - cy0) * k;
-        let c = [radius * th.sin(), y, -radius * th.cos()];
-        let tangent = [th.cos(), 0.0, th.sin()];
-        let (hw, hh) = (r.w as f32 * k / 2.0, r.h as f32 * k / 2.0);
-        let at = |a: f32, b: f32| [c[0] + tangent[0] * a, c[1] + b, c[2] + tangent[2] * a];
-        [at(-hw, hh), at(hw, hh), at(hw, -hh), at(-hw, -hh)]
+    // Where a spot's rectangle would be moved to by its ghost, degrees.
+    let shift_of = |s: &Spot| {
+        s.asked
+            .map_or(Vec2::ZERO, |a| vec2(a[0] - s.yaw, a[1] - s.pitch))
     };
-    let target = [0.0, -0.1, -0.8];
-    let dist = 2.3;
-    let cam = [
-        target[0] + dist * st.yaw.sin() * st.pitch.cos(),
-        target[1] + dist * st.pitch.sin(),
-        target[2] + dist * st.yaw.cos() * st.pitch.cos(),
-    ];
-    let f = norm(sub(target, cam));
-    let right = norm(cross(f, [0.0, 1.0, 0.0]));
-    let up = cross(right, f);
-    let proj = |pt: V3| -> (Vec2, f32) {
-        let v = sub(pt, cam);
-        let z = dot3(v, f);
-        (vec2(dot3(v, right) / z, -dot3(v, up) / z), z)
+    let (scale, origin) = if let Some(h) = &st.hand {
+        (h.scale, h.origin)
+    } else {
+        let mut b = ALWAYS_SEEN;
+        for s in spots {
+            let shift = shift_of(s);
+            for e in [
+                s.edges,
+                [
+                    s.edges[0] + shift.x,
+                    s.edges[1] + shift.x,
+                    s.edges[2] + shift.y,
+                    s.edges[3] + shift.y,
+                ],
+            ] {
+                b = [
+                    b[0].min(e[0]),
+                    b[1].max(e[1]),
+                    b[2].min(e[2]),
+                    b[3].max(e[3]),
+                ];
+            }
+        }
+        let pad = tk.th.shape.padding * 2.0;
+        let scale = ((rect.width() - pad * 2.0) / (b[1] - b[0]))
+            .min((rect.height() - pad * 2.0) / (b[3] - b[2]))
+            .clamp(0.5, MAX_SCALE);
+        let middle = vec2((b[0] + b[1]) / 2.0, (b[2] + b[3]) / 2.0);
+        // The spot taken stays under the pointer, from where the button went down.
+        if bg.drag_started() {
+            st.pan_from = Some(st.pan);
+        }
+        if bg.dragged()
+            && let (Some(from), Some(press), Some(now)) = (
+                st.pan_from,
+                ui.input(|i| i.pointer.press_origin()),
+                bg.interact_pointer_pos(),
+            )
+        {
+            st.pan = from + (now - press) / scale;
+        }
+        if bg.double_clicked() {
+            st.pan = Vec2::ZERO;
+        }
+        (
+            scale,
+            rect.center() + (st.pan - vec2(middle.x, -middle.y)) * scale,
+        )
     };
+    let to_screen = |yaw: f32, pitch: f32| origin + vec2(yaw, -pitch) * scale;
+    let rect_of = |e: [f32; 4]| Rect::from_min_max(to_screen(e[0], e[3]), to_screen(e[1], e[2]));
 
-    let floor_y = tiles
-        .iter()
-        .map(|t| -(t.rect.y as f32 + t.rect.h as f32 - cy0) * k)
-        .fold(0.0, f32::min)
-        - 0.12;
-    let floor: Vec<V3> = (0..=40)
-        .map(|i| {
-            let a = (-80.0 + 160.0 * i as f32 / 40.0f32).to_radians();
-            [radius * a.sin(), floor_y, -radius * a.cos()]
-        })
-        .collect();
-    let quads: Vec<[V3; 4]> = tiles.iter().map(quad).collect();
-    let mut bb = Rect::NOTHING;
-    for v in quads.iter().flatten().chain(&floor) {
-        bb.extend_with(proj(*v).0.to_pos2());
-    }
-    let pad = tk.th.shape.padding * 2.0;
-    let s =
-        ((rect.width() - pad * 2.0) / bb.width()).min((rect.height() - pad * 2.0) / bb.height());
-    let off = rect.center() - bb.center().to_vec2() * s;
-    let scr = |pt: V3| off + proj(pt).0 * s;
+    let outer_clip = ui.clip_rect();
+    ui.set_clip_rect(rect.intersect(outer_clip));
+    grid(ui, tk, rect, origin, scale);
 
-    // The floor arc and the viewer: what "around you" is around.
-    let line: Vec<Pos2> = floor.iter().map(|v| scr(*v)).collect();
-    ui.painter().add(Shape::line(
-        line,
-        Stroke::new(tk.th.shape.stroke * 1.5, p.border),
-    ));
-    let head = scr([0.0, floor_y, 0.0]);
-    let facing = scr([0.0, floor_y, -0.3]);
-    ui.painter().line_segment(
-        [head, facing],
-        Stroke::new(tk.th.shape.focus_width, p.text_muted),
-    );
-    ui.painter()
-        .circle_filled(head, tk.th.type_.size_body * 0.45, p.text_muted);
-
-    let depth = |q: &[V3; 4]| {
-        let c = [
-            (q[0][0] + q[2][0]) / 2.0,
-            (q[0][1] + q[2][1]) / 2.0,
-            (q[0][2] + q[2][2]) / 2.0,
-        ];
-        proj(c).1
-    };
-    let mut order: Vec<usize> = (0..tiles.len()).collect();
-    order.sort_by(|&a, &b| depth(&quads[b]).total_cmp(&depth(&quads[a])));
-    let shapes: Vec<Vec<Pos2>> = quads
-        .iter()
-        .map(|q| q.iter().map(|v| scr(*v)).collect())
-        .collect();
-    let hit = resp
-        .hover_pos()
-        .and_then(|h| order.iter().rev().copied().find(|&i| inside(&shapes[i], h)));
-    for &i in &order {
-        let t = &tiles[i];
-        let pts = &shapes[i];
-        let on = selected == Some(t.id);
-        let hov = hit == Some(i) && !resp.dragged();
-        let (fill, fg) = colors(tk, t, on, if hov { 1.0 } else { 0.0 });
-        let kk = if t.shown { 1.0 } else { 0.5 };
-        let stroke = if t.pc || hov {
+    // The selected one last, so it is on top where two touch.
+    let mut order: Vec<&Spot> = spots.iter().collect();
+    order.sort_by_key(|s| selected == Some((s.pc, s.id)));
+    let gap = 3.0;
+    for s in order {
+        let key = (s.pc, s.id);
+        let id = ui.scope_id().with(("spot", s.pc, s.id));
+        let held = st.hand.as_ref().filter(|h| h.key == key);
+        let still = rect_of(s.edges).shrink(gap);
+        let can_move = movable && !s.held;
+        let sense = if can_move {
+            Sense::click_and_drag()
+        } else {
+            Sense::click()
+        };
+        let mut resp = ui.interact(still, id, sense);
+        if st.hand.is_none() {
+            resp = resp.on_hover_text(hover_text(&s.name, &s.detail));
+        }
+        let hover = ui.ctx().animate_bool_with_time(
+            id.with("h"),
+            resp.hovered(),
+            tk.secs(tk.th.motion.hover_ms),
+        );
+        let on = selected == Some(key);
+        let (fill, fg) = if s.other && !on {
+            (mix(p.control, p.control_hover, hover), p.text_muted)
+        } else {
+            colors(tk, s.screen, on, hover)
+        };
+        let outline = if s.held {
+            Stroke::new(tk.th.shape.stroke * 2.0, p.warning)
+        } else if s.screen {
             Stroke::new(
                 tk.th.shape.stroke * 1.5,
-                if hov { p.accent_ink } else { p.control_border },
+                mix(p.control_border, p.accent_ink, hover),
             )
         } else {
             Stroke::NONE
         };
-        ui.painter()
-            .add(Shape::convex_polygon(pts.clone(), faded(fill, kk), stroke));
-        let c = pts.iter().fold(Vec2::ZERO, |a, p| a + p.to_vec2()) / 4.0;
-        // The name only where it fits on the screen's face, across and down.
-        let face = pts[0].distance(pts[1]).min(pts[3].distance(pts[2])) - 8.0;
-        let face_height = pts[0].distance(pts[3]).min(pts[1].distance(pts[2])) - 4.0;
-        for font in [tk.body_m(), tk.small()] {
-            let g = ui
-                .painter()
-                .layout_no_wrap(t.name.clone(), font, faded(fg, kk));
-            if g.size().x <= face && g.size().y <= face_height {
-                ui.painter().galley(c.to_pos2() - g.size() / 2.0, g, fg);
-                break;
+        let k = if s.shown { 1.0 } else { 0.5 };
+        // Where it is. While it is asked to go elsewhere, or held, it is dimmed.
+        let away = held.is_some() || s.asked.is_some();
+        let k_here = if away { k * 0.45 } else { k };
+        ui.painter().rect(
+            still,
+            tk.r(),
+            faded(fill, k_here),
+            outline,
+            StrokeKind::Inside,
+        );
+        if s.main {
+            let bar = Rect::from_center_size(
+                pos2(still.center().x, still.bottom() - 7.0),
+                vec2(still.width() * 0.4, 3.0),
+            );
+            ui.painter()
+                .rect_filled(bar, CornerRadius::same(2), faded(fg, 0.7 * k_here));
+        }
+        let caption = Caption {
+            name: &s.name,
+            size: &s.detail,
+            main: s.main,
+        };
+        label(ui, tk, still, &caption, faded(fg, k_here));
+        tk.focus_ring(ui, &resp, tk.th.shape.radius);
+        resp.widget_info(|| egui::WidgetInfo::selected(egui::Role::Button, true, on, &s.name));
+
+        // Where it was asked to go, or where the pointer has it now.
+        let ghost = match (held, s.asked) {
+            (Some(h), _) => Some((h.at - h.from, true)),
+            (None, Some(_)) => Some((shift_of(s) * scale * vec2(1.0, -1.0), false)),
+            _ => None,
+        };
+        if let Some((by, lifted)) = ghost {
+            let r = still.translate(by);
+            if lifted {
+                // The one lifted thing: it is in the hand, not on the desk.
+                ui.painter().add(
+                    egui::epaint::RectShape::filled(r.translate(vec2(0.0, 6.0)), tk.r(), p.shadow)
+                        .with_blur_width(18.0),
+                );
+            }
+            ui.painter().rect(
+                r,
+                tk.r(),
+                faded(fill, k * 0.8),
+                Stroke::new(tk.th.shape.focus_width, p.focus),
+                StrokeKind::Inside,
+            );
+            label(ui, tk, r, &caption, faded(fg, k));
+        }
+
+        let select = || {
+            if s.pc == 0 {
+                MapEvent::Select(s.id)
+            } else {
+                MapEvent::SelectOther { pc: s.pc, id: s.id }
+            }
+        };
+        if resp.clicked() {
+            events.push(select());
+        }
+        if resp.has_focus() {
+            ui.memory_mut(|m| {
+                m.set_focus_lock_filter(
+                    id,
+                    egui::EventFilter {
+                        horizontal_arrows: true,
+                        vertical_arrows: true,
+                        ..Default::default()
+                    },
+                );
+            });
+            let (across_by, up_by, shift) = ui.input(|i| {
+                let keys = |plus: Key, minus: Key| {
+                    i.num_presses(plus) as f32 - i.num_presses(minus) as f32
+                };
+                (
+                    keys(Key::ArrowRight, Key::ArrowLeft),
+                    keys(Key::ArrowUp, Key::ArrowDown),
+                    i.modifiers.shift,
+                )
+            });
+            if can_move && (across_by != 0.0 || up_by != 0.0) {
+                if !on {
+                    events.push(select());
+                }
+                // From where it was last asked to go: the keys held down add up.
+                let [yaw, pitch] = s.asked.unwrap_or([s.yaw, s.pitch]);
+                let step = if shift { BIG_STEP } else { STEP };
+                events.push(MapEvent::Around {
+                    pc: s.pc,
+                    id: s.id,
+                    yaw: across(yaw + across_by * step),
+                    pitch: up(pitch + up_by * step),
+                });
+            }
+        }
+        if can_move
+            && resp.drag_started()
+            && let Some(pos) = resp.interact_pointer_pos()
+        {
+            if !on {
+                events.push(select());
+            }
+            // Where the button went down, not where the drag began a few points on.
+            let from = ui.input(|i| i.pointer.press_origin()).unwrap_or(pos);
+            st.hand = Some(Hand {
+                key,
+                scale,
+                origin,
+                from,
+                at: pos,
+            });
+        }
+        if resp.dragged()
+            && let (Some(h), Some(pos)) = (&mut st.hand, resp.interact_pointer_pos())
+        {
+            h.at = pos;
+        }
+        if resp.drag_stopped()
+            && let Some(h) = st.hand.take_if(|h| h.key == key)
+        {
+            let by = (h.at - h.from) / h.scale;
+            if by.length() > LEAST_MOVE {
+                events.push(MapEvent::Around {
+                    pc: s.pc,
+                    id: s.id,
+                    yaw: across(s.yaw + by.x),
+                    pitch: up(s.pitch - by.y),
+                });
             }
         }
     }
-    if resp.clicked()
-        && let Some(i) = hit
-    {
-        events.push(MapEvent::Select(tiles[i].id));
-    }
-    // The whole name and size of the display under the pointer.
-    if let Some(i) = hit
-        && !resp.dragged()
-    {
-        resp.clone().on_hover_text(hover_text(&tiles[i]));
-    }
-    if resp.dragged() {
+    ui.set_clip_rect(outer_clip);
+
+    if st.hand.is_some() || bg.dragged() {
         ui.ctx().set_cursor_icon(egui::CursorIcon::Grabbing);
-    } else if hit.is_some() {
-        ui.ctx().set_cursor_icon(egui::CursorIcon::PointingHand);
-    } else if resp.hovered() {
+    } else if bg.hovered() {
         ui.ctx().set_cursor_icon(egui::CursorIcon::Grab);
     }
     events
+}
+
+/// The lines of the editor: the grid, the level of the eyes, straight ahead.
+fn grid(ui: &Ui, tk: &Tk<'_>, rect: Rect, origin: Pos2, scale: f32) {
+    let p = tk.p;
+    let painter = ui.painter();
+    let thin = Stroke::new(tk.th.shape.stroke.max(1.0), faded(p.border, 0.7));
+    let strong = Stroke::new(tk.th.shape.stroke.max(1.0) * 1.5, faded(p.text_muted, 0.6));
+    let font = tk.small();
+    // The degrees that show: across, and up.
+    let (left, right) = (
+        (rect.left() - origin.x) / scale,
+        (rect.right() - origin.x) / scale,
+    );
+    let (top, bottom) = (
+        (origin.y - rect.top()) / scale,
+        (origin.y - rect.bottom()) / scale,
+    );
+    let lines = |from: f32, to: f32| {
+        let first = (from / GRID).ceil() as i32;
+        let last = (to / GRID).floor() as i32;
+        first..=last
+    };
+    for n in lines(left, right) {
+        let x = origin.x + n as f32 * GRID * scale;
+        let line = if n == 0 { strong } else { thin };
+        painter.line_segment([pos2(x, rect.top()), pos2(x, rect.bottom())], line);
+        if n != 0 {
+            painter.text(
+                pos2(x + 3.0, rect.bottom() - 3.0),
+                Align2::LEFT_BOTTOM,
+                format!("{}°", n * GRID as i32),
+                font.clone(),
+                faded(p.text_muted, 0.8),
+            );
+        }
+    }
+    for n in lines(bottom, top) {
+        let y = origin.y - n as f32 * GRID * scale;
+        let line = if n == 0 { strong } else { thin };
+        painter.line_segment([pos2(rect.left(), y), pos2(rect.right(), y)], line);
+    }
+    painter.text(
+        pos2(origin.x + 4.0, rect.top() + 3.0),
+        Align2::LEFT_TOP,
+        tk.t("window-mon-ahead"),
+        font,
+        p.text_muted,
+    );
 }
 
 #[cfg(test)]
@@ -657,6 +909,25 @@ mod tests {
         }
         assert!(height <= room.1, "{f:?} in {room:?}");
         assert!(f.name >= MIN_FONT && f.size.is_none_or(|s| s >= MIN_FONT));
+    }
+
+    #[test]
+    fn an_angle_across_is_taken_into_the_half_circle_either_way() {
+        assert_eq!(across(190.0), -170.0);
+        assert_eq!(across(-190.0), 170.0);
+        assert_eq!(across(180.0), 180.0);
+        assert_eq!(across(-180.0), 180.0);
+        assert_eq!(across(14.996), 15.0);
+        assert_eq!(across(-360.0), 0.0);
+        assert!(across(-0.001).is_sign_positive(), "never -0.0");
+    }
+
+    #[test]
+    fn an_angle_up_stays_within_a_quarter_circle_either_way() {
+        assert_eq!(up(95.0), 90.0);
+        assert_eq!(up(-95.0), -90.0);
+        assert_eq!(up(12.344), 12.34);
+        assert!(up(-0.001).is_sign_positive(), "never -0.0");
     }
 
     #[test]

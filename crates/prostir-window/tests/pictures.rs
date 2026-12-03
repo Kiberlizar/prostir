@@ -146,12 +146,7 @@ fn each_state_of_the_overview() {
 fn each_state_of_the_other_pages() {
     let mut all = Pictures::default();
     let dark = |m: Mock| m.look(ThemeMode::Dark, "ink");
-    // Monitors around you, and with no headset (only the PC's screen).
-    let (mut h, _) = window(dark(Mock::connected()), shot());
-    h.state_mut().ui.arc_view = true;
-    h.state_mut().ui.selected = Some(2);
-    open(&mut h, Page::Monitors);
-    picture(&mut h, &mut all, "monitors-arc");
+    // Monitors with no headset (only the PC's screen).
     let (mut h, _) = window(dark(Mock::waiting()), shot());
     open(&mut h, Page::Monitors);
     picture(&mut h, &mut all, "monitors-offline");
@@ -306,5 +301,77 @@ fn a_failed_request_says_why() {
     h.key_press(Key::Escape);
     h.run_steps(2);
     assert!(h.query_by_label("Не вдалося: KWin не відповів.").is_none());
+    all.unwrap();
+}
+
+/// The editor of the headset's arrangement (Monitors, Around you): all of the page in a
+/// tall window, the top of it in the smallest, in English, the ask on its way, with no
+/// headset (the last arrangement, nothing to change), in cinema, and with a headset that
+/// does not show its arrangement.
+#[test]
+fn the_editor_of_the_arrangement() {
+    let mut all = Pictures::default();
+    let dark = |m: Mock| m.look(ThemeMode::Dark, "ink");
+    let tall = Setup {
+        size: eframe::egui::vec2(960.0, 1900.0),
+        ..shot()
+    };
+    let (mut h, _) = window(dark(Mock::connected().with_scene()), tall);
+    h.state_mut().ui.selected = Some(2);
+    open(&mut h, Page::Monitors);
+    picture(&mut h, &mut all, "monitors-editor-tall");
+    let (mut h, _) = window(dark(Mock::connected().with_scene()), shot());
+    h.state_mut().ui.selected = Some(2);
+    open(&mut h, Page::Monitors);
+    picture(&mut h, &mut all, "monitors-editor");
+    // A monitor of another PC selected, in English and in the light.
+    let (mut h, _) = window(
+        Mock::connected().with_scene().look(ThemeMode::Light, "ink"),
+        Setup {
+            language: "en",
+            ..shot()
+        },
+    );
+    h.state_mut().ui.selected_other = Some((1, 2));
+    open(&mut h, Page::Monitors);
+    picture(&mut h, &mut all, "monitors-editor-en");
+    // Asked to go somewhere, and the headset has not said where it put it.
+    let (mut h, _) = window(dark(Mock::connected().with_scene()), shot());
+    h.state_mut().ui.selected = Some(3);
+    h.state_mut().ui.edit.ask(
+        Request::PlaceAround {
+            pc: 0,
+            id: 3,
+            seen: Some(3),
+            yaw: Some(52.0),
+            pitch: Some(14.0),
+            distance_m: None,
+            width_m: None,
+        },
+        0.0,
+    );
+    open(&mut h, Page::Monitors);
+    picture(&mut h, &mut all, "monitors-editor-asked");
+    // No headset: the last arrangement it said, to look at.
+    let (mut h, _) = window(dark(Mock::waiting().with_scene()), shot());
+    open(&mut h, Page::Monitors);
+    picture(&mut h, &mut all, "monitors-editor-no-headset");
+    // Cinema: nothing is moved, and why is said.
+    let cinema = Mock::connected()
+        .with_scene()
+        .edit(|s| s.scene.as_mut().unwrap().cinema = true);
+    let (mut h, _) = window(dark(cinema), shot());
+    h.state_mut().ui.selected = Some(2);
+    open(&mut h, Page::Monitors);
+    picture(&mut h, &mut all, "monitors-editor-cinema");
+    // A headset that does not show its arrangement, and none to show it yet.
+    let (mut h, _) = window(dark(Mock::connected()), shot());
+    h.state_mut().ui.arc_view = true;
+    open(&mut h, Page::Monitors);
+    picture(&mut h, &mut all, "monitors-editor-lacks");
+    let (mut h, _) = window(dark(Mock::waiting()), shot());
+    h.state_mut().ui.arc_view = true;
+    open(&mut h, Page::Monitors);
+    picture(&mut h, &mut all, "monitors-editor-waiting");
     all.unwrap();
 }

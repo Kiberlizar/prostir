@@ -13,6 +13,7 @@ use crate::snap;
 use crate::theme::{IssueKind, PaletteName, Scheme};
 use crate::widgets::{self as w, Kind, Tk, text};
 
+mod arrange;
 mod first_run;
 mod headsets;
 mod look;
@@ -111,6 +112,7 @@ pub fn show(ui: &mut Ui, v: &mut View<'_, '_>) {
 fn header(ui: &mut Ui, v: &View<'_, '_>, page: Page) {
     let (title, sub) = match page {
         Page::Overview => ("window-ov-title", None),
+        Page::Monitors if v.ui.arc_view => ("window-mon-title", Some("window-mon-sub-around")),
         Page::Monitors => ("window-mon-title", Some("window-mon-sub")),
         Page::Headsets => ("window-hs-title", Some("window-hs-sub")),
         Page::Sound => ("window-snd-title", Some("window-snd-sub")),

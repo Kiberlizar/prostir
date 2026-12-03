@@ -19,40 +19,69 @@ pub(super) fn monitors(ui: &mut Ui, v: &mut View<'_, '_>, s: &State, _revision: 
     let p = tk.p;
     header(ui, v, Page::Monitors);
     let online = s.connected().is_some();
-    let hint = if v.ui.arc_view {
-        "window-mon-hint-arc"
-    } else {
-        "window-mon-hint-flat"
+    // The main headset arranges the monitors while it is connected: the desktop's map
+    // does not move them then, and says so.
+    let headset_arranges = s
+        .headsets
+        .iter()
+        .any(|h| h.session.as_ref().is_some_and(|x| x.main));
+    let st = arrange::standing(v, s);
+    let around = v.ui.arc_view;
+    let hint = match (around, headset_arranges) {
+        (true, _) => "window-mon-hint-around",
+        (false, true) => "window-mon-hint-flat-headset",
+        (false, false) => "window-mon-hint-flat",
     };
     let views = [tk.t("window-mon-flat"), tk.t("window-mon-arc")];
     let views: Vec<&str> = views.iter().map(String::as_str).collect();
-    if let Some(i) = w::segmented(ui, tk, &views, v.ui.arc_view as usize, true) {
+    if let Some(i) = w::segmented(ui, tk, &views, around as usize, true) {
         v.ui.arc_view = i == 1;
     }
     ui.add_space(tk.th.shape.spacing * 1.5);
 
-    let tiles = tiles(tk, s, v.ui.pending_place);
     // The map takes a good part of the window, and leaves the controls below it in view
     // in the smallest one.
     let height = (ui.ctx().content_rect().height() * 0.36).clamp(200.0, 420.0);
-    if tiles.is_empty() {
-        w::card(ui, tk, |ui| {
-            text(ui, tk.t("window-mon-empty"), tk.body(), p.text_muted);
-        });
-    } else {
-        let events = if v.ui.arc_view {
-            map::arc(ui, tk, &mut v.ui.map, &tiles, v.ui.selected, height)
-        } else {
-            map::flat(ui, tk, &mut v.ui.map, &tiles, v.ui.selected, height)
-        };
-        for e in events {
-            match e {
-                MapEvent::Select(id) => v.ui.selected = Some(id),
-                MapEvent::Place { id, x, y } => v.send(Request::Place { id, x, y }),
+    if around {
+        match st.scene {
+            None => map::around_off(ui, tk, height, &tk.t(st.why.unwrap_or("window-mon-empty"))),
+            Some(scene) => {
+                let spots = arrange::spots(tk, &v.ui.edit, s, scene);
+                let selected =
+                    v.ui.selected_other
+                        .or_else(|| v.ui.selected.map(|id| (0, id)));
+                let events =
+                    map::around(ui, tk, &mut v.ui.map, &spots, selected, st.movable, height);
+                for e in events {
+                    arrange::on_event(v, Some(scene), &e);
+                }
+                ui.add_space(tk.th.shape.spacing);
+                text(ui, tk.t(hint), tk.small(), p.text_muted);
+                arrange::notes(ui, v, &st);
             }
         }
-        ui.add_space(tk.th.shape.spacing);
-        text(ui, tk.t(hint), tk.small(), p.text_muted);
+    } else {
+        let tiles = tiles(tk, s, v.ui.pending_place);
+        if tiles.is_empty() {
+            w::card(ui, tk, |ui| {
+                text(ui, tk.t("window-mon-empty"), tk.body(), p.text_muted);
+            });
+        } else {
+            let events = map::flat(
+                ui,
+                tk,
+                &mut v.ui.map,
+                &tiles,
+                v.ui.selected,
+                height,
+                !headset_arranges,
+            );
+            for e in events {
+                arrange::on_event(v, None, &e);
+            }
+            ui.add_space(tk.th.shape.spacing);
+            text(ui, tk.t(hint), tk.small(), p.text_muted);
+        }
     }
     being_placed(ui, v, s);
     kept_monitors(ui, v, s);
@@ -70,7 +99,10 @@ pub(super) fn monitors(ui: &mut Ui, v: &mut View<'_, '_>, s: &State, _revision: 
         let left = (total - gap) * 0.55;
         ui.allocate_ui_with_layout(vec2(left, 0.0), Layout::top_down(Align::Min), |ui| {
             w::section_title(ui, tk, &tk.t("window-mon-selected"));
-            w::card(ui, tk, |ui| selected_monitor(ui, v, s));
+            w::card(ui, tk, |ui| match v.ui.selected_other.filter(|_| around) {
+                Some(key) => arrange::other_selected(ui, v, &st, key),
+                None => selected_monitor(ui, v, s, around.then_some(&st)),
+            });
         });
         ui.add_space(gap - tk.th.shape.spacing);
         ui.allocate_ui_with_layout(
@@ -112,6 +144,10 @@ pub(super) fn monitors(ui: &mut Ui, v: &mut View<'_, '_>, s: &State, _revision: 
             },
         );
     });
+    if around {
+        ui.add_space(tk.th.shape.section_gap);
+        arrange::arrangement(ui, v, &st);
+    }
     // The arrangements saved in a headset connected now that takes commands.
     for h in &s.headsets {
         if let Some(session) = h
@@ -158,7 +194,14 @@ fn being_placed(ui: &mut Ui, v: &mut View<'_, '_>, s: &State) {
     }
 }
 
-fn selected_monitor(ui: &mut Ui, v: &mut View<'_, '_>, s: &State) {
+/// The card of the selected display; `editor`: the headset's arrangement is on the map,
+/// and the display's distance and size in it are here.
+fn selected_monitor(
+    ui: &mut Ui,
+    v: &mut View<'_, '_>,
+    s: &State,
+    editor: Option<&arrange::Standing<'_>>,
+) {
     let tk = v.tk;
     let p = tk.p;
     let Some(d) = v.ui.selected.and_then(|id| s.display(id)) else {
@@ -182,6 +225,14 @@ fn selected_monitor(ui: &mut Ui, v: &mut View<'_, '_>, s: &State) {
             p.danger,
             &tk.f("window-mon-failed", &[("reason", (&f.text).into())]),
         );
+    }
+    if let Some(st) = editor
+        && st
+            .scene
+            .is_some_and(|sc| sc.monitors.iter().any(|m| m.id == d.id))
+    {
+        w::divider(ui, tk);
+        arrange::tuning(ui, v, st, (0, d.id));
     }
     w::divider(ui, tk);
     let scales = if s.limits.scales.is_empty() {

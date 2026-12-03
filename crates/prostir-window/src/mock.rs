@@ -5,7 +5,7 @@
 //! one, and what the service does not do yet (pairing from the window until step
 //! 6.8, the volume until 6.6, the microphone's switch ever) is `Unsupported`.
 
-use std::sync::{Arc, Mutex};
+use std::sync::{Arc, Condvar, Mutex};
 use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
 
 use crate::api::*;
@@ -36,17 +36,26 @@ struct Inner {
     /// Monitors added and not placed by the headset yet, as the service has them
     /// (nowhere on the desktop): where the headset puts each, and since when.
     placing: Vec<(u32, DeskRect, Instant)>,
+    /// Monitors of the headset's arrangement moved in the headset (by a hand, a profile,
+    /// another PC) and the scene number it was at: a placement that went by an earlier
+    /// scene is `Stale`.
+    moved: Vec<((u8, u32), u32)>,
+    /// A `place_around` is not answered while this is on (it waits for the test).
+    hold_answers: bool,
 }
 
 /// The mock service.
 pub struct Mock {
     inner: Arc<Mutex<Inner>>,
+    /// Told when `hold_answers` goes off.
+    gate: Arc<Condvar>,
 }
 
 /// A second handle on the same mock: switch it on and off, read what was asked.
 #[derive(Clone)]
 pub struct MockHandle {
     inner: Arc<Mutex<Inner>>,
+    gate: Arc<Condvar>,
 }
 
 fn now_unix() -> u64 {
@@ -185,6 +194,91 @@ fn base() -> State {
     }
 }
 
+/// A monitor seen from the eye as a flat face turned to it: its edges worked out the
+/// way a headset's scene would give them for one.
+fn reseen(m: &mut SceneMonitor) {
+    let half = |size: f64| (size / 2.0 / m.distance_m).atan().to_degrees();
+    let (across, up) = (half(m.width_m), half(m.height_m));
+    let round = |v: f64| (v * 100.0).round() / 100.0;
+    m.seen = Edges {
+        left: round(m.yaw - across),
+        right: round(m.yaw + across),
+        bottom: round(m.pitch - up),
+        top: round(m.pitch + up),
+    };
+}
+
+fn spot(
+    id: u32,
+    yaw: f64,
+    pitch: f64,
+    distance_m: f64,
+    width_m: f64,
+    height_m: f64,
+) -> SceneMonitor {
+    let mut m = SceneMonitor {
+        id,
+        yaw,
+        pitch,
+        distance_m,
+        width_m,
+        height_m,
+        shown: true,
+        ..SceneMonitor::default()
+    };
+    reseen(&mut m);
+    m
+}
+
+/// The headset's arrangement of [`Mock::with_scene`]: monitors 1, 2 and 3 of this PC (the
+/// laptop's screen, 4, below the middle one) and two monitors of another PC, at 1.5 m.
+pub fn sample_scene() -> Scene {
+    let other = |id, yaw| OtherMonitor {
+        pc: 1,
+        monitor: spot(id, yaw, 4.0, 1.5, 1.0, 0.5625),
+    };
+    Scene {
+        seq: 3,
+        live: true,
+        mode: SceneMode::Around,
+        curve: SceneCurve::Gentle,
+        curves: true,
+        distance_m: 1.5,
+        near_m: 0.35,
+        far_m: 6.0,
+        width_min_m: 0.2,
+        width_max_m: 8.0,
+        monitors: vec![
+            spot(1, -43.6, 0.0, 1.5, 1.2, 0.675),
+            spot(2, 0.0, 0.0, 1.5, 1.2, 0.675),
+            spot(3, 33.0, 0.0, 1.5, 0.6, 1.0667),
+            spot(4, 0.0, -25.0, 1.5, 0.5, 0.3125),
+        ],
+        pcs: vec![ScenePc {
+            pc: 1,
+            name: "Office".into(),
+        }],
+        others: vec![other(1, 78.0), other(2, 120.0)],
+        ..Scene::default()
+    }
+}
+
+/// The monitor of PC `pc` (0: this one) in `scene`.
+fn monitor_mut(scene: &mut Scene, pc: u8, id: u32) -> Option<&mut SceneMonitor> {
+    if pc == 0 {
+        scene.monitors.iter_mut().find(|m| m.id == id)
+    } else {
+        scene
+            .others
+            .iter_mut()
+            .find(|o| (o.pc, o.monitor.id) == (pc, id))
+            .map(|o| &mut o.monitor)
+    }
+}
+
+/// The farthest up or down the headset lets a monitor's centre go.
+const PITCH_LIMIT: f64 = 60.0;
+
 impl Mock {
     fn with(state: State, running: bool) -> Self {
         Self {
@@ -201,7 +295,10 @@ impl Mock {
                 silent: false,
                 old: false,
                 placing: Vec::new(),
+                moved: Vec::new(),
+                hold_answers: false,
             })),
+            gate: Arc::new(Condvar::new()),
         }
     }
 
@@ -357,6 +454,21 @@ impl Mock {
         self
     }
 
+    /// With the headset's arrangement in the state, as a headset that shows it to the PC
+    /// has it: three monitors of this PC and the laptop's screen around the user, and two
+    /// monitors of another PC. Live where a headset is connected, else the last it said.
+    pub fn with_scene(self) -> Self {
+        {
+            let mut i = self.inner.lock().unwrap();
+            let live = i.state.connected().is_some();
+            i.state.scene = Some(Scene {
+                live,
+                ..sample_scene()
+            });
+        }
+        self
+    }
+
     /// Changes the state before the window sees it (tests).
     pub fn edit(self, f: impl FnOnce(&mut State)) -> Self {
         f(&mut self.inner.lock().unwrap().state);
@@ -373,6 +485,7 @@ impl Mock {
     pub fn handle(&self) -> MockHandle {
         MockHandle {
             inner: self.inner.clone(),
+            gate: self.gate.clone(),
         }
     }
 
@@ -420,6 +533,16 @@ impl MockHandle {
         self.inner.lock().unwrap().old = on;
     }
 
+    /// Holds the answers to `place_around` back (the requests are read at once, the
+    /// headset takes its time), or lets them through. For a window that talks to the
+    /// service on a thread of its own.
+    pub fn hold_answers(&self, on: bool) {
+        self.inner.lock().unwrap().hold_answers = on;
+        if !on {
+            self.gate.notify_all();
+        }
+    }
+
     /// Every request asked so far.
     pub fn calls(&self) -> Vec<Request> {
         self.inner.lock().unwrap().calls.clone()
@@ -433,6 +556,35 @@ impl MockHandle {
     pub fn change(&self, f: impl FnOnce(&mut State)) {
         let mut i = self.inner.lock().unwrap();
         f(&mut i.state);
+        i.publish();
+    }
+
+    /// A hand in the headset puts monitor `id` of PC `pc` (0: this one) at `yaw`, `pitch`.
+    pub fn hand_moves(&self, pc: u8, id: u32, yaw: f64, pitch: f64) {
+        let mut i = self.inner.lock().unwrap();
+        let Some(seq) = i.state.scene.as_mut().and_then(|scene| {
+            let m = monitor_mut(scene, pc, id)?;
+            m.yaw = yaw;
+            m.pitch = pitch;
+            reseen(m);
+            scene.seq += 1;
+            Some(scene.seq)
+        }) else {
+            return;
+        };
+        i.moved.push(((pc, id), seq));
+        i.publish();
+    }
+
+    /// A hand in the headset takes monitor `id` of PC `pc` (or lets it go).
+    pub fn hold(&self, pc: u8, id: u32, on: bool) {
+        let mut i = self.inner.lock().unwrap();
+        if let Some(scene) = i.state.scene.as_mut()
+            && let Some(m) = monitor_mut(scene, pc, id)
+        {
+            m.held = on;
+            scene.seq += 1;
+        }
         i.publish();
     }
 
@@ -514,6 +666,176 @@ impl Inner {
         false
     }
 
+    /// What the headset's arrangement answers: `None` for a request that is not about it
+    /// (or one it does not change here), else what became of it. The headset puts a
+    /// monitor within its limits, and says where in the scene it publishes before the
+    /// answer.
+    fn scene_request(&mut self, r: &Request, connected: bool) -> Option<Result<(), ClientError>> {
+        let asks_scene = matches!(
+            r,
+            Request::PlaceAround { .. } | Request::Curve { .. } | Request::Distance { .. }
+        );
+        let changes = matches!(
+            r,
+            Request::Preset { .. }
+                | Request::Follow { .. }
+                | Request::Cinema { .. }
+                | Request::Lock { .. }
+                | Request::ResetArrangement
+        );
+        if !asks_scene && !changes {
+            return None;
+        }
+        if !connected {
+            return Some(Err(refused(ApiError::NotConnected, "Шолом не підключено.")));
+        }
+        let Some(scene) = self.state.scene.as_mut() else {
+            return asks_scene.then(|| {
+                Err(refused(
+                    ApiError::Unsupported,
+                    "Цей шолом не показує розстановку ПК.",
+                ))
+            });
+        };
+        let busy = || {
+            refused(
+                ApiError::Busy,
+                "Зараз не можна: монітор у руці або кінотеатр.",
+            )
+        };
+        Some(match r {
+            Request::PlaceAround {
+                pc,
+                id,
+                seen,
+                yaw,
+                pitch,
+                distance_m,
+                width_m,
+            } => {
+                if scene.cinema {
+                    return Some(Err(busy()));
+                }
+                let stale = seen.is_some_and(|seen| {
+                    self.moved
+                        .iter()
+                        .any(|(key, at)| *key == (*pc, *id) && *at > seen)
+                });
+                let (near, far) = (scene.near_m, scene.far_m);
+                let (min, max) = (scene.width_min_m, scene.width_max_m);
+                let Some(m) = monitor_mut(scene, *pc, *id) else {
+                    return Some(Err(refused(
+                        ApiError::UnknownDisplay,
+                        "Такого монітора немає.",
+                    )));
+                };
+                if m.held {
+                    return Some(Err(busy()));
+                }
+                if stale {
+                    return Some(Err(refused(
+                        ApiError::Stale,
+                        "Монітор перемістили в шоломі.",
+                    )));
+                }
+                if let (Some(yaw), Some(pitch)) = (yaw, pitch) {
+                    m.yaw = *yaw;
+                    m.pitch = pitch.clamp(-PITCH_LIMIT, PITCH_LIMIT);
+                }
+                let ratio = m.height_m / m.width_m;
+                if let Some(d) = distance_m {
+                    // It keeps the size it looks: its width grows with the distance.
+                    let d = d.clamp(near, far);
+                    m.width_m = (m.width_m * d / m.distance_m).clamp(min, max);
+                    m.distance_m = d;
+                }
+                if let Some(w) = width_m {
+                    m.width_m = w.clamp(min, max);
+                }
+                m.height_m = m.width_m * ratio;
+                reseen(m);
+                scene.seq += 1;
+                Ok(())
+            }
+            Request::Curve { curve } => {
+                if !scene.curves {
+                    return Some(Err(refused(
+                        ApiError::Unsupported,
+                        "Цей шолом не малює вигнуті монітори.",
+                    )));
+                }
+                scene.curve = *curve;
+                scene.seq += 1;
+                Ok(())
+            }
+            Request::Distance { distance_m } => {
+                if scene.cinema {
+                    return Some(Err(busy()));
+                }
+                if !(scene.near_m..=scene.far_m).contains(distance_m) {
+                    return Some(Err(refused(ApiError::BadArgument, "Поза межами шолома.")));
+                }
+                // Everything grows or shrinks about the eye and looks the same.
+                let k = distance_m / scene.distance_m;
+                let scale = |m: &mut SceneMonitor| {
+                    m.distance_m *= k;
+                    m.width_m *= k;
+                    m.height_m *= k;
+                    reseen(m);
+                };
+                scene.monitors.iter_mut().for_each(scale);
+                scene.others.iter_mut().for_each(|o| scale(&mut o.monitor));
+                scene.distance_m = *distance_m;
+                scene.seq += 1;
+                Ok(())
+            }
+            Request::Preset { preset } => {
+                scene.mode = match preset {
+                    0 => SceneMode::Around,
+                    1 => SceneMode::Wall,
+                    2 => SceneMode::Lying,
+                    _ => return Some(Err(refused(ApiError::BadArgument, "Такого режиму немає."))),
+                };
+                scene.seq += 1;
+                Ok(())
+            }
+            Request::Follow { on } => {
+                scene.follow = *on;
+                scene.seq += 1;
+                Ok(())
+            }
+            Request::Cinema { on } => {
+                scene.cinema = *on;
+                scene.seq += 1;
+                Ok(())
+            }
+            Request::Lock { on } => {
+                scene.locked = *on;
+                scene.seq += 1;
+                Ok(())
+            }
+            Request::ResetArrangement => {
+                // The monitors of this PC in a row in front, at the standard size.
+                let n = scene.monitors.len() as f64;
+                let distance = scene.distance_m;
+                for (i, m) in scene.monitors.iter_mut().enumerate() {
+                    *m = SceneMonitor {
+                        yaw: (i as f64 - (n - 1.0) / 2.0) * 40.0,
+                        pitch: 0.0,
+                        distance_m: distance,
+                        width_m: 1.2,
+                        height_m: 0.675,
+                        ..m.clone()
+                    };
+                    reseen(m);
+                }
+                scene.seq += 1;
+                Ok(())
+            }
+            _ => return None,
+        })
+    }
+
     fn display_mut(&mut self, id: u32) -> Result<&mut Display, ClientError> {
         self.state
             .displays
@@ -525,6 +847,9 @@ impl Inner {
     /// What the request changes; `Ok(Some(id))` for a monitor made.
     fn apply(&mut self, r: &Request) -> Result<Option<u32>, ClientError> {
         let connected = self.state.connected().is_some();
+        if let Some(done) = self.scene_request(r, connected) {
+            return done.map(|()| None);
+        }
         let s = &mut self.state;
         let virtuals = s
             .displays
@@ -657,7 +982,9 @@ impl Inner {
                 self.state.primary = Some(*id);
             }
             Request::Place { id, x, y } => {
-                if !connected {
+                // The monitors are on the desktop while a headset is connected, and
+                // while they wait for it to come back.
+                if !connected && s.pc.phase == Phase::Idle {
                     return Err(refused(
                         ApiError::Unsupported,
                         "Монітори ще не на стільниці.",
@@ -829,6 +1156,9 @@ impl Client for Mock {
             return Err(ClientError::NotRunning);
         }
         i.calls.push(request.clone());
+        while i.hold_answers && matches!(request, Request::PlaceAround { .. }) {
+            i = self.gate.wait(i).unwrap();
+        }
         if let Some(e) = i.refuse.take() {
             return Err(e);
         }
