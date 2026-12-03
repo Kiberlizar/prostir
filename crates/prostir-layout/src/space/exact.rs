@@ -110,9 +110,11 @@ impl Body {
     }
 }
 
-/// Whether two boxes (middle, axes, half sizes) are apart along one of the fifteen ways
-/// that can tell.
-fn boxes_apart(a: (DVec3, [DVec3; 3], DVec3), b: (DVec3, [DVec3; 3], DVec3)) -> bool {
+/// A box: its middle, its axes, and half its size along them.
+type Boxed = (DVec3, [DVec3; 3], DVec3);
+
+/// Whether two boxes are apart along one of the fifteen ways that can tell.
+fn boxes_apart(a: Boxed, b: Boxed) -> bool {
     let (ca, ua, ea) = a;
     let (cb, ub, eb) = b;
     let t = cb - ca;
@@ -132,7 +134,7 @@ fn boxes_apart(a: (DVec3, [DVec3; 3], DVec3), b: (DVec3, [DVec3; 3], DVec3)) -> 
 }
 
 /// The box round a body, as [`boxes_apart`] takes it.
-fn boxed(b: &Body) -> (DVec3, [DVec3; 3], DVec3) {
+fn boxed(b: &Body) -> Boxed {
     let (c, e) = b.bounds();
     (c, [b.x, b.y, b.z], e)
 }

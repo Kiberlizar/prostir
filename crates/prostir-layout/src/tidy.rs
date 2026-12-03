@@ -156,13 +156,7 @@ pub fn line_up_keeping<K: Copy + Ord>(
     let monitors: Vec<Monitor<K>> = all.iter().filter(|m| Some(m.id) != lid).copied().collect();
     let screen = all.iter().find(|m| Some(m.id) == lid).copied();
     let mut lined = line_up_rows(
-        &monitors,
-        frame,
-        main,
-        &seen_rows,
-        screen,
-        (glued, kept),
-        curve,
+        &monitors, frame, main, &seen_rows, screen, glued, kept, curve,
     );
     if let Some(l) = screen {
         let mut p = frame.unplace(l.placement);
@@ -381,13 +375,15 @@ fn is_flat(poses: &[Pose]) -> bool {
 
 /// [`line_up`] of the monitors without the laptop screen, the pairs of `keep` glued
 /// too (see [`line_up_keeping`]); the pairs it keeps glued added to `glued_out`.
+#[allow(clippy::too_many_arguments)]
 fn line_up_rows<K: Copy + Ord>(
     monitors: &[Monitor<K>],
     frame: &Frame,
     main: Option<K>,
     seen_rows: &[Vec<K>],
     screen: Option<Monitor<K>>,
-    (keep, mut glued_out): (&[(K, K)], Option<&mut Vec<(K, K)>>),
+    keep: &[(K, K)],
+    mut glued_out: Option<&mut Vec<(K, K)>>,
     curve: Option<f32>,
 ) -> BTreeMap<K, Placement> {
     let ids: Vec<K> = monitors.iter().map(|m| m.id).collect();
@@ -701,7 +697,8 @@ pub fn glued_pairs<K: Copy + Ord>(
         main,
         &seen_rows,
         screen,
-        (&[], Some(&mut pairs)),
+        &[],
+        Some(&mut pairs),
         None,
     );
     pairs.sort();

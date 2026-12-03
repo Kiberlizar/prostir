@@ -358,7 +358,8 @@ pub fn line_up<K: Key>(
         primary,
         previous,
         lid,
-        (&[], None),
+        &[],
+        None,
         None,
     )
 }
@@ -376,7 +377,8 @@ pub fn line_up_keeping<K: Key>(
     primary: Option<K>,
     previous: &[Vec<K>],
     lid: Option<K>,
-    (glued, kept): (&[(K, K)], Option<&mut Vec<(K, K)>>),
+    glued: &[(K, K)],
+    kept: Option<&mut Vec<(K, K)>>,
     curve: Option<f32>,
 ) -> HashMap<K, Placement> {
     let all = placed(placements, monitors);

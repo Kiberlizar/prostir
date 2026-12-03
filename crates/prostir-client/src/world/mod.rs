@@ -2611,7 +2611,8 @@ impl World {
             self.primary(),
             self.sent_rows(),
             lid,
-            (glued, Some(&mut kept)),
+            glued,
+            Some(&mut kept),
             curve,
         );
         // Window panels (and anything not laid out) stay as they are.
