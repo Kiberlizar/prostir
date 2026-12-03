@@ -14,11 +14,13 @@
 
 #![forbid(unsafe_code)]
 
-use std::cell::Cell;
+use std::cell::{Cell, RefCell};
 use std::collections::HashMap;
 
 use glam::{DVec3, Vec3};
-use prostir_layout::space::{CUT_SLACK, Frame, PixelSize, azimuth, cuts, seen_over, unwrap};
+use prostir_layout::space::{
+    CUT_SLACK, Face, Frame, PixelSize, azimuth, cut, cut_depth, seen_over, unwrap,
+};
 
 use super::arrange::{along_row, lifted};
 use super::{Key, Placement};
@@ -244,6 +246,9 @@ pub fn seen_shared(a: (&Placement, f32), b: (&Placement, f32), eye: Vec3) -> f64
 struct Part<K> {
     id: K,
     px: PixelSize,
+    /// The radius of the cylinder it is drawn on, times nothing (see
+    /// `space::Face::shown`); none flat.
+    curve: Option<f32>,
     /// Where it stood when the resize began, as seen there: two may stay as deep in each
     /// other as they were then.
     first: Placement,
@@ -280,6 +285,11 @@ struct Part<K> {
 impl<K> Part<K> {
     fn look_at(&self, p: &Placement, eye: Vec3) -> Look {
         Look::new(p, p.height(self.px), eye)
+    }
+
+    /// Its face at `p`, as drawn.
+    fn face(&self, p: &Placement) -> Face {
+        Face::shown(*p, p.height(self.px), self.curve)
     }
 
     fn put(&mut self, at: Placement, eye: Vec3) {
@@ -323,6 +333,17 @@ pub struct Apart<K> {
     allowed: usize,
     /// And before that.
     before: usize,
+    /// How deep two cut into each other where they stood when the resize began, and
+    /// where the last step left them (see [`Apart::may_cut`]), by their places in the
+    /// list, as worked out: the same until those places change.
+    deep: RefCell<Deep>,
+}
+
+/// How deep pairs cut into each other (see [`Apart::deep`]).
+#[derive(Debug, Default)]
+struct Deep {
+    first: HashMap<(usize, usize), f32>,
+    now: HashMap<(usize, usize), f32>,
 }
 
 impl<K> Default for Apart<K> {
@@ -337,6 +358,7 @@ impl<K> Default for Apart<K> {
             work: Cell::new(0),
             allowed: 0,
             before: 0,
+            deep: RefCell::default(),
         }
     }
 }
@@ -353,6 +375,14 @@ impl<K: Key> Apart<K> {
         self.parts.clear();
         self.contacts.clear();
         self.strict = None;
+        self.forget_depths();
+    }
+
+    /// How deep pairs cut is to be worked out again.
+    fn forget_depths(&mut self) {
+        let deep = self.deep.get_mut();
+        deep.first.clear();
+        deep.now.clear();
     }
 
     /// The steps from now on may look at so many pairs closely between them: one that
@@ -373,7 +403,10 @@ impl<K: Key> Apart<K> {
     /// with them. Later, one that stands elsewhere than the last step left it was moved
     /// by something else, and is at home there now; one more joins, one gone leaves; the
     /// others keep their homes. Those `piece` says move as one; those `held` says are in
-    /// the other hand. Whether anything changed.
+    /// the other hand; each curved as `curve` says (the radius of the cylinder it is
+    /// drawn on, see `space::Face::shown`), a new curve as a new size. Whether anything
+    /// changed.
+    #[allow(clippy::too_many_arguments)]
     pub fn sync(
         &mut self,
         placements: &HashMap<K, Placement>,
@@ -381,6 +414,7 @@ impl<K: Key> Apart<K> {
         (frame, wall): (Frame, bool),
         piece: impl Fn(K) -> bool,
         held: impl Fn(K) -> bool,
+        curve: impl Fn(K) -> Option<f32>,
     ) -> bool {
         if !self.on || self.frame != frame || self.wall != wall {
             self.end();
@@ -388,6 +422,7 @@ impl<K: Key> Apart<K> {
         }
         let eye = frame.eye;
         let (mut changed, mut joined) = (false, false);
+        self.forget_depths();
         for a in &mut self.parts {
             a.here = false;
         }
@@ -396,12 +431,13 @@ impl<K: Key> Apart<K> {
                 continue;
             };
             let px = PixelSize::new(w, h);
-            let held = held(id);
+            let (held, curve) = (held(id), curve(id));
             let Some(a) = self.parts.iter_mut().find(|a| a.id == id) else {
                 let look = Look::new(&p, p.height(px), eye);
                 self.parts.push(Part {
                     id,
                     px,
+                    curve,
                     first: p,
                     first_look: look,
                     home: p,
@@ -422,9 +458,9 @@ impl<K: Key> Apart<K> {
                 joined = true;
                 continue;
             };
-            changed |= a.held != held || a.now != p || a.px != px;
-            if a.px != px || (a.now != p && !held) {
-                a.px = px;
+            changed |= a.held != held || a.now != p || a.px != px || a.curve != curve;
+            if a.px != px || a.curve != curve || (a.now != p && !held) {
+                (a.px, a.curve) = (px, curve);
                 a.first = p;
                 a.first_look = a.look_at(&p, eye);
             }
@@ -508,6 +544,7 @@ impl<K: Key> Apart<K> {
                 a.now = a.at;
                 a.moved |= !a.goes && !a.held && a.now != a.home;
             }
+            self.deep.get_mut().now.clear();
             self.contacts.retain(|c| c.used);
         } else {
             self.contacts.truncate(known);
@@ -737,62 +774,65 @@ impl<K: Key> Apart<K> {
 
     /// Whether two monitors, as they stand in this step, cut into each other, or are
     /// seen deeper into each other than they may: by more than the slack, or with
-    /// `clear` (one is pushed clear of the other) at all.
+    /// `clear` (one is pushed clear of the other) at all. Seen from the eye, a curved
+    /// one is its flat chord; in the room it is as drawn, and its bow goes out of what
+    /// is seen of the chord, so for a pair with a curved one what is seen decides only
+    /// what is seen. A pair is one piece of work, flat or curved, once it is looked at
+    /// closely.
     fn trouble(&self, a: usize, b: usize, rule: Rule, clear: bool) -> bool {
         // Two edges this far apart as seen (radians) neither cut nor fold.
         const APART: f64 = -0.03;
         let (pa, pb) = (&self.parts[a], &self.parts[b]);
-        if pa.look.apart(&pb.look) {
-            return false;
-        }
-        self.work.set(self.work.get() + 1);
-        let depth = pa.look.depth(&pb.look);
-        if depth < APART {
-            return false;
-        }
-        let slack = if clear { 1e-6 } else { SEEN_SLACK };
-        if rule != Rule::Magnet && depth > slack {
-            let may = self.may_be(a, b);
-            if depth > may + slack || (may > 0.0 && self.more_shared(a, b, clear)) {
-                return true;
+        let curved = pa.curve.is_some() || pb.curve.is_some();
+        let seen = !pa.look.apart(&pb.look);
+        if seen {
+            self.work.set(self.work.get() + 1);
+            let depth = pa.look.depth(&pb.look);
+            if depth < APART {
+                if !curved {
+                    return false;
+                }
+            } else {
+                let slack = if clear { 1e-6 } else { SEEN_SLACK };
+                if rule != Rule::Magnet && depth > slack {
+                    let may = self.may_be(a, b);
+                    if depth > may + slack || (may > 0.0 && self.more_shared(a, b, clear)) {
+                        return true;
+                    }
+                }
             }
+        } else if !curved {
+            return false;
         }
         // Clear by the slack too: edge to edge, not into it by that much (a group made
         // larger as one piece would make that larger).
         let more = if clear { CUT_SLACK } else { 0.0 };
-        let face = |part: &Part<K>| {
-            let height = part.at.height(part.px) + 2.0 * more;
-            let width = part.at.width + 2.0 * more;
-            (Placement { width, ..part.at }, height)
-        };
-        let ((p, ph), (q, qh)) = (face(pa), face(pb));
-        cuts(&p, ph, &q, qh) && !self.may_cut(a, b, rule)
-    }
-
-    /// How deep two cut into each other (metres, to a tenth of a millimetre): how much
-    /// smaller each has to be on every side not to.
-    fn cut_deep(pa: &Part<K>, p: &Placement, pb: &Part<K>, q: &Placement) -> f32 {
-        let cut = |by: f32| {
-            let face = |part: &Part<K>, p: &Placement| {
-                let width = p.width - 2.0 * by;
-                (Placement { width, ..*p }, p.height(part.px) - 2.0 * by)
-            };
-            let ((p, ph), (q, qh)) = (face(pa, p), face(pb, q));
-            p.width > 0.0 && q.width > 0.0 && ph > 0.0 && qh > 0.0 && cuts(&p, ph, &q, qh)
-        };
-        if !cut(0.0) {
-            return 0.0;
-        }
-        let (mut lo, mut hi) = (0.0, p.width.max(q.width));
-        while hi - lo > 1e-4 {
-            let mid = (lo + hi) / 2.0;
-            if cut(mid) {
-                lo = mid;
-            } else {
-                hi = mid;
+        let (p, q) = (pa.face(&pa.at).grown(more), pb.face(&pb.at).grown(more));
+        if curved {
+            let ((cp, rp), (cq, rq)) = (p.ball(), q.ball());
+            if cp.distance(cq) > rp + rq {
+                return false;
+            }
+            if !seen {
+                self.work.set(self.work.get() + 1);
             }
         }
-        hi
+        cut(&p, &q) && !self.may_cut(a, b, rule)
+    }
+
+    /// How deep `a` and `b` cut into each other where they stood when the resize began
+    /// (`first`), or where the last step left them: worked out once.
+    fn deep_at(&self, a: usize, b: usize, first: bool) -> f32 {
+        let (pa, pb) = (&self.parts[a], &self.parts[b]);
+        let mut deep = self.deep.borrow_mut();
+        let (known, p, q) = if first {
+            (&mut deep.first, &pa.first, &pb.first)
+        } else {
+            (&mut deep.now, &pa.now, &pb.now)
+        };
+        *known
+            .entry((a, b))
+            .or_insert_with(|| cut_depth(&pa.face(p), &pb.face(q)))
     }
 
     /// How deep `a` and `b` may be seen into each other: as deep as they were when the
@@ -847,17 +887,17 @@ impl<K: Key> Apart<K> {
     fn may_cut(&self, a: usize, b: usize, rule: Rule) -> bool {
         let (pa, pb) = (&self.parts[a], &self.parts[b]);
         let by_hand = if pa.held || pb.held {
-            Self::cut_deep(pa, &pa.now, pb, &pb.now)
+            self.deep_at(a, b, false)
         } else {
             0.0
         };
         let before = if rule == Rule::NoWorse {
-            Self::cut_deep(pa, &pa.first, pb, &pb.first)
+            self.deep_at(a, b, true)
         } else {
             0.0
         };
         let may = by_hand.max(before);
-        may > 0.0 && Self::cut_deep(pa, &pa.at, pb, &pb.at) <= may + CUT_SLACK / 2.0
+        may > 0.0 && cut_depth(&pa.face(&pa.at), &pb.face(&pb.at)) <= may + CUT_SLACK / 2.0
     }
 
     /// How deep `a` and `b` are seen into each other where the last step left them, and
@@ -1003,7 +1043,7 @@ mod tests {
             width: 4.621_533_4,
         };
         let (sh, lh) = (0.627_844_7, 2.599_612_5);
-        assert!(cuts(&small, sh, &large, lh));
+        assert!(cut(&Face::flat(small, sh), &Face::flat(large, lh)));
         let look = |p: &Placement, h| Look::new(p, h, Vec3::ZERO);
         assert!(!look(&small, sh).apart(&look(&large, lh)));
         assert!(seen_depth((&small, sh), (&large, lh), Vec3::ZERO) > 0.04);

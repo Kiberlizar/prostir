@@ -3356,7 +3356,9 @@ impl World {
         );
         let own = |k| self.physical().iter().any(|p| p.0 == k);
         let held = |k| self.held_by_other(k, slot).is_some();
-        if apart.sync(&self.placements, self.standing(), seen, own, held) {
+        let radius = self.curve_radius(s);
+        let curve = |k| radius.filter(|_| !self.is_window(k));
+        if apart.sync(&self.placements, self.standing(), seen, own, held, curve) {
             self.full = None;
         }
         self.apart = apart;

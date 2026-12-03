@@ -885,6 +885,15 @@ impl Face {
         self.at.corners(self.height)
     }
 
+    /// A ball it lies within: its middle and radius (the box round its chord and its
+    /// bow, as [`cut`] takes it first).
+    pub fn ball(&self) -> (Vec3, f32) {
+        let s = self.sagitta();
+        let middle = self.at.position - self.at.normal() * (s / 2.0);
+        let half = Vec3::new(self.at.width / 2.0, self.height / 2.0, s / 2.0);
+        (middle, half.length())
+    }
+
     /// How far behind its chord its middle is (0 for a flat one).
     pub fn sagitta(&self) -> f32 {
         self.radius.map_or(0.0, |r| {
