@@ -91,6 +91,7 @@ fn names(p: &Plan) -> Vec<String> {
             Layer::Attach(_) => "attach".into(),
             Layer::Palm(_) => "palm".into(),
             Layer::Hands => "hands".into(),
+            Layer::Cursor(_) => "dot".into(),
             Layer::PcCursor { .. } => "pointer".into(),
         })
         .collect()

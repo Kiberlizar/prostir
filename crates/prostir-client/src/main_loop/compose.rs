@@ -127,6 +127,10 @@ impl layers::Ready for Have<'_> {
         self.hands
     }
 
+    fn own_dots(&self) -> bool {
+        self.pictures.cursor_layer.is_some()
+    }
+
     fn pc_cursor(&self, pc: PcId, shape: u32) -> bool {
         self.pictures.pc_cursors.iter().any(|p| p.shows(pc, shape))
     }
@@ -144,6 +148,7 @@ fn picture_of<'p>(pictures: &'p Pictures, layer: &Layer) -> Option<(&'p ImageLay
         Layer::Toast(quad) => (&pictures.toast_layer, quad),
         Layer::Attach(quad) => (&pictures.attach_layer, quad),
         Layer::Palm(quad) => (&pictures.wrist_layer, quad),
+        Layer::Cursor(quad) => (pictures.cursor_layer.as_ref()?, quad),
         Layer::Background
         | Layer::KeyboardWindow
         | Layer::Monitor(_)

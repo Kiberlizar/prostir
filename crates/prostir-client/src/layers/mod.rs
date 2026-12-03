@@ -63,9 +63,9 @@ use glam::{Vec2, Vec3};
 use crate::app::{Model, TOAST_WIDTH};
 use crate::clarity::Quality;
 use crate::cursors::Shown;
-use crate::ids::{DisplayKey, PcId};
+use crate::ids::{DisplayKey, PcId, Target};
 use crate::interaction::Hands;
-use crate::layout::{Placement, image_frame, image_width};
+use crate::layout::{Placement, facing, image_frame, image_width};
 use crate::world::{
     ATTACH_WIDTH, BUTTON_SIZE, WRIST_MENU_WIDTH, attach_height, panel_height, panel_width,
     wrist_menu_height,
@@ -129,6 +129,10 @@ pub enum Layer {
     Palm(Quad),
     /// The hands and rays with the pointer dots, drawn on top of everything.
     Hands,
+    /// A pointer dot of its own, only where the shell has no hands' layer (see
+    /// [`Ready::own_dots`]): where a ray meets something, or under a fingertip near the
+    /// menu.
+    Cursor(Quad),
     /// PC `pc`'s mouse pointer in its look `shape`, over its monitor (the layer
     /// before it), as bright and as far faded in as that monitor.
     PcCursor {
@@ -163,6 +167,9 @@ pub trait Ready {
     fn metrics(&self) -> bool;
     /// The hands, rays and dots drawn this frame.
     fn hands(&self) -> bool;
+    /// The shell could not make the hands' layer, which draws the pointer dots: each
+    /// dot is then a layer of its own, ranked and counted as a PC's pointer.
+    fn own_dots(&self) -> bool;
     /// The picture of look `shape` of PC `pc`'s mouse pointer.
     fn pc_cursor(&self, pc: PcId, shape: u32) -> bool;
 }
@@ -497,6 +504,9 @@ pub fn plan(model: &Model, hands: &Hands, ready: &impl Ready, plan: &mut Plan) {
     if ready.hands() {
         plan.push(Layer::Hands, Rank::Own(4));
     }
+    if ready.own_dots() {
+        own_dots(model, hands, plan);
+    }
     plan.budget(usize::from(model.headset().caps.layers_max));
 }
 
@@ -537,5 +547,43 @@ pub fn pointer_quad(
             width: side * across,
         },
         height: side * down,
+    }
+}
+
+/// The pointer dots as layers of their own, without the hands' layer: where a ray meets
+/// something, as big to the eye near and far (none where the ray is the PC's mouse,
+/// whose pointer the headset draws there); under a fingertip near the menu, shrinking
+/// as the finger gets closer. The same sizes as `view::fx` draws them.
+fn own_dots(model: &Model, hands: &Hands, plan: &mut Plan) {
+    for (h, pick) in hands.picks().iter().enumerate() {
+        let Some(Target { hit, .. }) = pick.filter(|_| !hands.is_mouse(h)) else {
+            continue;
+        };
+        let size = 0.011 * hit.t.clamp(0.3, 4.0);
+        let quad = dot(hit.point, hit.normal, 0.004, size);
+        plan.push(Layer::Cursor(quad), Rank::POINTER);
+    }
+    let menu = model.world().menu();
+    let normal = menu.rotation * Vec3::Z;
+    for (_, at, z, _) in hands.pokes() {
+        let point = menu.position + menu.rotation * Vec3::new(at.x, at.y, 0.0);
+        let size = 0.006 + z.max(0.0) * 0.15;
+        plan.push(
+            Layer::Cursor(dot(point, normal, 0.002, size)),
+            Rank::POINTER,
+        );
+    }
+}
+
+/// A round dot `size` across, `lift` out of a surface at `point` that faces `normal`.
+fn dot(point: Vec3, normal: Vec3, lift: f32, size: f32) -> Quad {
+    let at = point + normal * lift;
+    Quad {
+        at: Placement {
+            position: at,
+            rotation: facing(at, at + normal),
+            width: size,
+        },
+        height: size,
     }
 }

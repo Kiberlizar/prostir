@@ -25,7 +25,7 @@ mod widgets;
 
 pub use action::{Action, Section, Tab};
 pub use draw::area::Area;
-pub use images::{menu_button_image, toast_pill};
+pub use images::{cursor_image, menu_button_image, toast_pill};
 pub use pages::SITE;
 pub use panel::Panel;
 #[cfg(feature = "preview")]

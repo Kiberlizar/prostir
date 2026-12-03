@@ -5,7 +5,7 @@ use tiny_skia::Pixmap;
 
 use crate::ui::Panel;
 use crate::ui::colors::{
-    ACCENT, MENU_BUTTON, PILL, PLACEHOLDER_FILL, PLACEHOLDER_FRAME, TEXT, WHITE,
+    ACCENT, CURSOR_RIM, MENU_BUTTON, PILL, PLACEHOLDER_FILL, PLACEHOLDER_FRAME, TEXT, WHITE,
 };
 use crate::ui::draw::area::Canvas;
 use crate::ui::draw::shapes::{circle, fill, rect, rounded};
@@ -162,6 +162,18 @@ impl Panel {
             message,
         );
     }
+}
+
+/// Pointer dot: white with a dark rim so it shows on light and dark content, for a
+/// layer of its own where the hands' layer (which draws the dots itself) could not be
+/// made. Premultiplied RGBA, `size`×`size`.
+pub fn cursor_image(size: u32) -> Vec<u8> {
+    let mut p = Pixmap::new(size, size).expect("cursor size");
+    let canvas = &mut Canvas::whole(&mut p);
+    let c = size as f32 / 2.0;
+    fill(canvas, circle(c, c, c - 1.0), CURSOR_RIM);
+    fill(canvas, circle(c, c, c * 0.62), WHITE);
+    p.take()
 }
 
 /// Round "☰" button that opens the menu. Premultiplied RGBA, `size`×`size`.

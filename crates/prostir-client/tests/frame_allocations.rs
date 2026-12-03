@@ -226,6 +226,9 @@ impl Ready for Drawn {
     fn hands(&self) -> bool {
         true
     }
+    fn own_dots(&self) -> bool {
+        false
+    }
     fn pc_cursor(&self, _: PcId, _: u32) -> bool {
         true
     }
