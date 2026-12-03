@@ -17,8 +17,8 @@ use crate::settings::{Background, Curve, Drag, HandMode, Preset, Settings, Sky};
 use crate::ui::draw::area::Canvas;
 use crate::ui::draw::item::{Item, Style};
 use crate::ui::draw::shapes::overlap;
+use crate::ui::panel::notes::{NOTE_GAP, NOTE_SIZE, NOTE_TOP};
 use crate::ui::*;
-use crate::ui::{NOTE_GAP, NOTE_SIZE, NOTE_TOP};
 
 mod damage;
 mod golden;
