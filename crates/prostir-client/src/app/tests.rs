@@ -1378,6 +1378,42 @@ fn scales_from_the_menu() {
     assert_eq!(sim.m.menu().active_profile, None);
 }
 
+/// What this headset shows at once counts the streams of every PC together, the
+/// monitor being added too: at that, a monitor asked for anyway (a command) is not
+/// asked of the PC, and the person reads why.
+#[test]
+fn the_headsets_limit_of_streams() {
+    let mut sim = Sim::of(Caps {
+        streams_max: 2,
+        ..test_caps()
+    });
+    sim.connect(&[1]);
+    sim.limits(4, false);
+    let state = crate::view::build(&sim.m);
+    assert_eq!((state.streams, state.streams_max), (1, 2));
+    let add = Action::Add {
+        width: 1920,
+        height: 1080,
+    };
+    sim.menu(add);
+    let asked = requests(&sim.take());
+    assert!(
+        matches!(&asked[..], [(_, Request::AddDisplay { .. })]),
+        "{asked:?}"
+    );
+    assert_eq!(crate::view::build(&sim.m).streams, 2, "the one being added");
+    sim.menu(add);
+    assert!(
+        requests(&sim.take()).is_empty(),
+        "not past the headset's limit"
+    );
+    let why = sim
+        .m
+        .texts()
+        .f("headset-add-limit-together", &[("count", 2.into())]);
+    assert_eq!(crate::view::build(&sim.m).error, Some(why));
+}
+
 /// "No limits" from the menu: the PC hears at once, the setting is kept, and the
 /// button says what it does.
 #[test]
@@ -2646,6 +2682,9 @@ impl crate::layers::Ready for AllReady {
     fn hands(&self) -> bool {
         true
     }
+    fn own_dots(&self) -> bool {
+        false
+    }
     fn pc_cursor(&self, _: PcId, _: u32) -> bool {
         true
     }
@@ -2686,9 +2725,92 @@ impl crate::layers::Ready for WithKeys {
     fn hands(&self) -> bool {
         AllReady.hands()
     }
+    fn own_dots(&self) -> bool {
+        false
+    }
     fn pc_cursor(&self, pc: PcId, shape: u32) -> bool {
         AllReady.pc_cursor(pc, shape)
     }
+}
+
+/// As [`AllReady`], but without the hands' layer: the pointer dots need layers of their
+/// own.
+struct OwnDots;
+
+impl crate::layers::Ready for OwnDots {
+    fn background(&self) -> bool {
+        AllReady.background()
+    }
+    fn keyboard_window(&self) -> bool {
+        false
+    }
+    fn picture(&self, id: DisplayKey) -> Option<(u32, u32)> {
+        AllReady.picture(id)
+    }
+    fn trouble(&self, id: DisplayKey) -> bool {
+        AllReady.trouble(id)
+    }
+    fn placeholder(&self) -> bool {
+        AllReady.placeholder()
+    }
+    fn menu(&self) -> bool {
+        AllReady.menu()
+    }
+    fn palm(&self) -> bool {
+        AllReady.palm()
+    }
+    fn attach(&self) -> bool {
+        AllReady.attach()
+    }
+    #[cfg(feature = "preview")]
+    fn metrics(&self) -> bool {
+        AllReady.metrics()
+    }
+    fn hands(&self) -> bool {
+        false
+    }
+    fn own_dots(&self) -> bool {
+        true
+    }
+    fn pc_cursor(&self, pc: PcId, shape: u32) -> bool {
+        AllReady.pc_cursor(pc, shape)
+    }
+}
+
+/// The dot where a ray meets a monitor is drawn in the hands' layer; where the shell
+/// could not make that layer, it is a layer of its own, as before.
+#[test]
+fn the_dots_have_layers_of_their_own_only_without_the_hands_layer() {
+    use crate::layers::{Layer, Plan};
+    let mut sim = Sim::new();
+    sim.connect(&[1]);
+    sim.menu(Action::Close);
+    sim.frames(Duration::from_millis(100));
+    let mut hands = Hands::new();
+    let at = sim.m.world().shown(k(1)).expect("drawn").position;
+    let origin = Vec3::new(0.0, -0.3, 0.0);
+    let input = frame(HandState {
+        ray: Some(Ray {
+            origin,
+            dir: (at - origin).normalize(),
+        }),
+        ..HandState::default()
+    });
+    sim.now += 11 * MS;
+    sim.m.tick(sim.now, &input);
+    hands.buttons(sim.now, &input, &mut sim.m);
+    hands.step(sim.now, &input, &mut sim.m, &mut Pictures(None));
+    let dots = |plan: &Plan| {
+        plan.layers()
+            .iter()
+            .filter(|l| matches!(l, Layer::Cursor(_)))
+            .count()
+    };
+    let mut plan = Plan::new();
+    crate::layers::plan(&sim.m, &hands, &AllReady, &mut plan);
+    assert_eq!(dots(&plan), 0, "drawn in the hands' layer");
+    crate::layers::plan(&sim.m, &hands, &OwnDots, &mut plan);
+    assert_eq!(dots(&plan), 1, "a layer of its own");
 }
 
 /// The PC's mouse pointer (`caps::pc::CURSOR`): a look and where it is make a layer right
@@ -3088,7 +3210,18 @@ fn monitors_that_do_not_fit_are_said_once() {
     ));
     let said = |sim: &Sim| sim.m.toast().map(|t| (t.n, t.text.clone()));
     let hidden = plan.news().expect("said");
+    assert_eq!(plan.hidden_ids(), [farthest]);
+    let rev = sim.m.rev();
     sim.handle(Event::Platform(PlatformEvent::LayersHidden(hidden)));
+    sim.m.left_out(plan.hidden_ids());
+    assert!(sim.m.rev() > rev, "the menu hears which");
+    assert_eq!(sim.m.hidden_monitors(), [farthest]);
+    let entry = crate::view::build(&sim.m)
+        .monitors
+        .into_iter()
+        .find(|m| m.id == farthest)
+        .expect("listed");
+    assert_eq!(entry.picture, ui::Picture::NoRoom);
     let told = said(&sim).expect("told");
     assert_eq!(
         told.1,
@@ -3098,6 +3231,7 @@ fn monitors_that_do_not_fit_are_said_once() {
     );
     assert_eq!(plan.news(), None);
     // The toast itself takes a layer once placed, but the count stays: no more said.
+    // The monitor it leaves out is listed all the same (the menu says so by it).
     sim.frames(Duration::from_millis(50));
     crate::layers::plan(&sim.m, &hands, &AllReady, &mut plan);
     assert!(
@@ -3107,6 +3241,7 @@ fn monitors_that_do_not_fit_are_said_once() {
     );
     assert_eq!(plan.hidden(), 1);
     assert_eq!(plan.news(), None);
+    assert_eq!(plan.hidden_ids().len(), 2, "one more left out, listed");
     // Shown again for a moment, and hidden again: not said again.
     sim.handle(Event::Platform(PlatformEvent::LayersHidden(0)));
     sim.after(Duration::from_secs(2));
@@ -3123,8 +3258,45 @@ fn monitors_that_do_not_fit_are_said_once() {
     assert_ne!(said(&sim).map(|t| t.0), Some(more.0), "said again");
 }
 
+/// Monitors about as far from the head as each other (the row over the arc): a head
+/// swaying slowly by a few centimetres changes which one is the farthest over and over,
+/// but
+/// the one left out of the layers changes at most once (not blinking, and the menu not
+/// told again and again).
+#[test]
+fn a_swaying_head_does_not_flip_the_monitor_left_out() {
+    let mut sim = Sim::of(Caps {
+        layers_max: 7,
+        ..test_caps()
+    });
+    sim.connect(&[1, 2, 3, 4, 5]);
+    sim.menu(Action::Close);
+    sim.frames(Duration::from_secs(1));
+    let hands = Hands::new();
+    let mut plan = crate::layers::Plan::new();
+    let mut seen: Vec<Vec<DisplayKey>> = Vec::new();
+    for i in 0..600 {
+        sim.now += 11 * MS;
+        let side = (i as f32 * 0.03).sin() * 0.06;
+        let mut input = frame(HandState::default());
+        input.head = Some(Head {
+            position: Vec3::new(side, 0.0, side.abs() * 0.5),
+            ..head()
+        });
+        sim.m.tick(sim.now, &input);
+        sim.m.animate(sim.now, &input);
+        crate::layers::plan(&sim.m, &hands, &AllReady, &mut plan);
+        let ids = plan.hidden_ids();
+        assert_eq!(ids.len(), 1, "one left out");
+        if seen.last().is_none_or(|last| last != ids) {
+            seen.push(ids.to_vec());
+        }
+    }
+    assert!(seen.len() <= 2, "{seen:?}");
+}
+
 /// The layers in their order: the background, the monitors, the menu's button, the
-/// menu, the toast and the palm menu, the hands, the dots.
+/// menu, the toast and the palm menu, the hands with the dots.
 #[test]
 fn the_layers_go_back_to_front() {
     use crate::layers::Layer;

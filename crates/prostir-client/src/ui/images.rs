@@ -164,8 +164,9 @@ impl Panel {
     }
 }
 
-/// Pointer dot: white with a dark rim so it shows on light and dark content.
-/// Premultiplied RGBA, `size`×`size`.
+/// Pointer dot: white with a dark rim so it shows on light and dark content, for a
+/// layer of its own where the hands' layer (which draws the dots itself) could not be
+/// made. Premultiplied RGBA, `size`×`size`.
 pub fn cursor_image(size: u32) -> Vec<u8> {
     let mut p = Pixmap::new(size, size).expect("cursor size");
     let canvas = &mut Canvas::whole(&mut p);

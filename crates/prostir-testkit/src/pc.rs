@@ -137,7 +137,8 @@ pub struct PcConfig {
     /// What its monitors show; [`PcConfig::monitors`] of them are picked among those
     /// the headset decodes.
     pub clips: Vec<Clip>,
-    /// How many monitors stream at most.
+    /// How many monitors stream at most (never more than the headset says it takes at
+    /// once, `HeadsetCaps.streams_max`, as the PC app does).
     pub monitors: usize,
     /// Its name, as `PcInfo` says it.
     pub name: String,
@@ -669,9 +670,11 @@ fn session(
     result
 }
 
-/// Which clip each monitor shows: as many as `monitors`, the first clips the
-/// headset decodes, each clip once while there are enough of them.
+/// Which clip each monitor shows: as many as `monitors` (no more than the headset
+/// streams at once), the first clips the headset decodes, each clip once while there
+/// are enough of them.
 fn pick_clips(clips: &[Clip], caps: Option<&HeadsetCaps>, monitors: usize) -> Vec<usize> {
+    let monitors = caps.map_or(monitors, |c| monitors.min(usize::from(c.streams_max)));
     let fits: Vec<usize> = (0..clips.len())
         .filter(|&i| {
             let c = &clips[i];
@@ -1174,6 +1177,15 @@ mod tests {
         assert_eq!(pick_clips(&clips, Some(&no_h265), 2), [1, 1]);
         assert_eq!(pick_clips(&clips, Some(&no_h265), 1), [1]);
         assert!(pick_clips(&clips[..1], Some(&no_h265), 2).is_empty());
+        let three = HeadsetCaps {
+            streams_max: 3,
+            ..FakeHeadset::state().caps.unwrap()
+        };
+        assert_eq!(
+            pick_clips(&clips, Some(&three), 30).len(),
+            3,
+            "no more than the headset takes"
+        );
     }
 
     /// The fake headset sees what the PC app would send it: a snapshot with the

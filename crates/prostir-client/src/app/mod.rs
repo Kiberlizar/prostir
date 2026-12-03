@@ -428,6 +428,8 @@ struct Hidden {
     told: usize,
     /// Since when every monitor shows again.
     all_shown_since: Option<Instant>,
+    /// Each one left out now, sorted: the menu says so by each.
+    ids: Vec<DisplayKey>,
 }
 
 /// The store said the app is not the person's.
@@ -696,6 +698,22 @@ impl Model {
     /// made again only then (see `view`).
     pub fn rev(&self) -> u64 {
         self.rev
+    }
+
+    /// The monitors left out of the compositor's layers now, sorted (see `layers`).
+    pub fn hidden_monitors(&self) -> &[DisplayKey] {
+        &self.hidden.ids
+    }
+
+    /// The monitors left out of this frame's layers (`layers::Plan::hidden_ids`),
+    /// told each frame: the menu says so by each when they change. Without memory
+    /// once the list was this long.
+    pub fn left_out(&mut self, ids: &[DisplayKey]) {
+        if self.hidden.ids != ids {
+            self.hidden.ids.clear();
+            self.hidden.ids.extend_from_slice(ids);
+            self.rev += 1;
+        }
     }
 
     /// The time of the last thing handled.

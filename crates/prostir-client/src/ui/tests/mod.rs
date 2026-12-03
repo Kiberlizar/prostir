@@ -99,6 +99,8 @@ pub(super) fn sample_state() -> UiState {
         pair_offer: None,
         mic_denied: true,
         limits: Some(sample_limits()),
+        streams: 3,
+        streams_max: 8,
         pc: Some(Encoding {
             wanted: prostir_proto::state::Wanted {
                 bitrate: 30,

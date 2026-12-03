@@ -214,13 +214,29 @@ fn settings_page(
                 ],
             );
             // What it costs, under its own switch.
-            for (k, line) in wrap(l.t("headset-no-limits-note"), 17.0, half)
-                .iter()
-                .enumerate()
-            {
+            let note = wrap(l.t("headset-no-limits-note"), 17.0, half);
+            for (k, line) in note.iter().enumerate() {
                 items.push(text(
                     cx + half + 16.0,
                     y2 - 18.0 + k as f32 * 23.0,
+                    17.0,
+                    false,
+                    MUTED,
+                    line,
+                ));
+            }
+            // Under it: the limit it does not lift, the headset's, of every PC together
+            // (as wide as the page lets it).
+            let headset = l.f(
+                "headset-streams-at-most",
+                &[("count", s.streams_max.into())],
+            );
+            let below = y2 - 18.0 + note.len() as f32 * 23.0 + 6.0;
+            let room = (cw - half - 16.0).max(half);
+            for (k, line) in wrap(&headset, 17.0, room).iter().enumerate() {
+                items.push(text(
+                    cx + half + 16.0,
+                    below + k as f32 * 23.0,
                     17.0,
                     false,
                     MUTED,

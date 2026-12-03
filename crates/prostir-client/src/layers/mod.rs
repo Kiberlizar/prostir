@@ -19,7 +19,7 @@
 //! 5. the placeholder of a monitor being added, the numbers next to the monitor looked
 //!    at (the preview build's "For development");
 //! 6. the menu's button, the menu, the toast, "Attach", the palm menu;
-//! 7. the hands and rays, then the pointer dots.
+//! 7. the hands and rays with the pointer dots, in one layer (`view::fx`).
 //!
 //! Room is left for what is planned: the monitors' frames drawn together in one layer
 //! go right after the background, ranked with it; a frame around
@@ -28,24 +28,27 @@
 //! **Over budget** (more wanted than the compositor takes), what goes first:
 //! 1. the numbers of "For development", then what is wrong with a monitor that still
 //!    shows its picture (the words over it);
-//! 2. the monitors, the farthest first (one that cannot be shown and has its reason in
-//!    its place counts as a monitor there; the one in a hand is the nearest);
+//! 2. the monitors, the farthest first by the draw list's order, which holds while
+//!    distances cross by less than `layout::DRAW_HOLD`, so the one left out does not
+//!    blink as the head sways (one that cannot be shown and has its reason in its place
+//!    counts as a monitor there; the one in a hand is the nearest);
 //! 3. the placeholder, "Attach", the toast: a small sign goes before the room;
 //! 4. the window onto the keyboard, then the background;
 //! 5. last, and with the compositor's least ([`crate::caps::LAYERS_AT_LEAST`]) never:
-//!    the person's own, the pointer dots and the PCs' mouse pointers, the menu's
-//!    button, the palm menu, the menu, the hands and rays. A PC's pointer goes with
-//!    its monitor all the same.
+//!    the person's own, the PCs' mouse pointers, the menu's button, the palm menu, the
+//!    menu, the hands and rays with their dots. A PC's pointer goes with its monitor
+//!    all the same.
 //!
 //! The streams the PC is told the headset takes leave [`crate::caps::RESERVED_LAYERS`]
-//! for the background, the menu, its button, the hands, the dots of the two rays, the
-//! toast and one PC's mouse pointer, so pointing, a message or the pointer never
-//! pushes a monitor out; only what comes on top of those (the palm menu, "Attach", the
-//! keyboard's window, a dot under a fingertip, a second PC's pointer...) can. The
-//! model hears how many monitors are hidden when that changes (see [`Plan::news`]) and
-//! says so once. That number is counted as if there were no toast, no dots and no
-//! pointers: the toast saying so never hides one more monitor and so says more, and a
-//! dot or a pointer that comes and goes says nothing.
+//! for the background, the menu, its button, the hands (with the dots), the toast, one
+//! PC's mouse pointer, and two for what comes and goes (the palm menu, "Attach", the
+//! keyboard's window, the placeholder, a second PC's pointer), so pointing, a message,
+//! the pointer or two of those never push a monitor out; only a third one at once can.
+//! The model hears how many monitors are hidden when that changes (see [`Plan::news`])
+//! and says so once; it also hears which ones each frame (see [`Plan::hidden_ids`]) and
+//! the menu says so by each. That number is counted as if
+//! there were no toast and no pointers: the toast saying so never hides one more
+//! monitor and so says more, and a pointer that comes and goes says nothing.
 //!
 //! Nothing is allocated once the plan's lists are long enough: it is kept from frame
 //! to frame and filled again.
@@ -124,9 +127,11 @@ pub enum Layer {
     Attach(Quad),
     /// The palm menu.
     Palm(Quad),
-    /// The hands and rays, drawn on top of everything.
+    /// The hands and rays with the pointer dots, drawn on top of everything.
     Hands,
-    /// A pointer dot: where a ray meets something, or under a fingertip near the menu.
+    /// A pointer dot of its own, only where the shell has no hands' layer (see
+    /// [`Ready::own_dots`]): where a ray meets something, or under a fingertip near the
+    /// menu.
     Cursor(Quad),
     /// PC `pc`'s mouse pointer in its look `shape`, over its monitor (the layer
     /// before it), as bright and as far faded in as that monitor.
@@ -160,8 +165,11 @@ pub trait Ready {
     /// The numbers of "For development" drawn.
     #[cfg(feature = "preview")]
     fn metrics(&self) -> bool;
-    /// The hands and rays drawn this frame.
+    /// The hands, rays and dots drawn this frame.
     fn hands(&self) -> bool;
+    /// The shell could not make the hands' layer, which draws the pointer dots: each
+    /// dot is then a layer of its own, ranked and counted as a PC's pointer.
+    fn own_dots(&self) -> bool;
     /// The picture of look `shape` of PC `pc`'s mouse pointer.
     fn pc_cursor(&self, pc: PcId, shape: u32) -> bool;
 }
@@ -170,35 +178,37 @@ pub trait Ready {
 /// The variants go from what goes first to what goes last.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord)]
 enum Rank {
-    /// What is wrong with a monitor that still shows, by its monitor's nearness.
+    /// What is wrong with a monitor that still shows, by its monitor's [`nearness`].
     Over(u32),
-    /// A monitor, or the reason in its place, by nearness (the higher the nearer).
+    /// A monitor, or the reason in its place, by [`nearness`] (the higher the nearer).
     Monitor(u32),
     /// The placeholder (0), "Attach" (1), the toast ([`Rank::TOAST`]).
     Said(u8),
     /// The window onto the keyboard (0), the background (1).
     Room(u8),
-    /// The pointer dots ([`Rank::DOT`]), the menu's button (1), the palm menu (2), the
-    /// menu (3), the hands and rays (4).
+    /// The PCs' mouse pointers ([`Rank::POINTER`]), the menu's button (1), the palm
+    /// menu (2), the menu (3), the hands and rays with their dots (4).
     Own(u8),
 }
 
 impl Rank {
     const TOAST: Self = Self::Said(2);
-    const DOT: Self = Self::Own(0);
+    const POINTER: Self = Self::Own(0);
 
     /// Left out when the hidden monitors are counted (see the module): the toast that
-    /// says so, and the dots that come and go with the hands.
+    /// says so, and the pointers that come and go.
     fn uncounted(self) -> bool {
-        self == Self::TOAST || self == Self::DOT
+        self == Self::TOAST || self == Self::POINTER
     }
 }
 
-/// How near a monitor `distance` metres from the head is, for [`Rank`]: the nearer,
-/// the higher (the one in a hand, at -1, the highest).
-fn nearness(distance: f32) -> u32 {
-    // The bits of a float that is not negative grow as it does.
-    u32::MAX - distance.max(0.0).to_bits()
+/// How near the monitor at place `at` of `World::draw_list` (far to near, the one in a
+/// hand last) is, for [`Rank`]: the later, the higher. Not its distance itself: the
+/// draw list keeps two monitors in their order until one is further by more than
+/// `layout::DRAW_HOLD`, so of an arc or a row about as far as each other, the one left
+/// out stays the same while the head sways, rather than blinking from one to another.
+fn nearness(at: usize) -> u32 {
+    u32::try_from(at).unwrap_or(u32::MAX)
 }
 
 /// The frame's layers, kept from frame to frame (see [`plan`]).
@@ -212,9 +222,11 @@ pub struct Plan {
     stays: Vec<bool>,
     /// How many layers were wanted.
     wanted: usize,
-    /// The monitors hidden this frame, and as the model was last told.
+    /// The monitors hidden this frame, counted (see [`Plan::hidden`]), and as the model
+    /// was last told; and each one left out, by its key.
     hidden: usize,
     told: usize,
+    hidden_ids: Vec<DisplayKey>,
 }
 
 impl Plan {
@@ -233,9 +245,16 @@ impl Plan {
     }
 
     /// How many monitors (or the reasons in their places) do not fit, counted as if
-    /// there were no toast and no pointer dots (see the module).
+    /// there were no toast and no PC pointers (see the module).
     pub fn hidden(&self) -> usize {
         self.hidden
+    }
+
+    /// The monitors (or the reasons in their places) left out this frame, sorted:
+    /// each one, those the toast and the pointers push out too (for the model's
+    /// `Model::left_out`).
+    pub fn hidden_ids(&self) -> &[DisplayKey] {
+        &self.hidden_ids
     }
 
     /// How many monitors are hidden, when that changed since the last time asked:
@@ -252,6 +271,7 @@ impl Plan {
         self.ranks.clear();
         self.wanted = 0;
         self.hidden = 0;
+        self.hidden_ids.clear();
     }
 
     fn push(&mut self, layer: Layer, rank: Rank) {
@@ -303,7 +323,7 @@ impl Plan {
                 }
             }
         }
-        // The monitors that would not fit without the toast and the dots.
+        // The monitors that would not fit without the toast and the pointers.
         self.hidden = self
             .ranks
             .iter()
@@ -311,6 +331,19 @@ impl Plan {
             .skip(max)
             .filter(|(rank, _)| matches!(rank, Rank::Monitor(_)))
             .count();
+        // Which ones are left out: a monitor, or the reason in its place.
+        for &(rank, at) in &self.ranks[max..] {
+            let i = usize::from(at);
+            let id = match self.layers[i] {
+                Layer::Monitor(Monitor { id, .. }) => id,
+                Layer::Trouble { id, .. } if matches!(rank, Rank::Monitor(_)) => id,
+                _ => continue,
+            };
+            if !self.stays[i] {
+                self.hidden_ids.push(id);
+            }
+        }
+        self.hidden_ids.sort_unstable();
         let mut i = 0;
         let stays = &self.stays;
         self.layers.retain(|_| {
@@ -336,7 +369,7 @@ pub fn plan(model: &Model, hands: &Hands, ready: &impl Ready, plan: &mut Plan) {
     // each group far to near.
     let curve = world.curve_radius(settings);
     for curved in [true, false] {
-        for &(distance, id) in world.draw_list() {
+        for (at, &(_, id)) in world.draw_list().iter().enumerate() {
             let on = curve.filter(|_| !world.is_window(id));
             if on.is_some() != curved {
                 continue;
@@ -361,7 +394,7 @@ pub fn plan(model: &Model, hands: &Hands, ready: &impl Ready, plan: &mut Plan) {
                     alpha: t,
                     quality: world.layer_quality(id),
                 }),
-                Rank::Monitor(nearness(distance)),
+                Rank::Monitor(nearness(at)),
             );
             // Its PC's pointer, if it is on it, right over it.
             if let Some(shown) = model.cursors().on(id, model.now())
@@ -375,11 +408,11 @@ pub fn plan(model: &Model, hands: &Hands, ready: &impl Ready, plan: &mut Plan) {
                     bright,
                     alpha: t,
                 };
-                plan.push(layer, Rank::DOT);
+                plan.push(layer, Rank::POINTER);
             }
         }
     }
-    for &(distance, id) in world.draw_list() {
+    for (at, &(_, id)) in world.draw_list().iter().enumerate() {
         if !ready.trouble(id) {
             continue;
         }
@@ -390,7 +423,7 @@ pub fn plan(model: &Model, hands: &Hands, ready: &impl Ready, plan: &mut Plan) {
             at: *p,
             height: world.height_of(id),
         };
-        let near = nearness(distance);
+        let near = nearness(at);
         // Over the picture it has, or in the place of the one it has not.
         let rank = if ready.picture(id).is_some() {
             Rank::Over(near)
@@ -471,26 +504,8 @@ pub fn plan(model: &Model, hands: &Hands, ready: &impl Ready, plan: &mut Plan) {
     if ready.hands() {
         plan.push(Layer::Hands, Rank::Own(4));
     }
-    // Where a ray meets something: a dot facing out of it, as big to the eye near
-    // and far. None where the ray is the PC's mouse, whose pointer the headset draws
-    // there (step 8: one pointer).
-    for (h, pick) in hands.picks().iter().enumerate() {
-        let Some(Target { hit, .. }) = pick.filter(|_| !hands.is_mouse(h)) else {
-            continue;
-        };
-        let size = 0.011 * hit.t.clamp(0.3, 4.0);
-        plan.push(
-            Layer::Cursor(dot(hit.point, hit.normal, 0.004, size)),
-            Rank::DOT,
-        );
-    }
-    // Under a fingertip near the menu: a dot that shrinks as the finger gets closer.
-    let menu = world.menu();
-    let normal = menu.rotation * Vec3::Z;
-    for (_, at, z, _) in hands.pokes() {
-        let point = menu.position + menu.rotation * Vec3::new(at.x, at.y, 0.0);
-        let size = 0.006 + z.max(0.0) * 0.15;
-        plan.push(Layer::Cursor(dot(point, normal, 0.002, size)), Rank::DOT);
+    if ready.own_dots() {
+        own_dots(model, hands, plan);
     }
     plan.budget(usize::from(model.headset().caps.layers_max));
 }
@@ -532,6 +547,31 @@ pub fn pointer_quad(
             width: side * across,
         },
         height: side * down,
+    }
+}
+
+/// The pointer dots as layers of their own, without the hands' layer: where a ray meets
+/// something, as big to the eye near and far (none where the ray is the PC's mouse,
+/// whose pointer the headset draws there); under a fingertip near the menu, shrinking
+/// as the finger gets closer. The same sizes as `view::fx` draws them.
+fn own_dots(model: &Model, hands: &Hands, plan: &mut Plan) {
+    for (h, pick) in hands.picks().iter().enumerate() {
+        let Some(Target { hit, .. }) = pick.filter(|_| !hands.is_mouse(h)) else {
+            continue;
+        };
+        let size = 0.011 * hit.t.clamp(0.3, 4.0);
+        let quad = dot(hit.point, hit.normal, 0.004, size);
+        plan.push(Layer::Cursor(quad), Rank::POINTER);
+    }
+    let menu = model.world().menu();
+    let normal = menu.rotation * Vec3::Z;
+    for (_, at, z, _) in hands.pokes() {
+        let point = menu.position + menu.rotation * Vec3::new(at.x, at.y, 0.0);
+        let size = 0.006 + z.max(0.0) * 0.15;
+        plan.push(
+            Layer::Cursor(dot(point, normal, 0.002, size)),
+            Rank::POINTER,
+        );
     }
 }
 

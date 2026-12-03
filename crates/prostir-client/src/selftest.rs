@@ -60,6 +60,30 @@ pub struct Options {
     pub caps_minimal: bool,
     /// `perf=`: the performance level asked of the runtime (the app itself asks none).
     pub perf: Perf,
+    /// `scenario=`: what it does (see [`Scenario`]).
+    pub scenario: Scenario,
+}
+
+/// What a selftest does.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
+pub enum Scenario {
+    /// Frame times, the menu, a monitor moved, what breaks and comes back.
+    #[default]
+    Usual,
+    /// The layers' budget of this model (step 9 note, 3.5): as many monitors as the
+    /// headset streams at once (`streams_max`), the menu open and the palm menu shown,
+    /// then the calm part, which must keep every frame within its period with no
+    /// monitor left out of the layers (see [`check_layers`]).
+    Layers,
+}
+
+impl Scenario {
+    pub fn name(self) -> &'static str {
+        match self {
+            Scenario::Usual => "usual",
+            Scenario::Layers => "layers",
+        }
+    }
 }
 
 /// A performance level for the selftest to ask for and measure (step 7 note, 7).
@@ -98,6 +122,7 @@ impl Default for Options {
             pc_usb: false,
             caps_minimal: false,
             perf: Perf::Default,
+            scenario: Scenario::Usual,
         }
     }
 }
@@ -135,11 +160,17 @@ impl Options {
                 ("perf", "default") => options.perf = Perf::Default,
                 ("perf", "low") => options.perf = Perf::Low,
                 ("perf", "high") => options.perf = Perf::High,
+                ("scenario", "usual") => options.scenario = Scenario::Usual,
+                ("scenario", "layers") => options.scenario = Scenario::Layers,
+                ("scenario", v) => return Err(format!("scenario={v}: usual or layers")),
                 ("caps", v) => return Err(format!("caps={v}: full or minimal")),
                 ("perf", v) => return Err(format!("perf={v}: default, low or high")),
                 ("pc", v) => return Err(format!("pc={v}: fake or usb")),
                 _ => return Err(format!("{key}={value}: unknown")),
             }
+        }
+        if options.scenario == Scenario::Layers && options.pc_usb {
+            return Err("scenario=layers: against the fake PC only (pc=fake)".to_owned());
         }
         Ok(options)
     }
@@ -266,6 +297,16 @@ pub struct Measured {
     /// 95th and 99th percentile.
     pub frame_share_p95: Option<f64>,
     pub frame_share_p99: Option<f64>,
+    /// `scenario=layers`: the monitors that showed a picture and how many the headset
+    /// streams at once; frames missed in the calm part; a frame's whole time at the
+    /// 95th percentile and the display period, ms; the most monitors left out of the
+    /// layers in a frame.
+    pub monitors_shown: usize,
+    pub streams_max: usize,
+    pub frames_missed: u32,
+    pub frame_wall_p95_ms: Option<f64>,
+    pub period_ms: Option<f64>,
+    pub layers_hidden_max: usize,
 }
 
 /// The limits (step 7 note, 10.3 and 7): first pictures, asking for a keyframe, the
@@ -318,6 +359,34 @@ pub fn check_usb(m: &Measured) -> Vec<String> {
     }
     within("frame_cpu_share.p95", m.frame_share_p95, FRAME_SHARE_P95);
     within("frame_cpu_share.p99", m.frame_share_p99, FRAME_SHARE_P99);
+    fails
+}
+
+/// The layers' budget of this model (`scenario=layers`, step 9 note, 3.5): every one
+/// of `streams_max` monitors showed, no frame missed in the calm part, a frame's whole
+/// time at the 95th percentile within the display period, and no monitor ever left out
+/// of the compositor's layers. What failed, in words.
+pub fn check_layers(m: &Measured) -> Vec<String> {
+    let mut fails = Vec::new();
+    if m.streams_max == 0 || m.monitors_shown < m.streams_max {
+        fails.push(format!(
+            "monitors {} of streams_max {}",
+            m.monitors_shown, m.streams_max
+        ));
+    }
+    if m.frames_missed > 0 {
+        fails.push(format!("frames_missed {}", m.frames_missed));
+    }
+    match (m.frame_wall_p95_ms, m.period_ms) {
+        (Some(wall), Some(period)) if wall <= period => {}
+        (Some(wall), Some(period)) => {
+            fails.push(format!("frame_wall_ms.p95 {wall:.2} over {period:.2}"));
+        }
+        _ => fails.push("frame_wall_ms.p95 not measured".to_owned()),
+    }
+    if m.layers_hidden_max > 0 {
+        fails.push(format!("layers.hidden.max {}", m.layers_hidden_max));
+    }
     fails
 }
 
@@ -579,7 +648,16 @@ mod tests {
                 pc_usb: false,
                 caps_minimal: false,
                 perf: Perf::Default,
+                scenario: Scenario::Usual,
             }
+        );
+        assert_eq!(
+            Options::parse("scenario=layers").unwrap().scenario,
+            Scenario::Layers
+        );
+        assert_eq!(
+            Options::parse("scenario=usual").unwrap().scenario,
+            Scenario::Usual
         );
         let o = Options::parse("caps=minimal,perf=low").unwrap();
         assert!(o.caps_minimal);
@@ -607,6 +685,8 @@ mod tests {
             "seconds=0",
             "speed=2",
             "decoder_rate=fast",
+            "scenario=all",
+            "scenario=layers,pc=usb",
             "x",
         ] {
             assert!(Options::parse(refused).is_err(), "{refused}");
@@ -653,6 +733,7 @@ mod tests {
             unfreeze_ms: Some(450.0),
             frame_share_p95: Some(0.12),
             frame_share_p99: Some(0.2),
+            ..Measured::default()
         };
         assert!(check(&good).is_empty());
         let bad = Measured {
@@ -668,6 +749,37 @@ mod tests {
             ]
         );
         assert_eq!(check(&Measured::default()).len(), 8);
+    }
+
+    /// The layers' budget: every monitor the headset streams at once shown, no frame
+    /// missed, frames within their period, none left out of the layers.
+    #[test]
+    fn checks_of_the_layers_budget() {
+        let good = Measured {
+            monitors_shown: 8,
+            streams_max: 8,
+            frame_wall_p95_ms: Some(6.5),
+            period_ms: Some(11.1),
+            ..Measured::default()
+        };
+        assert!(check_layers(&good).is_empty());
+        let bad = Measured {
+            monitors_shown: 7,
+            frames_missed: 3,
+            frame_wall_p95_ms: Some(12.0),
+            layers_hidden_max: 1,
+            ..good
+        };
+        assert_eq!(
+            check_layers(&bad),
+            [
+                "monitors 7 of streams_max 8",
+                "frames_missed 3",
+                "frame_wall_ms.p95 12.00 over 11.10",
+                "layers.hidden.max 1"
+            ]
+        );
+        assert_eq!(check_layers(&Measured::default()).len(), 2);
     }
 
     /// Against a real PC only the first pictures and the frame's work are checked.

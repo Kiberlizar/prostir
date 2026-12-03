@@ -2063,9 +2063,11 @@ is only a label (the host shows it in its local API).
   [The version handshake](#the-version-handshake-frozen)).
 - `layers_max`: the compositor's limit of layers in a frame, at least the 16 every
   OpenXR runtime takes. `streams_max`: the least of what each decoder takes at once
-  (16 where it does not say) and `layers_max` less 7, at least 1. The 7 are kept for
-  the app's own layers (the background, the menu, its button, the hands, the dots of
-  the two pointing rays and the toast), so pointing or a message never pushes a monitor
+  (16 where it does not say) and `layers_max` less 8, at least 1. The 8 are kept for
+  the app's own layers (the background, the menu, its button, the hands with the
+  pointer dots, the toast, one host's mouse pointer, and two for what comes and goes:
+  the palm menu, "Attach", the window onto the keyboard, the monitor being added, a
+  second host's pointer), so pointing, a message or the pointer never pushes a monitor
   out. The host does not use `layers_max`; it counts streams by `streams_max`.
 - Features 1 (commands), 61 (microphone), 40 (gaze), 20 (displays of the PC), 100
   (window panels) and 41 (draws the PC's pointer itself) always; 60 (volume) where the

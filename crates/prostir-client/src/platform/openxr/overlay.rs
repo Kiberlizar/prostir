@@ -1,11 +1,11 @@
 //! The only thing this app renders itself: tracked hands, pointer rays and the effects
 //! that answer them (the core's `view::fx`), drawn as shaded sphere impostors, soft
-//! lights and rings into a transparent projection layer on top of the monitors; and
-//! the runtime's models of the controllers and hands (step 8.6), put on the GPU once
-//! when they come, drawn with depth where the controller is held and skinned onto the
-//! hand's joints. Frames with nothing to show render nothing. The instances go into a
-//! buffer made once (larger only if a frame ever needs more), and a model's matrices
-//! into an array kept, so a frame takes no memory.
+//! lights, rings and pointer dots into a transparent projection layer on top of the
+//! monitors; and the runtime's models of the controllers and hands (step 8.6), put on
+//! the GPU once when they come, drawn with depth where the controller is held and
+//! skinned onto the hand's joints. Frames with nothing to show render nothing. The
+//! instances go into a buffer made once (larger only if a frame ever needs more), and
+//! a model's matrices into an array kept, so a frame takes no memory.
 
 use std::ptr;
 
@@ -52,6 +52,15 @@ void main() {
     float r2 = dot(v_uv, v_uv);
     if (r2 > 1.0) discard;
     float r = sqrt(r2);
+    if (v_kind > 2.5) {
+        // Pointer dot: its colour inside a dark rim, so it shows on light and dark
+        // pictures alike.
+        float inner = 1.0 - smoothstep(0.56, 0.68, r);
+        float a = v_color.a * (1.0 - smoothstep(0.86, 1.0, r)) * mix(0.78, 1.0, inner);
+        vec3 rgb = mix(vec3(0.007, 0.008, 0.011), v_color.rgb, inner);
+        o = vec4(rgb * a, a);
+        return;
+    }
     if (v_kind > 1.5) {
         // Ring: a thin band near the edge.
         float band = smoothstep(0.72, 0.84, r) * (1.0 - smoothstep(0.88, 1.0, r));
@@ -526,11 +535,14 @@ impl Overlay {
             .inverse();
             let proj = projection(view.fov);
             // Far to near: correct overlap without a depth buffer (sorted in place:
-            // a stable sort would take memory every frame).
+            // a stable sort would take memory every frame); the pointer dots last, over
+            // everything, as a layer of their own was.
             list.sort_unstable_by(|a, b| {
                 let za = view_matrix.transform_point3(a.center).z;
                 let zb = view_matrix.transform_point3(b.center).z;
-                za.total_cmp(&zb)
+                (a.kind == Kind::Dot)
+                    .cmp(&(b.kind == Kind::Dot))
+                    .then(za.total_cmp(&zb))
             });
             self.data.clear();
             self.data.extend(list.iter().flat_map(|s| {
@@ -538,6 +550,7 @@ impl Overlay {
                     Kind::Ball => 0.0,
                     Kind::Glow => 1.0,
                     Kind::Ring => 2.0,
+                    Kind::Dot => 3.0,
                 };
                 [
                     s.center.x, s.center.y, s.center.z, s.radius, s.color[0], s.color[1],

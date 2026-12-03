@@ -98,6 +98,13 @@ fn sizes_come_from_the_pc() {
     let offered = adds(&s);
     assert!(offered.contains(&("5120×1440".into(), true)), "{offered:?}");
     assert_eq!(offered.len(), 6);
+    s.streams = usize::from(s.streams_max);
+    assert!(
+        adds(&s).iter().all(|(_, on)| !on),
+        "at the headset's limit, of every PC together"
+    );
+    s.streams = 0;
+    assert!(adds(&s).iter().any(|(_, on)| *on));
     s.limits.as_mut().unwrap().virtual_max = s.monitors.len() as u8;
     assert!(adds(&s).iter().all(|(_, on)| !on), "at the PC's limit");
     s.limits = None;

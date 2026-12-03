@@ -1010,6 +1010,15 @@ headset-pc-sharp = Чіткіший текст (+2 мс)
 headset-pc-notifications = Сповіщення ПК у шоломі
 headset-no-limits = Без обмежень
 headset-no-limits-note = Більше моніторів і екранів, ніж радить Prostir. Можливі пропуски кадрів, нагрів і швидша розрядка.
+headset-streams-at-most = На цьому шоломі разом щонайбільше { $count } { $count ->
+    [one] екран
+    [few] екрани
+   *[many] екранів
+}
+headset-add-limit-together = До { $count } { $count ->
+    [one] монітора чи екрана ПК
+   *[other] моніторів і екранів ПК
+}
 headset-paired-pcs = Сполучені ПК
 headset-paired-none = Немає
 headset-paired-forget-confirm = Забути? Ще раз
@@ -1050,6 +1059,7 @@ headset-layers-hidden = { $count ->
 }
 headset-video-trouble = Немає картинки, відновлення…
 headset-display-paused = Пауза
+headset-picture-no-room = Не вміщається зараз
 headset-display-paused-locked = Пауза: екран ПК заблоковано
 headset-display-paused-secure = Пауза: ПК питає дозволу на своєму екрані
 headset-video-no-decoder = цей шолом не має декодера { $codec }
