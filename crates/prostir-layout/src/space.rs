@@ -469,7 +469,7 @@ pub fn seen_over(a: &Placement, ah: f32, b: &Placement, bh: f32, eye: Vec3) -> f
 
 /// How much of monitor `a` (`ah` high) monitor `b` (`bh` high) hides from `eye`, as a
 /// share of `a`'s face: [`seen_over`] where `b` is the nearer. Two that do not cut
-/// into each other (see [`cuts`]) stand in one order wherever they are seen over each
+/// into each other (see [`cut`]) stand in one order wherever they are seen over each
 /// other, so one point of that part tells which is in front. Allocates nothing.
 pub fn hidden_by(a: &Placement, ah: f32, b: &Placement, bh: f32, eye: Vec3) -> f64 {
     match seen_against(a, ah, b, bh, eye) {
@@ -774,7 +774,7 @@ impl Flat {
 /// both of them; in one plane, they overlap; hung from one edge to the same side,
 /// whatever the angle between them up to 60 degrees, they are folded one over the
 /// other. Edges that meet otherwise (glued, hinged apart) do not count.
-pub fn cuts(a: &Placement, ah: f32, b: &Placement, bh: f32) -> bool {
+fn cuts(a: &Placement, ah: f32, b: &Placement, bh: f32) -> bool {
     let (fa, fb) = (Flat::new(a, ah), Flat::new(b, bh));
     // Hung from one edge to the same side: one lies over the other.
     if fa.folded(&fb) {

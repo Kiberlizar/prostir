@@ -2612,9 +2612,12 @@ fn a_monitor_grown_pushes_past_the_pcs_displays() {
 fn cut_through(p: &HashMap<u32, Placement>, m: &[(u32, u32, u32)]) -> bool {
     let all = placed(p, m);
     all.iter().enumerate().any(|(i, a)| {
-        all[i + 1..]
-            .iter()
-            .any(|b| cuts(&a.placement, a.height(), &b.placement, b.height()))
+        all[i + 1..].iter().any(|b| {
+            cut(
+                &prostir_layout::space::Face::flat(a.placement, a.height()),
+                &prostir_layout::space::Face::flat(b.placement, b.height()),
+            )
+        })
     })
 }
 

@@ -50,7 +50,7 @@ pub use hit::{
 #[cfg(test)]
 pub use limit::nearest;
 pub use limit::{Bounds, Keep, limit, within};
-pub use prostir_layout::space::cuts;
+pub use prostir_layout::space::cut;
 pub use saved::{Arrangement, Desk, PixelSize, parse_keyboard, write_keyboard};
 pub(crate) use saved::{parse_place, parse_radius, parse_tilt, placed_well, upright, write_place};
 pub use stick::{

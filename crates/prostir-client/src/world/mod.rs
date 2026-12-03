@@ -27,6 +27,7 @@ use std::time::{Duration, Instant};
 
 use glam::{Quat, Vec2, Vec3};
 use log::info;
+use prostir_layout::space::{self, Face};
 use prostir_proto::state::{
     DisplayId, DisplayKind, DisplayState, Displays, ErrorCode, Mode, ReqId, Row,
 };
@@ -1091,6 +1092,14 @@ impl World {
         Some(p.width * (h as f32 / w as f32))
     }
 
+    /// Display `id` at `p`, `height` high, as drawn: on the cylinder of the curve `s`
+    /// says, but a window panel, which is flat. What the room's rule takes (see
+    /// `space::cut`).
+    fn face(&self, s: &Settings, id: DisplayKey, p: &Placement, height: f32) -> Face {
+        let curve = self.curve_radius(s).filter(|_| !self.is_window(id));
+        Face::shown(*p, height, curve)
+    }
+
     // ---- The desktop of the PC ----
 
     /// Tells the PC how the monitors stand around the user (rows, left to right), so
@@ -1427,6 +1436,7 @@ impl World {
             floor: self.floor,
             bounds: self.bounds,
             limits: self.pc_limits,
+            curve: self.curve_radius(s),
         };
         let mut work = 0;
         let cleared = layout::clear_group(&clear, &mut work);
@@ -1497,6 +1507,7 @@ impl World {
             floor: self.floor,
             bounds: self.bounds,
             limits: self.pc_limits,
+            curve: self.curve_radius(s),
         })
     }
 
@@ -2771,6 +2782,7 @@ impl World {
     /// more of another, see `layout::seen_as_before`).
     fn group_within(
         &self,
+        s: &Settings,
         id: DisplayKey,
         before: &Placement,
         after: &Placement,
@@ -2831,7 +2843,7 @@ impl World {
                 bounds
             };
             layout::within(&p, aspect, head, self.floor, &bounds)
-                && !self.worse_for(*f, (&at_first, &p), aspect, head, along)
+                && !self.worse_for(s, *f, (&at_first, &p), aspect, head, along)
         })
     }
 
@@ -2840,13 +2852,14 @@ impl World {
     /// `eye`, more than it did (or than [`GROUP_SLIVER`]). Takes no memory.
     fn worse_for(
         &self,
+        s: &Settings,
         id: DisplayKey,
         (was, p): (&Placement, &Placement),
         aspect: f32,
         eye: Vec3,
         along: impl Fn(DisplayKey) -> bool,
     ) -> bool {
-        use prostir_layout::space::{cuts, hidden_by};
+        use prostir_layout::space::hidden_by;
         let (h0, h) = (was.width * aspect, p.width * aspect);
         self.sizes.iter().any(|&(other, w, oh)| {
             let Some(q) = self
@@ -2858,7 +2871,10 @@ impl World {
             };
             let qh = q.width * oh as f32 / w.max(1) as f32;
             let more = |now: f64, then: f64| now > then.max(GROUP_SLIVER) + 1e-4;
-            (cuts(p, h, q, qh) && !cuts(was, h0, q, qh))
+            let cut = |a: &Placement, ah: f32| {
+                space::cut(&self.face(s, id, a, ah), &self.face(s, other, q, qh))
+            };
+            (cut(p, h) && !cut(was, h0))
                 || more(hidden_by(p, h, q, qh, eye), hidden_by(was, h0, q, qh, eye))
                 || more(hidden_by(q, qh, p, h, eye), hidden_by(q, qh, was, h0, eye))
         })
@@ -3156,8 +3172,15 @@ impl World {
     /// Whether monitor `id` at `p` (`aspect`: its height over its width) would cut
     /// into another monitor, hide one or be hidden by one from `eye` (more than a
     /// sliver of a seam). Takes no memory.
-    fn troubles(&self, id: DisplayKey, p: &Placement, aspect: f32, eye: Vec3) -> bool {
-        use prostir_layout::space::{cuts, hidden_by};
+    fn troubles(
+        &self,
+        s: &Settings,
+        id: DisplayKey,
+        p: &Placement,
+        aspect: f32,
+        eye: Vec3,
+    ) -> bool {
+        use prostir_layout::space::hidden_by;
         const SLIVER: f64 = 0.03;
         let h = p.width * aspect;
         self.sizes.iter().any(|&(other, w, oh)| {
@@ -3165,7 +3188,7 @@ impl World {
                 return false;
             };
             let qh = q.width * oh as f32 / w.max(1) as f32;
-            cuts(p, h, q, qh)
+            space::cut(&self.face(s, id, p, h), &self.face(s, other, q, qh))
                 || hidden_by(p, h, q, qh, eye) > SLIVER
                 || hidden_by(q, qh, p, h, eye) > SLIVER
         })
@@ -3209,8 +3232,8 @@ impl World {
                 Some(was)
                     if limited != p
                         && !(self.sizing(id) && self.makes_room(s, id))
-                        && self.troubles(id, &limited, aspect, head)
-                        && !self.troubles(id, &p, aspect, head) =>
+                        && self.troubles(s, id, &limited, aspect, head)
+                        && !self.troubles(s, id, &p, aspect, head) =>
                 {
                     was
                 }
@@ -3225,7 +3248,7 @@ impl World {
                 && self.slot_of(id).is_some_and(|i| !self.groups[i].is_empty())
             {
                 p = anchor_at(&was, p, head, wall);
-                if !self.group_within(id, &was, &p, head) {
+                if !self.group_within(s, id, &was, &p, head) {
                     p = was;
                 }
             }
@@ -3814,7 +3837,6 @@ impl World {
         slot: usize,
         taken: &Placement,
     ) -> bool {
-        use prostir_layout::space::cuts;
         let Some(now) = self.placements.get(&id).copied() else {
             return false;
         };
@@ -3845,7 +3867,10 @@ impl World {
                     else {
                         return false;
                     };
-                    cuts(&p, h, q, qh) && !(new && cuts(&t, th, q, qh))
+                    let cut = |a: &Placement, ah: f32| {
+                        space::cut(&w.face(s, m, a, ah), &w.face(s, other, q, qh))
+                    };
+                    cut(&p, h) && !(new && cut(&t, th))
                 })
             })
         };

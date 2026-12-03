@@ -70,6 +70,11 @@ fn failed(d: Display) -> Display {
 
 const QHD: (u32, u32) = (2560, 1440);
 
+/// Whether two flat faces (place, height) cut into each other (see `space::cut`).
+fn flat_cuts(a: &Placement, ah: f32, b: &Placement, bh: f32) -> bool {
+    layout::cut(&Face::flat(*a, ah), &Face::flat(*b, bh))
+}
+
 /// Three side by side: the scenarios' usual desk.
 fn three() -> Vec<Display> {
     vec![monitor(1, QHD), monitor(2, QHD), monitor(3, QHD)]
@@ -1414,10 +1419,7 @@ fn a_group_carried_goes_into_no_other_monitor() {
     let h = |p: &Placement| p.width * 1440.0 / 2560.0;
     for f in &carried {
         let q = sim.place(*f);
-        assert!(
-            !layout::cuts(&q, h(&q), &o, h(&o)),
-            "{f:?} went into {out:?}"
-        );
+        assert!(!flat_cuts(&q, h(&q), &o, h(&o)), "{f:?} went into {out:?}");
     }
 }
 
@@ -1627,7 +1629,7 @@ fn none_cut(sim: &Sim, sizes: &[(u32, (u32, u32))]) {
         for &(b, bp) in &sizes[i + 1..] {
             let (pa, pb) = (sim.place(k(a)), sim.place(k(b)));
             assert!(
-                !layout::cuts(&pa, height(&pa, ap), &pb, height(&pb, bp)),
+                !flat_cuts(&pa, height(&pa, ap), &pb, height(&pb, bp)),
                 "{a} and {b} cut into each other: {pa:?} {pb:?}"
             );
         }
@@ -1943,10 +1945,7 @@ fn all_in_view(sim: &Sim, ns: &[u32], what: &str) {
         for &b in &ns[i + 1..] {
             let (pa, pb) = (sim.place(k(a)), sim.place(k(b)));
             let (ha, hb) = (sim.world.height_of(k(a)), sim.world.height_of(k(b)));
-            assert!(
-                !layout::cuts(&pa, ha, &pb, hb),
-                "{what}: {a} goes through {b}"
-            );
+            assert!(!flat_cuts(&pa, ha, &pb, hb), "{what}: {a} goes through {b}");
         }
     }
 }
@@ -2334,10 +2333,7 @@ fn a_monitor_placed_by_hand_is_left_as_it_is() {
         panic!("{made:?}");
     };
     assert!((at - scale).abs() < 1e-4, "{at} {scale}");
-    let own = |w: u32, h: u32| {
-        made.metres(prostir_layout::space::PixelSize::new(w, h), 1.1)
-            .0
-    };
+    let own = |w: u32, h: u32| made.metres(space::PixelSize::new(w, h), 1.1).0;
     let new = sim.place(k(2)).width / own(1920, 1080);
     let beside = kept.width / own(2560, 1440);
     assert!((new - beside).abs() < 1e-4, "{new} beside {beside}");
@@ -3552,7 +3548,7 @@ fn an_older_profile_does_not_leave_the_mirror_in_a_monitor() {
             let mirror = sim.place(k(n));
             places
                 .iter()
-                .any(|p| layout::cuts(p, height(p, QHD), &mirror, height(&mirror, size)))
+                .any(|p| flat_cuts(p, height(p, QHD), &mirror, height(&mirror, size)))
         })
     };
     let lower = (1..20)

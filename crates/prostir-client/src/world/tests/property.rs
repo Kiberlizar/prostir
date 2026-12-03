@@ -754,7 +754,7 @@ impl Trial {
             let of = |n: u32| before.iter().find(|d| d.0 == n);
             of(a).zip(of(b)).is_some_and(|(a, b)| {
                 let over = |p: &(u32, Placement, f32), q: &(u32, Placement, f32)| {
-                    prostir_layout::space::seen_over(&p.1, p.2, &q.1, q.2, eye)
+                    space::seen_over(&p.1, p.2, &q.1, q.2, eye)
                 };
                 over(a, b).max(over(b, a)) > f64::from(HIDDEN)
             })
