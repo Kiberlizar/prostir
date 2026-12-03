@@ -2213,6 +2213,8 @@ pub fn headset_state(
         up: std::iter::once((mic.kind, mic)).collect(),
         // The model adds them (see `Model::headset_state`).
         profiles: None,
+        // Not named yet (feature 80).
+        scene: None,
     }
 }
 
