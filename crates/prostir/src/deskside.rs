@@ -70,6 +70,13 @@ impl Brain {
                     api::Reason::Other,
                     || Err(anyhow::anyhow!("the screen sharing was stopped on the PC")),
                 );
+                // Nothing is kept for a headset coming back: its session starts anew.
+                if self.sessions.is_empty() && self.displays.is_some() {
+                    info!("removing virtual monitors: stopped on the PC");
+                    self.phase = Phase::Idle;
+                    self.drop_displays();
+                    return;
+                }
             }
             DeskNews::Job(job, result, answer) => {
                 if self.shot_taken(generation, job, &result, &answer) {

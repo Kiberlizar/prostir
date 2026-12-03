@@ -62,9 +62,13 @@ pub fn running() -> bool {
 const WIDTHS: std::ops::RangeInclusive<u32> = 320..=7680;
 const HEIGHTS: std::ops::RangeInclusive<u32> = 240..=4320;
 
-/// How long a new monitor may take to show up once its stream is read (0.2 s
-/// usually, once more than 2.5 s on a busy PC).
-const MONITOR_WITHIN: Duration = Duration::from_secs(5);
+/// How long a new monitor may take to show up once its stream is read (0.1 to 0.2 s
+/// usually, once more than 2.5 s on a busy PC); less in the tests.
+const MONITOR_WITHIN: Duration = if cfg!(test) {
+    Duration::from_secs(1)
+} else {
+    Duration::from_secs(5)
+};
 /// How often the state is asked while waiting for it.
 const LOOK_EVERY: Duration = Duration::from_millis(50);
 /// The refresh rate of Mutter's virtual monitors, in mHz.
@@ -710,6 +714,10 @@ impl GnomeOutput {
         }
         live.lost = Some(Instant::now());
         live.seen = (None, None, None);
+        // Its connector may go to another monitor meanwhile.
+        if matches!(self.made, Made::Monitor { .. }) {
+            self.book.lock().unwrap().ours.remove(&self.key);
+        }
         info!(
             "{}: closed by the lock screen; made again once it is unlocked",
             self.key

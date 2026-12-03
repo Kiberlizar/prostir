@@ -410,6 +410,8 @@ fn the_lock_screen_pauses_and_the_monitor_comes_back() {
     );
     assert!(!g.stopped_on_pc());
 
+    assert!(!g.outputs().contains_key(&key), "gone while locked");
+
     mutter.locked.store(false, Ordering::Relaxed);
     mutter.events.set_locked(false);
     assert_eq!(out.health(), OutputHealth::Live);

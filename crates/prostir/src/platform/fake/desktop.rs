@@ -232,6 +232,7 @@ type Layout = Arc<Mutex<BTreeMap<String, Geometry>>>;
 /// Connects to the fake desktop (its pictures are in plain memory: no graphics
 /// devices to share).
 pub fn connect(_gpu: &GpuDevices) -> Result<Box<dyn Desktop>> {
+    STOPPED.store(false, Ordering::Relaxed);
     Ok(Box::new(FakeDesktop::connect()?))
 }
 
