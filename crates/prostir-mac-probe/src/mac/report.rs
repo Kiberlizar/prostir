@@ -93,7 +93,7 @@ impl Outcome {
 const WHAT_WIDTH: usize = 46;
 
 /// Which revision of the probe made a report, as reports of different ones differ.
-pub const REVISION: &str = "probe 2";
+pub const REVISION: &str = "probe 3";
 
 /// The report's first lines.
 pub fn header(ctx: &Ctx) -> String {
@@ -105,10 +105,11 @@ pub fn header(ctx: &Ctx) -> String {
         std::env::consts::ARCH
     );
     out.push_str(if super::send::enabled() {
-        "The report names neither the computer nor its user. Only this report (and the\n\
-         video, if one was recorded) is sent to the author of Prostir, and only after\n\
-         pressing «Надіслати» (Send); besides, one Prostir discovery packet goes on the local network\n\
-         (see Network).\n"
+        "The report names neither the computer nor its user. Only this report and the\n\
+         test video (a pattern the probe draws itself, nothing from the screen), or the\n\
+         report alone, are sent to the author of Prostir, and only after pressing\n\
+         «Надіслати» (Send); besides, one Prostir discovery packet goes on the local\n\
+         network (see Network).\n"
     } else {
         "The report names neither the computer nor its user. This build sends nothing; the\n\
          only thing that leaves this Mac is one Prostir discovery packet on the local\n\
@@ -121,9 +122,6 @@ pub fn header(ctx: &Ctx) -> String {
     });
     if !ctx.screen {
         out.push_str("Screen Recording was not granted: the checks that need it were skipped.\n");
-    }
-    if ctx.save_video {
-        out.push_str("A video was asked for.\n");
     }
     if !ctx.input {
         out.push_str("The input check was not asked for.\n");

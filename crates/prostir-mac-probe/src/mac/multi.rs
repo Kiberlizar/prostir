@@ -27,9 +27,7 @@ pub fn check(ctx: &Ctx, out: &Outcome) {
     let mut sources: Vec<(String, Source, (usize, usize))> = Vec::new();
     for k in 0..3u32 {
         let label = format!("Display {}", k + 1);
-        match VirtualDisplay::ready(Spec::hidpi_1080(91 + k))
-            .and_then(|d| capture_display(d, false))
-        {
+        match VirtualDisplay::ready(Spec::hidpi_1080(91 + k)).and_then(capture_display) {
             Ok((source, size)) => {
                 out.yes(
                     format!("{label}: made and captured"),
