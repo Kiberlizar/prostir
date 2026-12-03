@@ -18,7 +18,8 @@ use crate::circle::{EYE_DROP, Limits, MAX_ONE, RADIUS, clear_of, least_radius, o
 use crate::rows::rows_of;
 use crate::size::Size;
 use crate::space::{
-    Frame, Monitor, PixelSize, Placement, Seen, azimuth, covers, cuts, in_view, seen_local, unwrap,
+    Face, Frame, Monitor, PixelSize, Placement, Seen, azimuth, covers, cut, in_view, seen_local,
+    unwrap,
 };
 use crate::view::Room;
 
@@ -149,12 +150,12 @@ fn choose<K: Copy + Ord>(
         }
         let height = p.width * px.aspect();
         let mine = p.corners(height);
+        let face = Face::shown(*p, height, limits.curve);
         // Seen apart by a hair is not enough: nearer the eye than its neighbour, a
-        // monitor seen next to it can still go through it in the room.
-        if local
-            .iter()
-            .any(|(_, o, oh)| covers(&o.corners(*oh), &mine, slack) || cuts(o, *oh, p, height))
-            || (in_view_only && !in_view(p))
+        // monitor seen next to it can still go through it in the room (as drawn).
+        if local.iter().any(|(_, o, oh)| {
+            covers(&o.corners(*oh), &mine, slack) || cut(&Face::shown(*o, *oh, limits.curve), &face)
+        }) || (in_view_only && !in_view(p))
         {
             return false;
         }

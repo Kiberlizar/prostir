@@ -231,7 +231,7 @@ impl Trial {
     }
 
     /// `n` of the PC's own 1920x1080 displays shown side by side.
-    fn with_pc_displays(mut self, n: u32) -> Self {
+    pub(super) fn with_pc_displays(mut self, n: u32) -> Self {
         for i in 0..n {
             let rect = [1920 * i as i32, 0, 1920, 1080];
             self.pcs.push((101 + i, (1920, 1080), rect));
@@ -280,7 +280,23 @@ fn plain_desks(mut each: impl FnMut(&str, Trial, u32)) -> usize {
 
 /// One of [`plain_desks`].
 fn plain_desk(preset: Preset, ppd: Option<f32>, row: &[(u32, u32)], pcs: u32) -> Trial {
-    let mut desk = Trial::of_on(row, &SIZES, ppd).with_pc_displays(pcs);
+    plain_desk_on(preset, ppd, row, pcs, Curve::Flat)
+}
+
+/// [`plain_desk`] curved as `curve` says.
+fn plain_desk_on(
+    preset: Preset,
+    ppd: Option<f32>,
+    row: &[(u32, u32)],
+    pcs: u32,
+    curve: Curve,
+) -> Trial {
+    let desk = if curve == Curve::Flat {
+        Trial::of_on(row, &SIZES, ppd)
+    } else {
+        Trial::curved(row, &SIZES, ppd, curve)
+    };
+    let mut desk = desk.with_pc_displays(pcs);
     desk.sim.s.preset = preset;
     desk.sim.s.magnet = false;
     desk.sim.world.preset_chosen(&desk.sim.s, desk.sim.now);
@@ -562,8 +578,8 @@ fn a_neighbour_whose_stream_starts_over_is_not_gone_into() {
 }
 
 /// Desks of eight displays where one resized soon has no room: their size, and the
-/// preset.
-fn crowded() -> Vec<(String, Trial, u32)> {
+/// preset; curved as `curve` says.
+fn crowded_on(curve: Curve) -> Vec<(String, Trial, u32)> {
     let rows: [&[(u32, u32)]; 4] = [
         &[QHD, UHD, TALL, QHD, FHD],
         &[(5120, 1440), QHD, UHD, (3440, 1440), QHD],
@@ -575,8 +591,8 @@ fn crowded() -> Vec<(String, Trial, u32)> {
         for ppd in [None, Some(25.0)] {
             for row in rows {
                 for id in [1, 3, 5, 102] {
-                    let case = format!("{preset:?} {ppd:?} {row:?}: {id}");
-                    out.push((case, plain_desk(preset, ppd, row, 3), id));
+                    let case = format!("{curve:?} {preset:?} {ppd:?} {row:?}: {id}");
+                    out.push((case, plain_desk_on(preset, ppd, row, 3, curve), id));
                 }
             }
         }
@@ -585,17 +601,25 @@ fn crowded() -> Vec<(String, Trial, u32)> {
 }
 
 /// A measurement, not a check: the longest frame of a resize with both hands on
-/// [`crowded`] desks, asked for far more than there is room for, the hand that holds it
-/// trembling (run it in a release build, with nothing else building).
+/// [`crowded_on`] desks, asked for far more than there is room for, the hand that holds it
+/// trembling (run it in a release build, with nothing else building); flat, and curved
+/// ("Strong").
 #[test]
 #[ignore = "a measurement: cargo test --release -- --ignored longest_frame --nocapture"]
+fn longest_frame_of_a_resize() {
+    for curve in [Curve::Flat, Curve::Strong] {
+        longest_frame_on(curve);
+    }
+}
+
+/// [`longest_frame_of_a_resize`] on desks curved as `curve` says.
 #[expect(
     clippy::disallowed_methods,
     reason = "what is measured is the real time"
 )]
-fn longest_frame_of_a_resize() {
+fn longest_frame_on(curve: Curve) {
     let mut frames = Vec::new();
-    for (case, mut desk, id) in crowded() {
+    for (case, mut desk, id) in crowded_on(curve) {
         let thing = Thing::Display(k(id));
         let from = desk.sim.world.hold(thing, &desk.sim.s).expect("taken");
         desk.sim.world.resize_start(k(id)).expect("resized");
@@ -618,8 +642,10 @@ fn longest_frame_of_a_resize() {
             .filter(|f| f.0 > Duration::from_millis(ms))
             .count()
     };
+    let mean = frames.iter().map(|f| f.0).sum::<Duration>() / frames.len().max(1) as u32;
     eprintln!(
-        "{} frames, over 1 ms {}, 4 ms {}, 8 ms {}; middle {:?}; longest {:?}",
+        "{curve:?}: {} frames, over 1 ms {}, 4 ms {}, 8 ms {}; mean {mean:?}, middle {:?}; \
+         longest {:?}",
         frames.len(),
         over(1),
         over(4),
@@ -668,8 +694,20 @@ fn the_depth_seen_is_measured_right() {
 /// size asked for again takes none at all.
 #[test]
 fn a_resize_with_no_room_takes_little_work() {
+    a_resize_with_no_room_on(Curve::Flat);
+}
+
+/// [`a_resize_with_no_room_takes_little_work`] on curved desks ("Strong"): a curved pair
+/// is one piece of work, as a flat one.
+#[test]
+fn a_curved_resize_with_no_room_takes_little_work() {
+    a_resize_with_no_room_on(Curve::Strong);
+}
+
+/// [`a_resize_with_no_room_takes_little_work`] on desks curved as `curve` says.
+fn a_resize_with_no_room_on(curve: Curve) {
     let (mut most, mut stopped) = (0, 0);
-    let desks = crowded();
+    let desks = crowded_on(curve);
     let count = desks.len();
     for (case, mut desk, id) in desks {
         let thing = Thing::Display(k(id));
@@ -702,7 +740,7 @@ fn a_resize_with_no_room_takes_little_work() {
         assert_eq!(sim.place(k(id)).width, width, "{case}: still");
         stopped += usize::from(sim.world.full.is_some());
     }
-    eprintln!("the most in a frame: {most} pairs; no more room on {stopped} of {count}");
+    eprintln!("{curve:?}: the most in a frame: {most} pairs; no more room on {stopped} of {count}");
     // Most come to as wide as one may look first.
     assert!(stopped >= 10, "no more room on {stopped} of {count} only");
 }

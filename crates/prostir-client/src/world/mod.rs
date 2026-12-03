@@ -27,6 +27,7 @@ use std::time::{Duration, Instant};
 
 use glam::{Quat, Vec2, Vec3};
 use log::info;
+use prostir_layout::space::{self, Face};
 use prostir_proto::state::{
     DisplayId, DisplayKind, DisplayState, Displays, ErrorCode, Mode, ReqId, Row,
 };
@@ -377,6 +378,10 @@ pub struct World {
     /// Something happened that may have covered the PC's own displays: they are put
     /// clear of the monitors once nothing is in a hand (see `clear_pc_group`).
     pc_clear_due: bool,
+    /// The radius of the cylinder the monitors were last put apart for as drawn, and
+    /// the displays they were then (see [`World::apart_as_curved`]).
+    curved_for: Option<f32>,
+    curved_among: Vec<DisplayKey>,
     /// The pairs (one of the PC's own displays, a monitor) that may stay seen into each
     /// other this deep (radians): the group put so by hand, or with no room for it.
     pc_base: Vec<layout::Allowed<DisplayKey>>,
@@ -563,6 +568,8 @@ impl World {
             bounds: layout::Bounds::default(),
             floor: None,
             pc_clear_due: false,
+            curved_for: None,
+            curved_among: Vec::new(),
             pc_base: Vec::new(),
             pc_limits: layout::Limits::default(),
             pc_by_hand: false,
@@ -1091,6 +1098,14 @@ impl World {
         Some(p.width * (h as f32 / w as f32))
     }
 
+    /// Display `id` at `p`, `height` high, as drawn: on the cylinder of the curve `s`
+    /// says, but a window panel, which is flat. What the room's rule takes (see
+    /// `space::cut`).
+    fn face(&self, s: &Settings, id: DisplayKey, p: &Placement, height: f32) -> Face {
+        let curve = self.curve_radius(s).filter(|_| !self.is_window(id));
+        Face::shown(*p, height, curve)
+    }
+
     // ---- The desktop of the PC ----
 
     /// Tells the PC how the monitors stand around the user (rows, left to right), so
@@ -1220,12 +1235,22 @@ impl World {
             // What was resized is gone, so nothing let it go.
             self.end_resize(s);
         }
-        if self.pc_clear_due
-            && !self.holding()
-            && !self.in_resize()
-            && !self.cinema
-            && !self.switching()
-        {
+        let still = !self.holding() && !self.in_resize() && !self.cinema && !self.switching();
+        // The curve changed (on, off, another cylinder), or, curved, other displays
+        // show (an arrangement loaded comes before its displays do).
+        let curve = self.curve_radius(s);
+        let others = curve.is_some()
+            && !self
+                .sizes
+                .iter()
+                .map(|m| m.0)
+                .eq(self.curved_among.iter().copied());
+        if still && (curve != self.curved_for || others) {
+            self.curved_for = curve;
+            self.curved_among = self.sizes.iter().map(|m| m.0).collect();
+            self.apart_as_curved(s);
+        }
+        if self.pc_clear_due && still {
             self.pc_clear_due = false;
             self.clear_pc_group(s);
         }
@@ -1427,6 +1452,7 @@ impl World {
             floor: self.floor,
             bounds: self.bounds,
             limits: self.pc_limits,
+            curve: self.curve_radius(s),
         };
         let mut work = 0;
         let cleared = layout::clear_group(&clear, &mut work);
@@ -1497,6 +1523,7 @@ impl World {
             floor: self.floor,
             bounds: self.bounds,
             limits: self.pc_limits,
+            curve: self.curve_radius(s),
         })
     }
 
@@ -1623,12 +1650,12 @@ impl World {
                             m.0,
                             (m.1, m.2),
                             &a.place,
-                            (self.center, self.tilt),
+                            ((self.center, self.tilt), self.curve_radius(s)),
                         ) =>
                 {
                     (a.place, false)
                 }
-                _ => self.place_for_new((m.1, m.2), gaze),
+                _ => self.place_for_new(s, (m.1, m.2), gaze),
             };
             info!("monitor {} placed next to the others", m.0);
             self.placements.insert(m.0, at);
@@ -1643,7 +1670,7 @@ impl World {
             // A placeholder still waiting (another monitor asked for meanwhile) moves
             // to where its monitor goes now, out of the way of this one.
             if let Some(a) = self.adding.filter(|a| a.id != Some(m.0)) {
-                let (place, into_row) = self.waiting_place(a.size, a.gaze);
+                let (place, into_row) = self.waiting_place(s, a.size, a.gaze);
                 if let Some(a) = &mut self.adding {
                     a.place = place;
                     a.into_row = into_row;
@@ -1668,16 +1695,16 @@ impl World {
     /// yet), near where the head looks (`gaze`), in view; `true` when that is in the
     /// main row and its neighbours there are to make room (see `layout::place_in_view`):
     /// any monitor, as over a row it may be out of view.
-    fn place_for_new(&self, size: (u32, u32), gaze: Vec3) -> (Placement, bool) {
-        self.place_in_view(size, gaze, true)
+    fn place_for_new(&self, s: &Settings, size: (u32, u32), gaze: Vec3) -> (Placement, bool) {
+        self.place_in_view(s, size, gaze, true)
     }
 
     /// Where the placeholder of a new monitor of `size` pixels waits for its picture:
     /// where the monitor goes (see [`Self::place_for_new`]); but where that is in the
     /// main row, whose monitors make room only once it comes, where it covers nothing
     /// (see `layout::place_waiting`), and then `true`.
-    fn waiting_place(&self, size: (u32, u32), gaze: Vec3) -> (Placement, bool) {
-        let (place, into_row) = self.place_for_new(size, gaze);
+    fn waiting_place(&self, s: &Settings, size: (u32, u32), gaze: Vec3) -> (Placement, bool) {
+        let (place, into_row) = self.place_for_new(s, size, gaze);
         if !into_row {
             return (place, false);
         }
@@ -1689,7 +1716,7 @@ impl World {
             self.tilt,
             gaze,
             self.sent_rows(),
-            self.circle(),
+            self.circle(s),
             place,
         );
         (waits, true)
@@ -1697,7 +1724,13 @@ impl World {
 
     /// [`Self::place_for_new`]; `any`: any monitor may go into the main row, not only
     /// one too wide for its circle.
-    fn place_in_view(&self, size: (u32, u32), gaze: Vec3, any: bool) -> (Placement, bool) {
+    fn place_in_view(
+        &self,
+        s: &Settings,
+        size: (u32, u32),
+        gaze: Vec3,
+        any: bool,
+    ) -> (Placement, bool) {
         layout::place_in_view(
             &self.placements,
             &self.sizes,
@@ -1706,16 +1739,18 @@ impl World {
             self.tilt,
             gaze,
             self.sent_rows(),
-            self.circle(),
+            self.circle(s),
             any,
         )
     }
 
-    /// The circle new monitors go on, and how large they are made.
-    fn circle(&self) -> layout::Circle {
+    /// The circle new monitors go on, how large they are made, and the cylinder they
+    /// are drawn on.
+    fn circle(&self, s: &Settings) -> layout::Circle {
         layout::Circle {
             radius: self.radius,
             sizes: self.sized,
+            curve: self.curve_radius(s),
         }
     }
 
@@ -1726,6 +1761,7 @@ impl World {
     fn make_room_for(&mut self, s: &Settings, id: DisplayKey) {
         self.pc_clear_due = true;
         let group = self.placed_group();
+        let curve = self.curve_radius(s);
         layout::make_room(
             &mut self.placements,
             &self.sizes,
@@ -1733,6 +1769,7 @@ impl World {
             s.preset == Preset::Wall,
             &group,
             id,
+            curve,
         );
     }
 
@@ -2178,13 +2215,14 @@ impl World {
     /// room for it only then, waits where it covers none of them.
     pub fn adding_started(
         &mut self,
+        s: &Settings,
         req: Option<ReqId>,
         size: (u32, u32),
         gaze: Vec3,
         now: Instant,
     ) {
         self.adding = req.filter(|_| !self.cinema).and_then(|req| {
-            let (place, into_row) = self.waiting_place(size, gaze);
+            let (place, into_row) = self.waiting_place(s, size, gaze);
             Some(Adding {
                 req,
                 pc: self.pc()?,
@@ -2333,9 +2371,9 @@ impl World {
             self.arrange_all(s, now);
             return;
         }
-        let lined = self.line_up_rows();
+        let lined = self.line_up_rows(s);
         let glued = if self.bring_into_view(s) {
-            self.line_up_rows()
+            self.line_up_rows(s)
         } else {
             lined
         };
@@ -2373,7 +2411,7 @@ impl World {
                 continue;
             };
             let gaze = layout::level_towards(&was, at);
-            let (p, push) = self.place_in_view((w, h), gaze, true);
+            let (p, push) = self.place_in_view(s, (w, h), gaze, true);
             // Only for a place in view: else it stays where the person left it.
             if !push && !layout::in_view(&p, at) {
                 self.placements.insert(id, was);
@@ -2485,7 +2523,7 @@ impl World {
         let gaps_was = layout::seam_gaps(&was, &laid, at, &pairs);
         let radius = (hi + MORE).min(layout::VIEW_RADIUS);
         carry(radius, &mut self.placements);
-        self.line_up_keeping(&pairs);
+        self.line_up_keeping(s, &pairs);
         let gaps = layout::seam_gaps(&self.placements, &laid, at, &pairs);
         // Open, or no longer one over the other.
         let opened = gaps
@@ -2509,7 +2547,7 @@ impl World {
         if !opened
             && !hides
             && !unseen(&self.placements)
-            && !layout::cut_any(&self.placements, &laid)
+            && !layout::cut_any(&self.placements, &laid, self.curve_radius(s))
         {
             info!("out of view: the arrangement taken {radius:.2} m away");
             self.radius = radius;
@@ -2553,17 +2591,19 @@ impl World {
 
     /// Every row of the desk arrangement lined up (see `layout::line_up`), the PC's own
     /// displays with the first of them.
-    fn line_up_rows(&mut self) -> Vec<(DisplayKey, DisplayKey)> {
-        self.line_up_keeping(&[])
+    fn line_up_rows(&mut self, s: &Settings) -> Vec<(DisplayKey, DisplayKey)> {
+        self.line_up_keeping(s, &[])
     }
 
     /// [`Self::line_up_rows`], each of `glued` kept glued as well (see
     /// `layout::line_up_keeping`). The pairs it kept glued.
     fn line_up_keeping(
         &mut self,
+        s: &Settings,
         glued: &[(DisplayKey, DisplayKey)],
     ) -> Vec<(DisplayKey, DisplayKey)> {
         let mut kept = Vec::new();
+        let curve = self.curve_radius(s);
         // The first display of the PC itself that shows is lined up as a laptop's
         // screen; the others go with it, standing to it as they stood (they are not
         // lined up, and so cover no monitor the first one does not).
@@ -2585,6 +2625,7 @@ impl World {
             lid,
             glued,
             Some(&mut kept),
+            curve,
         );
         // Window panels (and anything not laid out) stay as they are.
         self.placements.extend(lined);
@@ -2612,7 +2653,7 @@ impl World {
             .filter_map(|id| {
                 let p = *self.placements.get(id)?;
                 let h = self.height_at(*id, &p)?;
-                Some(layout::clear_along_up(p, h, &rest, &frame, -1.0))
+                Some(layout::clear_along_up(p, h, (&rest, curve), &frame, -1.0))
             })
             .fold(0.0f32, f32::max);
         if down > 0.0 {
@@ -2658,7 +2699,7 @@ impl World {
             self.placements.insert(id, to_b);
             self.placements.insert(other, to_a);
             self.rearranged = true;
-            let group = self.placed_group();
+            let (group, curve) = (self.placed_group(), self.curve_radius(s));
             for moved in [other, id] {
                 layout::make_room(
                     &mut self.placements,
@@ -2667,6 +2708,7 @@ impl World {
                     wall,
                     &group,
                     moved,
+                    curve,
                 );
             }
             self.pc_clear_due = true;
@@ -2693,13 +2735,81 @@ impl World {
     ) -> Placement {
         if self.carries_all(s, id) {
             let along = |other| other != id && !window(&self.listed, other);
-            return one_scale(&self.placements, along, before, after);
+            let p = one_scale(&self.placements, along, before, after);
+            return self.unbent(s, id, (before, p), along);
         }
         let Some(slot) = self.slot_of(id) else {
             return after;
         };
         let group = &self.groups[slot];
-        one_scale(&self.placements, |k| group.contains(&k), before, after)
+        let p = one_scale(&self.placements, |k| group.contains(&k), before, after);
+        self.unbent(s, id, (before, p), |k| group.contains(&k))
+    }
+
+    /// `after`, where monitor `id` goes from `before` with what goes `along` with it, one
+    /// piece, at a size where none of them cuts into another as drawn that did not as
+    /// they stand: everything grows or shrinks with it, but the cylinder curved ones are
+    /// drawn on does not, so their bows may come to cut. Asked for a size where they
+    /// would, as near it as they do not (to a millimetre of its width).
+    fn unbent(
+        &self,
+        s: &Settings,
+        id: DisplayKey,
+        (before, after): (&Placement, Placement),
+        along: impl Fn(DisplayKey) -> bool,
+    ) -> Placement {
+        let curve = self.curve_radius(s);
+        if curve.is_none() || after.width == before.width {
+            return after;
+        }
+        let piece: Vec<(DisplayKey, Placement, f32)> = self
+            .sizes
+            .iter()
+            .filter(|m| m.0 == id || along(m.0))
+            .filter_map(|&(k, w, h)| {
+                Some((k, *self.placements.get(&k)?, h as f32 / w.max(1) as f32))
+            })
+            .collect();
+        // The pairs that cut with it `width` wide.
+        let cutting = |width: f32| {
+            let to = Placement { width, ..after };
+            let scale = width / before.width.max(1e-3);
+            let faces: Vec<Face> = piece
+                .iter()
+                .map(|&(k, p, aspect)| {
+                    let p = if k == id {
+                        to
+                    } else {
+                        moved_along(&p, before, &to, scale)
+                    };
+                    self.face(s, k, &p, p.width * aspect)
+                })
+                .collect();
+            let mut out = Vec::new();
+            for i in 0..faces.len() {
+                for j in i + 1..faces.len() {
+                    if space::cut(&faces[i], &faces[j]) {
+                        out.push((i, j));
+                    }
+                }
+            }
+            out
+        };
+        let was = cutting(before.width);
+        let fine = |width: f32| cutting(width).iter().all(|c| was.contains(c));
+        if fine(after.width) {
+            return after;
+        }
+        let (mut ok, mut no) = (before.width, after.width);
+        while (no - ok).abs() > 1e-3 {
+            let mid = (ok + no) / 2.0;
+            if fine(mid) {
+                ok = mid;
+            } else {
+                no = mid;
+            }
+        }
+        Placement { width: ok, ..after }
     }
 
     /// "Move all together": monitor `id` went from `before` to `after` in the user's
@@ -2757,6 +2867,7 @@ impl World {
     /// more of another, see `layout::seen_as_before`).
     fn group_within(
         &self,
+        s: &Settings,
         id: DisplayKey,
         before: &Placement,
         after: &Placement,
@@ -2817,7 +2928,7 @@ impl World {
                 bounds
             };
             layout::within(&p, aspect, head, self.floor, &bounds)
-                && !self.worse_for(*f, (&at_first, &p), aspect, head, along)
+                && !self.worse_for(s, *f, (&at_first, &p), aspect, head, along)
         })
     }
 
@@ -2826,13 +2937,14 @@ impl World {
     /// `eye`, more than it did (or than [`GROUP_SLIVER`]). Takes no memory.
     fn worse_for(
         &self,
+        s: &Settings,
         id: DisplayKey,
         (was, p): (&Placement, &Placement),
         aspect: f32,
         eye: Vec3,
         along: impl Fn(DisplayKey) -> bool,
     ) -> bool {
-        use prostir_layout::space::{cuts, hidden_by};
+        use prostir_layout::space::hidden_by;
         let (h0, h) = (was.width * aspect, p.width * aspect);
         self.sizes.iter().any(|&(other, w, oh)| {
             let Some(q) = self
@@ -2844,7 +2956,10 @@ impl World {
             };
             let qh = q.width * oh as f32 / w.max(1) as f32;
             let more = |now: f64, then: f64| now > then.max(GROUP_SLIVER) + 1e-4;
-            (cuts(p, h, q, qh) && !cuts(was, h0, q, qh))
+            let cut = |a: &Placement, ah: f32| {
+                space::cut(&self.face(s, id, a, ah), &self.face(s, other, q, qh))
+            };
+            (cut(p, h) && !cut(was, h0))
                 || more(hidden_by(p, h, q, qh, eye), hidden_by(was, h0, q, qh, eye))
                 || more(hidden_by(q, qh, p, h, eye), hidden_by(q, qh, was, h0, eye))
         })
@@ -3054,7 +3169,7 @@ impl World {
         } else {
             layout::stick_group(
                 &self.placements,
-                &self.sizes,
+                (&self.sizes, self.curve_radius(s)),
                 self.center,
                 id,
                 followers,
@@ -3142,8 +3257,15 @@ impl World {
     /// Whether monitor `id` at `p` (`aspect`: its height over its width) would cut
     /// into another monitor, hide one or be hidden by one from `eye` (more than a
     /// sliver of a seam). Takes no memory.
-    fn troubles(&self, id: DisplayKey, p: &Placement, aspect: f32, eye: Vec3) -> bool {
-        use prostir_layout::space::{cuts, hidden_by};
+    fn troubles(
+        &self,
+        s: &Settings,
+        id: DisplayKey,
+        p: &Placement,
+        aspect: f32,
+        eye: Vec3,
+    ) -> bool {
+        use prostir_layout::space::hidden_by;
         const SLIVER: f64 = 0.03;
         let h = p.width * aspect;
         self.sizes.iter().any(|&(other, w, oh)| {
@@ -3151,7 +3273,7 @@ impl World {
                 return false;
             };
             let qh = q.width * oh as f32 / w.max(1) as f32;
-            cuts(p, h, q, qh)
+            space::cut(&self.face(s, id, p, h), &self.face(s, other, q, qh))
                 || hidden_by(p, h, q, qh, eye) > SLIVER
                 || hidden_by(q, qh, p, h, eye) > SLIVER
         })
@@ -3195,8 +3317,8 @@ impl World {
                 Some(was)
                     if limited != p
                         && !(self.sizing(id) && self.makes_room(s, id))
-                        && self.troubles(id, &limited, aspect, head)
-                        && !self.troubles(id, &p, aspect, head) =>
+                        && self.troubles(s, id, &limited, aspect, head)
+                        && !self.troubles(s, id, &p, aspect, head) =>
                 {
                     was
                 }
@@ -3211,7 +3333,7 @@ impl World {
                 && self.slot_of(id).is_some_and(|i| !self.groups[i].is_empty())
             {
                 p = anchor_at(&was, p, head, wall);
-                if !self.group_within(id, &was, &p, head) {
+                if !self.group_within(s, id, &was, &p, head) {
                     p = was;
                 }
             }
@@ -3356,7 +3478,9 @@ impl World {
         );
         let own = |k| self.physical().iter().any(|p| p.0 == k);
         let held = |k| self.held_by_other(k, slot).is_some();
-        if apart.sync(&self.placements, self.standing(), seen, own, held) {
+        let radius = self.curve_radius(s);
+        let curve = |k| radius.filter(|_| !self.is_window(k));
+        if apart.sync(&self.placements, self.standing(), seen, own, held, curve) {
             self.full = None;
         }
         self.apart = apart;
@@ -3650,6 +3774,53 @@ impl World {
         stuck
     }
 
+    /// The curve was turned on or off, or the cylinder it is drawn on changed: the bow
+    /// behind each chord may now go into a monitor that stood clear of it, and a chord
+    /// into one its arc missed. Or displays came, curved, that may have been laid out
+    /// flat (or before this was checked). Each pair of the monitors and the PC's own
+    /// displays that cuts into each other as drawn is put apart once, as after a resize
+    /// (see [`World::put_apart`]): the narrower one (of two as wide, the later) makes
+    /// room, as little as it takes, no deeper into anything as seen than it was. Window
+    /// panels are not among them, as they are not in a resize: flat, they float nearer
+    /// than the monitors, and a bow goes away from them, behind its chord.
+    fn apart_as_curved(&mut self, s: &Settings) {
+        let eye = self.center.0;
+        let shown: Vec<(DisplayKey, Placement, f32)> = self
+            .sizes
+            .iter()
+            .filter_map(|&(id, w, h)| {
+                let p = *self.placements.get(&id)?;
+                Some((id, p, p.width * h as f32 / w.max(1) as f32))
+            })
+            .collect();
+        let mut owed = Vec::new();
+        for (i, a) in shown.iter().enumerate() {
+            for b in &shown[i + 1..] {
+                if !space::cut(&self.face(s, a.0, &a.1, a.2), &self.face(s, b.0, &b.1, b.2)) {
+                    continue;
+                }
+                let (mine, other) = if b.1.width > a.1.width {
+                    (b.0, a.0)
+                } else {
+                    (a.0, b.0)
+                };
+                let depth = layout::seen_depth((&a.1, a.2), (&b.1, b.2), eye).max(0.0);
+                owed.push(Owed { mine, other, depth });
+            }
+        }
+        if owed.is_empty() {
+            return;
+        }
+        info!(
+            "curve {:?}: {} pairs cut into each other, put apart",
+            self.curve_radius(s),
+            owed.len()
+        );
+        self.owed.extend(owed);
+        self.put_apart(s);
+        self.pc_clear_due = true;
+    }
+
     /// The hands let go of what they resized, unless one still holds such a monitor:
     /// what waited for that is done. With no room for two to be put apart, the one
     /// resized gets smaller.
@@ -3798,7 +3969,6 @@ impl World {
         slot: usize,
         taken: &Placement,
     ) -> bool {
-        use prostir_layout::space::cuts;
         let Some(now) = self.placements.get(&id).copied() else {
             return false;
         };
@@ -3829,7 +3999,10 @@ impl World {
                     else {
                         return false;
                     };
-                    cuts(&p, h, q, qh) && !(new && cuts(&t, th, q, qh))
+                    let cut = |a: &Placement, ah: f32| {
+                        space::cut(&w.face(s, m, a, ah), &w.face(s, other, q, qh))
+                    };
+                    cut(&p, h) && !(new && cut(&t, th))
                 })
             })
         };
@@ -4497,16 +4670,16 @@ impl World {
         larger.sort_unstable();
         let group = self.placed_group();
         let at = (self.center, self.tilt);
-        let wall = s.preset == Preset::Wall;
+        let (wall, curve) = (s.preset == Preset::Wall, self.curve_radius(s));
         for id in larger {
-            layout::make_room(&mut self.placements, &back, at, wall, &group, id);
+            layout::make_room(&mut self.placements, &back, at, wall, &group, id, curve);
         }
         let in_the_way: Vec<DisplayKey> = added
             .iter()
             .filter(|&&(id, w, h)| {
-                self.placements
-                    .get(&id)
-                    .is_some_and(|p| layout::covers_any(&self.placements, &back, id, (w, h), p, at))
+                self.placements.get(&id).is_some_and(|p| {
+                    layout::covers_any(&self.placements, &back, id, (w, h), p, (at, curve))
+                })
             })
             .map(|m| m.0)
             .collect();

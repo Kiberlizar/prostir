@@ -54,6 +54,7 @@ fn clear<'a>(
         floor,
         bounds: Bounds::default(),
         limits: Limits::default(),
+        curve: None,
     }
 }
 

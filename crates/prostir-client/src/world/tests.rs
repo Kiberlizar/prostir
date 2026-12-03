@@ -70,6 +70,11 @@ fn failed(d: Display) -> Display {
 
 const QHD: (u32, u32) = (2560, 1440);
 
+/// Whether two flat faces (place, height) cut into each other (see `space::cut`).
+fn flat_cuts(a: &Placement, ah: f32, b: &Placement, bh: f32) -> bool {
+    layout::cut(&Face::flat(*a, ah), &Face::flat(*b, bh))
+}
+
 /// Three side by side: the scenarios' usual desk.
 fn three() -> Vec<Display> {
     vec![monitor(1, QHD), monitor(2, QHD), monitor(3, QHD)]
@@ -295,7 +300,7 @@ fn connecting_puts_monitors_where_the_file_says() {
 fn a_new_monitor_takes_its_placeholders_place() {
     let mut sim = Sim::at_desk();
     sim.world
-        .adding_started(Some(ReqId(5)), QHD, sim.head.1, sim.now);
+        .adding_started(&sim.s, Some(ReqId(5)), QHD, sim.head.1, sim.now);
     let shown = *sim.world.adding().unwrap();
     assert_eq!(
         shown.thing(),
@@ -323,7 +328,7 @@ fn a_new_monitor_takes_its_placeholders_place() {
 
     // Display 5 never streams: its placeholder waits 15 s, then goes.
     sim.world
-        .adding_started(Some(ReqId(6)), QHD, sim.head.1, sim.now);
+        .adding_started(&sim.s, Some(ReqId(6)), QHD, sim.head.1, sim.now);
     sim.world.adding_made(PC, ReqId(6), Some(k(5)));
     list.push(starting(monitor(5, QHD)));
     sim.list(list.clone());
@@ -336,7 +341,7 @@ fn a_new_monitor_takes_its_placeholders_place() {
 
     // Display 6 could not start: the menu says why, and its placeholder goes.
     sim.world
-        .adding_started(Some(ReqId(7)), QHD, sim.head.1, sim.now);
+        .adding_started(&sim.s, Some(ReqId(7)), QHD, sim.head.1, sim.now);
     list.push(failed(monitor(6, QHD)));
     sim.list(list);
     sim.world.adding_due(sim.now, true);
@@ -347,7 +352,7 @@ fn a_new_monitor_takes_its_placeholders_place() {
 
     // Asked, and the request failed before the PC made it (nothing waits for it).
     sim.world
-        .adding_started(Some(ReqId(8)), QHD, sim.head.1, sim.now);
+        .adding_started(&sim.s, Some(ReqId(8)), QHD, sim.head.1, sim.now);
     sim.world.adding_due(sim.now, true);
     assert!(sim.world.adding().is_some(), "waits for its answer");
     sim.world.adding_due(sim.now, false);
@@ -660,7 +665,7 @@ fn of_two_as_near_the_higher_is_hit() {
     // A placeholder right in front of a monitor.
     let mut sim = Sim::at_desk();
     sim.world
-        .adding_started(Some(ReqId(9)), QHD, sim.head.1, sim.now);
+        .adding_started(&sim.s, Some(ReqId(9)), QHD, sim.head.1, sim.now);
     let mut adding = *sim.world.adding().unwrap();
     let m = sim.place(k(2));
     adding.place = Placement {
@@ -899,7 +904,7 @@ fn answers_are_known_by_their_pc() {
     sim.stream(1, QHD);
     sim.settled();
     sim.world
-        .adding_started(Some(ReqId(5)), QHD, sim.head.1, sim.now);
+        .adding_started(&sim.s, Some(ReqId(5)), QHD, sim.head.1, sim.now);
     let theirs = DisplayKey::new(OTHER_PC, DisplayId(4));
     // The world's main PC is the first in a session, by number.
     let main = sim.world.pc().unwrap();
@@ -1414,10 +1419,7 @@ fn a_group_carried_goes_into_no_other_monitor() {
     let h = |p: &Placement| p.width * 1440.0 / 2560.0;
     for f in &carried {
         let q = sim.place(*f);
-        assert!(
-            !layout::cuts(&q, h(&q), &o, h(&o)),
-            "{f:?} went into {out:?}"
-        );
+        assert!(!flat_cuts(&q, h(&q), &o, h(&o)), "{f:?} went into {out:?}");
     }
 }
 
@@ -1627,7 +1629,7 @@ fn none_cut(sim: &Sim, sizes: &[(u32, (u32, u32))]) {
         for &(b, bp) in &sizes[i + 1..] {
             let (pa, pb) = (sim.place(k(a)), sim.place(k(b)));
             assert!(
-                !layout::cuts(&pa, height(&pa, ap), &pb, height(&pb, bp)),
+                !flat_cuts(&pa, height(&pa, ap), &pb, height(&pb, bp)),
                 "{a} and {b} cut into each other: {pa:?} {pb:?}"
             );
         }
@@ -1803,8 +1805,10 @@ fn two_monitors_added_at_once_each_get_a_place() {
     sim.stream(2, QHD);
     sim.settled();
     let gaze = sim.head.1;
-    sim.world.adding_started(Some(ReqId(1)), QHD, gaze, sim.now);
-    sim.world.adding_started(Some(ReqId(2)), QHD, gaze, sim.now);
+    sim.world
+        .adding_started(&sim.s, Some(ReqId(1)), QHD, gaze, sim.now);
+    sim.world
+        .adding_started(&sim.s, Some(ReqId(2)), QHD, gaze, sim.now);
     sim.world.adding_made(PC, ReqId(1), Some(k(3)));
     sim.world.adding_made(PC, ReqId(2), Some(k(4)));
     let mut list = vec![monitor(1, QHD), monitor(2, QHD), monitor(3, QHD)];
@@ -1941,10 +1945,7 @@ fn all_in_view(sim: &Sim, ns: &[u32], what: &str) {
         for &b in &ns[i + 1..] {
             let (pa, pb) = (sim.place(k(a)), sim.place(k(b)));
             let (ha, hb) = (sim.world.height_of(k(a)), sim.world.height_of(k(b)));
-            assert!(
-                !layout::cuts(&pa, ha, &pb, hb),
-                "{what}: {a} goes through {b}"
-            );
+            assert!(!flat_cuts(&pa, ha, &pb, hb), "{what}: {a} goes through {b}");
         }
     }
 }
@@ -2011,7 +2012,7 @@ fn a_wide_monitor_waits_where_it_covers_nothing() {
     const WIDE: (u32, u32) = (5120, 1440);
     let mut sim = Sim::at_desk();
     sim.world
-        .adding_started(Some(ReqId(1)), WIDE, sim.head.1, sim.now);
+        .adding_started(&sim.s, Some(ReqId(1)), WIDE, sim.head.1, sim.now);
     let waiting = *sim.world.adding().expect("a placeholder");
     assert!(waiting.into_row, "into the row once it comes");
     let at = (sim.world.center, sim.world.tilt);
@@ -2023,7 +2024,7 @@ fn a_wide_monitor_waits_where_it_covers_nothing() {
             k(4),
             WIDE,
             &waiting.place,
-            at
+            (at, None)
         ),
         "the placeholder covers none of the three"
     );
@@ -2164,7 +2165,7 @@ fn a_monitor_added_over_a_row_is_in_view() {
     sim.stream(1, ULTRA);
     sim.settled();
     sim.world
-        .adding_started(Some(ReqId(1)), UHD, sim.head.1, sim.now);
+        .adding_started(&sim.s, Some(ReqId(1)), UHD, sim.head.1, sim.now);
     let waiting = *sim.world.adding().expect("a placeholder");
     let at = (sim.world.center, sim.world.tilt);
     assert!(
@@ -2332,10 +2333,7 @@ fn a_monitor_placed_by_hand_is_left_as_it_is() {
         panic!("{made:?}");
     };
     assert!((at - scale).abs() < 1e-4, "{at} {scale}");
-    let own = |w: u32, h: u32| {
-        made.metres(prostir_layout::space::PixelSize::new(w, h), 1.1)
-            .0
-    };
+    let own = |w: u32, h: u32| made.metres(space::PixelSize::new(w, h), 1.1).0;
     let new = sim.place(k(2)).width / own(1920, 1080);
     let beside = kept.width / own(2560, 1440);
     assert!((new - beside).abs() < 1e-4, "{new} beside {beside}");
@@ -3550,7 +3548,7 @@ fn an_older_profile_does_not_leave_the_mirror_in_a_monitor() {
             let mirror = sim.place(k(n));
             places
                 .iter()
-                .any(|p| layout::cuts(p, height(p, QHD), &mirror, height(&mirror, size)))
+                .any(|p| flat_cuts(p, height(p, QHD), &mirror, height(&mirror, size)))
         })
     };
     let lower = (1..20)

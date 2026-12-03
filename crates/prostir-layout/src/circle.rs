@@ -75,6 +75,9 @@ pub struct Limits {
     pub gap: f32,
     /// How large the monitors are made for their pixels, on [`Limits::radius`].
     pub sizes: Sizes,
+    /// The radius of the cylinder curved monitors are drawn on (none flat): a new one
+    /// goes into none as drawn (see `space::cut`).
+    pub curve: Option<f32>,
 }
 
 impl Default for Limits {
@@ -86,6 +89,7 @@ impl Default for Limits {
             max_rows: MAX_ROWS,
             gap: 0.0,
             sizes: Sizes::default(),
+            curve: None,
         }
     }
 }
@@ -604,10 +608,13 @@ pub fn arrange<K: Copy + Ord>(
             -EYE_DROP
         };
         // Curved: the laptop screen continues the cylinder of the monitor above it (on a
-        // cylinder row, and when that monitor fits within its curve; a wall, or a
-        // monitor wider than its curve, gets the flat hinge).
+        // cylinder row, and when that monitor fits within its curve, drawn on it; a
+        // wall, or a monitor too wide for its curve, gets the flat hinge).
         let curved = curve.zip(anchor).filter(|(factor, (above, _))| {
-            preset != Preset::Wall && above.width / 2.0 < factor * radius * 0.999
+            let curve = factor * radius;
+            preset != Preset::Wall
+                && above.width / 2.0 < curve * 0.999
+                && crate::space::arc_radius(above.width, curve) <= curve
         });
         if let Some((factor, (above, _))) = curved {
             let curve_radius = factor * radius;

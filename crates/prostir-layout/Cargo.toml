@@ -14,5 +14,10 @@ description = "Where Prostir's monitors go: pure layout rules shared by the PC a
 [dependencies]
 glam.workspace = true
 
+[features]
+# For the tests of the crates that use it: a brute-force cut of two faces
+# (`space::reference`), worked out apart from `space::cut`.
+testkit = []
+
 [lints]
 workspace = true

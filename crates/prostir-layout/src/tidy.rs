@@ -68,7 +68,7 @@ use crate::circle::least_radius;
 use crate::desk::TOUCH_GAP;
 use crate::rows::rows_of;
 use crate::space::Side;
-use crate::space::{Frame, Monitor, PixelSize, Placement, covers, cuts, facing, unwrap};
+use crate::space::{Face, Frame, Monitor, PixelSize, Placement, covers, cut, facing, unwrap};
 use crate::view::{Room, reach_pair, relate_pair};
 
 /// A row of one or two monitors keeps an axis of its own only past this angle from the
@@ -129,7 +129,7 @@ pub fn line_up<K: Copy + Ord>(
     previous_rows: Option<&[Vec<K>]>,
     lid: Option<K>,
 ) -> BTreeMap<K, Placement> {
-    line_up_keeping(all, frame, main, previous_rows, lid, &[], None)
+    line_up_keeping(all, frame, main, previous_rows, lid, &[], None, None)
 }
 
 /// [`line_up`], each of `glued` (pairs as [`glued_pairs`] gives them: the one of the
@@ -137,6 +137,9 @@ pub fn line_up<K: Copy + Ord>(
 /// monitors carried away from where they were glued (further from the eye, so their
 /// seams open in the room though they met as seen), whose seams are to close again.
 /// The pairs it keeps glued, as [`glued_pairs`] gives them, are added to `kept`.
+/// `curve`: the radius of the cylinder the monitors are drawn on (none flat), for what
+/// goes through what in the room.
+#[allow(clippy::too_many_arguments)]
 pub fn line_up_keeping<K: Copy + Ord>(
     all: &[Monitor<K>],
     frame: &Frame,
@@ -145,13 +148,16 @@ pub fn line_up_keeping<K: Copy + Ord>(
     lid: Option<K>,
     glued: &[(K, K)],
     kept: Option<&mut Vec<(K, K)>>,
+    curve: Option<f32>,
 ) -> BTreeMap<K, Placement> {
     // The rows as the eye sees them, the laptop screen among them: what is kept.
     let ids: Vec<K> = all.iter().map(|m| m.id).collect();
     let seen_rows = rows_of(&ids, &Room::new(frame, all), previous_rows);
     let monitors: Vec<Monitor<K>> = all.iter().filter(|m| Some(m.id) != lid).copied().collect();
     let screen = all.iter().find(|m| Some(m.id) == lid).copied();
-    let mut lined = line_up_rows(&monitors, frame, main, &seen_rows, screen, glued, kept);
+    let mut lined = line_up_rows(
+        &monitors, frame, main, &seen_rows, screen, glued, kept, curve,
+    );
     if let Some(l) = screen {
         let mut p = frame.unplace(l.placement);
         // Only a monitor lined up over it pushes it down: one that covered it as it
@@ -369,6 +375,7 @@ fn is_flat(poses: &[Pose]) -> bool {
 
 /// [`line_up`] of the monitors without the laptop screen, the pairs of `keep` glued
 /// too (see [`line_up_keeping`]); the pairs it keeps glued added to `glued_out`.
+#[allow(clippy::too_many_arguments)]
 fn line_up_rows<K: Copy + Ord>(
     monitors: &[Monitor<K>],
     frame: &Frame,
@@ -377,6 +384,7 @@ fn line_up_rows<K: Copy + Ord>(
     screen: Option<Monitor<K>>,
     keep: &[(K, K)],
     mut glued_out: Option<&mut Vec<(K, K)>>,
+    curve: Option<f32>,
 ) -> BTreeMap<K, Placement> {
     let ids: Vec<K> = monitors.iter().map(|m| m.id).collect();
     // The rows as seen, without the laptop screen (which is not lined up).
@@ -514,7 +522,7 @@ fn line_up_rows<K: Copy + Ord>(
                 turn,
                 dir * shift,
                 seen_rows,
-                true,
+                (true, curve),
             )
         };
         // The least move, outwards or back (a row lined up over the next one from the
@@ -619,7 +627,10 @@ fn line_up_rows<K: Copy + Ord>(
                     seen_in(p, &lined, &local, turn, Vec3::ZERO),
                     seen_in(u, &lined, &local, turn, dir * s),
                 );
-                cuts(&a.placement, a.height(), &b.placement, b.height())
+                cut(
+                    &Face::shown(a.placement, a.height(), curve),
+                    &Face::shown(b.placement, b.height(), curve),
+                )
             };
             let fits = || {
                 inner.iter().all(|&p| {
@@ -639,7 +650,7 @@ fn line_up_rows<K: Copy + Ord>(
                 turn,
                 dir * s,
                 seen_rows,
-                false,
+                (false, curve),
             ) && fits()
         });
         let shift = match target {
@@ -666,7 +677,9 @@ fn line_up_rows<K: Copy + Ord>(
 
 /// The pairs of monitors [`line_up`] keeps glued, the one of the row nearer the main
 /// one first: what it closes the seam of rather than pushing apart (see the module's
-/// description). For tests and reports: whether a nudge changed this decision.
+/// description). For tests and reports: whether a nudge changed this decision. Flat, as
+/// [`line_up`] (its callers compare with that); with a curve the pairs
+/// [`line_up_keeping`] kept are what it gives in `kept`.
 #[doc(hidden)]
 pub fn glued_pairs<K: Copy + Ord>(
     all: &[Monitor<K>],
@@ -688,6 +701,7 @@ pub fn glued_pairs<K: Copy + Ord>(
         screen,
         &[],
         Some(&mut pairs),
+        None,
     );
     pairs.sort();
     pairs
@@ -968,7 +982,8 @@ fn straighten_flat<K: Copy + Ord>(row: &[(K, Placement, PixelSize)]) -> Vec<(K, 
 /// one of them as seen, and, seen in the frame `turn` (the whole's) with the laptop
 /// `screen` where it stands and `rows` (as first seen) as what was, `row` is a row of its
 /// own, so it is taken for one row with none of them (only that, without
-/// `covering_counts`). Corners and rows are taken in that frame: where two
+/// `covering_counts`). Through one in the room as drawn, curved on the cylinder of
+/// `curve`. Corners and rows are taken in that frame: where two
 /// monitors are too far apart around the eye to be projected together, covering falls
 /// back to angles, which must be the whole's own.
 #[allow(clippy::too_many_arguments)]
@@ -981,7 +996,7 @@ fn apart<K: Copy + Ord>(
     turn: Quat,
     shift: Vec3,
     rows: &[Vec<K>],
-    covering_counts: bool,
+    (covering_counts, curve): (bool, Option<f32>),
 ) -> bool {
     let size = |k: K| match screen {
         Some((id, (_, px))) if id == k => px,
@@ -1009,7 +1024,10 @@ fn apart<K: Copy + Ord>(
         row.iter().any(|&u| {
             inner.iter().any(|&p| {
                 covers(&corners(p), &corners(u), 0.001)
-                    || cuts(&placed(p), height(p), &placed(u), height(u))
+                    || cut(
+                        &Face::shown(placed(p), height(p), curve),
+                        &Face::shown(placed(u), height(u), curve),
+                    )
             })
         })
     };
@@ -1252,7 +1270,10 @@ mod tests {
             for w in row.windows(2) {
                 let (a, b) = (&w[0].1, &w[1].1);
                 let h = a.height(px);
-                assert!(!cuts(a, h, b, h), "tilt {tilt}: through");
+                assert!(
+                    !cut(&Face::flat(*a, h), &Face::flat(*b, h)),
+                    "tilt {tilt}: through"
+                );
                 // Corners: a's right ones, b's left ones (bottom, then top).
                 let (ca, cb) = (a.corners(h), b.corners(h));
                 let meet = ca[1].distance(cb[0]).min(ca[2].distance(cb[3]));

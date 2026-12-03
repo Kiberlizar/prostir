@@ -6,6 +6,10 @@
 
 use glam::{DVec3, Quat, Vec2, Vec3};
 
+mod exact;
+#[cfg(any(test, feature = "testkit"))]
+pub mod reference;
+
 /// Monitor size in metres per stream pixel by default: every monitor gets the same
 /// pixel density, so neighbours line up like one big screen (2560 px is 1.25 m).
 pub const METRES_PER_PIXEL: f32 = 1.25 / 2560.0;
@@ -465,7 +469,7 @@ pub fn seen_over(a: &Placement, ah: f32, b: &Placement, bh: f32, eye: Vec3) -> f
 
 /// How much of monitor `a` (`ah` high) monitor `b` (`bh` high) hides from `eye`, as a
 /// share of `a`'s face: [`seen_over`] where `b` is the nearer. Two that do not cut
-/// into each other (see [`cuts`]) stand in one order wherever they are seen over each
+/// into each other (see [`cut`]) stand in one order wherever they are seen over each
 /// other, so one point of that part tells which is in front. Allocates nothing.
 pub fn hidden_by(a: &Placement, ah: f32, b: &Placement, bh: f32, eye: Vec3) -> f64 {
     match seen_against(a, ah, b, bh, eye) {
@@ -646,12 +650,12 @@ const FOLD_COS: f32 = 0.5;
 
 /// A flat face: where, how turned, half its width and height.
 #[derive(Debug, Clone, Copy)]
-struct Face {
+struct Flat {
     p: Placement,
     half: Vec2,
 }
 
-impl Face {
+impl Flat {
     fn new(p: &Placement, height: f32) -> Self {
         Self {
             p: *p,
@@ -708,8 +712,8 @@ impl Face {
     /// Whether `other`, lying in this face's plane, overlaps this face by more than
     /// [`CUT_SLACK`]: an edge of either goes inside the other, or the two are one (each
     /// edge on the other's, none inside).
-    fn over_in_plane(&self, other: &Face) -> bool {
-        let inside = |f: &Face, at: Vec3| {
+    fn over_in_plane(&self, other: &Flat) -> bool {
+        let inside = |f: &Flat, at: Vec3| {
             let l = f.local(at).truncate();
             f.inner()
                 .is_some_and(|half| l.x.abs() < half.x && l.y.abs() < half.y)
@@ -726,8 +730,8 @@ impl Face {
     /// other. For two faces in two planes that line is the one the planes meet on; two
     /// hung from it to the same side lie over each other however small the angle
     /// between them, and that angle comes from their heights.
-    fn folded(&self, other: &Face) -> bool {
-        let edges = |f: &Face| {
+    fn folded(&self, other: &Flat) -> bool {
+        let edges = |f: &Flat| {
             let c = f.corners();
             let middle = f.p.position;
             [0, 1, 2, 3].map(|i| {
@@ -756,7 +760,7 @@ impl Face {
     }
 
     /// Whether an edge of `other`, lying in this face's plane, goes inside this face.
-    fn entered_in_plane(&self, other: &Face) -> bool {
+    fn entered_in_plane(&self, other: &Flat) -> bool {
         let c = other.corners().map(|c| self.local(c).truncate());
         (0..4).any(|i| {
             let (a, b) = (c[i], c[(i + 1) % 4]);
@@ -770,8 +774,8 @@ impl Face {
 /// both of them; in one plane, they overlap; hung from one edge to the same side,
 /// whatever the angle between them up to 60 degrees, they are folded one over the
 /// other. Edges that meet otherwise (glued, hinged apart) do not count.
-pub fn cuts(a: &Placement, ah: f32, b: &Placement, bh: f32) -> bool {
-    let (fa, fb) = (Face::new(a, ah), Face::new(b, bh));
+fn cuts(a: &Placement, ah: f32, b: &Placement, bh: f32) -> bool {
+    let (fa, fb) = (Flat::new(a, ah), Flat::new(b, bh));
     // Hung from one edge to the same side: one lies over the other.
     if fa.folded(&fb) {
         return true;
@@ -789,7 +793,7 @@ pub fn cuts(a: &Placement, ah: f32, b: &Placement, bh: f32) -> bool {
     let (ha, hb) = (na.dot(a.position), nb.dot(b.position));
     let from = (nb.cross(across) * ha + across.cross(na) * hb) / across.length_squared();
     let dir = across.normalize();
-    let along = |f: &Face| {
+    let along = |f: &Flat| {
         let o = f.local(from).truncate();
         let d = (f.p.rotation.inverse() * dir).truncate();
         f.clip(o, d, (f32::MIN, f32::MAX))
@@ -798,6 +802,146 @@ pub fn cuts(a: &Placement, ah: f32, b: &Placement, bh: f32) -> bool {
         (Some((a0, a1)), Some((b0, b1))) => a1.min(b1) - a0.max(b0) > CUT_SLACK,
         _ => false,
     }
+}
+
+/// The radius of the cylinder a curved monitor `width` wide is drawn on, for the
+/// arrangement's `curve` radius (the same as the headset draws it): at least
+/// `width / sqrt(3)`, so its arc spans no more than [`MOST_ARC`]. A monitor that wide
+/// for its curve is drawn on a wider cylinder, flatter.
+pub fn arc_radius(width: f32, curve: f32) -> f32 {
+    curve.max(width / 3f32.sqrt())
+}
+
+/// The most a curved monitor's arc spans (120 degrees, the owner's limit): wider, a
+/// monitor would curl round the eye (5120 px on "Strong" was nearly half a cylinder,
+/// its middle 1.2 m behind its edges).
+pub const MOST_ARC: f32 = 2.0 * std::f32::consts::FRAC_PI_3;
+
+/// A monitor's face in the room: its flat chord (`at`, `height` high) and, when curved,
+/// the radius of the cylinder it is drawn on, as drawn (see [`arc_radius`]). The chord
+/// is what is seen from the eye and how the layout lines monitors up; the room's rule
+/// that none cuts into another takes the face as drawn (see [`cut`]).
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub struct Face {
+    pub at: Placement,
+    pub height: f32,
+    pub radius: Option<f32>,
+}
+
+impl Face {
+    /// A flat face.
+    pub fn flat(at: Placement, height: f32) -> Self {
+        Self {
+            at,
+            height,
+            radius: None,
+        }
+    }
+
+    /// A face as it is shown: curved on the cylinder of [`arc_radius`] for the
+    /// arrangement's `curve` radius, flat without one.
+    pub fn shown(at: Placement, height: f32, curve: Option<f32>) -> Self {
+        Self {
+            at,
+            height,
+            radius: curve.map(|c| arc_radius(at.width, c)),
+        }
+    }
+
+    /// The same face made `by` larger on every side (smaller where `by` is negative):
+    /// a curved one on the same cylinder, its arc longer or shorter by `by` at each end
+    /// (but never more than 89 degrees each way from its middle), so its chord moves
+    /// along its normal. As wide as nothing where nothing is left (the width is 0 or
+    /// less).
+    pub fn grown(&self, by: f32) -> Self {
+        let height = self.height + 2.0 * by;
+        let Some(r) = self.radius else {
+            let at = Placement {
+                width: self.at.width + 2.0 * by,
+                ..self.at
+            };
+            return Self {
+                at,
+                height,
+                ..*self
+            };
+        };
+        let (r64, half) = (f64::from(r), f64::from(self.at.width) / 2.0);
+        let r64 = r64.max(half);
+        let arc = (half / r64).min(1.0).asin();
+        let to = (arc + f64::from(by) / r64).min(89f64.to_radians());
+        // From the chord to the axis, before and after.
+        let (c, c_to) = ((r64 * r64 - half * half).max(0.0).sqrt(), r64 * to.cos());
+        let normal = self.at.normal();
+        let at = Placement {
+            position: self.at.position + normal * (c - c_to) as f32,
+            width: (2.0 * r64 * to.sin()) as f32,
+            rotation: self.at.rotation,
+        };
+        Self {
+            at,
+            height,
+            ..*self
+        }
+    }
+
+    /// The corners of its chord (see [`Placement::corners`]): all that is seen of it.
+    pub fn corners(&self) -> [Vec3; 4] {
+        self.at.corners(self.height)
+    }
+
+    /// A ball it lies within: its middle and radius (the box round its chord and its
+    /// bow, as [`cut`] takes it first).
+    pub fn ball(&self) -> (Vec3, f32) {
+        let s = self.sagitta();
+        let middle = self.at.position - self.at.normal() * (s / 2.0);
+        let half = Vec3::new(self.at.width / 2.0, self.height / 2.0, s / 2.0);
+        (middle, half.length())
+    }
+
+    /// How far behind its chord its middle is (0 for a flat one).
+    pub fn sagitta(&self) -> f32 {
+        self.radius.map_or(0.0, |r| {
+            let half = self.at.width / 2.0;
+            let r = r.max(half);
+            r - (r * r - half * half).max(0.0).sqrt()
+        })
+    }
+}
+
+/// Whether faces `a` and `b` cut into each other by more than [`CUT_SLACK`] (see
+/// [`cuts`] for flat ones, which this is for two of them). Curved ones as drawn: the
+/// two, made [`CUT_SLACK`] smaller on every side, share a curve of some length, or are
+/// one surface (on one cylinder, within [`CUT_SLACK`]) that overlaps; or, hung from one
+/// side edge to the same side, they are folded one over the other. Exact (see
+/// `exact.rs`); the only test in the room.
+pub fn cut(a: &Face, b: &Face) -> bool {
+    match (a.radius, b.radius) {
+        (None, None) => cuts(&a.at, a.height, &b.at, b.height),
+        _ => exact::cut(a, b),
+    }
+}
+
+/// How deep `a` and `b` cut into each other (metres, to a tenth of a millimetre): how
+/// much smaller each has to be made on every side (see [`Face::grown`]) not to.
+pub fn cut_depth(a: &Face, b: &Face) -> f32 {
+    let cut_by = |by: f32| {
+        let (p, q) = (a.grown(-by), b.grown(-by));
+        p.at.width > 0.0 && q.at.width > 0.0 && p.height > 0.0 && q.height > 0.0 && cut(&p, &q)
+    };
+    if !cut_by(0.0) {
+        return 0.0;
+    }
+    let (mut lo, mut hi) = (0.0, a.at.width.max(b.at.width));
+    while hi - lo > 1e-4 {
+        let mid = (lo + hi) / 2.0;
+        if cut_by(mid) {
+            lo = mid;
+        } else {
+            hi = mid;
+        }
+    }
+    hi
 }
 
 #[cfg(test)]

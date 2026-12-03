@@ -44,7 +44,7 @@ impl World {
         let ppd = self.ppd.filter(|_| !self.cinema)?;
         // A number no display has: it is not there yet.
         let new = DisplayKey::new(self.pc()?, DisplayId(u32::MAX));
-        let (place, into_row) = self.place_for_new(size, gaze);
+        let (place, into_row) = self.place_for_new(s, size, gaze);
         let (placements, sizes) = (self.placements.clone(), self.sizes.clone());
         let radius = self.radius;
         self.placements.insert(new, place);

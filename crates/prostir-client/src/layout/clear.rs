@@ -14,14 +14,14 @@
 //! Pure: `World` calls it once after something that may have covered the group, when
 //! nothing is in a hand.
 //!
-//! TODO(plans/curved-overlap.md): a curved display or group is looked at as its chord,
-//! a flat face, as everywhere in the layout code for now; the four flat strips the note
-//! asks for go in with the curved monitors' fix.
+//! Curved, a display or a monitor is seen from the eye as its chord, a flat face, as
+//! everywhere in the layout code (plans/curved-overlap.md, section 4); in the room it
+//! is as drawn, on its cylinder (see `space::cut`).
 
 #![forbid(unsafe_code)]
 
 use glam::{Quat, Vec3};
-use prostir_layout::space::{Frame, VIEW_CONE, cuts, elevation};
+use prostir_layout::space::{self, Frame, VIEW_CONE, elevation};
 
 use super::apart::Look;
 use super::limit::{Bounds, within};
@@ -173,6 +173,9 @@ pub struct Clear<'a, K> {
     pub floor: Option<f32>,
     pub bounds: Bounds,
     pub limits: Limits,
+    /// The radius of the cylinder the displays and the monitors are drawn on (none
+    /// flat).
+    pub curve: Option<f32>,
 }
 
 /// The eyes the group is looked at from: the frame's, and leaning [`LEAN`] from it
@@ -541,7 +544,10 @@ impl<K: Key> Search<'_, K> {
                     .find(|b| b.0 == g.0 && b.1 == o.0)
                     .map_or((0.0, 0.0), |b| (b.2, b.3));
                 let seen = &self.seen[i];
-                let cut = cuts(&p, h, &o.1, o.2);
+                let cut = space::cut(
+                    &space::Face::shown(p, h, c.curve),
+                    &space::Face::shown(o.1, o.2, c.curve),
+                );
                 // Hung from it: no lean shows more of one than the eye does.
                 let edge = !looks[0].apart_by(&seen[0], APART) && at_edge((&p, h), (&o.1, o.2));
                 let (mut from_eye, mut most) = (f64::MIN, f64::MIN);

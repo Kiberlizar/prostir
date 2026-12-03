@@ -18,6 +18,7 @@ use super::*;
 use crate::settings::Curve;
 use crate::world::auto::IfAdded;
 
+mod curved;
 mod resize;
 
 /// The same random numbers every run.
@@ -213,6 +214,10 @@ struct Trial {
     /// [`Trial::show_pc_displays_varied`]), and those hidden now (see [`Trial::toggle`]).
     later: Vec<(u32, (u32, u32))>,
     off: Vec<u32>,
+    /// Curved displays taken as drawn (see [`Trial::cutting`]), and the deepest cut
+    /// found so, with the pair.
+    exact: bool,
+    deepest: std::cell::Cell<(f32, (u32, u32))>,
 }
 
 impl Trial {
@@ -227,7 +232,11 @@ impl Trial {
 
     /// [`Trial::of`] on a headset of `ppd` pixels per degree.
     fn of_on(sizes: &[(u32, u32)], later: &'static [(u32, u32)], ppd: Option<f32>) -> Self {
-        let mut sim = Sim::on(None, ppd);
+        Self::laid_out(Sim::on(None, ppd), sizes, later)
+    }
+
+    /// [`Trial::of_on`] on `sim`.
+    fn laid_out(mut sim: Sim, sizes: &[(u32, u32)], later: &'static [(u32, u32)]) -> Self {
         sim.connect(PC);
         let list: Vec<Display> = sizes
             .iter()
@@ -253,7 +262,24 @@ impl Trial {
             larger: 1.0,
             later: Vec::new(),
             off: Vec::new(),
+            exact: false,
+            deepest: std::cell::Cell::new((0.0, (0, 0))),
         }
+    }
+
+    /// [`Trial::of_on`] with monitors curved as `curve` says from the first, curved
+    /// displays taken as drawn.
+    fn curved(
+        sizes: &[(u32, u32)],
+        later: &'static [(u32, u32)],
+        ppd: Option<f32>,
+        curve: Curve,
+    ) -> Self {
+        let mut sim = Sim::on(None, ppd);
+        sim.s.curve = curve;
+        let mut desk = Self::laid_out(sim, sizes, later);
+        desk.exact = true;
+        desk
     }
 
     fn size_of(&self, n: u32) -> (u32, u32) {
@@ -275,8 +301,12 @@ impl Trial {
         p.width * h as f32 / w as f32
     }
 
-    /// Every pair of displays cutting into each other.
+    /// Every pair of displays cutting into each other. With `exact`, or curved, as
+    /// drawn, by the brute-force test (`space::reference`), the deepest noted.
     fn cutting(&self) -> Vec<(u32, u32)> {
+        if self.exact || self.sim.world.curve_radius(&self.sim.s).is_some() {
+            return self.cutting_as_drawn();
+        }
         // Further apart than both reach: they cannot.
         let reach = |d: &(u32, Placement, f32)| d.1.width.hypot(d.2) / 2.0;
         let near = |a: &(u32, Placement, f32), b: &(u32, Placement, f32)| {
@@ -287,6 +317,43 @@ impl Trial {
         for (i, a) in all.iter().enumerate() {
             for b in &all[i + 1..] {
                 if near(a, b) && cut_by(SHRINK * self.larger, &a.1, a.2, &b.1, b.2) {
+                    out.push((a.0, b.0));
+                }
+            }
+        }
+        out
+    }
+
+    /// [`Trial::cutting`] with curved displays as drawn: each made `SHRINK` (times
+    /// `larger`) smaller on every side, along its arc, by lines a millimetre apart. The
+    /// deepest cut (deeper than a tenth of a millimetre) is noted.
+    fn cutting_as_drawn(&self) -> Vec<(u32, u32)> {
+        use prostir_layout::space::{Face, reference};
+        const STEP: f64 = 0.001;
+        let world = &self.sim.world;
+        let curve = world.curve_radius(&self.sim.s);
+        let all: Vec<(u32, Face)> = self
+            .shown_displays()
+            .into_iter()
+            .map(|(n, p, h)| {
+                let curve = curve.filter(|_| !world.is_window(k(n)));
+                (n, Face::shown(p, h, curve))
+            })
+            .collect();
+        // Deeper than a tenth of a millimetre: how deep, noted.
+        const NOTED: f64 = 0.0001;
+        let shrink = f64::from(SHRINK * self.larger);
+        let mut out = Vec::new();
+        for (i, a) in all.iter().enumerate() {
+            for b in &all[i + 1..] {
+                if !reference::cuts_by_step(&a.1, &b.1, NOTED, STEP) {
+                    continue;
+                }
+                let depth = reference::depth(&a.1, &b.1, NOTED, STEP) as f32;
+                if depth > self.deepest.get().0 {
+                    self.deepest.set((depth, (a.0, b.0)));
+                }
+                if reference::cuts_by_step(&a.1, &b.1, shrink, STEP) {
                     out.push((a.0, b.0));
                 }
             }
@@ -496,7 +563,7 @@ impl Trial {
             let req = ReqId(self.req);
             let sim = &mut self.sim;
             sim.world
-                .adding_started(Some(req), size, sim.head.1, sim.now);
+                .adding_started(&sim.s, Some(req), size, sim.head.1, sim.now);
             made.push((req, self.next, size));
             self.next += 1;
         }
@@ -693,7 +760,7 @@ impl Trial {
             let of = |n: u32| before.iter().find(|d| d.0 == n);
             of(a).zip(of(b)).is_some_and(|(a, b)| {
                 let over = |p: &(u32, Placement, f32), q: &(u32, Placement, f32)| {
-                    prostir_layout::space::seen_over(&p.1, p.2, &q.1, q.2, eye)
+                    space::seen_over(&p.1, p.2, &q.1, q.2, eye)
                 };
                 over(a, b).max(over(b, a)) > f64::from(HIDDEN)
             })
@@ -1115,6 +1182,33 @@ impl Trial {
 /// One of the PC's displays a monitor hides: the display, the monitor, the share.
 type Hid = (u32, u32, f32);
 
+impl Trial {
+    /// A step of `kind`: what it was, or none where it could not be taken.
+    fn take(&mut self, kind: Step, rng: &mut Lcg) -> Option<String> {
+        match kind {
+            Step::Drop => self.drop_near(rng, Drag::Row),
+            Step::DropOne => self.drop_near(rng, Drag::One),
+            Step::Add => self.add(rng, false),
+            Step::AddTwice => self.add(rng, true),
+            Step::Swap => self.swap(rng),
+            Step::Refit => self.refit(rng),
+            Step::LineUp => self.line_up(),
+            Step::PcDisplays => self.show_pc_displays(rng),
+            Step::Carry => self.carry(rng, Drag::Row),
+            Step::CarryOne => self.carry(rng, Drag::One),
+            Step::CarryAll => self.carry(rng, Drag::All),
+            Step::Resize => self.resize(rng),
+            Step::Wall => self.preset(Preset::Wall),
+            Step::Overhead => self.preset(Preset::Overhead),
+            Step::PcShown => self.show_pc_displays_varied(rng),
+            Step::Toggle => self.toggle(rng),
+            Step::Cinema => self.cinema_and_back(rng),
+            Step::Curve => self.curve(rng),
+            Step::Floor => self.floor(rng),
+        }
+    }
+}
+
 /// A step of an arrangement the desks go through.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 enum Step {
@@ -1192,28 +1286,9 @@ fn holds_through_on(ppd: Option<f32>, sizes: &'static [(u32, u32)], steps: &[Ste
                     | Step::CarryOne
             );
             let hidden_before = if looked { desk.hiding() } else { Vec::new() };
-            let step = match kind {
-                Step::Drop => desk.drop_near(&mut rng, Drag::Row),
-                Step::DropOne => desk.drop_near(&mut rng, Drag::One),
-                Step::Add => desk.add(&mut rng, false),
-                Step::AddTwice => desk.add(&mut rng, true),
-                Step::Swap => desk.swap(&mut rng),
-                Step::Refit => desk.refit(&mut rng),
-                Step::LineUp => desk.line_up(),
-                Step::PcDisplays => desk.show_pc_displays(&mut rng),
-                Step::Carry => desk.carry(&mut rng, Drag::Row),
-                Step::CarryOne => desk.carry(&mut rng, Drag::One),
-                Step::CarryAll => desk.carry(&mut rng, Drag::All),
-                Step::Resize => desk.resize(&mut rng),
-                Step::Wall => desk.preset(Preset::Wall),
-                Step::Overhead => desk.preset(Preset::Overhead),
-                Step::PcShown => desk.show_pc_displays_varied(&mut rng),
-                Step::Toggle => desk.toggle(&mut rng),
-                Step::Cinema => desk.cinema_and_back(&mut rng),
-                Step::Curve => desk.curve(&mut rng),
-                Step::Floor => desk.floor(&mut rng),
+            let Some(step) = desk.take(kind, &mut rng) else {
+                continue;
             };
-            let Some(step) = step else { continue };
             desk.sim.after(1000);
             done.push(step);
             let (cutting, unglued) = (desk.cutting(), desk.unglued());
@@ -1718,7 +1793,7 @@ fn further_into_view_opens_no_seam() {
                 *p = layout::further(*p, &frame, 0.8, preset == Preset::Wall);
             }
             world.radius *= 0.8;
-            let glued = world.line_up_rows();
+            let glued = world.line_up_rows(&sim.s);
             let at = (world.center, world.tilt);
             let laid = world.sizes.clone();
             let meeting = layout::meeting_pairs(&world.placements, &laid, at, MEETING);

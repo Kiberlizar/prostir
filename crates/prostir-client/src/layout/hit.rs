@@ -40,7 +40,7 @@ pub struct Cylinder {
 impl Cylinder {
     pub fn new(p: &Placement, radius: f32) -> Self {
         let half = p.width / 2.0;
-        let radius = radius.max(half * 1.001);
+        let radius = prostir_layout::space::arc_radius(p.width, radius);
         let normal = p.rotation * Vec3::Z;
         Self {
             center: p.position + normal * (radius * radius - half * half).sqrt(),
