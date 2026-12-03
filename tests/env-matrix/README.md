@@ -26,8 +26,8 @@ and refuses screencasts), so give it one: `ENVMATRIX_RENDER_NODE=1` passes the h
 software on it (the host GPU does no drawing). Other knobs: `ENVMATRIX_SRC` (build another
 source tree, mounted at `/src`), `ENVMATRIX_TARGET` (another target directory name for a
 build). Compositors: `kwin`, `kwin-nested` (KWin inside a KWin, for versions whose `--virtual`
-cannot make outputs on request), `hyprland`, `mutter`, `sway`; Mutter is only recorded
-(Prostir has no backend for it). Only Debian 13 has Sway in its image (1.10.1);
+cannot make outputs on request), `hyprland`, `mutter`, `sway`; for Mutter the check
+records RecordVirtual (Prostir's GNOME desktop is checked by `scripts/check-gnome.sh`). Only Debian 13 has Sway in its image (1.10.1);
 `scripts/check-sway.sh` installs it into another image (Arch by default, it needs the
 network) and runs the check there with binaries built on the host. On Sway the check also
 reloads Sway's config mid-stream (the monitor keeps its place and scale), kills Prostir
@@ -65,3 +65,11 @@ output goes at the next start, Prostir quits with Sway (Sway ended before it sen
 `shutdown` event: Prostir saw its events stop and its socket gone). Replies of Sway
 1.10.1, 1.11 and 1.12 to the requests Prostir makes are in
 `crates/prostir/src/platform/linux/sway/fixtures/`.
+
+2026-12-03: `scripts/check-gnome.sh` (the GNOME desktop of the unit tests, `a_real_mutter`,
+against a headless Mutter: monitors made, placed, scaled in place, frames at their
+size, the pointer apart and drawn in, libei input, a display shown; `gnome.sh` and
+`mutter_record.py` inside) passes on Mutter 46.2 (Ubuntu 24.04, physical layout mode),
+48.7 (Debian 13), 49.8 (Fedora 43) and 51.2 (Arch, on the host). Mutter's replies are in
+`crates/prostir/src/platform/linux/gnome/fixtures/`. None of these crashed on a
+configuration without a monitor of RecordVirtual (headless, its stream not read).

@@ -1118,13 +1118,14 @@ the desktop.
 | `1` | The PC app is closing (tray, signal, the PC shutting down) | The headset app is closing |
 | `2` | The PC forgot this headset (the tray's "Forget paired headsets"): pair again | The user forgot this PC in the headset |
 | `3` | A new connection of this headset replaced this one | The user chose another PC |
+| `4` | The person at the PC stopped the app's use of the screen (GNOME's Stop in its top bar); nothing comes back by itself | |
 | `10` | The headset was not worn for a while; it may connect again once it is worn | |
 | `20` | The displays or encoders stopped; an `Error` with a text came first | |
 
 What the current client shows: "The PC app was closed" for `1`, the pairing offer
 for `2` ("The PC no longer knows this headset"), "The PC ended the connection" for
-`0` and unknown codes, and nothing for `3`, `10` and `20` (whose `Error` it showed
-already). The current host logs the headset's reason; its monitors stay for
+`0` and unknown codes (`4` among them for now), and nothing for `3`, `10` and `20`
+(whose `Error` it showed already). The current host logs the headset's reason; its monitors stay for
 `--linger` as after any session.
 
 Without a goodbye, implementation-defined details of the current apps:
