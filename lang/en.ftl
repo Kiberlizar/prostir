@@ -158,6 +158,9 @@ pc-kde-not-offered = KWin does not offer its screencast interface to Prostir. If
 ## src/platform/linux/sway/mod.rs
 
 pc-sway-no-screencopy = Sway does not let Prostir capture its outputs (wlr-screencopy), so neither virtual monitors nor the displays of this PC can be shown.
+
+## src/platform/linux/gnome/mod.rs
+
 pc-gnome-no-windows = On GNOME, windows and focus need a GNOME Shell extension, which this version of Prostir does not have.
 
 ## src/platform/linux/desktop.rs
@@ -1072,6 +1075,7 @@ headset-pc-usb = PC (USB)
 headset-bye-pc-quit = The PC app was closed
 headset-bye-forgotten = The PC no longer knows this headset. Pair them again
 headset-bye-pc-ended = The PC ended the connection
+headset-bye-stopped-on-pc = Screen sharing was stopped on the PC
 headset-bye-silence = No connection to the PC
 
 ## Under the button pressed in the menu

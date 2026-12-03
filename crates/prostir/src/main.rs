@@ -54,7 +54,6 @@ use cli::{Args, Cli, CodecArg, Sub};
 use control::Control;
 use displays::Displays;
 use events::{Accepted, Event, EventSink, SessionId};
-use outbox::Goodbye;
 use platform::MonitorSpec;
 use platform::sound::SoundEvent;
 use platform::{TrayCommand, TrayStatus, tray};

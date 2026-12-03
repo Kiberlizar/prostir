@@ -33,22 +33,6 @@ use prostir_proto::state::DisplayId;
 use prostir_proto::stats::{Histogram, Pings, per_minute};
 use prostir_proto::{HostMsg, PcGoodbye};
 
-/// Why the PC ends a session, as the headset is told: a [`PcGoodbye`], or a code the
-/// headset app has no name for yet (it reads it as `Other`).
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub struct Goodbye(pub u8);
-
-impl Goodbye {
-    /// The person at the PC stopped Prostir's use of the screen.
-    pub const STOPPED_ON_PC: Self = Self(PcGoodbye::STOPPED_ON_PC);
-}
-
-impl From<PcGoodbye> for Goodbye {
-    fn from(reason: PcGoodbye) -> Self {
-        Self(reason.code())
-    }
-}
-
 /// Sound queued at most: 8 slices of 10 ms. Older slices make room for newer ones.
 const MAX_AUDIO: usize = 8;
 /// Video frames older than this are not worth sending any more.
@@ -450,8 +434,7 @@ impl Outbox {
 
     /// Ends the session on purpose: the control messages waiting go out, then a
     /// goodbye saying `reason`, and nothing else (sound and video are dropped).
-    pub fn say_goodbye(&self, reason: impl Into<Goodbye>) {
-        let reason = reason.into();
+    pub fn say_goodbye(&self, reason: PcGoodbye) {
         let mut s = self.lock();
         if s.closed || s.leaving {
             return;
@@ -461,7 +444,9 @@ impl Outbox {
         s.streams.clear();
         s.stream_lanes.clear();
         s.video_bytes = 0;
-        if let Some(goodbye) = encode(HostMsg::Goodbye { reason: reason.0 }) {
+        if let Some(goodbye) = encode(HostMsg::Goodbye {
+            reason: reason.code(),
+        }) {
             s.control_bytes += goodbye.len();
             s.control.push_back(goodbye);
         }

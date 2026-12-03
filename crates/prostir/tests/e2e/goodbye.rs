@@ -26,7 +26,7 @@ fn stopped_on_the_pc_ends_the_session() {
         "the person stopped Prostir's use of the screen on the PC",
     );
     headset.wait_closed(SOON).unwrap();
-    assert_eq!(headset.view().goodbye, Some(PcGoodbye::STOPPED_ON_PC));
+    assert_eq!(headset.view().goodbye, Some(PcGoodbye::StoppedOnPc.code()));
     pc.wait_log(
         SOON,
         "session ended: the screen sharing was stopped on the PC",

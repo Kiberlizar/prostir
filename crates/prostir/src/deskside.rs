@@ -66,7 +66,7 @@ impl Brain {
                 let keys: Vec<[u8; 32]> = self.sessions.keys().copied().collect();
                 self.end_sessions(
                     keys,
-                    crate::Goodbye::STOPPED_ON_PC,
+                    prostir_proto::PcGoodbye::StoppedOnPc,
                     api::Reason::Other,
                     || Err(anyhow::anyhow!("the screen sharing was stopped on the PC")),
                 );

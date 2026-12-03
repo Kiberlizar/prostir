@@ -149,6 +149,9 @@ pc-kde-not-offered = KWin не пропонує Prostir свій інтерфе�
 ## src/platform/linux/sway/mod.rs
 
 pc-sway-no-screencopy = Sway не дає Prostir захоплювати свої виходи (wlr-screencopy), тож показати не можна ні віртуальні монітори, ні дисплеї цього ПК.
+
+## src/platform/linux/gnome/mod.rs
+
 pc-gnome-no-windows = У GNOME вікна й фокус потребують розширення GNOME Shell, якого в цій версії Prostir немає.
 
 ## src/platform/linux/desktop.rs
@@ -1023,6 +1026,7 @@ headset-pc-usb = ПК (USB)
 headset-bye-pc-quit = Програму на ПК закрито
 headset-bye-forgotten = ПК більше не знає цей шолом. Сполучіть знову
 headset-bye-pc-ended = ПК завершив з'єднання
+headset-bye-stopped-on-pc = Показ екрана зупинено на ПК
 headset-bye-silence = Немає зв'язку з ПК
 
 ## Під кнопкою, яку натиснули в меню

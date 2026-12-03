@@ -28,7 +28,6 @@ use prostir_proto::{ClientMsg, HeadsetGoodbye, HostMsg, PcGoodbye};
 use crate::api::{self, Answers, ApiError, CtlReply, Reply};
 use crate::displays::Displays;
 use crate::events::{Event, EventSink, SessionId};
-use crate::outbox::Goodbye;
 use crate::platform::audio::SinkVolume;
 use crate::platform::{notifications, sound_source};
 use crate::router::Router;
@@ -555,7 +554,7 @@ impl Session {
     /// Ends the session. With `goodbye` the headset is told why and gets a moment to
     /// read it (the [`Closing`] returned); without, the connection closes now. The
     /// other sessions go on: only this one's headset leaves the router.
-    pub fn finish(mut self, goodbye: Option<Goodbye>, displays: &Displays) -> Option<Closing> {
+    pub fn finish(mut self, goodbye: Option<PcGoodbye>, displays: &Displays) -> Option<Closing> {
         self.end();
         displays.router.detach(self.id);
         displays.input(crate::input::Ev::Release { from: self.id });
@@ -567,11 +566,7 @@ impl Session {
         };
         match goodbye {
             Some(reason) => {
-                info!(
-                    "saying goodbye to the headset ({:?}, {})",
-                    PcGoodbye::from_code(reason.0),
-                    reason.0
-                );
+                info!("saying goodbye to the headset ({reason:?})");
                 self.outbox.say_goodbye(reason);
                 Some(closing)
             }
