@@ -192,6 +192,8 @@ pub fn openxr(
             }
             xr::Event::ReferenceSpaceChangePending(e) => {
                 let space = e.reference_space_type();
+                // The floor is found again once the change is made.
+                kept.floor_due = Some(e.change_time());
                 info!(
                     "the {space:?} space moves (pose in the old one {}given)",
                     if e.pose_valid() { "" } else { "not " }

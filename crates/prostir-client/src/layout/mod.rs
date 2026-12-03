@@ -7,13 +7,15 @@
 //! ray meets a monitor ([`hit`]), the magnet ([`stick`]), the presets, a new monitor
 //! and "Line up" ([`arrange`]), the room made for one being resized ([`apart`]), cinema
 //! ([`cinema`]), a thing held ([`grab`]), where a monitor may stand ([`limit`]), the PC's
-//! desktop ([`desktop`]), the order of drawing ([`draw`]) and the files ([`saved`]).
+//! own displays put clear of the monitors as seen ([`clear`]), the PC's desktop
+//! ([`desktop`]), the order of drawing ([`draw`]) and the files ([`saved`]).
 
 #![forbid(unsafe_code)]
 
 mod apart;
 mod arrange;
 mod cinema;
+mod clear;
 mod desktop;
 mod draw;
 mod grab;
@@ -35,6 +37,9 @@ pub use arrange::{
     refit, seam_gaps, spread, tilt,
 };
 pub use cinema::{cinema, cinema_choice};
+pub use clear::{
+    Allowed, CLEAR_WORK, Clear, Cleared, Face, Limits, Turn, clear_group, eyes, seen_depths, turned,
+};
 pub use desktop::{Desktop, DesktopMemo};
 pub use draw::{DRAW_HOLD, draw_order};
 pub use grab::Grab;
@@ -42,6 +47,8 @@ pub use hit::{
     Against, Cylinder, Hit, Ray, against, hit, hit_surface, image_frame, image_point, image_uv,
     image_width,
 };
+#[cfg(test)]
+pub use limit::nearest;
 pub use limit::{Bounds, Keep, limit, within};
 pub use prostir_layout::space::cuts;
 pub use saved::{Arrangement, Desk, PixelSize, parse_keyboard, write_keyboard};

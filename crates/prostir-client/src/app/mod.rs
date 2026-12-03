@@ -175,6 +175,9 @@ pub enum PlatformEvent {
     /// The system moved the room's origin to where the person is now (its "recenter"):
     /// what stands in the room moves with it, as it always did.
     SpaceMoved,
+    /// The floor was found this high in the room's space (none: not where a floor
+    /// can be, see `world::floor_height`).
+    Floor(Option<f32>),
     /// The display rate is now this, changed by the system or as asked.
     RefreshRate(f32),
     /// The cameras broke for good (the runtime said so): the "Room" backgrounds and the
@@ -1344,6 +1347,7 @@ impl Model {
             }
             PlatformEvent::Battery(battery) => self.battery_read(battery),
             PlatformEvent::Volume { level, muted, done } => self.volume_read(level, muted, done),
+            PlatformEvent::Floor(floor) => self.world.set_floor(floor),
             PlatformEvent::SpaceMoved => {
                 // In the room's terms nothing moved: the arrangement went with the
                 // origin. The menu's map is drawn from the eyes again.

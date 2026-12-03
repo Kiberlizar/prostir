@@ -44,6 +44,8 @@ pub fn extensions(available: &xr::ExtensionSet, minimal: bool) -> xr::ExtensionS
     // until the system sleeps).
     on.ext_user_presence = available.ext_user_presence;
     on.ext_performance_settings = available.ext_performance_settings;
+    // Where the floor is (OpenXR 1.0: an extension; core in 1.1).
+    on.ext_local_floor = available.ext_local_floor;
     // The controllers of the profiles in the table.
     on.bd_controller_interaction = available.bd_controller_interaction;
     on.htc_vive_focus3_controller_interaction = available.htc_vive_focus3_controller_interaction;

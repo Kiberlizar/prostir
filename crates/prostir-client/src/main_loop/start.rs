@@ -153,6 +153,9 @@ pub struct Stage {
     pub stream: xr::FrameStream<Gfx>,
     pub local: xr::Space,
     pub view: xr::Space,
+    /// A space on the floor under the origin (`LOCAL_FLOOR`, else `STAGE`), where the
+    /// runtime has one: how high the floor is in `local` (see `World::set_floor`).
+    pub floor: Option<xr::Space>,
     /// The colour format of the pictures' swapchains.
     pub format: u32,
     pub pictures: Pictures,
@@ -262,6 +265,25 @@ pub fn start<'s>(
     let local =
         session.create_reference_space(xr::ReferenceSpaceType::LOCAL, xr::Posef::IDENTITY)?;
     let view = session.create_reference_space(xr::ReferenceSpaceType::VIEW, xr::Posef::IDENTITY)?;
+    // The floor: `XR_EXT_local_floor` where the runtime has it, else the stage (its
+    // origin is on the floor). Neither: the floor is not known, and the PC's displays
+    // go no lower than 1.5 m under the eyes (`layout::clear`).
+    let floor_type = if exts.ext_local_floor {
+        Some(xr::ReferenceSpaceType::LOCAL_FLOOR)
+    } else {
+        session
+            .enumerate_reference_spaces()
+            .ok()
+            .filter(|spaces| spaces.contains(&xr::ReferenceSpaceType::STAGE))
+            .map(|_| xr::ReferenceSpaceType::STAGE)
+    };
+    let floor = floor_type.and_then(|t| {
+        session
+            .create_reference_space(t, xr::Posef::IDENTITY)
+            .inspect(|_| info!("the floor from the {t:?} space"))
+            .inspect_err(|e| warn!("no {t:?} space: {e}"))
+            .ok()
+    });
     let mut controls = Controls::new(instance, session, exts)?;
     controls.hands_enabled = settings.hands == HandMode::Control;
 
@@ -401,6 +423,7 @@ pub fn start<'s>(
             stream: frames.1,
             local,
             view,
+            floor,
             format,
             pictures,
             hand_trackers,

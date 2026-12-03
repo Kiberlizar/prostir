@@ -80,6 +80,23 @@ pub fn read(
     if !kept.focused {
         shell.controls.state = Default::default();
     }
+    // How high the floor is, once the runtime knows where it is.
+    if kept
+        .floor_due
+        .is_some_and(|after| time.as_nanos() >= after.as_nanos())
+        && let Some(floor) = &stage.floor
+        && let Ok(at) = floor.locate(local, time)
+        && at
+            .location_flags
+            .contains(xr::SpaceLocationFlags::POSITION_VALID)
+    {
+        kept.floor_due = None;
+        let y = at.pose.position.y;
+        shell.handle(
+            now,
+            Event::Platform(PlatformEvent::Floor(crate::world::floor_height(y))),
+        );
+    }
     let (head, forward, right) =
         stage
             .view

@@ -21,6 +21,10 @@ pub struct Desk {
     /// right: its monitors stay neighbours until clearly moved apart, after a restart
     /// too (see `layout::Desktop::history`).
     rows: BTreeMap<PcId, Vec<Vec<DisplayKey>>>,
+    /// The PC's own displays put where they stand by hand (see `World::clear_pc_group`),
+    /// and how deep each may stay seen into a monitor, from the eye and leaning.
+    pc_by_hand: bool,
+    pc_allowed: Vec<(DisplayKey, DisplayKey, f64, f64)>,
 }
 
 /// A stream's size in pixels, width then height.
@@ -68,7 +72,10 @@ impl Desk {
     /// ```
     ///
     /// A `rows` line is the rows one PC's desktop was last laid out by, top to bottom
-    /// (`/` between them), each left to right.
+    /// (`/` between them), each left to right. `by-hand` says a hand put the PC's own
+    /// displays where they stand, and `allowed` the pairs (one of them, a monitor, how
+    /// deep from the eye and leaning; `/` between them) that may stay seen into each
+    /// other so.
     ///
     /// A file without the format line is not read at all (a newer format's is left
     /// alone, see `persist`). Within, a line whose first word this version does not
@@ -83,6 +90,7 @@ impl Desk {
         let mut cinema = None;
         let mut rows = BTreeMap::new();
         let mut tilt_read = false;
+        let (mut pc_by_hand, mut pc_allowed) = (false, Vec::new());
         let mut skipped = Skipped::default();
         // The first word of each line with more on it than is read, and that more.
         let mut pending: Vec<(String, String)> = Vec::new();
@@ -127,6 +135,16 @@ impl Desk {
                     };
                     read.then_some(tail)
                 }
+                "by-hand" => {
+                    pc_by_hand = true;
+                    Some(rest)
+                }
+                "allowed" => pc_allowed
+                    .is_empty()
+                    .then(|| parse_allowed(rest))
+                    .flatten()
+                    .map(|a| pc_allowed = a)
+                    .map(|()| ""),
                 "rows" => parse_rows(rest)
                     .filter(|(pc, _)| !rows.contains_key(pc))
                     .map(|(pc, r)| rows.insert(pc, r))
@@ -158,6 +176,8 @@ impl Desk {
             saved,
             cinema,
             rows,
+            pc_by_hand,
+            pc_allowed,
         };
         if !pending.is_empty() {
             let mut written = String::new();
@@ -165,6 +185,27 @@ impl Desk {
             skipped.kept.line_tails(&pending, &written);
         }
         Ok((desk, skipped))
+    }
+
+    /// Whether a hand put the PC's own displays where they stand, and the pairs that
+    /// may stay seen into each other (see `World::clear_pc_group`).
+    pub fn pc_allowed(&self) -> (bool, &[(DisplayKey, DisplayKey, f64, f64)]) {
+        (self.pc_by_hand, &self.pc_allowed)
+    }
+
+    /// Keeps them (see [`Desk::pc_allowed`]): whether that changed.
+    pub fn keep_pc_allowed(
+        &mut self,
+        by_hand: bool,
+        allowed: &[(DisplayKey, DisplayKey, f64, f64)],
+    ) -> bool {
+        if self.pc_allowed() == (by_hand, allowed) {
+            return false;
+        }
+        self.pc_by_hand = by_hand;
+        self.pc_allowed.clear();
+        self.pc_allowed.extend_from_slice(allowed);
+        true
     }
 
     /// The desk arrangement as last kept.
@@ -295,6 +336,20 @@ impl Desk {
             }
             out.push('\n');
         }
+        if self.pc_by_hand {
+            out.push_str("by-hand\n");
+        }
+        if !self.pc_allowed.is_empty() {
+            out.push_str("allowed");
+            for (i, (a, b, eye, lean)) in self.pc_allowed.iter().enumerate() {
+                let _ = write!(
+                    out,
+                    "{} {a} {b} {eye} {lean}",
+                    if i > 0 { " /" } else { "" }
+                );
+            }
+            out.push('\n');
+        }
         for key in ascending(&saved.placements) {
             if let Some(p) = saved.placements.get(&key) {
                 let _ = write!(out, "{key}");
@@ -302,6 +357,22 @@ impl Desk {
             }
         }
     }
+}
+
+/// `k k eye lean / k k eye lean`: the pairs of the PC's own displays and monitors that
+/// may stay seen into each other so deep (see [`Desk::parse`]).
+fn parse_allowed(text: &str) -> Option<Vec<(DisplayKey, DisplayKey, f64, f64)>> {
+    text.split(" / ")
+        .map(|pair| {
+            let mut words = pair.split(' ');
+            let a = DisplayKey::parse(words.next()?)?;
+            let b = DisplayKey::parse(words.next()?)?;
+            let eye: f64 = words.next()?.parse().ok()?;
+            let lean: f64 = words.next()?.parse().ok()?;
+            let fine = |d: f64| d.is_finite() && (0.0..=2.0).contains(&d);
+            (words.next().is_none() && fine(eye) && fine(lean)).then_some((a, b, eye, lean))
+        })
+        .collect()
 }
 
 /// `k k / k`: the rows of one PC's desktop (see [`Desk::parse`]), each display once,

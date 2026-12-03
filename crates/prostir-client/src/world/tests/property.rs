@@ -15,6 +15,7 @@
 //! monitors made "1:1" (`clarity`).
 
 use super::*;
+use crate::settings::Curve;
 use crate::world::auto::IfAdded;
 
 mod resize;
@@ -99,7 +100,7 @@ const SEAM_HIDDEN: f32 = 0.10;
 
 /// The points of a 32 by 32 grid over a flat rectangle (place, height), each in the
 /// middle of its cell.
-fn grid(p: &Placement, h: f32) -> impl Iterator<Item = Vec3> + '_ {
+pub(super) fn grid(p: &Placement, h: f32) -> impl Iterator<Item = Vec3> + '_ {
     const N: usize = 32;
     (0..N * N).map(move |i| {
         let (u, v) = (
@@ -113,7 +114,7 @@ fn grid(p: &Placement, h: f32) -> impl Iterator<Item = Vec3> + '_ {
 /// How much of `a` (place, height) `b` hides from `eye`: the share of a grid of points
 /// on `a` whose line of sight goes through `b` first. Worked out apart from the code
 /// under test: rays against flat rectangles.
-fn hidden_by(eye: Vec3, a: (&Placement, f32), b: (&Placement, f32)) -> f32 {
+pub(super) fn hidden_by(eye: Vec3, a: (&Placement, f32), b: (&Placement, f32)) -> f32 {
     let (bp, bh) = b;
     let n = bp.rotation * Vec3::Z;
     let mut count = 0;
@@ -208,6 +209,10 @@ struct Trial {
     /// How many times as large everything was made as one piece: so is what two of it
     /// may reach into each other.
     larger: f32,
+    /// The PC's own displays shown whose streams come only later (see
+    /// [`Trial::show_pc_displays_varied`]), and those hidden now (see [`Trial::toggle`]).
+    later: Vec<(u32, (u32, u32))>,
+    off: Vec<u32>,
 }
 
 impl Trial {
@@ -246,6 +251,8 @@ impl Trial {
             resized: Vec::new(),
             one_resized: false,
             larger: 1.0,
+            later: Vec::new(),
+            off: Vec::new(),
         }
     }
 
@@ -679,7 +686,7 @@ impl Trial {
     fn resize(&mut self, rng: &mut Lcg) -> Option<String> {
         let all = self.shown_displays();
         let m = all[rng.below(all.len())].0;
-        let (cut_before, before) = (self.cutting(), self.shown_displays());
+        let (mut cut_before, before) = (self.cutting(), self.shown_displays());
         // Two with one in front of the other already may go on so.
         let eye = self.sim.world.center.0;
         let over = |a: u32, b: u32| {
@@ -725,7 +732,7 @@ impl Trial {
         let mut done = Vec::new();
         // Until it is first resized, the stick's hand only carries it, and where a hand
         // puts it is its own.
-        let (mut begun, mut carried) = (both, false);
+        let (mut begun, mut carried, mut resizing) = (both, false, false);
         let was_larger = self.larger;
         self.one_resized |= m > 100 || group.iter().any(|f| *f > 100);
         let whole = self.sim.s.drag == Drag::All || !group.is_empty();
@@ -800,6 +807,12 @@ impl Trial {
                     carried = true;
                     continue;
                 }
+                if carried && !resizing {
+                    // Where the hand carried it before it was resized is its own: what
+                    // it cut into then may stay so.
+                    cut_before = self.cutting();
+                }
+                resizing = true;
                 self.new_cuts(&cut_before, &format!("{i} to {to}, dragged"));
                 if !whole {
                     // The PC's own displays go as one piece, as they stand to each
@@ -903,7 +916,204 @@ impl Trial {
         }
         Some(format!("show {count} of the PC's displays"))
     }
+
+    /// One to four of the PC's own displays shown: side by side with their tops at
+    /// random heights (as one 360 pixels lower), or one over another (a monitor over the
+    /// laptop); their streams in a random order, some of them only after later steps.
+    fn show_pc_displays_varied(&mut self, rng: &mut Lcg) -> Option<String> {
+        if !self.pcs.is_empty() {
+            return None;
+        }
+        let count = 1 + rng.below(4);
+        let stacked = count > 1 && rng.f() < 0.3;
+        let mut x = 0;
+        for i in 0..count {
+            let (w, h) = [(1920, 1080), (2560, 1440), (2880, 1800)][rng.below(3)];
+            let n = 101 + i as u32;
+            let rect = if stacked && i == 1 {
+                // Over the first, their left edges lined up.
+                [0, -(h as i32), w as i32, h as i32]
+            } else {
+                let y = [0, 0, 360, -200][rng.below(4)];
+                let r = [x, y, w as i32, h as i32];
+                x += w as i32;
+                r
+            };
+            self.pcs.push((n, (w, h), rect));
+            self.list.push(pc_display(n, (w, h), rect));
+        }
+        self.sim.list(self.list.clone());
+        let mut order: Vec<(u32, (u32, u32))> = self.pcs.iter().map(|p| (p.0, p.1)).collect();
+        for i in (1..order.len()).rev() {
+            order.swap(i, rng.below(i + 1));
+        }
+        let mut late = Vec::new();
+        for (i, (n, size)) in order.into_iter().enumerate() {
+            if i > 0 && rng.f() < 0.3 {
+                late.push(n);
+                self.later.push((n, size));
+            } else {
+                self.sim.stream(n, size);
+            }
+        }
+        let how = if stacked {
+            "one over another"
+        } else {
+            "side by side"
+        };
+        Some(format!(
+            "show {count} of the PC's displays, {how}: {:?}, later {late:?}",
+            self.pcs
+        ))
+    }
+
+    /// The streams of the PC's displays that come only later: each now or after another
+    /// step.
+    fn late_streams(&mut self, rng: &mut Lcg) -> Option<String> {
+        let mut came = Vec::new();
+        let mut i = 0;
+        while i < self.later.len() {
+            if rng.f() < 0.5 {
+                let (n, size) = self.later.remove(i);
+                self.sim.stream(n, size);
+                came.push(n);
+            } else {
+                i += 1;
+            }
+        }
+        (!came.is_empty()).then(|| format!("streams of {came:?} came"))
+    }
+
+    /// The list as the PC says it now: its own displays shown but those in `off`.
+    fn relist(&mut self) {
+        let list: Vec<Display> = self
+            .list
+            .iter()
+            .map(|d| {
+                if self.off.contains(&d.id.0) {
+                    hidden(d.clone())
+                } else {
+                    d.clone()
+                }
+            })
+            .collect();
+        self.sim.list(list);
+    }
+
+    /// One of the PC's own displays hidden, or shown again.
+    fn toggle(&mut self, rng: &mut Lcg) -> Option<String> {
+        if self.pcs.is_empty() {
+            return None;
+        }
+        let (n, size, _) = self.pcs[rng.below(self.pcs.len())];
+        if let Some(i) = self.off.iter().position(|o| *o == n) {
+            self.off.remove(i);
+            self.relist();
+            self.sim.stream(n, size);
+            Some(format!("show {n} again"))
+        } else {
+            self.off.push(n);
+            self.later.retain(|l| l.0 != n);
+            self.sim.world.stream_ended(k(n));
+            self.relist();
+            Some(format!("hide {n}"))
+        }
+    }
+
+    /// Cinema on and off, one of the PC's displays shown or hidden meanwhile (half the
+    /// time).
+    fn cinema_and_back(&mut self, rng: &mut Lcg) -> Option<String> {
+        cinema(&mut self.sim, true);
+        self.sim.after(200);
+        let meanwhile = if rng.f() < 0.5 {
+            self.toggle(rng)
+        } else {
+            None
+        };
+        self.sim.after(200);
+        cinema(&mut self.sim, false);
+        Some(format!("cinema and back ({meanwhile:?})"))
+    }
+
+    /// Another curve chosen.
+    fn curve(&mut self, rng: &mut Lcg) -> Option<String> {
+        let curve = [Curve::Flat, Curve::Gentle, Curve::Strong][rng.below(3)];
+        let sim = &mut self.sim;
+        if sim.s.curve == curve {
+            return None;
+        }
+        sim.s.curve = curve;
+        sim.world.curve_chosen(&sim.s);
+        Some(format!("curve {curve:?}"))
+    }
+
+    /// The floor found 1 to 1.7 m under the eyes, or not known.
+    fn floor(&mut self, rng: &mut Lcg) -> Option<String> {
+        let floor = (rng.f() < 0.7).then(|| -1.0 - 0.7 * rng.f());
+        self.sim.world.set_floor(floor);
+        Some(format!("floor {floor:?}"))
+    }
+
+    /// The eyes the PC's displays are looked at from: the one the arrangement is laid
+    /// out around, and as the head leans from it 10 cm each way.
+    fn eyes(&self) -> [Vec3; 7] {
+        let world = &self.sim.world;
+        let frame = layout::frame(world.center, world.tilt);
+        let e = frame.eye;
+        let off = |v: Vec3| e + frame.turn * (v * 0.10);
+        [
+            e,
+            off(Vec3::X),
+            off(-Vec3::X),
+            off(Vec3::Y),
+            off(-Vec3::Y),
+            off(Vec3::Z),
+            off(-Vec3::Z),
+        ]
+    }
+
+    /// Whether the world allows one of the PC's displays to be seen into a monitor:
+    /// where there was no room for them, or a hand put them so (see
+    /// `World::clear_pc_group`).
+    fn allowed(&self, h: &Hid) -> bool {
+        let base = &self.sim.world.pc_base;
+        base.iter().any(|b| b.0 == k(h.0) && b.1 == k(h.1))
+    }
+
+    /// How the monitors hide the PC's own displays: those hidden from the eye at all
+    /// (by a point of the grid), and those hidden by more than [`HIDDEN`] from an eye
+    /// leaning 10 cm away (a display hung from a monitor's edge, which no lean shows
+    /// otherwise, is looked at from the eye only). Each: the display, the monitor, the
+    /// share.
+    fn pc_hidden(&self) -> (Vec<Hid>, Vec<Hid>) {
+        let eyes = self.eyes();
+        let all = self.shown_displays();
+        let ms = self.monitors();
+        let (mut center, mut leaning) = (Vec::new(), Vec::new());
+        for a in all.iter().filter(|d| self.pcs.iter().any(|p| p.0 == d.0)) {
+            for b in all.iter().filter(|d| ms.contains(&d.0)) {
+                let share = hidden_by(eyes[0], (&a.1, a.2), (&b.1, b.2));
+                if share > 0.0 {
+                    center.push((a.0, b.0, share));
+                }
+                if meeting((&a.1, a.2), (&b.1, b.2)) == Meeting::Edge {
+                    continue;
+                }
+                let most = eyes[1..]
+                    .iter()
+                    .map(|e| hidden_by(*e, (&a.1, a.2), (&b.1, b.2)))
+                    .fold(0.0, f32::max);
+                if most > HIDDEN {
+                    leaning.push((a.0, b.0, most));
+                }
+            }
+        }
+        (center, leaning)
+    }
 }
+
+/// One of the PC's displays a monitor hides: the display, the monitor, the share.
+type Hid = (u32, u32, f32);
 
 /// A step of an arrangement the desks go through.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -925,6 +1135,17 @@ enum Step {
     /// Laid out on a wall, or lying down (overhead).
     Wall,
     Overhead,
+    /// The PC's own displays shown in many ways (see
+    /// [`Trial::show_pc_displays_varied`]).
+    PcShown,
+    /// One of them hidden or shown again.
+    Toggle,
+    /// Cinema on and off.
+    Cinema,
+    /// Another curve.
+    Curve,
+    /// The floor found somewhere, or not known.
+    Floor,
 }
 
 /// `cases` random desks of two to four monitors (the same every run), each through six
@@ -986,6 +1207,11 @@ fn holds_through_on(ppd: Option<f32>, sizes: &'static [(u32, u32)], steps: &[Ste
                 Step::Resize => desk.resize(&mut rng),
                 Step::Wall => desk.preset(Preset::Wall),
                 Step::Overhead => desk.preset(Preset::Overhead),
+                Step::PcShown => desk.show_pc_displays_varied(&mut rng),
+                Step::Toggle => desk.toggle(&mut rng),
+                Step::Cinema => desk.cinema_and_back(&mut rng),
+                Step::Curve => desk.curve(&mut rng),
+                Step::Floor => desk.floor(&mut rng),
             };
             let Some(step) = step else { continue };
             desk.sim.after(1000);
@@ -1006,6 +1232,17 @@ fn holds_through_on(ppd: Option<f32>, sizes: &'static [(u32, u32)], steps: &[Ste
                 desk.hiding()
                     .into_iter()
                     .filter(|h| !was(h.0, h.1) && h.2 > may_hide(h.0))
+                    .collect()
+            } else {
+                Vec::new()
+            };
+            // The PC's displays shown: no monitor hides them, from the eye nor leaning,
+            // but where there is no room for them.
+            let pc_hidden: Vec<Hid> = if kind == Step::PcDisplays {
+                let (c, l) = desk.pc_hidden();
+                c.into_iter()
+                    .chain(l)
+                    .filter(|h| !desk.allowed(h))
                     .collect()
             } else {
                 Vec::new()
@@ -1031,11 +1268,12 @@ fn holds_through_on(ppd: Option<f32>, sizes: &'static [(u32, u32)], steps: &[Ste
                 || !hiding.is_empty()
                 || !torn.is_empty()
                 || !resized.is_empty()
+                || !pc_hidden.is_empty()
             {
                 failures.push(format!(
                     "{ppd:?} case {case} {first:?}: {done:?}: cut {cutting:?}, glued apart \
                      {unglued:?}, hidden (by, share, meeting) {hiding:?}, torn {torn:?}, \
-                     resized {resized:?}"
+                     resized {resized:?}, the PC's hidden {pc_hidden:?}"
                 ));
                 if std::env::var_os("PROSTIR_CUT_DEBUG").is_some() {
                     for (n, p) in &desk.sim.world.placements {
@@ -1835,4 +2073,268 @@ fn a_monitor_not_added_yet_is_known_as_it_will_be() {
     }
     assert!(beside > 50, "glued on {beside} desks only");
     assert!(wrong.is_empty(), "{}:\n{}", wrong.len(), wrong.join("\n"));
+}
+
+/// What [`pcs_seen_whole`] found: how many desks, and on which the monitors hid one of
+/// the PC's own displays from the eye, and by more than [`HIDDEN`] from an eye leaning
+/// 10 cm away, each with the most of one hidden on it (from the eye; with no room for
+/// them too: a desk with no room is a desk where they are hidden).
+struct SeenWhole {
+    desks: usize,
+    center: Vec<(f32, String)>,
+    leaning: Vec<String>,
+    /// Desks whose monitors alone, as first laid out, reach round more than 100° (150°),
+    /// or come nearer the eye than 0.6 m.
+    wide: usize,
+    wider: usize,
+    near: usize,
+}
+
+impl SeenWhole {
+    /// The desks hidden from the eye, the median of the most hidden on each, how many
+    /// more than half, how many wholly.
+    fn shares(&self) -> Vec<f32> {
+        let mut shares: Vec<f32> = self.center.iter().map(|c| c.0).collect();
+        shares.sort_by(f32::total_cmp);
+        shares
+    }
+
+    /// The median of the most hidden on each desk hidden from the eye.
+    fn median(&self) -> f32 {
+        let shares = self.shares();
+        shares.get(shares.len() / 2).copied().unwrap_or(0.0)
+    }
+
+    fn summary(&self) -> String {
+        let shares = self.shares();
+        let median = self.median();
+        format!(
+            "hidden from the eye on {} of {} desks (median {:.0} %, over half on {}, \
+             wholly on {}), over 3 % leaning on {}",
+            shares.len(),
+            self.desks,
+            median * 100.0,
+            shares.iter().filter(|s| **s > 0.5).count(),
+            shares.iter().filter(|s| **s >= 0.999).count(),
+            self.leaning.len()
+        )
+    }
+}
+
+/// How far round the monitors of `desk` reach as seen from the eye (radians), and how
+/// near the eye the nearest comes (metres).
+fn monitors_reach(desk: &Trial) -> (f32, f32) {
+    let world = &desk.sim.world;
+    let frame = layout::frame(world.center, world.tilt);
+    let (mut lo, mut hi, mut nearest) = (f32::MAX, f32::MIN, f32::MAX);
+    for n in desk.monitors() {
+        let Some(p) = world.placement(k(n)) else {
+            continue;
+        };
+        let h = desk.height(n, p);
+        for c in p.corners(h) {
+            let l = frame.to_local(c);
+            let yaw = l.x.atan2(-l.z);
+            (lo, hi) = (lo.min(yaw), hi.max(yaw));
+        }
+        nearest = nearest.min(layout::nearest(p, h, frame.eye));
+    }
+    (hi - lo, nearest)
+}
+
+/// `cases` random desks (the same every run), the PC's own displays shown on each in
+/// many ways first, then six random steps of `steps`, the streams that come later
+/// coming in between: after each, whether the monitors hide them (see
+/// [`Trial::pc_hidden`]). The search for room takes `limits`.
+fn pcs_seen_whole(steps: &[Step], cases: usize, limits: layout::Limits) -> SeenWhole {
+    let mut rng = Lcg(7);
+    let mut out = SeenWhole {
+        desks: cases,
+        center: Vec::new(),
+        leaning: Vec::new(),
+        wide: 0,
+        wider: 0,
+        near: 0,
+    };
+    for case in 0..cases {
+        let n = 2 + rng.below(3);
+        let first: Vec<(u32, u32)> = (0..n).map(|_| SIZES[rng.below(SIZES.len())]).collect();
+        let mut desk = Trial::new(&first);
+        desk.sim.world.pc_limits = limits;
+        let (reach, nearest) = monitors_reach(&desk);
+        out.wide += usize::from(reach > 100f32.to_radians());
+        out.wider += usize::from(reach > 150f32.to_radians());
+        out.near += usize::from(nearest < 0.6);
+        let mut done = Vec::new();
+        let (mut center, mut leaning) = (None::<(f32, String)>, false);
+        for i in 0..7 {
+            let kind = if i == 0 {
+                Step::PcShown
+            } else {
+                steps[rng.below(steps.len())]
+            };
+            if i > 0
+                && let Some(late) = desk.late_streams(&mut rng)
+            {
+                desk.sim.after(300);
+                done.push(late);
+            }
+            let step = match kind {
+                Step::PcShown => desk.show_pc_displays_varied(&mut rng),
+                Step::Toggle => desk.toggle(&mut rng),
+                Step::Cinema => desk.cinema_and_back(&mut rng),
+                Step::Curve => desk.curve(&mut rng),
+                Step::Floor => desk.floor(&mut rng),
+                Step::Add => desk.add(&mut rng, false),
+                Step::Swap => desk.swap(&mut rng),
+                Step::Refit => desk.refit(&mut rng),
+                Step::LineUp => desk.line_up(),
+                Step::Carry => desk.carry(&mut rng, Drag::Row),
+                Step::Wall => desk.preset(Preset::Wall),
+                Step::Overhead => desk.preset(Preset::Overhead),
+                other => unreachable!("not a step here: {other:?}"),
+            };
+            let Some(step) = step else { continue };
+            desk.sim.after(1000);
+            done.push(step);
+            let (c, l) = desk.pc_hidden();
+            if let Some(most) = c.iter().map(|h| h.2).reduce(f32::max)
+                && center.as_ref().is_none_or(|c| most > c.0)
+            {
+                center = Some((
+                    most,
+                    format!("case {case} {first:?}: {done:?}: hidden {c:?}"),
+                ));
+            }
+            if !l.is_empty() && !leaning {
+                leaning = true;
+                out.leaning
+                    .push(format!("case {case} {first:?}: {done:?}: hidden {l:?}"));
+            }
+        }
+        out.center.extend(center);
+    }
+    out
+}
+
+/// The steps the PC's displays are seen whole through.
+const SEEN_STEPS: [Step; 11] = [
+    Step::Toggle,
+    Step::Cinema,
+    Step::Curve,
+    Step::Floor,
+    Step::Add,
+    Step::Swap,
+    Step::Refit,
+    Step::LineUp,
+    Step::Carry,
+    Step::Wall,
+    Step::Overhead,
+];
+
+/// The PC's own displays are seen whole on many desks, shown in many ways and through
+/// what changes the arrangement: no monitor hides any bit of one from the eye, nor more
+/// than 3 % from an eye leaning 10 cm away (plans/pc-display-placement.md), but on the
+/// desks with no room for them within 60° and 1.5 m under the eyes, counted: no more
+/// of those than now (35 of 200, 37 leaning, the most hidden on each 14 % in the
+/// median), mostly desks whose monitors reach round further than the eye sees.
+#[test]
+fn the_pcs_displays_are_seen_whole_on_many_desks() {
+    let seen = pcs_seen_whole(&SEEN_STEPS, 200, layout::Limits::default());
+    eprintln!("{}", seen.summary());
+    let all = |v: &[String]| v.join("\n");
+    let center: Vec<String> = seen.center.iter().map(|c| c.1.clone()).collect();
+    assert!(
+        seen.center.len() <= 35 && seen.leaning.len() <= 37 && seen.median() <= 0.15,
+        "{}:\n{}\nleaning:\n{}",
+        seen.summary(),
+        all(&center),
+        all(&seen.leaning)
+    );
+}
+
+/// What other rules would leave of it, measured for the owner to choose (run by hand:
+/// `cargo test -p prostir-client --lib what_other_limits_leave -- --ignored --nocapture`).
+#[test]
+#[ignore = "a measure, not a check"]
+fn what_other_limits_leave() {
+    let rule = layout::Limits::default();
+    let deg = |d: f32| d.to_radians();
+    let options = [
+        ("the rule: 60°, 1.5 m, 60 %", rule),
+        (
+            "45°, 1 m (before 2026-12-03)",
+            layout::Limits {
+                low: deg(45.0),
+                floor_guess: 1.0,
+                ..rule
+            },
+        ),
+        (
+            "55°, 1.2 m",
+            layout::Limits {
+                low: deg(55.0),
+                floor_guess: 1.2,
+                ..rule
+            },
+        ),
+        (
+            "60°, 1.5 m",
+            layout::Limits {
+                low: deg(60.0),
+                floor_guess: 1.5,
+                ..rule
+            },
+        ),
+        (
+            "70°, 2 m",
+            layout::Limits {
+                low: deg(70.0),
+                floor_guess: 2.0,
+                ..rule
+            },
+        ),
+        (
+            "smaller to 40 %",
+            layout::Limits {
+                smallest: 0.4,
+                ..rule
+            },
+        ),
+        (
+            "sideways, beside the row",
+            layout::Limits {
+                sideways: true,
+                ..rule
+            },
+        ),
+        (
+            "up, over the row",
+            layout::Limits {
+                any_up: true,
+                ..rule
+            },
+        ),
+        (
+            "60°, 1.5 m, 40 %, up",
+            layout::Limits {
+                low: deg(60.0),
+                floor_guess: 1.5,
+                smallest: 0.4,
+                any_up: true,
+                ..rule
+            },
+        ),
+    ];
+    for (name, limits) in options {
+        let seen = pcs_seen_whole(&SEEN_STEPS, 200, limits);
+        eprintln!("{name}: {}", seen.summary());
+        if name.starts_with("the rule") {
+            eprintln!(
+                "desks whose monitors reach round over 100°: {}, over 150°: {}, nearer the \
+                 eye than 0.6 m: {}",
+                seen.wide, seen.wider, seen.near
+            );
+        }
+    }
 }
