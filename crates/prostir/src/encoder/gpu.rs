@@ -121,7 +121,7 @@ impl GpuDevices {
     }
 
     /// Devices that share VA displays too, for measuring both ways.
-    #[cfg(all(test, feature = "desktop"))]
+    #[cfg(all(test, feature = "desktop", target_os = "linux"))]
     pub fn sharing_va() -> Self {
         Self {
             va: true,

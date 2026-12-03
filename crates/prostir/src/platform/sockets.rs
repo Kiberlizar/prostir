@@ -213,9 +213,48 @@ pub fn readable(fds: &[RawFd], timeout: Option<Duration>) -> io::Result<Vec<bool
     Ok(polled.iter().map(|p| p.revents != 0).collect())
 }
 
+/// Wakes a thread asleep in [`connection_or_wake`] (the end of a pipe that it watches).
+pub struct Waker(std::fs::File);
+
+/// What [`connection_or_wake`] watches besides the socket: the other end of a
+/// [`Waker`]'s pipe.
+pub struct Woken(std::fs::File);
+
+/// A [`Waker`] and what it wakes.
+pub fn waker() -> io::Result<(Waker, Woken)> {
+    let mut fds = [0; 2];
+    // SAFETY: pipe2 fills the two descriptors, owned right below.
+    if unsafe { libc::pipe2(fds.as_mut_ptr(), libc::O_CLOEXEC) } != 0 {
+        return Err(io::Error::last_os_error());
+    }
+    // SAFETY: new descriptors nothing else owns.
+    let (read, write) = unsafe {
+        (
+            std::fs::File::from_raw_fd(fds[0]),
+            std::fs::File::from_raw_fd(fds[1]),
+        )
+    };
+    Ok((Waker(write), Woken(read)))
+}
+
+impl Waker {
+    /// Wakes the thread, now or as it next waits.
+    pub fn wake(&mut self) {
+        use std::io::Write;
+        let _ = self.0.write_all(b"x");
+    }
+}
+
+/// Sleeps in the kernel until a connection waits on `listener` (`true`) or `woken`'s
+/// [`Waker`] woke it (`false`).
+pub fn connection_or_wake(listener: &TcpListener, woken: &Woken) -> io::Result<bool> {
+    let ready = readable(&[listener.as_raw_fd(), woken.0.as_raw_fd()], None)?;
+    Ok(!ready[1])
+}
+
 /// Whether the peer of `socket` closed its end, or the connection broke: looked at
 /// without waiting and without reading what it sent.
-pub fn hung_up(socket: &impl AsRawFd) -> bool {
+pub fn hung_up(socket: &std::net::TcpStream) -> bool {
     let mut polled = libc::pollfd {
         fd: socket.as_raw_fd(),
         events: libc::POLLRDHUP,

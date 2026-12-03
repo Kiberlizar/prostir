@@ -5,6 +5,7 @@ use std::net::TcpStream;
 #[cfg(target_os = "linux")]
 use std::time::Duration;
 
+#[cfg(target_os = "linux")]
 use log::warn;
 #[cfg(target_os = "linux")]
 use prostir_proto::link::LinkInfo;
@@ -30,6 +31,15 @@ fn set(stream: &TcpStream, level: libc::c_int, name: libc::c_int, value: u32) ->
             size_of::<u32>() as libc::socklen_t,
         ) == 0
     }
+}
+
+/// Windows: none of Linux's options yet (keepalive through `SIO_KEEPALIVE_VALS`, the
+/// mark through qWAVE later); the transport's own timeouts notice a vanished headset.
+#[cfg(not(target_os = "linux"))]
+impl SocketOptions for TcpOptions {
+    fn prepare(&self, _stream: &TcpStream) {}
+
+    fn set_pace(&self, _stream: &TcpStream, _bytes_per_sec: u64) {}
 }
 
 #[cfg(target_os = "linux")]

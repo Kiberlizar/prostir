@@ -506,14 +506,12 @@ impl Brain {
             .spawn(move || {
                 let mut pressed = false;
                 while let Some(left) = until.checked_duration_since(Instant::now()) {
-                    match platform::sockets::readable(&[notice.fd()], Some(left)) {
-                        Ok(ready) if ready[0] => {
-                            if let Some(said) = notice.check() {
-                                pressed = said == platform::Said::Button(0);
-                                break;
-                            }
-                        }
-                        _ => break,
+                    if !notice.wait(left) {
+                        break;
+                    }
+                    if let Some(said) = notice.check() {
+                        pressed = said == platform::Said::Button(0);
+                        break;
                     }
                 }
                 drop(notice);
@@ -1489,12 +1487,8 @@ fn wake(
     start: impl FnOnce() -> std::io::Result<crate::ctl::Woken>,
 ) -> std::io::Result<crate::ctl::Woken> {
     use crate::ctl::Woken;
-    if let Some(pid) = platform::watcher() {
-        // SAFETY: a signal to a Prostir of this user (see `platform::watcher`), which
-        // takes it.
-        if unsafe { libc::kill(pid as libc::pid_t, libc::SIGUSR1) } == 0 {
-            return Ok(Woken::Asleep { opens_window: true });
-        }
+    if platform::wake_watcher() {
+        return Ok(Woken::Asleep { opens_window: true });
     }
     if platform::autostart::start_service() {
         return Ok(Woken::Asleep {
@@ -1513,7 +1507,6 @@ pub const STARTED_TO_OPEN: &str = "PROSTIR_STARTED_TO_OPEN";
 /// so that did not become the one Prostir of the user ([`STARTED_TO_OPEN`]): a chain of
 /// programs each starting the next would never end.
 fn start_detached(errors: std::process::Stdio) -> std::io::Result<std::process::Child> {
-    use std::os::unix::process::CommandExt;
     if std::env::var_os(STARTED_TO_OPEN).is_some() {
         return Err(std::io::Error::other(t(
             "pc-local-this-prostir-was-started-by-another",
@@ -1526,14 +1519,7 @@ fn start_detached(errors: std::process::Stdio) -> std::io::Result<std::process::
         .stdin(std::process::Stdio::null())
         .stdout(std::process::Stdio::null())
         .stderr(errors);
-    // SAFETY: setsid is async-signal-safe and touches nothing of the parent's.
-    unsafe {
-        command.pre_exec(|| {
-            libc::setsid();
-            Ok(())
-        });
-    }
-    command.spawn()
+    platform::start_detached(command)
 }
 
 #[cfg(test)]

@@ -7,7 +7,8 @@
 //!
 //! Read from the kernel (`/proc/net/route`, `/sys/class/net`, and nl80211 over generic
 //! netlink, as `iw` asks it), with no program started. The fake desktop of the tests
-//! reads `PROSTIR_FAKE_WIFI` (`wlan0,on`) instead of the PC's.
+//! reads `PROSTIR_FAKE_WIFI` (`wlan0,on`) instead of the PC's. Windows does not look
+//! yet.
 
 /// The PC's Wi-Fi link to its network.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -33,6 +34,12 @@ pub fn look() -> Option<WifiLink> {
         freq_mhz: Some(5180),
         width_mhz: Some(80),
     })
+}
+
+/// Not looked at yet on Windows (`WlanQueryInterface`).
+#[cfg(not(any(target_os = "linux", feature = "fake-desktop")))]
+pub fn look() -> Option<WifiLink> {
+    None
 }
 
 /// The Wi-Fi the PC reaches its network over; `None` when it is on a cable (or has no
@@ -66,10 +73,11 @@ pub fn look() -> Option<WifiLink> {
 /// The interface of the default route in `/proc/net/route` (the one with the lowest
 /// metric).
 #[cfg_attr(
-    feature = "fake-desktop",
+    any(feature = "fake-desktop", not(target_os = "linux")),
     allow(
         dead_code,
-        reason = "the fake desktop reads its Wi-Fi from the environment"
+        reason = "only Linux reads the kernel's tables (the fake desktop has its Wi-Fi \
+                  from the environment)"
     )
 )]
 fn default_route(table: &str) -> Option<String> {
@@ -89,10 +97,11 @@ fn default_route(table: &str) -> Option<String> {
 /// Attributes of a netlink message, as (type, payload), from `bytes` (after the
 /// headers).
 #[cfg_attr(
-    feature = "fake-desktop",
+    any(feature = "fake-desktop", not(target_os = "linux")),
     allow(
         dead_code,
-        reason = "the fake desktop reads its Wi-Fi from the environment"
+        reason = "only Linux reads the kernel's tables (the fake desktop has its Wi-Fi \
+                  from the environment)"
     )
 )]
 fn attributes(mut bytes: &[u8]) -> Vec<(u16, &[u8])> {
@@ -112,10 +121,11 @@ fn attributes(mut bytes: &[u8]) -> Vec<(u16, &[u8])> {
 
 /// A `u32` or `u16` attribute's value.
 #[cfg_attr(
-    feature = "fake-desktop",
+    any(feature = "fake-desktop", not(target_os = "linux")),
     allow(
         dead_code,
-        reason = "the fake desktop reads its Wi-Fi from the environment"
+        reason = "only Linux reads the kernel's tables (the fake desktop has its Wi-Fi \
+                  from the environment)"
     )
 )]
 fn number(payload: &[u8]) -> Option<u32> {
@@ -128,10 +138,11 @@ fn number(payload: &[u8]) -> Option<u32> {
 
 /// An nl80211 channel width as MHz.
 #[cfg_attr(
-    feature = "fake-desktop",
+    any(feature = "fake-desktop", not(target_os = "linux")),
     allow(
         dead_code,
-        reason = "the fake desktop reads its Wi-Fi from the environment"
+        reason = "only Linux reads the kernel's tables (the fake desktop has its Wi-Fi \
+                  from the environment)"
     )
 )]
 fn width_mhz(width: u32) -> Option<u32> {

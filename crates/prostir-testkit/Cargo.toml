@@ -27,7 +27,10 @@ path = "src/bin/trust.rs"
 prostir-proto.workspace = true
 anyhow.workspace = true
 log.workspace = true
-# CLOCK_MONOTONIC, which the fake desktop stamps its sound with.
+
+# CLOCK_MONOTONIC, which the fake desktop stamps its sound with, and the small receive
+# buffer: the end-to-end tests run on Linux only, so elsewhere the kit builds without.
+[target.'cfg(unix)'.dependencies]
 libc.workspace = true
 
 [lints]

@@ -1,6 +1,7 @@
-//! Running other programs: to the end within a time limit ([`run`]), or for as long as
-//! Prostir runs ([`spawn_tied`]). Shared by the Linux platform and, for a test's
-//! stand-in `pactl`, the fake desktop.
+//! Processes: running other programs to the end within a time limit ([`run`]), or for
+//! as long as Prostir runs ([`spawn_tied`]), and who started this one
+//! ([`launch_context`]). Shared by the Linux platform and the fake desktop (a test's
+//! stand-in `pactl`, the start at login).
 
 use std::io::{ErrorKind, Read};
 use std::process::{Child, Command, Output, Stdio};
@@ -9,6 +10,44 @@ use std::sync::mpsc::{self, Receiver};
 use std::time::{Duration, Instant};
 
 use log::warn;
+
+/// Who started this process: its control group and its parent's name, as `/proc`
+/// says them (empty where it does not).
+pub fn launch_context() -> crate::login::Started {
+    // SAFETY: getppid has no preconditions and cannot fail.
+    let parent = unsafe { libc::getppid() };
+    crate::login::Started {
+        cgroup: std::fs::read_to_string("/proc/self/cgroup").unwrap_or_default(),
+        parent: std::fs::read_to_string(format!("/proc/{parent}/comm"))
+            .map(|c| c.trim_end().to_owned())
+            .unwrap_or_default(),
+    }
+}
+
+/// Wakes the sockets' watcher of this user for the settings window (SIGUSR1, see
+/// `crate::wake`): whether one runs and was told.
+pub fn wake_watcher() -> bool {
+    let Some(pid) = crate::platform::watcher() else {
+        return false;
+    };
+    // SAFETY: a signal to a Prostir of this user (see `platform::watcher`), which takes
+    // it.
+    unsafe { libc::kill(pid as libc::pid_t, libc::SIGUSR1) == 0 }
+}
+
+/// Starts `command` apart from this terminal: in a session of its own, so closing the
+/// terminal does not end it.
+pub fn start_detached(mut command: Command) -> std::io::Result<Child> {
+    use std::os::unix::process::CommandExt;
+    // SAFETY: setsid is async-signal-safe and touches nothing of the parent's.
+    unsafe {
+        command.pre_exec(|| {
+            libc::setsid();
+            Ok(())
+        });
+    }
+    command.spawn()
+}
 
 /// Runs a program to the end like `Command::output` (no input, its output and errors
 /// captured), but stops it after `timeout`: a tool that hangs must not hang Prostir.

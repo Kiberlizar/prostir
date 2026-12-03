@@ -7,7 +7,9 @@
 //! the background over its local API and asks it for changes.
 //!
 //! - [`api`]: the state and requests as JSON, and the [`api::Client`] trait;
-//!   [`dbus`] talks to the service on the session bus, [`mock`] is one in memory.
+//!   `dbus` talks to the service on the session bus (Linux), [`mock`] is one in
+//!   memory. On Windows the window has no client of its own yet: it says the service
+//!   cannot be reached.
 //! - [`link`]: the client on its own thread, so the window never waits for it.
 //! - [`theme`], [`fonts`]: the look as data; [`portal`]: the desktop's light or dark.
 //! - [`app`], [`pages`], [`widgets`], [`map`], [`snap`]: the window itself; [`edit`]: what
@@ -20,6 +22,7 @@
 
 pub mod api;
 pub mod app;
+#[cfg(unix)]
 pub mod dbus;
 pub mod edit;
 pub mod fonts;
@@ -38,7 +41,8 @@ pub mod widgets;
 pub use app::{App, Options};
 pub use run::{APP_ID, run};
 
-/// A client for when there is no session bus at all: every call says so.
+/// A client for when there is no session bus at all (or, on Windows, no transport of
+/// the local API yet): every call says so.
 pub struct NoBus(pub String);
 
 impl api::Client for NoBus {

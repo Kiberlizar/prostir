@@ -19,6 +19,17 @@ pub enum Login {
     Hyprland,
 }
 
+/// What the operating system says of who started this process (see
+/// `platform::launch_context`); empty where it says nothing of it (Windows, whose
+/// autostart runs `prostir serve` itself).
+#[derive(Debug, Default)]
+pub struct Started {
+    /// The process's control group (`/proc/self/cgroup`).
+    pub cgroup: String,
+    /// The parent process's name (`/proc/<parent>/comm`).
+    pub parent: String,
+}
+
 /// What tells how this program was started, read before anything else runs.
 #[derive(Debug, Default)]
 pub struct Signs {
@@ -47,14 +58,11 @@ impl Signs {
             // the environment meanwhile.
             unsafe { std::env::remove_var("DESKTOP_AUTOSTART_ID") };
         }
-        // SAFETY: getppid has no preconditions and cannot fail.
-        let parent = unsafe { libc::getppid() };
+        let Started { cgroup, parent } = crate::platform::launch_context();
         Self {
             autostart_id,
-            cgroup: std::fs::read_to_string("/proc/self/cgroup").unwrap_or_default(),
-            parent: std::fs::read_to_string(format!("/proc/{parent}/comm"))
-                .map(|c| c.trim_end().to_owned())
-                .unwrap_or_default(),
+            cgroup,
+            parent,
             hyprland: std::env::var("HYPRLAND_INSTANCE_SIGNATURE").ok(),
             now: crate::unix_now(),
         }

@@ -31,7 +31,7 @@ mod probe;
 pub use choice::{Backend, Choice, Kind, Wanted, codec_label, note};
 pub use gate::{Gate, Level};
 pub use gpu::GpuDevices;
-#[cfg(not(feature = "fake-desktop"))]
+#[cfg(all(target_os = "linux", not(feature = "fake-desktop")))]
 pub use probe::file_identity;
 pub use probe::{Next, catalog, probe_timeout, settle, start_probing};
 
@@ -724,7 +724,8 @@ fn time_code() -> bool {
 }
 
 /// Draws the time each frame was captured (the clock's time of its timestamp, which
-/// is `CLOCK_MONOTONIC`, in ms) into the frames that pass `pad` (I420).
+/// is GStreamer's system clock, `CLOCK_MONOTONIC` on Linux, in ms) into the frames that
+/// pass `pad` (I420).
 fn draw_time_code(pad: &gst::Pad) {
     pad.add_probe(gst::PadProbeType::BUFFER, |pad, info| {
         let Some(video) = pad
@@ -759,15 +760,10 @@ fn draw_time_code(pad: &gst::Pad) {
     });
 }
 
-/// `CLOCK_MONOTONIC` now, in nanoseconds.
+/// GStreamer's system clock now, in nanoseconds: the clock the pipelines run on, which
+/// is `CLOCK_MONOTONIC` on Linux and `QueryPerformanceCounter` on Windows.
 fn monotonic_ns() -> u64 {
-    let mut t = libc::timespec {
-        tv_sec: 0,
-        tv_nsec: 0,
-    };
-    // SAFETY: a timespec to fill, valid through the call.
-    unsafe { libc::clock_gettime(libc::CLOCK_MONOTONIC, &raw mut t) };
-    t.tv_sec as u64 * 1_000_000_000 + t.tv_nsec as u64
+    gst::SystemClock::obtain().time().nseconds()
 }
 
 impl Encoder {
@@ -2236,7 +2232,7 @@ mod live {
     /// through the same pipeline a stream uses. The time is from the frame entering the
     /// converter to its access unit leaving the parser.
     // GPU buffers as the real desktops hand them over (`gstreamer-allocators`).
-    #[cfg(feature = "desktop")]
+    #[cfg(all(feature = "desktop", target_os = "linux"))]
     #[test]
     #[ignore = "by hand: a measurement on a graphics card"]
     fn va_display_sharing() {

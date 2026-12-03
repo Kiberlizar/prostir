@@ -1,5 +1,16 @@
 // Every unsafe block says why it is sound.
 #![deny(clippy::undocumented_unsafe_blocks)]
+// The Windows platform is a skeleton (`platform/windows`): its desktop, sound, local
+// API and sockets' watcher do nothing yet, so much of the core that only they reach
+// is unused there. Each part that lands on Windows makes more of it used; once all
+// have, this goes.
+#![cfg_attr(
+    windows,
+    allow(
+        dead_code,
+        reason = "the Windows platform is a skeleton that reaches little of the core yet"
+    )
+)]
 mod allow_input;
 mod api;
 mod brain;
@@ -815,7 +826,7 @@ fn serve(args: Args, why: Why, moved: bool) -> Result<i32> {
                 return full(&args, sockets, Origin::Watcher, None);
             }
             // systemd started it for what came: sorted first, light.
-            match wake::sort(&sockets)? {
+            match platform::watcher::sort(&sockets)? {
                 Some(sorted) => {
                     platform::import_session_environment();
                     sockets.first = sorted.first;
@@ -860,7 +871,8 @@ fn serve(args: Args, why: Why, moved: bool) -> Result<i32> {
             if !args.no_adb {
                 platform::keep_adb_reverse(sockets.port());
             }
-            let code = wake::watch(sockets, wake::Start::this_program()?, args.open_settings);
+            let code =
+                platform::watcher::watch(sockets, wake::Start::this_program()?, args.open_settings);
             // Nothing listens on the port any more.
             platform::drop_adb_reverse();
             code
@@ -989,7 +1001,7 @@ fn full_with(
     // A signal from here on quits the usual way, putting everything back.
     {
         let (quit, window) = (events.clone(), events.clone());
-        platform::quit_on_signals(
+        platform::on_quit_request(
             move |_| {
                 quit.send(Event::Quit);
             },

@@ -2,12 +2,16 @@
 //! `io.github.prostir_app.Prostir.Settings` on the session bus, and a second start
 //! asks the first one to come forward (`Present`) and quits. The service also sees the
 //! window by this name (it keeps the service running while the window is open).
+//! [`Presented`] is the window's side, the same on every system; claiming the name
+//! is the session bus's (Linux).
 
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex};
 
 use eframe::egui;
+#[cfg(unix)]
 use zbus::blocking::Connection;
+#[cfg(unix)]
 use zbus::fdo::{RequestNameFlags, RequestNameReply};
 
 pub const NAME: &str = "io.github.prostir_app.Prostir.Settings";
@@ -42,6 +46,7 @@ impl Presented {
         self.token.lock().unwrap().take()
     }
 
+    #[cfg_attr(not(unix), allow(dead_code, reason = "asked over the session bus"))]
     fn ask(&self, token: &str) {
         *self.token.lock().unwrap() = (!token.is_empty()).then(|| token.to_owned());
         self.asked.store(true, Ordering::Relaxed);
@@ -51,10 +56,12 @@ impl Presented {
     }
 }
 
+#[cfg(unix)]
 struct Window {
     presented: Presented,
 }
 
+#[cfg(unix)]
 #[zbus::interface(name = "io.github.prostir_app.Prostir.Settings1")]
 impl Window {
     /// Brings the window forward. `activation_token`: the XDG activation token the
@@ -73,6 +80,7 @@ pub enum Start {
 }
 
 /// Claims `name`, or hands over to the window that has it.
+#[cfg(unix)]
 pub fn claim(conn: &Connection, name: &str) -> zbus::Result<Start> {
     let presented = Presented::default();
     // The object first, so a window found by its name always answers.
@@ -97,7 +105,7 @@ pub fn claim(conn: &Connection, name: &str) -> zbus::Result<Start> {
     }
 }
 
-#[cfg(test)]
+#[cfg(all(test, unix))]
 mod tests {
     use super::*;
 
