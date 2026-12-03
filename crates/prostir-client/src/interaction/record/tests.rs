@@ -1272,7 +1272,7 @@ fn a_resting_hand_shows_its_ray_faded() {
 
 /// The keyboard window raised to a standing desk, just below the hands (palms 30 cm
 /// below the eyes, too high to rest by that alone): over it the hands rest; with the
-/// window not shown (gone from the stage) they point, and the mouse goes.
+/// window turned off (its place kept) they point, and the mouse goes.
 #[test]
 fn the_rest_over_the_keyboard_window_is_only_where_it_shows() {
     let palms = ON_KEYS.map(|p| Vec3::new(p.x, HEAD.y - 0.3, p.z));
@@ -1282,16 +1282,13 @@ fn the_rest_over_the_keyboard_window_is_only_where_it_shows() {
     let play = |shown: bool| {
         play_with(&s, |i, _, stage| {
             if i == 0 {
-                if shown {
-                    let k = stage
-                        .pieces
-                        .iter_mut()
-                        .find(|p| p.thing == Thing::Keyboard)
-                        .expect("the keyboard window");
-                    k.place.position.y = HEAD.y - 0.4;
-                } else {
-                    stage.pieces.retain(|p| p.thing != Thing::Keyboard);
-                }
+                let k = stage
+                    .pieces
+                    .iter_mut()
+                    .find(|p| p.thing == Thing::Keyboard)
+                    .expect("the keyboard window");
+                k.place.position.y = HEAD.y - 0.4;
+                stage.keyboard_hidden = !shown;
             }
         })
     };
@@ -1344,6 +1341,44 @@ fn a_drag_crosses_onto_a_monitor_of_the_same_pc_only() {
     assert!(apart[up].contains("display 1"), "{text}");
     assert!(
         apart[..up].iter().all(|l| !l.contains("display 9")),
+        "{text}"
+    );
+}
+
+/// A pinch dragging from monitor 1 across to a window panel of the same PC: the
+/// pointer stays on monitor 1 and lets go there (a window panel shows one window, not
+/// a screen the mouse goes on to).
+#[test]
+fn a_drag_does_not_cross_onto_a_window_panel() {
+    let palm = Vec3::new(0.0, 1.3, -0.3);
+    let mut s = Script::new();
+    s.monitors(Take::Hold).pose(1, palm, Pose::Open);
+    s.ray_from(1, palm, monitor(1))
+        .frames(3)
+        .select(1, 1.0)
+        .frames(3);
+    for i in 1..=30 {
+        let aim = monitor(1).lerp(monitor(2), i as f32 / 30.0);
+        s.ray_from(1, palm, aim).frames(1);
+    }
+    s.frames(3).select(1, 0.0).frames(3);
+    let journal = play_with(&s, |i, _, stage| {
+        if i == 0 {
+            for p in &mut stage.pieces {
+                if p.thing == Thing::Display(display(2)) {
+                    p.window = true;
+                }
+            }
+        }
+    });
+    let text = journal.join("\n");
+    let up = journal
+        .iter()
+        .position(|l| l.contains("left up"))
+        .expect("let go");
+    assert!(journal[up].contains("display 1"), "{text}");
+    assert!(
+        journal[..up].iter().all(|l| !l.contains("display 2")),
         "{text}"
     );
 }
