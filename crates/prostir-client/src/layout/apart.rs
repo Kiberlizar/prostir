@@ -392,6 +392,12 @@ impl<K: Key> Apart<K> {
         self.allowed = pairs;
     }
 
+    /// So many pairs were looked at closely elsewhere, with an allowance of their own
+    /// (see `World::unbent`): counted with these, not against what the next step may.
+    pub fn counted(&mut self, pairs: usize) {
+        self.before = self.before.wrapping_add(pairs);
+    }
+
     /// How many pairs were ever looked at closely.
     #[cfg(test)]
     pub fn work(&self) -> usize {

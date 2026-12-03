@@ -323,3 +323,72 @@ fn all_together_grows_no_bow_into_another() {
         "{width}"
     );
 }
+
+/// "All together" on desks of as many displays as an arrangement may have
+/// (`MAX_DISPLAYS`, curved "Strong"), one made two and a half times as large: as laid
+/// out, and 2560x1440 ones stacked 12 cm behind each other, every other one half
+/// beside it, every pair near enough to be looked at, and each bow growing into those
+/// behind. Nothing else is put apart, so all a frame looks at closely is the
+/// check that no bow comes to cut (see `World::unbent`): no frame looks at more pairs
+/// than four steps may, and nothing comes to cut that did not. Stacked, that runs out
+/// of pairs before it knows the size to a millimetre: it stops short of what it does
+/// not know.
+#[test]
+fn all_together_on_the_largest_desk_takes_little_work() {
+    use prostir_proto::state::MAX_DISPLAYS;
+    const QHD: (u32, u32) = (2560, 1440);
+    let mixed: Vec<(u32, u32)> = (0..MAX_DISPLAYS).map(|i| SIZES[i % SIZES.len()]).collect();
+    for stacked in [false, true] {
+        let sizes = if stacked {
+            vec![QHD; MAX_DISPLAYS]
+        } else {
+            mixed.clone()
+        };
+        let mut desk = Trial::curved(&sizes, &SIZES, None, Curve::Strong);
+        if stacked {
+            let front = desk.sim.place(k(1));
+            for n in 2..=MAX_DISPLAYS as u32 {
+                let back = front.normal() * 0.12 * (n - 1) as f32;
+                let side = front.rotation * Vec3::X * front.width * 0.6 * (n % 2) as f32;
+                let p = Placement {
+                    position: front.position - back + side,
+                    ..front
+                };
+                desk.sim.world.placements.insert(k(n), p);
+            }
+            desk.sim.after(1000);
+        }
+        let before = desk.cutting();
+        let thing = Thing::Display(k(1));
+        let sim = &mut desk.sim;
+        (sim.s.magnet, sim.s.drag) = (false, Drag::All);
+        let from = sim.world.hold(thing, &sim.s).expect("taken");
+        sim.world.resize_start(k(1)).expect("resized");
+        let (head, mut most) = (sim.head.0, 0);
+        for i in 1..=20 {
+            let was = sim.world.apart.work();
+            let width = from.width * (1.0 + 1.5 * i as f32 / 20.0);
+            sim.world.resize(&sim.s, width, head);
+            let p = sim.world.place(thing).expect("held");
+            sim.world.drag(&sim.s, thing, p, head);
+            let work = sim.world.apart.work() - was;
+            assert!(
+                work <= 4 * STEP_WORK,
+                "stacked {stacked}: frame {i}: {work}"
+            );
+            most = most.max(work);
+        }
+        let grown = sim.place(k(1)).width / from.width;
+        sim.world.resize_end();
+        sim.world.let_go(thing, &sim.s, sim.now);
+        sim.after(1000);
+        let mut cut = desk.cutting();
+        cut.retain(|c| !before.contains(c));
+        eprintln!("stacked {stacked}: the most in a frame: {most} pairs; x{grown}");
+        assert_eq!(cut, [], "stacked {stacked}: x{grown}");
+        assert!(grown > 1.0, "stacked {stacked}: it grows");
+        if stacked {
+            assert!(most > 3 * STEP_WORK, "stacked: {most}: every pair near");
+        }
+    }
+}
