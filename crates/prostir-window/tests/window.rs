@@ -884,6 +884,46 @@ fn the_window_quits_prostir() {
     assert!(h.query_by_label("Вийти з Prostir").is_none());
 }
 
+/// Prostir quitting (the tray's "Quit", the desktop session ending) closes the window,
+/// without the note that Prostir goes on.
+#[test]
+fn prostir_quitting_closes_the_window() {
+    use egui_kittest::Harness;
+    use prostir_window::App;
+    use prostir_window::app::CloseNote;
+    use prostir_window::instance::Presented;
+    use std::sync::{Arc, Mutex};
+    let said: Arc<Mutex<Vec<String>>> = Arc::default();
+    let told = said.clone();
+    let presented = Presented::default();
+    let (mut h, _) = window(
+        Mock::connected(),
+        Setup {
+            presented: Some(presented.clone()),
+            close_note: Some(CloseNote {
+                shown: std::env::temp_dir().join("prostir-no-such-dir/window-closed-note"),
+                notify: Box::new(move |summary, _| {
+                    told.lock().unwrap().push(summary.to_owned());
+                    true
+                }),
+            }),
+            ..Setup::default()
+        },
+    );
+    let closes = |h: &Harness<'static, App>| {
+        h.output().viewport_output[&egui::ViewportId::ROOT]
+            .commands
+            .contains(&egui::ViewportCommand::Close)
+    };
+    h.step();
+    assert!(!closes(&h), "open while Prostir runs");
+    presented.close();
+    h.step();
+    assert!(closes(&h));
+    h.state_mut().window_closes();
+    assert!(said.lock().unwrap().is_empty(), "no note: Prostir quit");
+}
+
 /// The first time the window closes while Prostir runs, a note says it goes on in the
 /// tray and how to open the window again; never again after that.
 #[test]

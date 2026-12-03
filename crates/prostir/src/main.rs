@@ -146,6 +146,8 @@ struct Brain {
     shots: local::Shots,
     /// The person asked Prostir to quit (the tray, the local API), not a signal.
     quit_asked: bool,
+    /// A signal asked Prostir to quit (the desktop session ending, `kill`).
+    quit_signaled: bool,
     /// Connections whose session opens once the desktop's worker connected.
     waiting_desk: Vec<Accepted>,
     /// The desktop did not respond for too long: the program ends with an error.
@@ -173,9 +175,10 @@ impl Brain {
     /// outside, until nothing needs it), then ends every session with a goodbye and
     /// puts everything back. Whether the program is to end at once with an error (the
     /// desktop did not respond), or without waiting for anything more (the desktop's
-    /// worker did not finish putting everything back): its exit code then; and
-    /// whether the person asked Prostir to quit.
-    fn run(mut self, events: &Receiver<Event>) -> (Option<i32>, bool) {
+    /// worker did not finish putting everything back): its exit code then; whether
+    /// the person asked Prostir to quit; and whether it quits for good (see
+    /// [`quits_for_good`]).
+    fn run(mut self, events: &Receiver<Event>) -> (Option<i32>, bool, bool) {
         loop {
             let next = brain::earliest([
                 self.phase.due(),
@@ -255,7 +258,8 @@ impl Brain {
             }
         }
         let asked = self.quit_asked;
-        (self.shut_down(events), asked)
+        let for_good = quits_for_good(asked, self.quit_signaled, self.desk_gave_up);
+        (self.shut_down(events), asked, for_good)
     }
 
     /// Whether the desktop's worker or the sound thread still has work: a session
@@ -386,7 +390,10 @@ impl Brain {
                     d.fresh_picture(id);
                 }
             }
-            Event::Quit => self.quit = true,
+            Event::Quit => {
+                self.quit = true;
+                self.quit_signaled = true;
+            }
         }
     }
 
@@ -611,6 +618,16 @@ impl Brain {
         }
         None
     }
+}
+
+/// Whether the control loop ended because Prostir quits for good: the person asked
+/// (`asked`), or a signal did (`signaled`: the desktop session ending), and not because
+/// the desktop stopped responding (`desk_gave_up`: it ends with an error, to be started
+/// again). Only then does the settings window go with it: a Prostir that leaves when
+/// idle, gives up on the desktop or cannot listen any more is started again, and the
+/// window waits for it.
+fn quits_for_good(asked: bool, signaled: bool, desk_gave_up: bool) -> bool {
+    (asked || signaled) && !desk_gave_up
 }
 
 /// When the headset of `session`, off the head, counts as gone: after the grace of
@@ -1123,6 +1140,7 @@ fn full_with(
         code_reply: None,
         shots: local::Shots::default(),
         quit_asked: false,
+        quit_signaled: false,
         waiting_desk: Vec::new(),
         desk_gave_up: false,
         desk_unusable: None,
@@ -1151,9 +1169,9 @@ fn full_with(
     {
         warn!("{e}");
     }
-    let (end_now, quit_asked) = brain.run(&received);
+    let (end_now, quit_asked, for_good) = brain.run(&received);
     if let Some(api) = api {
-        api.finish();
+        api.finish(for_good);
     }
     // Nothing listens on the port any more, but where systemd's socket keeps waiting
     // for the headset (it wakes this program again); under the watcher, the watcher
@@ -1212,6 +1230,21 @@ mod tests {
             on(true, false, false),
             "Hyprland: its config, and the notification"
         );
+    }
+
+    /// The settings window goes only with a Prostir that quits for good: asked to, or
+    /// by a signal (the session ending); not one that gave up on the desktop or could
+    /// not listen any more, which is started again.
+    #[test]
+    fn only_quitting_for_good_closes_the_window() {
+        use super::quits_for_good as for_good;
+        // (asked, signaled, desk gave up)
+        assert!(for_good(true, false, false), "the tray's Quit, ctl quit");
+        assert!(for_good(false, true, false), "a signal: the session ends");
+        assert!(!for_good(false, false, true), "gave up on the desktop");
+        assert!(!for_good(false, true, true), "gave up, then a signal");
+        assert!(!for_good(true, false, true), "gave up, then asked");
+        assert!(!for_good(false, false, false), "idle, or cannot listen");
     }
 
     /// `-v` and `--version` from every way in; `-m` stays the monitor.

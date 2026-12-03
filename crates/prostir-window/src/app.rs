@@ -747,6 +747,12 @@ impl App {
             ctx.send_viewport_cmd(egui::ViewportCommand::Minimized(false));
             ctx.send_viewport_cmd(egui::ViewportCommand::Focus);
         }
+        // Prostir quits (the tray's "Quit", the desktop session ending): the window
+        // goes with it, without the note that Prostir goes on.
+        if self.quitting.is_none() && self.presented.as_ref().is_some_and(Presented::closing) {
+            self.quitting = Some(now);
+            ctx.send_viewport_cmd(egui::ViewportCommand::Close);
+        }
         self.prepare_look(&ctx, now);
         // The theme file is looked at once a second, and countdowns tick.
         ctx.request_repaint_after(std::time::Duration::from_secs(1));

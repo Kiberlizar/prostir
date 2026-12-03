@@ -60,9 +60,14 @@ pub struct Service {
 impl Service {
     /// Leaves the bus once every reply given so far went out (`quit` is answered
     /// too), a second at most; requests from now on are told Prostir is quitting.
-    pub fn finish(self) {
+    /// `for_good`: Prostir quits (not to be started again), and the settings window is
+    /// asked to close with it.
+    pub fn finish(self, for_good: bool) {
         let shared = &self.shared;
         shared.quitting.store(true, Ordering::Release);
+        if for_good && let Some(bus) = shared.bus() {
+            close_the_window(&bus);
+        }
         let (tx, rx) = std::sync::mpsc::channel();
         shared.outlet.send(Note::Answer(Box::new(move |_| {
             let _ = tx.send(());
@@ -94,6 +99,26 @@ impl Service {
         if shutdown.is_ok() {
             let _ = closed.recv_timeout(left.max(Duration::from_millis(100)));
         }
+    }
+}
+
+/// Asks the settings window to close (`Close`), Prostir quitting: with the tray's
+/// "Quit", or with the desktop session (Sway quits, say), where the window would stay
+/// on a desktop of its own otherwise. No reply is waited for, and nothing is started
+/// for it. A Prostir that ended without quitting (a crash) leaves the window open,
+/// which says so and can start it again.
+fn close_the_window(bus: &Connection) {
+    use prostir_window::instance::{INTERFACE, PATH};
+    use zbus::message::{Flags, Message};
+    let sent = Message::method_call(PATH, "Close")
+        .and_then(|m| m.destination(api::SETTINGS_NAME))
+        .and_then(|m| m.interface(INTERFACE))
+        .and_then(|m| m.with_flags(Flags::NoReplyExpected))
+        .and_then(|m| m.with_flags(Flags::NoAutoStart))
+        .and_then(|m| m.build(&()))
+        .and_then(|m| bus.send(&m));
+    if let Err(e) = sent {
+        debug!("the settings window was not asked to close: {e}");
     }
 }
 
@@ -896,5 +921,75 @@ impl CtlClient for Client {
             }
         }
         Ok(())
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use std::process::{Child, Command, Stdio};
+
+    use super::*;
+
+    /// A session bus of the test's own, ended with it.
+    struct Bus {
+        daemon: Child,
+        address: String,
+    }
+
+    impl Drop for Bus {
+        fn drop(&mut self) {
+            let _ = self.daemon.kill();
+            let _ = self.daemon.wait();
+        }
+    }
+
+    impl Bus {
+        fn start() -> Option<Self> {
+            let mut daemon = Command::new("dbus-daemon")
+                .args(["--session", "--nofork", "--print-address"])
+                .stdout(Stdio::piped())
+                .stderr(Stdio::null())
+                .spawn()
+                .map_err(|e| eprintln!("skipped: no dbus-daemon ({e})"))
+                .ok()?;
+            let mut line = String::new();
+            std::io::BufRead::read_line(
+                &mut std::io::BufReader::new(daemon.stdout.take().unwrap()),
+                &mut line,
+            )
+            .ok()?;
+            Some(Self {
+                daemon,
+                address: line.trim().to_owned(),
+            })
+        }
+
+        fn connect(&self) -> Connection {
+            zbus::blocking::connection::Builder::address(self.address.as_str())
+                .unwrap()
+                .build()
+                .unwrap()
+        }
+    }
+
+    /// Prostir quitting closes the settings window (the window's own side of the bus),
+    /// and quitting with no window on the bus is no error.
+    #[test]
+    fn quitting_closes_the_settings_window() {
+        use prostir_window::instance::{NAME, Start, claim};
+        let Some(bus) = Bus::start() else {
+            return;
+        };
+        let service = bus.connect();
+        close_the_window(&service);
+        let window = bus.connect();
+        let Ok(Start::First(presented)) = claim(&window, NAME) else {
+            panic!("the window owns its name");
+        };
+        assert_eq!(NAME, api::SETTINGS_NAME);
+        let closed = presented.when_closed();
+        close_the_window(&service);
+        assert!(closed.recv_timeout(Duration::from_secs(5)).is_ok());
+        assert!(presented.closing());
     }
 }

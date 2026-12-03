@@ -353,8 +353,9 @@ pub trait Windows {
     /// Moves window `w` to `output`; `fill`: full screen there (a window panel).
     fn move_to(&mut self, w: &ActiveWindow, output: &OutputKey, fill: bool) -> Result<()>;
 
-    /// Puts window `w` back on `output` as an ordinary window (out of full screen): a
-    /// window panel being closed.
+    /// Puts window `w` back on `output` as it was when taken (out of the panel's full
+    /// screen, and full screen again where `w.fullscreen`): a window panel being
+    /// closed.
     fn put_back(&mut self, w: &ActiveWindow, output: &OutputKey) -> Result<()>;
 
     /// Stops watching the window of panel `output`.
@@ -973,6 +974,13 @@ pub struct ActiveWindow {
     pub scale: f64,
     /// The output it is on, when the desktop says.
     pub output: Option<OutputKey>,
+    /// It fills its output (as a video player does): a window panel gives it back so.
+    /// False where the desktop does not say.
+    #[cfg_attr(
+        feature = "fake-desktop",
+        expect(dead_code, reason = "the fake desktop has no windows")
+    )]
+    pub fullscreen: bool,
 }
 
 /// What a Windows desktop would report, built here so the contract keeps room for it:

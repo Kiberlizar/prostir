@@ -47,6 +47,30 @@ impl eframe::App for Timed {
     }
 }
 
+/// How long a window asked to close has to close by itself before its process ends.
+#[cfg(unix)]
+const CLOSE_GRACE: std::time::Duration = std::time::Duration::from_secs(3);
+
+/// Ends the process once the window was asked to close and has not closed within
+/// [`CLOSE_GRACE`]: a window the desktop does not draw (hidden, on another workspace)
+/// may never get the frame that closes it. Asleep until then.
+#[cfg(unix)]
+fn end_when_closed(p: &instance::Presented) {
+    let closed = p.when_closed();
+    let watching = std::thread::Builder::new()
+        .name("window-close".into())
+        .spawn(move || {
+            if closed.recv().is_ok() {
+                std::thread::sleep(CLOSE_GRACE);
+                log::info!("asked to close and still open: ending");
+                std::process::exit(0);
+            }
+        });
+    if let Err(e) = watching {
+        log::warn!("the window cannot be closed by Prostir when hidden: {e}");
+    }
+}
+
 /// Shows the settings window until it closes; `mock`: on a made-up PC. A second
 /// window brings the first one forward and returns at once.
 pub fn run(mock: bool) -> eframe::Result {
@@ -74,6 +98,7 @@ pub fn run(mock: bool) -> eframe::Result {
                     return Ok(());
                 }
                 Ok(Start::First(p)) => {
+                    end_when_closed(&p);
                     presented = Some(p);
                     break;
                 }

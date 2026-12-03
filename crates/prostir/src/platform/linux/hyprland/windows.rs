@@ -43,11 +43,11 @@ impl Windows for HyprWindows {
     }
 
     fn move_to(&mut self, w: &ActiveWindow, output: &OutputKey, fill: bool) -> Result<()> {
-        move_window(&mut self.dispatch, w, output.as_str(), fill)
+        move_window(&mut |c| self.dispatch.send(c), w, output.as_str(), fill)
     }
 
     fn put_back(&mut self, w: &ActiveWindow, output: &OutputKey) -> Result<()> {
-        put_window_back(&mut self.dispatch, w, output.as_str())
+        put_window_back(&mut |c| self.dispatch.send(c), w, output.as_str())
     }
 
     /// Hyprland is asked directly which panels have no window left.
@@ -83,18 +83,22 @@ impl WindowList for HyprWindowList {
 
 fn active_window() -> Option<ActiveWindow> {
     let json = request("j/activewindow").ok()?;
-    let v: Value = serde_json::from_str(&json).ok()?;
+    active_of(&serde_json::from_str(&json).ok()?, &monitors())
+}
+
+/// The active window as `j/activewindow` says it, on one of `monitors` (id, name,
+/// scale).
+fn active_of(v: &Value, monitors: &[(i64, String, f64)]) -> Option<ActiveWindow> {
     let size = v.get("size")?.as_array()?;
     let monitor = v.get("monitor").and_then(Value::as_i64);
-    let on = monitors()
-        .into_iter()
-        .find(|(id, _, _)| Some(*id) == monitor);
+    let on = monitors.iter().find(|(id, _, _)| Some(*id) == monitor);
     Some(ActiveWindow {
         id: v.get("address")?.as_str()?.to_owned(),
         width: size.first()?.as_i64()? as i32,
         height: size.get(1)?.as_i64()? as i32,
-        scale: on.as_ref().map_or(1.0, |m| m.2),
-        output: on.map(|m| OutputKey::new(m.1)),
+        scale: on.map_or(1.0, |m| m.2),
+        output: on.map(|m| OutputKey::new(m.1.clone())),
+        fullscreen: fullscreen(v.get("fullscreen")),
     })
 }
 
@@ -169,24 +173,39 @@ fn fullscreen(v: Option<&Value>) -> bool {
     }
 }
 
-/// Moves window `w` to `output`; `fill`: full screen there (a window panel).
-fn move_window(d: &mut Dispatcher, w: &ActiveWindow, output: &str, fill: bool) -> Result<()> {
-    // Focus it first: the dispatchers act on the active window.
-    d.send(&Cmd::Focus(&w.id));
-    if !d.send(&Cmd::MoveWindow(output)) {
-        bail!("Hyprland did not move the window");
-    }
-    if fill {
-        d.send(&Cmd::Fullscreen);
+/// Sends one dispatcher call ([`Dispatcher::send`]): whether Hyprland took it.
+type Send<'s> = dyn FnMut(&Cmd<'_>) -> bool + 's;
+
+/// Focuses window `w`: the dispatchers act on the active window. An error where
+/// Hyprland refused (the window is gone), so no other window is moved instead.
+fn focus(send: &mut Send<'_>, w: &ActiveWindow) -> Result<()> {
+    if !send(&Cmd::Focus(&w.id)) {
+        bail!("Hyprland did not focus the window (closed?)");
     }
     Ok(())
 }
 
-/// Puts window `w` back on `output` as an ordinary window (out of full screen).
-fn put_window_back(d: &mut Dispatcher, w: &ActiveWindow, output: &str) -> Result<()> {
-    d.send(&Cmd::Focus(&w.id));
-    d.send(&Cmd::ExitFullscreen);
-    move_window(d, w, output, false)
+/// Moves window `w` to `output`; `fill`: full screen there (a window panel).
+fn move_window(send: &mut Send<'_>, w: &ActiveWindow, output: &str, fill: bool) -> Result<()> {
+    focus(send, w)?;
+    if !send(&Cmd::MoveWindow(output)) {
+        bail!("Hyprland did not move the window");
+    }
+    if fill {
+        // `fullscreen` toggles: out first, so a window that was full screen already
+        // ends full screen too.
+        send(&Cmd::ExitFullscreen);
+        send(&Cmd::Fullscreen);
+    }
+    Ok(())
+}
+
+/// Puts window `w` back on `output` as it was when taken: an ordinary window, or full
+/// screen where `w.fullscreen`.
+fn put_window_back(send: &mut Send<'_>, w: &ActiveWindow, output: &str) -> Result<()> {
+    focus(send, w)?;
+    send(&Cmd::ExitFullscreen);
+    move_window(send, w, output, w.fullscreen)
 }
 
 /// Panel outputs (of `panels`) with no window left on them.
@@ -468,6 +487,105 @@ mod tests {
 
     fn sig(name: &str) -> Option<OsString> {
         Some(name.into())
+    }
+
+    /// A window taken into a panel full screen goes back full screen; an ordinary one
+    /// goes back ordinary. Filling a panel takes it out of full screen first, since
+    /// `fullscreen` toggles.
+    #[test]
+    fn a_window_goes_back_as_it_was_taken() {
+        let window = |fullscreen| ActiveWindow {
+            id: "0xab".into(),
+            width: 800,
+            height: 600,
+            scale: 1.0,
+            output: Some(OutputKey::new("DP-1")),
+            fullscreen,
+        };
+        let sent = |act: &dyn Fn(&mut Send<'_>) -> Result<()>| {
+            let mut fake = Fake::new(Dialect::Classic);
+            let mut d = Dispatcher::new();
+            act(&mut |c| d.send_with(sig("a"), c, &mut |s| fake.ask(s))).unwrap();
+            // Only what Hyprland took: the first request of a dialect is refused once.
+            fake.seen
+                .into_iter()
+                .filter(|c| !c.starts_with("dispatch hl."))
+                .map(|c| c.trim_start_matches("dispatch ").to_owned())
+                .collect::<Vec<_>>()
+        };
+        assert_eq!(
+            sent(&|s| put_window_back(s, &window(true), "DP-1")),
+            [
+                "focuswindow address:0xab",
+                "fullscreenstate 0 0",
+                "focuswindow address:0xab",
+                "movewindow mon:DP-1",
+                "fullscreenstate 0 0",
+                "fullscreen 0",
+            ]
+        );
+        assert_eq!(
+            sent(&|s| put_window_back(s, &window(false), "DP-1")),
+            [
+                "focuswindow address:0xab",
+                "fullscreenstate 0 0",
+                "focuswindow address:0xab",
+                "movewindow mon:DP-1",
+            ]
+        );
+        assert_eq!(
+            sent(&|s| move_window(s, &window(true), "HEADLESS-2", true)),
+            [
+                "focuswindow address:0xab",
+                "movewindow mon:HEADLESS-2",
+                "fullscreenstate 0 0",
+                "fullscreen 0",
+            ]
+        );
+    }
+
+    /// A window that is gone (Hyprland refuses to focus it) is not put back: whatever
+    /// window is active stays where it is.
+    #[test]
+    fn a_window_that_is_gone_is_not_put_back() {
+        let w = ActiveWindow {
+            id: "0xgone".into(),
+            width: 800,
+            height: 600,
+            scale: 1.0,
+            output: Some(OutputKey::new("DP-1")),
+            fullscreen: true,
+        };
+        let mut seen = Vec::new();
+        let mut d = Dispatcher::new();
+        let mut hyprland = |c: &str| {
+            seen.push(c.to_owned());
+            Ok(if c.contains("focus") {
+                "No such window"
+            } else {
+                "ok"
+            }
+            .to_owned())
+        };
+        let mut send = |c: &Cmd<'_>| d.send_with(sig("a"), c, &mut hyprland);
+        assert!(put_window_back(&mut send, &w, "DP-1").is_err());
+        assert!(move_window(&mut send, &w, "HEADLESS-2", true).is_err());
+        assert!(seen.iter().all(|c| c.contains("focus")), "{seen:?}");
+    }
+
+    #[test]
+    fn the_active_window_says_whether_it_is_full_screen() {
+        let active = |json: &str| {
+            active_of(&serde_json::from_str(json).unwrap(), &monitors_of_test()).unwrap()
+        };
+        let w = active(r#"{"address":"0xab","size":[800,600],"monitor":1,"fullscreen":2}"#);
+        assert!(w.fullscreen);
+        assert_eq!(w.output.unwrap().as_str(), "HDMI-A-1");
+        assert!(
+            !active(r#"{"address":"0xab","size":[800,600],"monitor":0,"fullscreen":1}"#).fullscreen
+        );
+        assert!(!active(r#"{"address":"0xab","size":[800,600],"monitor":0}"#).fullscreen);
+        assert!(active_of(&serde_json::from_str("{}").unwrap(), &monitors_of_test()).is_none());
     }
 
     #[test]
