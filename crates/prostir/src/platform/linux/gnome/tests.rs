@@ -473,6 +473,162 @@ fn the_panels_stop_ends_it() {
     assert!(g.make(&spec(2, 1920, 1080, 100)).is_err());
 }
 
+/// The panel's Stop: a monitor asked for while why the streams closed is not known
+/// yet waits until it is, then is refused as stopped; no session is started (it
+/// would not close with the others, and the Stop would look like each stream's end
+/// alone).
+#[test]
+fn a_monitor_asked_for_during_the_stop_waits_and_is_refused() {
+    let mutter = FakeMutter::new();
+    let mut g = gnome(&mutter);
+    let out = g.make(&spec(1, 1920, 1080, 100)).unwrap();
+    mutter.close_all();
+    let asked = Instant::now();
+    let Err(refused) = g.make(&spec(2, 1920, 1080, 100)) else {
+        panic!("made during the Stop");
+    };
+    assert!(asked.elapsed() >= LOCK_WITHIN - LOOK_EVERY * 2);
+    assert!(format!("{refused:#}").contains("stopped"), "{refused:#}");
+    assert!(g.stopped_on_pc(), "told apart before answering");
+    assert!(g.show(&OutputKey::new("DP-1")).is_err());
+    assert!(
+        mutter.sessions.lock().unwrap().is_empty(),
+        "no session started"
+    );
+    assert_eq!(out.health(), OutputHealth::Closed);
+}
+
+/// A shown display unplugged: a monitor asked for meanwhile waits until that is
+/// told apart from the panel's Stop, then is made (a short wait, no failure).
+#[test]
+fn a_monitor_asked_for_after_an_unplug_waits_and_is_made() {
+    let mutter = FakeMutter::new();
+    let mut g = gnome(&mutter);
+    let out = g.make(&spec(1, 1920, 1080, 100)).unwrap();
+    let shown = g.show(&OutputKey::new("DP-1")).unwrap();
+    mutter.unplug("DP-1");
+    let asked = Instant::now();
+    let made = g.make(&spec(2, 1920, 1080, 100)).unwrap();
+    assert!(asked.elapsed() >= LOCK_WITHIN - LOOK_EVERY * 2);
+    assert!(!g.stopped_on_pc());
+    assert_eq!(shown.health(), OutputHealth::Closed);
+    assert_eq!(out.health(), OutputHealth::Live);
+    assert_eq!(made.health(), OutputHealth::Live);
+}
+
+/// A display shown with the pointer apart wants a second stream: asked for while a
+/// closing is told apart, it waits (the output paused, the stream not made), and is
+/// fed once that is over.
+#[test]
+fn a_second_stream_waits_while_a_closing_is_told_apart() {
+    let mutter = FakeMutter::new();
+    let g = gnome(&mutter);
+    let cast = mutter.record_monitor("DP-1", CursorMode::Embedded).unwrap();
+    let mut out = GnomeOutput::new(
+        OutputKey::new("DP-1"),
+        Made::Display,
+        cast,
+        "DP-1".into(),
+        &g,
+    );
+    // Another stream of ours closed a moment ago, why not known yet.
+    mutter.events.ours("/s/other", None);
+    mutter.events.session_closed("/s/other");
+    out.set_cursor_apart(true);
+    let sessions = mutter.sessions.lock().unwrap().len();
+    {
+        let mut live = out.live.borrow_mut();
+        out.feed(&mut live).unwrap();
+        assert!(live.other_due && live.other.is_none());
+    }
+    assert_eq!(out.source().cursor, Cursor::Separate);
+    assert!(matches!(
+        out.health(),
+        OutputHealth::Paused { error, .. } if error == prostir_proto::state::ErrorCode::OTHER
+    ));
+    assert_eq!(mutter.sessions.lock().unwrap().len(), sessions);
+    mutter.events.age_closings();
+    assert_eq!(out.health(), OutputHealth::Live);
+    assert!(!out.live.borrow().other_due, "fed once it is over");
+    assert!(!g.stopped_on_pc());
+}
+
+/// After the lock screen, a display not yet shown again waits while the panel's
+/// Stop closes the others: shown again meanwhile, its session would make the Stop
+/// look like their end alone.
+#[test]
+fn an_output_lost_to_the_lock_waits_while_a_closing_is_told_apart() {
+    let mutter = FakeMutter::new();
+    let mut g = gnome(&mutter);
+    let out = g.make(&spec(1, 1920, 1080, 100)).unwrap();
+    let shown = g.show(&OutputKey::new("DP-1")).unwrap();
+    mutter.locked.store(true, Ordering::Relaxed);
+    mutter.events.set_locked(true);
+    mutter.close_all();
+    assert!(matches!(out.health(), OutputHealth::Paused { .. }));
+    assert!(matches!(shown.health(), OutputHealth::Paused { .. }));
+    mutter.locked.store(false, Ordering::Relaxed);
+    mutter.events.set_locked(false);
+    assert_eq!(out.health(), OutputHealth::Live);
+    // The person stops it before the display is shown again.
+    mutter.close_all();
+    assert!(matches!(shown.health(), OutputHealth::Paused { .. }));
+    assert!(
+        mutter.sessions.lock().unwrap().is_empty(),
+        "not shown again"
+    );
+    mutter.events.age_closings();
+    assert_eq!(out.health(), OutputHealth::Closed);
+    assert!(g.stopped_on_pc());
+    assert_eq!(shown.health(), OutputHealth::Closed);
+}
+
+/// A monitor of ours as `make` makes it, its stream's end at hand.
+fn monitor(g: &Gnome, number: u32) -> (GnomeOutput, StreamEnd) {
+    let key = OutputKey::new(format!("Prostir-{number}"));
+    let made = Made::Monitor {
+        w: 1920,
+        h: 1080,
+        scale: 100,
+    };
+    let (cast, connector) = make_monitor(&*g.mutter, &g.book, made, &key).unwrap();
+    let out = GnomeOutput::new(key, made, cast, connector, g);
+    let end = StreamEnd::default();
+    out.live.borrow_mut().end = end.clone();
+    (out, end)
+}
+
+/// Its stream ended (its encoder broke as the source's) before Mutter said it closed
+/// the session: the output is paused, not made anew, until why is known; the panel's
+/// Stop then ends it.
+#[test]
+fn a_stream_ended_before_mutter_says_why_waits() {
+    let mutter = FakeMutter::new();
+    let g = gnome(&mutter);
+    let (out, end) = monitor(&g, 1);
+    end.set(Some(Instant::now()));
+    assert!(matches!(
+        out.health(),
+        OutputHealth::Paused { error, .. } if error == prostir_proto::state::ErrorCode::OTHER
+    ));
+    mutter.close_all();
+    assert!(matches!(out.health(), OutputHealth::Paused { .. }));
+    mutter.events.age_closings();
+    assert_eq!(out.health(), OutputHealth::Closed);
+    assert!(g.stopped_on_pc());
+}
+
+/// Its stream ended with no word from Mutter a while after: it goes on (its encoder
+/// starts over on the stream).
+#[test]
+fn a_stream_ended_without_mutters_word_goes_on() {
+    let mutter = FakeMutter::new();
+    let g = gnome(&mutter);
+    let (out, end) = monitor(&g, 1);
+    end.set(Some(Instant::now() - LOCK_WITHIN));
+    assert_eq!(out.health(), OutputHealth::Live);
+}
+
 /// A display of the PC unplugged while shown: Mutter closes its session alone. Its
 /// output ends; nothing else does.
 #[test]
@@ -498,6 +654,27 @@ fn the_only_display_unplugged_is_no_stop() {
     let shown = g.show(&OutputKey::new("DP-1")).unwrap();
     mutter.unplug("DP-1");
     mutter.events.age_closings();
+    assert_eq!(shown.health(), OutputHealth::Closed);
+    assert!(!g.stopped_on_pc());
+}
+
+/// A display of the PC shown, unplugged while the screen is locked: once it is
+/// unlocked, its output is closed at once, not after the 30 s of trying again.
+#[test]
+fn a_display_unplugged_while_locked_closes_on_unlock() {
+    let mutter = FakeMutter::new();
+    let mut g = gnome(&mutter);
+    let shown = g.show(&OutputKey::new("DP-1")).unwrap();
+    mutter.locked.store(true, Ordering::Relaxed);
+    mutter.events.set_locked(true);
+    mutter.close_all();
+    assert!(matches!(
+        shown.health(),
+        OutputHealth::Paused { error, .. } if error == prostir_proto::state::ErrorCode::LOCKED
+    ));
+    mutter.unplug("DP-1");
+    mutter.locked.store(false, Ordering::Relaxed);
+    mutter.events.set_locked(false);
     assert_eq!(shown.health(), OutputHealth::Closed);
     assert!(!g.stopped_on_pc());
 }

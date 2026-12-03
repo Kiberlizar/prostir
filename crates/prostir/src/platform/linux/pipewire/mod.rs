@@ -33,8 +33,8 @@ pub mod pointer;
 use std::cell::RefCell;
 use std::os::fd::{AsRawFd, FromRawFd, OwnedFd};
 use std::rc::Rc;
-use std::sync::Arc;
 use std::sync::mpsc;
+use std::sync::{Arc, Mutex};
 use std::thread::JoinHandle;
 use std::time::{Duration, Instant};
 
@@ -177,11 +177,28 @@ impl Mail {
     }
 }
 
+/// When a feed's stream ended (it failed, or KWin ended it) and was not connected
+/// again since; shared with the feed's thread. GNOME holds an output whose stream
+/// ended until Mutter says why (see `gnome`).
+#[derive(Clone, Default)]
+pub struct StreamEnd(Arc<Mutex<Option<Instant>>>);
+
+impl StreamEnd {
+    pub fn at(&self) -> Option<Instant> {
+        *self.0.lock().unwrap()
+    }
+
+    pub fn set(&self, at: Option<Instant>) {
+        *self.0.lock().unwrap() = at;
+    }
+}
+
 /// A running feed of one KWin stream into one encoder.
 pub struct Feed {
     say: Mail,
     pause: Arc<Pause>,
     seen: Sightings,
+    end: StreamEnd,
     label: String,
     thread: Option<JoinHandle<()>>,
     /// Says when the thread ended.
@@ -208,6 +225,7 @@ impl Feed {
         let (started, first) = mpsc::channel();
         let (end, ended) = mpsc::channel();
         let seen = Sightings::default();
+        let stream_end = StreamEnd::default();
         {
             let say = say.clone();
             pause.tell(Some(Box::new(move || say.send(Say::Look))));
@@ -222,6 +240,7 @@ impl Feed {
                 say: say.clone(),
                 started,
                 seen: seen.clone(),
+                stream_end: stream_end.clone(),
                 cursor,
                 size,
             };
@@ -236,6 +255,7 @@ impl Feed {
             say,
             pause,
             seen,
+            end: stream_end,
             label: label.to_owned(),
             thread: Some(thread),
             ended,
@@ -257,6 +277,11 @@ impl Feed {
     #[cfg_attr(not(test), expect(dead_code, reason = "step 2 of the cursor layer"))]
     pub fn sightings(&self) -> Sightings {
         self.seen.clone()
+    }
+
+    /// When its stream ended, kept up to date by its thread.
+    pub fn end(&self) -> StreamEnd {
+        self.end.clone()
     }
 }
 
@@ -291,6 +316,7 @@ struct Setup {
     say: Mail,
     started: mpsc::Sender<Result<(), String>>,
     seen: Sightings,
+    stream_end: StreamEnd,
     cursor: Option<CursorTap>,
     size: Option<(u32, u32)>,
 }
@@ -320,6 +346,8 @@ struct State {
     leaving: bool,
     /// The stream failed or KWin ended it: nothing more goes to the encoder.
     over: bool,
+    /// When it did, for whoever started the feed.
+    end: StreamEnd,
 }
 
 type Shared = Rc<RefCell<State>>;
@@ -332,6 +360,7 @@ fn failed(state: &Shared, why: String) {
         return;
     }
     st.over = true;
+    st.end.set(Some(Instant::now()));
     st.pictures.forget();
     if let Some(started) = st.started.take() {
         let _ = started.send(Err(why));
@@ -367,6 +396,7 @@ fn connect(stream: &Stream, state: &Shared, node: u32) -> Result<(), String> {
         st.possible = possible;
         st.layout = None;
         st.over = false;
+        st.end.set(None);
     }
     let mut params: Vec<&Pod> = offers.iter().filter_map(|b| Pod::from_bytes(b)).collect();
     // As `pipewiresrc`: linked by the session manager, never again once lost, frames
@@ -588,6 +618,7 @@ fn run(setup: Setup, hear: mpsc::Receiver<Say>) {
         say: mail,
         started,
         seen,
+        stream_end,
         cursor,
         size,
     } = setup;
@@ -632,6 +663,7 @@ fn run(setup: Setup, hear: mpsc::Receiver<Say>) {
         paused: false,
         leaving: false,
         over: false,
+        end: stream_end,
     }));
     let listener = stream
         .add_local_listener_with_user_data(state.clone())
@@ -644,6 +676,7 @@ fn run(setup: Setup, hear: mpsc::Receiver<Say>) {
                     // closed; `pipewiresrc` said nothing on the bus either).
                     let mut st = state.borrow_mut();
                     st.over = true;
+                    st.end.set(Some(Instant::now()));
                     st.pictures.forget();
                     if let Some(started) = st.started.take() {
                         let _ = started.send(Err("stream disconnected".to_owned()));

@@ -40,7 +40,7 @@ use gstreamer_app::AppSrc;
 use log::{debug, info, warn};
 
 use super::pipewire::pointer::{CursorTap, SinkSlot};
-use super::pipewire::{Feed, KEEPALIVE_MS, input_for};
+use super::pipewire::{Feed, KEEPALIVE_MS, StreamEnd, input_for};
 use crate::encoder::{Encoder, Pause};
 use crate::errors::UserError;
 use crate::platform::{
@@ -50,7 +50,7 @@ use crate::platform::{
 };
 use bus::{Cast, CursorMode, Mutter};
 use config::{Changes, Layout, Monitor, State};
-use events::Closed;
+use events::{Closed, LOCK_WITHIN};
 
 /// Whether this session is GNOME's: Mutter's `ScreenCast` and `DisplayConfig` are on
 /// the session bus.
@@ -187,9 +187,16 @@ impl Gnome {
     }
 
     /// Whether the person stopped Prostir's streams, or the screen is locked: no new
-    /// monitor then.
+    /// monitor then. Mutter closed a stream of ours a moment ago, why is first told
+    /// apart (up to [`LOCK_WITHIN`]): a session started meanwhile would turn the
+    /// person's Stop into each stream's end alone.
     fn refuse_new(&self) -> Result<()> {
         let events = self.mutter.events();
+        let until = Instant::now() + LOCK_WITHIN;
+        while events.deciding() && !events.locked() && Instant::now() < until {
+            std::thread::sleep(LOOK_EVERY);
+        }
+        settle(&*self.mutter);
         if events.stopped() {
             bail!("the screen sharing was stopped on the PC");
         }
@@ -197,6 +204,22 @@ impl Gnome {
             return Err(anyhow!("the PC's screen is locked").context(UserError::Locked));
         }
         Ok(())
+    }
+}
+
+/// Whether Mutter still lists every display of `shown`.
+fn still_there(mutter: &dyn Mutter, shown: &[String]) -> bool {
+    mutter
+        .state()
+        .is_ok_and(|s| shown.iter().all(|c| s.monitor(c).is_some()))
+}
+
+/// Tells apart each closing heard whose moment is over (see [`events::Events::why_closed`]),
+/// so that the person's Stop is known before anything new is started.
+fn settle(mutter: &dyn Mutter) {
+    let events = mutter.events();
+    for path in events.closings() {
+        events.why_closed(&path, || mutter.locked_now(), |s| still_there(mutter, s));
     }
 }
 
@@ -586,6 +609,8 @@ struct Live {
     // Field order matters: the feed stops before the streams it reads go.
     /// Mutter's frames going into the current encoder.
     feed: Option<Feed>,
+    /// When the feed's stream ended (see [`GnomeOutput::health`]).
+    end: StreamEnd,
     /// The second stream, with the pointer the other way.
     other: Option<Cast>,
     /// The stream; none while it is lost to the lock screen.
@@ -598,12 +623,26 @@ struct Live {
     fed: Option<(AppSrc, Arc<Pause>)>,
     /// The next encoder is fed with the pointer apart.
     wants_apart: bool,
+    /// Not fed yet: its second stream waits until a closing is told apart.
+    other_due: bool,
     /// Lost to the lock screen since then; made again once it is unlocked.
     lost: Option<Instant>,
     /// When to try making it again.
     next_try: Instant,
     /// Its size and scale as Mutter listed them, at a count of changes of the displays.
     seen: (Option<u64>, Option<(u32, u32)>, Option<u16>),
+}
+
+impl Live {
+    fn fed(&mut self, feed: Feed) {
+        self.end = feed.end();
+        self.feed = Some(feed);
+    }
+
+    fn unfed(&mut self) {
+        self.feed = None;
+        self.end = StreamEnd::default();
+    }
 }
 
 impl GnomeOutput {
@@ -616,12 +655,14 @@ impl GnomeOutput {
             sink: gnome.cursor.sink.clone(),
             live: RefCell::new(Live {
                 feed: None,
+                end: StreamEnd::default(),
                 other: None,
                 node: cast.node,
                 cast: Some(cast),
                 connector,
                 fed: None,
                 wants_apart: false,
+                other_due: false,
                 lost: None,
                 next_try: Instant::now(),
                 seen: (None, None, None),
@@ -654,7 +695,24 @@ impl GnomeOutput {
     /// Feeds the encoder `live.fed` from its own stream where that has the pointer as
     /// wanted, else from a second stream of it that has (made if there is none yet).
     fn feed(&self, live: &mut Live) -> Result<()> {
-        live.feed = None;
+        live.unfed();
+        live.other_due = false;
+        let wanted = if live.wants_apart {
+            CursorMode::Metadata
+        } else {
+            CursorMode::Embedded
+        };
+        let own = self.own_mode();
+        // A second stream waits while a closing is told apart (see `refuse_new`):
+        // fed once it is over (see `health`).
+        if wanted != own && live.other.is_none() && self.mutter.events().deciding() {
+            debug!(
+                "{}: its second stream waits while a closing is told apart",
+                self.key
+            );
+            live.other_due = true;
+            return Ok(());
+        }
         let Some((appsrc, pause)) = live.fed.clone() else {
             return Ok(());
         };
@@ -679,12 +737,6 @@ impl GnomeOutput {
                 tap
             }
         };
-        let wanted = if live.wants_apart {
-            CursorMode::Metadata
-        } else {
-            CursorMode::Embedded
-        };
-        let own = self.own_mode();
         // Its own stream, at the size it was made (Mutter takes the size read).
         let own_feed = |live: &Live| {
             let size = match self.made {
@@ -697,7 +749,8 @@ impl GnomeOutput {
             if let Some(other) = live.other.take() {
                 self.mutter.stop(&other.session);
             }
-            live.feed = Some(own_feed(live)?);
+            let feed = own_feed(live)?;
+            live.fed(feed);
             return Ok(());
         }
         if live.other.is_none() {
@@ -722,7 +775,7 @@ impl GnomeOutput {
         if let Some(other) = &live.other {
             match start(other.node, live.wants_apart.then(tap), None) {
                 Ok(feed) => {
-                    live.feed = Some(feed);
+                    live.fed(feed);
                     return Ok(());
                 }
                 Err(e) => warn!("{}: no second stream: {e:#}", self.key),
@@ -732,7 +785,8 @@ impl GnomeOutput {
             }
         }
         // Its own stream, the pointer as it has it, rather than no picture.
-        live.feed = Some(own_feed(live)?);
+        let feed = own_feed(live)?;
+        live.fed(feed);
         Ok(())
     }
 
@@ -741,12 +795,8 @@ impl GnomeOutput {
         let events = self.mutter.events();
         let mut why = Closed::No;
         for cast in [&live.cast, &live.other].into_iter().flatten() {
-            let still_there = |shown: &[String]| {
-                self.mutter
-                    .state()
-                    .is_ok_and(|s| shown.iter().all(|c| s.monitor(c).is_some()))
-            };
-            match events.why_closed(&cast.session, || self.mutter.locked_now(), still_there) {
+            let there = |shown: &[String]| still_there(&*self.mutter, shown);
+            match events.why_closed(&cast.session, || self.mutter.locked_now(), there) {
                 Closed::No => {}
                 Closed::NotYet if why == Closed::No => why = Closed::NotYet,
                 Closed::NotYet => {}
@@ -758,7 +808,7 @@ impl GnomeOutput {
 
     /// Lost to the lock screen: its streams are gone, the encoder waits.
     fn lose(&self, live: &mut Live) {
-        live.feed = None;
+        live.unfed();
         let events = self.mutter.events();
         for cast in [live.other.take(), live.cast.take()].into_iter().flatten() {
             events.forget(&cast.session);
@@ -805,6 +855,16 @@ impl GnomeOutput {
         self.feed(live)
     }
 
+    /// A display of the PC that Mutter no longer lists (unplugged while the screen was
+    /// locked): it will not be shown again.
+    fn unplugged(&self, live: &Live) -> bool {
+        self.made == Made::Display
+            && self
+                .mutter
+                .state()
+                .is_ok_and(|s| s.monitor(&live.connector).is_none())
+    }
+
     /// Its size and scale as Mutter lists them, asked again only after the displays
     /// changed.
     fn look(&self, live: &mut Live) -> (Option<(u32, u32)>, Option<u16>) {
@@ -842,22 +902,29 @@ impl Output for GnomeOutput {
         self.look(&mut live).1
     }
 
-    /// Paused while the screen is locked, and made again once it is unlocked; closed
-    /// when the person stopped it on the PC, or when Mutter closed it alone (a display
-    /// unplugged). Closed a moment ago for a reason not known yet, it is paused too:
-    /// its stream breaking meanwhile makes nothing anew.
+    /// Paused while the screen is locked, and made again once it is unlocked (a display
+    /// of the PC unplugged meanwhile is closed then); closed when the person stopped it
+    /// on the PC, or when Mutter closed it alone (a display unplugged). Closed a moment
+    /// ago for a reason not known yet, or its stream ended a moment ago with no word
+    /// from Mutter yet, it is paused too: its stream breaking meanwhile makes nothing
+    /// anew.
     fn health(&self) -> OutputHealth {
         let mut live = self.live.borrow_mut();
         let live = &mut *live;
         if live.lost.is_none() {
+            let not_yet = OutputHealth::Paused {
+                error: prostir_proto::state::ErrorCode::OTHER,
+                why: "Mutter closed its stream; why is not known yet".into(),
+            };
             match self.why_closed(live) {
-                Closed::No => {}
-                Closed::NotYet => {
-                    return OutputHealth::Paused {
-                        error: prostir_proto::state::ErrorCode::OTHER,
-                        why: "Mutter closed its stream; why is not known yet".into(),
-                    };
+                // Its stream ended before Mutter said it closed the session (the
+                // signal may come later): the encoder's break makes nothing anew
+                // meanwhile. No word in a while, it goes on (its encoder starts over).
+                Closed::No if live.end.at().is_some_and(|at| at.elapsed() < LOCK_WITHIN) => {
+                    return not_yet;
                 }
+                Closed::No => {}
+                Closed::NotYet => return not_yet,
                 Closed::Stopped | Closed::Gone => return OutputHealth::Closed,
                 Closed::Locked => self.lose(live),
             }
@@ -871,17 +938,30 @@ impl Output for GnomeOutput {
             if events.stopped() {
                 return OutputHealth::Closed;
             }
-            if events.locked() || Instant::now() < live.next_try {
+            // Not while a closing is told apart: its session would turn the
+            // person's Stop into each stream's end alone.
+            if events.locked() || events.deciding() || Instant::now() < live.next_try {
                 return paused;
             }
             if let Err(e) = self.remake(live) {
-                if given_up(since, events.unlocked_at(), Instant::now()) {
+                if self.unplugged(live) || given_up(since, events.unlocked_at(), Instant::now()) {
                     warn!("{}: not made again after the lock screen: {e:#}", self.key);
                     return OutputHealth::Closed;
                 }
                 debug!("{}: not made again yet: {e:#}", self.key);
                 live.next_try = Instant::now() + REMAKE_EVERY;
                 return paused;
+            }
+        }
+        if live.other_due {
+            if self.mutter.events().deciding() {
+                return OutputHealth::Paused {
+                    error: prostir_proto::state::ErrorCode::OTHER,
+                    why: "Mutter closed a stream a moment ago; why is not known yet".into(),
+                };
+            }
+            if let Err(e) = self.feed(live) {
+                warn!("{}: not fed: {e:#}", self.key);
             }
         }
         if let Made::Monitor { w, h, .. } = self.made
@@ -917,7 +997,7 @@ impl Output for GnomeOutput {
     /// the output is lost to the lock screen, once it is made again.
     fn attach(&mut self, encoder: &Encoder) -> Result<()> {
         let mut live = self.live.borrow_mut();
-        live.feed = None;
+        live.unfed();
         let appsrc = encoder
             .appsrc()
             .ok_or_else(|| anyhow!("the encoder takes no pushed frames"))?;
@@ -934,7 +1014,7 @@ impl Output for GnomeOutput {
 
     fn detach(&mut self) {
         let live = self.live.get_mut();
-        live.feed = None;
+        live.unfed();
         live.fed = None;
     }
 

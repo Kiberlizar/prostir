@@ -276,6 +276,24 @@ impl Events {
         }
     }
 
+    /// Whether a session of ours closed a moment ago and why is not known yet (see
+    /// [`Events::why_closed`]): no new session then. One started meanwhile is not
+    /// closed by the person's Stop, which would then look like each session's end
+    /// alone. Closings of a lock that is over since are the lock's.
+    pub fn deciding(&self) -> bool {
+        let unlocked = *self.unlocked_at.lock().unwrap();
+        self.closed
+            .lock()
+            .unwrap()
+            .values()
+            .any(|at| at.elapsed() < LOCK_WITHIN && unlocked.is_none_or(|u| u < *at))
+    }
+
+    /// The sessions of ours Mutter closed, whose closing is not forgotten yet.
+    pub fn closings(&self) -> Vec<String> {
+        self.closed.lock().unwrap().keys().cloned().collect()
+    }
+
     /// Forgets session `path` (stopped, or made anew).
     pub fn forget(&self, path: &str) {
         self.ours.lock().unwrap().remove(path);
@@ -287,10 +305,13 @@ impl Events {
         self.stopped.load(Ordering::Relaxed)
     }
 
-    /// Every closing heard so far as if it were [`LOCK_WITHIN`] ago.
+    /// Every closing heard so far, and the last unlock, as if [`LOCK_WITHIN`] ago.
     #[cfg(test)]
     pub fn age_closings(&self) {
         for at in self.closed.lock().unwrap().values_mut() {
+            *at -= LOCK_WITHIN;
+        }
+        if let Some(at) = self.unlocked_at.lock().unwrap().as_mut() {
             *at -= LOCK_WITHIN;
         }
     }
@@ -441,6 +462,24 @@ mod tests {
             Closed::Gone
         );
         assert!(!e.stopped());
+    }
+
+    /// A closing a moment ago holds new sessions back until why is known; one of a
+    /// lock that is over does not.
+    #[test]
+    fn a_fresh_closing_holds_new_sessions_back() {
+        let e = Events::default();
+        assert!(!e.deciding());
+        e.ours("/s/1", None);
+        e.session_closed("/s/1");
+        assert!(e.deciding());
+        age(&e, LOCK_WITHIN);
+        assert!(!e.deciding());
+        e.ours("/s/2", None);
+        e.set_locked(true);
+        e.session_closed("/s/2");
+        e.set_locked(false);
+        assert!(!e.deciding(), "the lock's, over");
     }
 
     /// Sessions closed far apart are no Stop either.
