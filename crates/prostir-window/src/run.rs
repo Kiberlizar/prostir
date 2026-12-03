@@ -58,7 +58,7 @@ const CLOSE_GRACE: std::time::Duration = std::time::Duration::from_secs(3);
 fn end_when_closed(p: &instance::Presented) {
     let closed = p.when_closed();
     let watching = std::thread::Builder::new()
-        .name("window-close".into())
+        .name("closing".into())
         .spawn(move || {
             if closed.recv().is_ok() {
                 std::thread::sleep(CLOSE_GRACE);
