@@ -547,6 +547,8 @@ fn forgetting_a_dial_the_network_thread_has_not_heard_of_leaves_it() {
 
 /// A just paired PC's own name, from its first session, queued behind a Forget of that
 /// PC: the PC stays forgotten (the name renames a PC kept, it never brings one back).
+/// That the session gives its name as `Named` is checked in `link`'s tests
+/// (`a_just_paired_pcs_session_names_it_by_a_rename`): here the news is given by the test.
 #[test]
 fn a_name_after_a_forget_does_not_bring_the_pc_back() {
     let dir = temp_dir("forget-named");
@@ -573,6 +575,91 @@ fn a_name_after_a_forget_does_not_bring_the_pc_back() {
     assert!(last.iter().all(|p| p.pc != id), "the PC is back: {last:?}");
     let kept = std::fs::read_to_string(dir.join("headset/paired_hosts")).unwrap();
     assert!(kept.trim().is_empty(), "{kept:?}");
+    assert!(net.stop(Duration::from_secs(2)));
+    pc.stop();
+    let _ = std::fs::remove_dir_all(&dir);
+}
+
+/// Pairing that began before a Forget of its PC and ended in the same moment (its news
+/// queued behind the Forget) does not bring the PC back: the Forget stands. A pairing
+/// that began after the Forget, and a Forget of another PC, change nothing for it.
+///
+/// As in the test above, the network thread is held so that the order of the news is
+/// certain, and the news is given by the test; that a pairing takes the count when it
+/// begins is checked in `link`'s tests.
+#[test]
+fn a_pairing_that_began_before_a_forget_does_not_bring_the_pc_back() {
+    let dir = temp_dir("forget-pairing");
+    let (pc, mut net, rx, _) = start(&dir, false, true);
+    let id = PcId::of(&pc.key());
+    let list = wait(&rx, |e| match e {
+        NetEvent::Paired(list) => Some(list),
+        _ => None,
+    });
+    assert!(list.is_empty(), "a PC not paired with yet");
+    let pairing_news = |forgets| Inbox::Trusted {
+        key: pc.key(),
+        name: "Fake".into(),
+        forgets,
+    };
+    // A pairing began now, then the Forget, and its news behind the Forget.
+    let began = net.shared.forgets(id);
+    let go = net.hold();
+    net.send(NetCmd::Forget(id));
+    net.shared.note(pairing_news(began));
+    // Answered with the list once everything before it was done.
+    net.send(NetCmd::Forget(PcId::of(&[42; 32])));
+    drop(go);
+    let mut last = Vec::new();
+    for _ in 0..2 {
+        last = wait(&rx, |e| match e {
+            NetEvent::Paired(list) => Some(list),
+            _ => None,
+        });
+    }
+    assert!(last.iter().all(|p| p.pc != id), "the PC is back: {last:?}");
+    let kept = std::fs::read_to_string(dir.join("headset/paired_hosts")).unwrap_or_default();
+    assert!(kept.trim().is_empty(), "{kept:?}");
+    // A pairing that began after it: kept.
+    net.shared.note(pairing_news(net.shared.forgets(id)));
+    let list = wait(&rx, |e| match e {
+        NetEvent::Paired(list) => Some(list),
+        _ => None,
+    });
+    assert!(list.iter().any(|p| p.pc == id), "not kept: {list:?}");
+    assert!(net.stop(Duration::from_secs(2)));
+    pc.stop();
+    let _ = std::fs::remove_dir_all(&dir);
+}
+
+/// A dial takes its PC before it looks up whether the PC is trusted: Forget makes the
+/// PC untrusted first and then looks for the connection that has it, so a dial that
+/// still found the PC trusted is found and left. Looking up first, a dial could find
+/// the PC trusted, a Forget that came meanwhile find no connection to leave, and the
+/// session open with a PC forgotten.
+///
+/// The test holds the lock of the trusted keys, which the look-up waits for: the PC is
+/// the dial's by then only if the dial took it first.
+#[test]
+fn a_dial_takes_its_pc_before_it_looks_up_whether_it_is_trusted() {
+    let dir = temp_dir("claim-first");
+    let (pc, mut net, rx, _) = start(&dir, false, false);
+    let id = PcId::of(&pc.key());
+    wait(&rx, |e| matches!(e, NetEvent::Paired(_)).then_some(()));
+    let look_up = lock(&net.shared.trusted);
+    dial(&net, 1, pc.addr());
+    let until = Instant::now() + Duration::from_secs(10);
+    while net.shared.holder(id).is_none() {
+        assert!(
+            Instant::now() < until,
+            "the dial did not take its PC before it looked up whether it is trusted"
+        );
+        std::thread::sleep(Duration::from_millis(5));
+    }
+    drop(look_up);
+    wait(&rx, |e| {
+        matches!(e, NetEvent::Connected { .. }).then_some(())
+    });
     assert!(net.stop(Duration::from_secs(2)));
     pc.stop();
     let _ = std::fs::remove_dir_all(&dir);

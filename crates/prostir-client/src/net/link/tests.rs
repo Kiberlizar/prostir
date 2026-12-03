@@ -1,0 +1,313 @@
+//! One connection's session and pairing, run on a link wired by hand: the test is the
+//! PC (an in-memory link), and the network thread's mailbox and the core's events are
+//! read in the test. What a real connection does in the same few microseconds (a Forget
+//! between two of its lines, a snapshot that came before the connection was left) is
+//! here put in an order that is certain.
+
+use std::collections::VecDeque;
+use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::mpsc::{self, Receiver};
+use std::sync::{Arc, Mutex};
+use std::time::Duration;
+
+use prostir_proto::HeadsetGoodbye;
+use prostir_proto::link::memory;
+use prostir_proto::link::{Link, PeerInfo, Via};
+use prostir_proto::packet::{self, lane};
+use prostir_proto::secure::{Identity, Pairing, confirmation};
+use prostir_proto::state::{HeadsetState, PcInfo, PcState};
+
+use super::*;
+use crate::net::{Media, MediaSource};
+
+/// No sound and no microphone: these sessions play nothing.
+struct Silent;
+
+impl Media for Silent {
+    fn play(&mut self, _pcm: Vec<u8>) {}
+
+    fn played(&mut self) -> Option<Vec<u8>> {
+        None
+    }
+
+    fn silence(&mut self) {}
+
+    fn record(&mut self, _on: bool, _up: &Feedback) {}
+
+    fn mic_allowed(&self) -> bool {
+        false
+    }
+}
+
+struct SilentSource;
+
+impl MediaSource for SilentSource {
+    fn open(&self) -> Box<dyn Media> {
+        Box::new(Silent)
+    }
+}
+
+/// The code the headset shows, which the test's PC knows.
+const CODE: &str = "123456";
+
+/// A connection to a PC whose key is `PC_KEY`, the PC's end being the test's.
+struct Rig {
+    conn: Conn,
+    wire: Wire,
+    /// The PC's end of the link.
+    pc: Link,
+    shared: Arc<Shared>,
+    /// What the connection told the network thread.
+    inbox: Receiver<Inbox>,
+    /// What it told the core.
+    events: Receiver<NetEvent>,
+    /// Whether the connection's socket was shut (as `Current::leave` does without a
+    /// session open).
+    shut: Arc<AtomicBool>,
+}
+
+const PC_KEY: [u8; 32] = [9; 32];
+
+impl Rig {
+    fn new(name: &str) -> Self {
+        let dir = std::env::temp_dir().join(format!("prostir-link-{name}-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        std::fs::create_dir_all(&dir).unwrap();
+        let (inbox_tx, inbox) = mpsc::channel();
+        let (events_tx, events) = mpsc::channel();
+        let shared = Arc::new(Shared {
+            identity: Identity::load_or_create(&dir.join("identity")).unwrap(),
+            name: "Test headset".into(),
+            pairing_code: || CODE.into(),
+            headset: Mutex::new(HeadsetState::default()),
+            media_to: Mutex::new(None),
+            media: Arc::new(SilentSource),
+            inbox: Mutex::new(inbox_tx),
+            events: events_tx,
+            linked: Mutex::default(),
+            trusted: Mutex::default(),
+            forgets: Mutex::default(),
+            quitting: AtomicBool::new(false),
+        });
+        let _ = std::fs::remove_dir_all(&dir);
+        let (ours, pc) = memory::pair(64);
+        // Shutting the socket ends nothing here: as with TCP, what the PC sent before
+        // is still read.
+        let shut = Arc::new(AtomicBool::new(false));
+        let closer = {
+            let shut = shut.clone();
+            Closer::new(move || shut.store(true, Ordering::SeqCst))
+        };
+        let wire = Wire {
+            receiver: ours.receiver,
+            packets: HostMsg::assembler(),
+            pending: VecDeque::new(),
+            feedback: Feedback::start(ours.sender, ours.closer, &shared).unwrap(),
+            peer: PeerInfo {
+                key: PC_KEY,
+                binding: Vec::new(),
+                via: Via::Network,
+            },
+        };
+        let addr: SocketAddr = (Ipv4Addr::LOCALHOST, 4000).into();
+        let conn = Conn {
+            d: Dial {
+                step: StepId(1),
+                to: Dest::Addr(addr),
+                last: None,
+                pair: None,
+                takes: Takes::Any,
+                pc_shows_code: false,
+                host_file: None,
+                busy: Vec::new(),
+                shared: shared.clone(),
+            },
+            addr,
+            current: Arc::new(Current::new(closer)),
+            began: Instant::now(),
+            ended: Ended::default(),
+            pc: None,
+            claimed: None,
+            told: false,
+        };
+        Self {
+            conn,
+            wire,
+            pc,
+            shared,
+            inbox,
+            events,
+            shut,
+        }
+    }
+
+    /// The PC says `msg`.
+    fn pc_says(&mut self, msg: HostMsg) {
+        let msg = msg.encode().unwrap();
+        packet::send_whole(&mut *self.pc.sender, lane::CONTROL, msg, 1200).unwrap();
+    }
+
+    /// The PC's snapshot of itself, which names it `name`.
+    fn pc_sends_snapshot(&mut self, name: &str) {
+        let state = PcState {
+            info: Some(PcInfo {
+                name: name.into(),
+                app: "0.2.0".into(),
+                language: "en".into(),
+                os: state::os::LINUX,
+                desktop: "Test".into(),
+            }),
+            ..PcState::default()
+        };
+        self.pc_says(state.snapshot().unwrap());
+    }
+
+    /// What the connection told the network thread, but its threads.
+    fn told_the_network(&self) -> Vec<Inbox> {
+        self.inbox
+            .try_iter()
+            .filter(|news| !matches!(news, Inbox::Thread(_)))
+            .collect()
+    }
+
+    /// Whether the core was told the session with the PC is open.
+    fn told_connected(&self) -> bool {
+        self.events
+            .try_iter()
+            .any(|e| matches!(e, NetEvent::Connected { .. }))
+    }
+}
+
+/// The PC's snapshot is read after the connection was left (a Forget of the PC, the
+/// app closing): as TCP does, the socket still gives what came before it was shut.
+/// The session must not open on it, or the core hears of a session with a PC that was
+/// just forgotten, until the first read fails.
+#[test]
+fn a_snapshot_read_after_the_connection_was_left_opens_no_session() {
+    for left in [false, true] {
+        let mut rig = Rig::new(&format!("left-{left}"));
+        rig.pc_sends_snapshot("Desk");
+        // Whatever the session reads next ends it.
+        rig.pc.sender.finish().unwrap();
+        if left {
+            rig.conn.current.leave(HeadsetGoodbye::Forgotten);
+            assert!(rig.shut.load(Ordering::SeqCst), "the connection was shut");
+        }
+        let outcome = session(&mut rig.conn, &mut rig.wire, None);
+        assert_eq!(
+            rig.told_connected(),
+            !left,
+            "told a session open (left: {left})"
+        );
+        assert_eq!(
+            rig.conn.current.is_open(),
+            !left,
+            "a session open (left: {left})"
+        );
+        // Left: ends with nothing wrong; else the end of the link is the error.
+        assert_eq!(outcome.is_ok(), left, "{outcome:?}");
+    }
+}
+
+/// The session of a PC just paired with gives the PC's own name as a rename (`Named`),
+/// which keeps a PC only if it is still kept; as `Trusted` it would add the PC, and one
+/// forgotten meanwhile would be back (the network thread's own handling is in
+/// `a_name_after_a_forget_does_not_bring_the_pc_back`).
+#[test]
+fn a_just_paired_pcs_session_names_it_by_a_rename() {
+    let mut rig = Rig::new("named");
+    rig.conn.ended.paired = true;
+    rig.pc_sends_snapshot("Desk");
+    rig.pc.sender.finish().unwrap();
+    let _ = session(&mut rig.conn, &mut rig.wire, None);
+    let news = rig.told_the_network();
+    assert!(
+        news.iter()
+            .any(|n| matches!(n, Inbox::Named { key, name } if *key == PC_KEY && name == "Desk")),
+        "no rename"
+    );
+    assert!(
+        !news.iter().any(|n| matches!(n, Inbox::Trusted { .. })),
+        "the session adds the PC"
+    );
+}
+
+/// Pairing that ends in the same moment as a Forget of its PC (the Forget handled
+/// after the PC's confirmation came, before the news of the pairing): the news carries
+/// the count of Forgets from when the pairing began, so it is older than the Forget
+/// and the network thread drops it.
+#[test]
+fn pairing_news_carries_the_forgets_counted_when_the_pairing_began() {
+    for forget in [false, true] {
+        let Rig {
+            mut conn,
+            mut wire,
+            pc: mut link,
+            shared,
+            inbox,
+            ..
+        } = Rig::new(&format!("pairing-{forget}"));
+        let pc = PcId::of(&PC_KEY);
+        let own = shared.identity.public;
+        let (confirmed_tx, confirmed) = mpsc::channel();
+        let (go, go_rx) = mpsc::channel::<()>();
+        // The PC, as the PC app pairs: its end of the code, then its confirmation once
+        // the test lets it.
+        let script = std::thread::spawn(move || {
+            let mut packets = ClientMsg::assembler();
+            let mut recv = |link: &mut Link| ClientMsg::recv(&mut *link.receiver, &mut packets);
+            assert!(matches!(
+                recv(&mut link).unwrap(),
+                ClientMsg::PairBegin { .. }
+            ));
+            let (pairing, mine) = Pairing::start(CODE);
+            let ClientMsg::PairMsg { msg: theirs } = recv(&mut link).unwrap() else {
+                panic!("no pairing message");
+            };
+            let say = |link: &mut Link, msg: HostMsg| {
+                let msg = msg.encode().unwrap();
+                packet::send_whole(&mut *link.sender, lane::CONTROL, msg, 1200).unwrap();
+            };
+            say(&mut link, HostMsg::PairMsg { msg: mine });
+            let secret = pairing.finish(&theirs).unwrap();
+            assert!(matches!(
+                recv(&mut link).unwrap(),
+                ClientMsg::PairConfirm { .. }
+            ));
+            confirmed_tx.send(()).unwrap();
+            go_rx.recv_timeout(Duration::from_secs(10)).unwrap();
+            let headset = PeerInfo {
+                key: own,
+                binding: Vec::new(),
+                via: Via::Network,
+            };
+            let tag = confirmation(&secret, "pc", &headset, &PC_KEY);
+            say(&mut link, HostMsg::PairResult { tag: Some(tag) });
+            link
+        });
+        let pairing = std::thread::spawn(move || {
+            let paired = pair(&mut conn, &mut wire);
+            (paired, conn, wire)
+        });
+        confirmed.recv_timeout(Duration::from_secs(10)).unwrap();
+        if forget {
+            // As the network thread does it for the Forget command.
+            shared.forgot(pc);
+        }
+        go.send(()).unwrap();
+        let (paired, _conn, _wire) = pairing.join().unwrap();
+        assert!(paired.unwrap(), "paired");
+        let _link = script.join().unwrap();
+        let news: Vec<Inbox> = inbox
+            .try_iter()
+            .filter(|n| matches!(n, Inbox::Trusted { .. }))
+            .collect();
+        let [Inbox::Trusted { key, forgets, .. }] = &news[..] else {
+            panic!("the news of the pairing: {} of them", news.len());
+        };
+        assert_eq!(*key, PC_KEY);
+        assert_eq!(*forgets, 0, "counted when the pairing began");
+        // The network thread keeps the PC only if nothing was forgotten since.
+        assert_eq!(*forgets == shared.forgets(pc), !forget, "forgot: {forget}");
+    }
+}

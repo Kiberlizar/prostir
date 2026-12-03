@@ -425,6 +425,8 @@ fn pairing_name(addr: SocketAddr) -> String {
 fn pair(conn: &mut Conn, wire: &mut Wire) -> io::Result<bool> {
     let shared = conn.d.shared.clone();
     let (step, addr, key) = (conn.d.step, conn.addr, wire.peer.key);
+    // A Forget of this PC from here on stands, whenever the pairing ends.
+    let forgets = shared.forgets(PcId::of(&key));
     // The user needs time to read and type the code.
     wire.receiver.set_idle_limit(Some(CODE_WITHIN));
     for _ in 0..PAIR_ATTEMPTS {
@@ -484,6 +486,7 @@ fn pair(conn: &mut Conn, wire: &mut Wire) -> io::Result<bool> {
                 shared.note(Inbox::Trusted {
                     key,
                     name: pairing_name(addr),
+                    forgets,
                 });
                 conn.ended.paired = true;
                 wire.receiver.set_idle_limit(Some(Duration::from_secs(10)));
@@ -614,7 +617,12 @@ fn session(conn: &mut Conn, wire: &mut Wire, language: Option<Lang>) -> io::Resu
     wire.receiver.set_idle_limit(Some(SILENCE));
     let feedback = wire.feedback.clone();
     feedback.start_pings();
-    conn.current.opened(&feedback);
+    // Left meanwhile (a Forget, the app closing): the connection is being closed, and
+    // what the PC sent before it closed must not make a session.
+    if !conn.current.opened(&feedback) {
+        info!("host {addr}: left before its session opened");
+        return Ok(());
+    }
     shared.tell(NetEvent::Connected {
         pc,
         addr,
@@ -953,3 +961,6 @@ fn session(conn: &mut Conn, wire: &mut Wire, language: Option<Lang>) -> io::Resu
     drop(streams);
     result
 }
+
+#[cfg(test)]
+mod tests;

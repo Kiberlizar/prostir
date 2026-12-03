@@ -372,6 +372,7 @@ impl Net {
             events,
             linked: Mutex::default(),
             trusted: Mutex::default(),
+            forgets: Mutex::default(),
             quitting: std::sync::atomic::AtomicBool::new(false),
         });
         #[cfg(test)]
@@ -450,10 +451,13 @@ enum Inbox {
         addr: SocketAddr,
         current: Arc<Current>,
     },
-    /// The user paired with the PC of `key`, which calls itself `name`.
+    /// The user paired with the PC of `key`, which calls itself `name`. `forgets`: how
+    /// many times that PC was forgotten when the pairing began (see `Shared::forgets`);
+    /// a Forget since then stands, and this news is dropped.
     Trusted {
         key: [u8; 32],
         name: String,
+        forgets: u32,
     },
     /// The PC of `key`, just paired with, gave its own name in its session: it is kept
     /// by that name, if it is still kept at all (a Forget may have come meanwhile).
@@ -506,6 +510,11 @@ pub(crate) struct Shared {
     /// connection looks its PC up once it knows it (a PC forgotten while its dial was
     /// on the way is not trusted any more).
     trusted: Mutex<std::collections::BTreeSet<[u8; 32]>>,
+    /// How many times each PC was forgotten, as the network thread did it. A pairing
+    /// takes its PC's count when it begins and carries it in its news (`Inbox::Trusted`):
+    /// one that ends in the same moment as a Forget, with its news queued behind it,
+    /// must not bring the PC back.
+    forgets: Mutex<std::collections::BTreeMap<PcId, u32>>,
     /// The app is closing: no connection starts a session any more.
     quitting: std::sync::atomic::AtomicBool,
 }
@@ -565,6 +574,18 @@ impl Shared {
         *lock(&self.trusted) = store.entries().iter().map(|(k, _)| *k).collect();
     }
 
+    /// How many times PC `pc` was forgotten so far.
+    fn forgets(&self, pc: PcId) -> u32 {
+        lock(&self.forgets).get(&pc).copied().unwrap_or(0)
+    }
+
+    /// PC `pc` is being forgotten: what pairing with it began before this is stale.
+    fn forgot(&self, pc: PcId) {
+        let mut forgets = lock(&self.forgets);
+        let n = forgets.entry(pc).or_insert(0);
+        *n = n.wrapping_add(1);
+    }
+
     fn quitting(&self) -> bool {
         self.quitting.load(std::sync::atomic::Ordering::Relaxed)
     }
@@ -602,9 +623,17 @@ impl Current {
         }
     }
 
-    /// The session is open: leaving it from now on says goodbye.
-    fn opened(&self, feedback: &Feedback) {
-        lock(&self.state).feedback = Some(feedback.clone());
+    /// The session is open: leaving it from now on says goodbye. `false` when the
+    /// connection was left already (a Forget, the app closing) while the PC's snapshot
+    /// was on its way: it is being closed, and what was read before it closed opens no
+    /// session.
+    fn opened(&self, feedback: &Feedback) -> bool {
+        let mut s = lock(&self.state);
+        if s.dropped {
+            return false;
+        }
+        s.feedback = Some(feedback.clone());
+        true
     }
 
     /// Its session is open (it pairs no more).
@@ -696,12 +725,19 @@ fn run(config: &Config, shared: &Arc<Shared>, inbox: &Receiver<Inbox>) {
                 addr,
                 current,
             }),
-            Inbox::Trusted { key, name } => {
+            Inbox::Trusted { key, name, forgets } if forgets == shared.forgets(PcId::of(&key)) => {
                 if let Err(e) = trusted.add(key, &name) {
                     warn!("cannot keep the PC paired with: {e}");
                 }
                 shared.trusted_now(&trusted);
                 shared.tell(NetEvent::Paired(paired(&trusted)));
+            }
+            // The PC was forgotten after this pairing began: the Forget stands.
+            Inbox::Trusted { key, .. } => {
+                info!(
+                    "PC {} was forgotten while pairing: not kept",
+                    PcId::of(&key)
+                );
             }
             // Only a rename: never bringing back a PC forgotten since it was paired.
             Inbox::Named { key, name } if trusted.contains(&key) => {
@@ -847,6 +883,9 @@ impl Here<'_> {
                 }
             }
             NetCmd::Forget(pc) => {
+                // First: pairing news of this PC that is still queued behind this is
+                // from before the Forget (see `Inbox::Trusted`).
+                shared.forgot(pc);
                 let keys: Vec<[u8; 32]> = trusted
                     .entries()
                     .iter()
