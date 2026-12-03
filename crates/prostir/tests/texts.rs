@@ -10,11 +10,6 @@
 //! What counts as a text is a string with a word of three letters or more in it once
 //! the placeholders (`{...}`) and the names of the program's own parts are taken out.
 
-#![expect(
-    clippy::disallowed_methods,
-    reason = "a test reads the crate's own sources"
-)]
-
 use std::collections::BTreeSet;
 use std::path::{Path, PathBuf};
 
@@ -43,7 +38,8 @@ fn rust_files(dir: &Path, out: &mut Vec<PathBuf>) {
             if !matches!(name, "tests" | "fake") {
                 rust_files(&path, out);
             }
-        } else if path.extension().is_some_and(|e| e == "rs") && !matches!(name, "tests.rs" | "live.rs")
+        } else if path.extension().is_some_and(|e| e == "rs")
+            && !matches!(name, "tests.rs" | "live.rs")
         {
             out.push(path);
         }
@@ -280,7 +276,11 @@ fn allowed(root: &Path) -> Vec<(String, String)> {
         let [path, literal, why] = parts[..] else {
             panic!("texts-allow.txt:{}: not `<path> | <text> | <why>`", n + 1);
         };
-        assert!(!why.trim().is_empty(), "texts-allow.txt:{}: no reason", n + 1);
+        assert!(
+            !why.trim().is_empty(),
+            "texts-allow.txt:{}: no reason",
+            n + 1
+        );
         out.push((path.trim().to_owned(), literal.to_owned()));
     }
     out
@@ -376,18 +376,25 @@ fn the_scan_finds_a_text_and_only_a_text() {
         out
     };
     assert_eq!(find(r#"notify("A title", &body);"#), ["A title"]);
-    assert_eq!(find(r#"notify(t("pc-id"), &f("pc-id", &[]));"#), Vec::<String>::new());
+    assert_eq!(
+        find(r#"notify(t("pc-id"), &f("pc-id", &[]));"#),
+        Vec::<String>::new()
+    );
     assert_eq!(
         find(r#"notify("Prostir", &format!("Port {} is taken", port));"#),
         ["Port {} is taken"]
     );
-    assert_eq!(find(r#"notify("Prostir", &format!("{}: {why}", t("pc-id")));"#).len(), 0);
+    assert_eq!(
+        find(r#"notify("Prostir", &format!("{}: {why}", t("pc-id")));"#).len(),
+        0
+    );
     assert_eq!(find(r#"x { label: "Quit".into(), enabled }"#), ["Quit"]);
     assert_eq!(find(r#"x { label: t("pc-tray-quit").into() }"#).len(), 0);
     // A quote in a character, a comment and a test module are not strings.
     assert_eq!(find("notify(a, '\"'); // notify(\"x y z\")").len(), 0);
     assert_eq!(
-        find("fn a() {}\n#[cfg(test)]\nmod tests {\n    fn t() { notify(\"Some words\"); }\n}\n").len(),
+        find("fn a() {}\n#[cfg(test)]\nmod tests {\n    fn t() { notify(\"Some words\"); }\n}\n")
+            .len(),
         0
     );
     // A string that goes on over lines is one text.

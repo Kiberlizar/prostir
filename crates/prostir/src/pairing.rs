@@ -1027,7 +1027,12 @@ fn incompatible(link: &mut Link, update: Update, headset_app: &str) -> Result<bo
     let versions = [
         (
             "headset",
-            if headset_app.is_empty() { "?" } else { headset_app }.into(),
+            if headset_app.is_empty() {
+                "?"
+            } else {
+                headset_app
+            }
+            .into(),
         ),
         ("pc", ours.as_str().into()),
     ];

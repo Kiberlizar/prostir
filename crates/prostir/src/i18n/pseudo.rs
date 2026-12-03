@@ -32,8 +32,7 @@ pub fn pseudo(english: &str) -> String {
 
 /// The texts of the PC app in the pseudo-language, shown from the start.
 pub fn texts() -> Texts {
-    let qps: &'static str =
-        Box::leak(pseudo(prostir_lang::BUILTIN[0].1).into_boxed_str());
+    let qps: &'static str = Box::leak(pseudo(prostir_lang::BUILTIN[0].1).into_boxed_str());
     let texts = Texts::new(Catalog::with_dirs(
         &[prostir_lang::BUILTIN[0], (CODE, qps)],
         Vec::new(),

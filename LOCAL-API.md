@@ -76,7 +76,8 @@ so) and does not look for one later.
 
 The typed methods are for hot keys and scripts (`busctl`, `gdbus`, `qdbus6`); each is
 the same as the request of the same name through `Call`. A failure is a D-Bus error
-(below), with a text in the PC's language.
+(below), with a text in the PC's language: the one chosen in the settings window, else
+the desktop's, else English.
 
 **Timeouts.** A command for the headset waits up to 30 s for the headset; the service
 then answers `TimedOut`. `busctl` and `gdbus` give up after 25 s by default, so give
@@ -466,7 +467,8 @@ prostir ctl settings
 prostir ctl quit
 ```
 
-Without `--json`: one line for people (in the PC's language). With `--json`: one JSON
+Without `--json`: one line for people (in the language of the terminal; a failure's `text` is
+the PC's, as above). With `--json`: one JSON
 object, the answer, the state (`status`), the list (`monitor list`, `headsets`), or a
 failure, always as `{"error": NAME, "text": …}`: the error names above, and
 `NotRunning` and `NoBus` of `ctl` itself; `watch` one object a line. `watch` takes

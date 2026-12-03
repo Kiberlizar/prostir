@@ -154,7 +154,6 @@ fn a_dropped_file_replaces_messages_and_adds_a_language() {
     std::fs::remove_dir_all(&dir).unwrap();
 }
 
-
 // ---- the texts of every language, as a person reads them
 
 use std::collections::BTreeSet;
@@ -170,10 +169,14 @@ fn sources(ftl: &str) -> Vec<(String, String)> {
     for line in ftl.lines() {
         if let Some((id, rest)) = line.split_once(" =")
             && id.starts_with(PREFIX)
-            && id.chars().all(|c| c.is_ascii_lowercase() || c.is_ascii_digit() || c == '-')
+            && id
+                .chars()
+                .all(|c| c.is_ascii_lowercase() || c.is_ascii_digit() || c == '-')
         {
             out.push((id.to_owned(), rest.to_owned()));
-        } else if line.starts_with([' ', '}']) && let Some((_, source)) = out.last_mut() {
+        } else if line.starts_with([' ', '}'])
+            && let Some((_, source)) = out.last_mut()
+        {
             source.push('\n');
             source.push_str(line);
         } else if !line.starts_with(' ') {
@@ -229,10 +232,7 @@ fn rendered(texts: &Texts, id: &str, source: &str) -> (String, Vec<String>) {
         })
         .collect();
     let args: Vec<(&str, Arg)> = args.iter().map(|(k, v)| (k.as_str(), v.clone())).collect();
-    (
-        texts.f(id, &args),
-        texts.now().strings.errors(id, &args),
-    )
+    (texts.f(id, &args), texts.now().strings.errors(id, &args))
 }
 
 /// The language files as `Texts`: English, Ukrainian and the pseudo-language that is
@@ -243,7 +243,11 @@ fn languages() -> Vec<(&'static str, Texts)> {
         texts.use_language(code);
         texts
     };
-    vec![("en", one("en")), ("uk", one("uk")), ("pseudo", pseudo::texts())]
+    vec![
+        ("en", one("en")),
+        ("uk", one("uk")),
+        ("pseudo", pseudo::texts()),
+    ]
 }
 
 fn letters(text: &str) -> usize {
@@ -288,7 +292,10 @@ const CLAUSES: &[(&str, &str)] = &[
     ("pc-ctl-help-status", "beside a command, in a column"),
     ("pc-ctl-help-watch", "beside a command, in a column"),
     ("pc-ctl-help-profile", "beside a command, in a column"),
-    ("pc-ctl-help-profile-rename", "beside a command, in a column"),
+    (
+        "pc-ctl-help-profile-rename",
+        "beside a command, in a column",
+    ),
     ("pc-ctl-help-curve", "beside a command, in a column"),
     ("pc-ctl-help-distance", "beside a command, in a column"),
     ("pc-ctl-help-place", "beside a command, in a column"),
@@ -296,14 +303,38 @@ const CLAUSES: &[(&str, &str)] = &[
     ("pc-ctl-help-input", "beside a command, in a column"),
     ("pc-ctl-help-count", "beside a command, in a column"),
     // What an encoder or a display says for itself after its name and a colon.
-    ("pc-encoder-cannot-turn-over", "why an encoder did not start"),
-    ("pc-worker-run-encoders-did-not-respond-times", "after an encoder's name and a colon"),
-    ("pc-worker-run-encoders-the-source-of-the-frames-fails", "why an encoder did not start"),
-    ("pc-worker-run-encoders-no-encoder-for-this-output", "why a display did not start"),
-    ("pc-worker-run-encoders-kept", "what a display's encoding says for itself"),
-    ("pc-worker-run-outputs-its-output-on-the-desktop-is", "why a display did not start"),
-    ("pc-worker-run-tests-kept-h-264-hevc-did-not", "what a display's encoding says for itself"),
-    ("pc-displays-parts-more-streams-than-the-headset-takes", "why a display does not stream"),
+    (
+        "pc-encoder-cannot-turn-over",
+        "why an encoder did not start",
+    ),
+    (
+        "pc-worker-run-encoders-did-not-respond-times",
+        "after an encoder's name and a colon",
+    ),
+    (
+        "pc-worker-run-encoders-the-source-of-the-frames-fails",
+        "why an encoder did not start",
+    ),
+    (
+        "pc-worker-run-encoders-no-encoder-for-this-output",
+        "why a display did not start",
+    ),
+    (
+        "pc-worker-run-encoders-kept",
+        "what a display's encoding says for itself",
+    ),
+    (
+        "pc-worker-run-outputs-its-output-on-the-desktop-is",
+        "why a display did not start",
+    ),
+    (
+        "pc-worker-run-tests-kept-h-264-hevc-did-not",
+        "what a display's encoding says for itself",
+    ),
+    (
+        "pc-displays-parts-more-streams-than-the-headset-takes",
+        "why a display does not stream",
+    ),
 ];
 
 /// No message is a piece of a sentence: none starts in lower case or with a comma,
@@ -389,10 +420,20 @@ const NOTICES: &[&str] = &[
 #[test]
 fn nothing_overflows() {
     let all = sources(EN);
-    let source = |id: &str| all.iter().find(|(i, _)| i == id).unwrap_or_else(|| panic!("{id}"));
+    let source = |id: &str| {
+        all.iter()
+            .find(|(i, _)| i == id)
+            .unwrap_or_else(|| panic!("{id}"))
+    };
     let mut too_wide = Vec::new();
     for (name, texts) in languages() {
-        let room = |limit: usize| if name == "pseudo" { limit * 7 / 5 } else { limit };
+        let room = |limit: usize| {
+            if name == "pseudo" {
+                limit * 7 / 5
+            } else {
+                limit
+            }
+        };
         // A line of `ctl status` fits the terminal.
         for id in STATUS_LINES {
             let (text, _) = rendered(&texts, id, &source(id).1);

@@ -192,8 +192,11 @@ pub fn parse(args: &[String]) -> Result<(Ctl, bool), String> {
             }
             Some("add") => {
                 takes = 2;
-                let (w, h, scale) =
-                    size(rest.get(1).copied().ok_or_else(|| expected("monitor-size", None))?)?;
+                let (w, h, scale) = size(
+                    rest.get(1)
+                        .copied()
+                        .ok_or_else(|| expected("monitor-size", None))?,
+                )?;
                 ask(Request::AddMonitor { w, h, scale })
             }
             Some(word @ ("remove" | "retry" | "primary")) => {
@@ -342,7 +345,10 @@ fn expected(what: &str, got: Option<&str>) -> String {
         &[
             ("what", what.into()),
             ("given", if got.is_some() { "yes" } else { "no" }.into()),
-            ("word", got.map_or_else(String::new, |w| format!("{w:?}")).into()),
+            (
+                "word",
+                got.map_or_else(String::new, |w| format!("{w:?}")).into(),
+            ),
         ],
     )
 }
@@ -445,8 +451,14 @@ const COMMANDS: &[(&str, Option<&str>)] = &[
     ("watch", Some("pc-ctl-help-watch")),
     ("recenter | lineup | showmouse | reset", None),
     ("profile N|NAME", Some("pc-ctl-help-profile")),
-    ("profile rename N NEW NAME", Some("pc-ctl-help-profile-rename")),
-    ("cinema | focus | follow | mic | nolimits | lock  on|off", None),
+    (
+        "profile rename N NEW NAME",
+        Some("pc-ctl-help-profile-rename"),
+    ),
+    (
+        "cinema | focus | follow | mic | nolimits | lock  on|off",
+        None,
+    ),
     ("preset N", None),
     ("curve flat|gentle|strong", Some("pc-ctl-help-curve")),
     ("distance METRES", Some("pc-ctl-help-distance")),
@@ -516,7 +528,7 @@ fn help_with(text: &dyn Fn(&'static str) -> String) -> String {
         let mut lines = lines.iter();
         // Beside a short syntax, below a long one.
         if head.chars().count() < HELP_COLUMN - 1 {
-            out.push_str(&format!("{head:<HELP_COLUMN$}"));
+            let _ = write!(out, "{head:<HELP_COLUMN$}");
             out.push_str(lines.next().map_or("", String::as_str));
             out.push('\n');
         } else {
@@ -524,7 +536,7 @@ fn help_with(text: &dyn Fn(&'static str) -> String) -> String {
             out.push('\n');
         }
         for line in lines {
-            out.push_str(&format!("{:HELP_COLUMN$}{line}\n", ""));
+            let _ = writeln!(out, "{:HELP_COLUMN$}{line}", "");
         }
     }
     out.push('\n');
@@ -885,7 +897,10 @@ fn headset_line(h: &api::Headset) -> String {
         "pc-ctl-headset-state",
         &[
             ("role", role.into()),
-            ("input", yes_no(h.rights.iter().any(|r| r == "input")).into()),
+            (
+                "input",
+                yes_no(h.rights.iter().any(|r| r == "input")).into(),
+            ),
             ("connected", yes_no(h.session.is_some()).into()),
         ],
     );

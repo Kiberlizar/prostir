@@ -534,7 +534,10 @@ fn state_for_people() {
             ("primary", "yes".into()),
         ],
     );
-    let line = format!("103\tProstir-1\t{}\t640x360 100%\t{state}", t("pc-ctl-monitor"));
+    let line = format!(
+        "103\tProstir-1\t{}\t640x360 100%\t{state}",
+        t("pc-ctl-monitor")
+    );
     assert_eq!(out.trim(), line);
     let (_, out, _) = ctl("autostart status --json", &client);
     assert_eq!(out.trim(), r#"{"autostart":null,"revision":5}"#);
@@ -579,7 +582,12 @@ fn open_starts_prostir_first() {
 #[test]
 fn the_help_fits_in_every_language() {
     use crate::i18n::{Texts, pseudo};
-    let built_in = || Texts::new(prostir_lang::Catalog::with_dirs(prostir_lang::BUILTIN, vec![]));
+    let built_in = || {
+        Texts::new(prostir_lang::Catalog::with_dirs(
+            prostir_lang::BUILTIN,
+            vec![],
+        ))
+    };
     let mut helps = Vec::new();
     for (name, texts) in [
         ("en", {
@@ -606,7 +614,10 @@ fn the_help_fits_in_every_language() {
                 assert!(!help.contains(what), "{name}: {what} has no text");
             }
         }
-        assert!(help.ends_with('\n') && help.contains("64"), "{name}: {help}");
+        assert!(
+            help.ends_with('\n') && help.contains("64"),
+            "{name}: {help}"
+        );
         helps.push(help);
     }
     // The languages say it in their own words, the commands the same.
@@ -638,7 +649,10 @@ fn a_mistake_in_the_arguments_says_what_was_expected() {
     assert_eq!(error("cinema"), say("on-off", None));
     assert_eq!(error("preset 300"), say("preset-range", Some("300")));
     assert_eq!(error("preset x"), say("preset", Some("x")));
-    assert_eq!(error("monitor add 10"), say("monitor-size-scale", Some("10")));
+    assert_eq!(
+        error("monitor add 10"),
+        say("monitor-size-scale", Some("10"))
+    );
     assert_eq!(error("place 3 distance"), say("distance", None));
     assert_eq!(error("place 3 pc 300"), say("range-of-pc", Some("300")));
     assert_eq!(error("frobnicate"), unexpected_command("frobnicate"));

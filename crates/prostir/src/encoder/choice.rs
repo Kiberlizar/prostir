@@ -536,7 +536,10 @@ mod tests {
         assert!(said.contains("NVENC"), "{said}");
         let cpu = rank_for(&nvidia[1..], Memory::DmaBuf, wanted, &none, &[]);
         let said = note(&cpu.choices[0], wanted, &cpu.skipped, &[]).unwrap();
-        assert_eq!(said, encoder_note(&cpu.choices[0].label(), true, false, &[]));
+        assert_eq!(
+            said,
+            encoder_note(&cpu.choices[0].label(), true, false, &[])
+        );
     }
 
     /// An encoder with as many sessions open as it opens is passed over for the next,

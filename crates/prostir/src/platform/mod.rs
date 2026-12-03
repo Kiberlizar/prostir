@@ -219,9 +219,10 @@ impl std::str::FromStr for MonitorSpec {
         let (size, scale) = match s.split_once('@') {
             Some((a, b)) => (
                 a,
-                whole_percent(b.parse::<f64>().map_err(|_| {
-                    crate::i18n::f("pc-spec-bad-scale", &[("word", b.into())])
-                })?),
+                whole_percent(
+                    b.parse::<f64>()
+                        .map_err(|_| crate::i18n::f("pc-spec-bad-scale", &[("word", b.into())]))?,
+                ),
             ),
             None => (s, 1.0),
         };
