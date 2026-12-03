@@ -995,13 +995,16 @@ impl ScaleAuto {
     }
 }
 
-/// Most monitors of other PCs in a [`Scene`].
-pub const MAX_OTHER_SPOTS: usize = 32;
+/// Most monitors of other PCs in a [`Scene`]: three other PCs with 32 each, and more.
+/// A headset with more leaves out hidden ones first, then the farthest.
+pub const MAX_OTHER_SPOTS: usize = 128;
 /// Most other PCs a [`Scene`] names.
 pub const MAX_OTHER_PCS: usize = 16;
-/// The widest angle across in a [`Scene`] (a `yaw`), in hundredths of a degree: 360°.
-pub const MAX_YAW: i32 = 36_000;
-/// The steepest angle up or down in a [`Scene`] (a `pitch`, the frame's `tilt`): 90°.
+/// The widest angle across in a [`Scene`] (a `yaw`) and in `Command::Place`, in
+/// hundredths of a degree: 180° either way (the headset sends -180°..=180°).
+pub const MAX_YAW: i32 = 18_000;
+/// The steepest angle up or down in a [`Scene`] (a `pitch`, the frame's `tilt`) and in
+/// `Command::Place`: 90°.
 pub const MAX_PITCH: i32 = 9_000;
 /// The most a monitor is turned or leaned from facing the eye, in a [`Scene`]: 180°.
 pub const MAX_TURN: i32 = 18_000;
@@ -1051,25 +1054,34 @@ pub mod scene {
 }
 
 wire_struct! {
+    framed
     /// Where a monitor stands around the user, in the frame of the arrangement (the eye
     /// and "straight ahead" the arrangement keeps, which "Recenter" and following the
     /// head move with the monitors in it). Angles in hundredths of a degree, lengths in
-    /// millimetres.
+    /// millimetres. Framed: a later version may add fields at its end (a roll, say).
+    /// The exact geometry is in `PROTOCOL.md`, "The arrangement from the PC".
     #[derive(Debug, Clone, Copy, PartialEq, Eq)]
     pub struct Spot {
         pub id: DisplayId,
-        /// Where its centre is, as the eye sees it: right and up above 0.
+        /// Where its centre is, as the eye sees it: right and up above 0, `yaw`
+        /// within ±180°, `pitch` within ±90°.
         pub yaw: i32,
         pub pitch: i32,
-        /// From the eye to its centre.
+        /// From the eye to its centre, the middle of its flat rectangle (a curved one's
+        /// arc lies behind it).
         pub distance: u32,
+        /// The flat rectangle: a curved monitor's chord.
         pub width: u32,
         pub height: u32,
-        /// How far it is turned (about its upright axis) and leaned (about its
-        /// across axis) from facing the eye: not 0 on a wall or lying down.
+        /// How far it is turned and leaned from facing the eye: it faces as a monitor
+        /// facing the eye from `yaw - turn`, `pitch - lean` would, never rolled. Above
+        /// 0 its right edge (`turn`) or its top edge (`lean`) is further from the eye;
+        /// on a wall they are its `yaw` and `pitch`, for one facing the eye 0.
         pub turn: i32,
         pub lean: i32,
-        /// The radius it is curved with as the headset shows it; 0: flat.
+        /// The radius of the cylinder (its axis along the monitor's up) it is curved on,
+        /// the arc through its two upright edges and away from the eye, at least half
+        /// its `width`; 0: flat.
         pub bend: u32,
         /// See [`scene::spot`].
         pub flags: u8,
@@ -1077,7 +1089,9 @@ wire_struct! {
 }
 
 wire_struct! {
-    /// Another PC with a session to the same headset, as a [`Scene`] names it.
+    framed
+    /// Another PC with a session to the same headset, as a [`Scene`] names it (framed: it
+    /// may gain fields).
     #[derive(Debug, Clone, PartialEq, Eq)]
     pub struct ScenePc {
         /// The headset's number for it (not 0), the same while the headset app runs.
@@ -1090,6 +1104,7 @@ wire_struct! {
 
 wire_struct! {
     /// A monitor of another PC in a [`Scene`]: the PC by the headset's number for it.
+    /// What may grow is the [`Spot`], which is framed.
     #[derive(Debug, Clone, Copy, PartialEq, Eq)]
     pub struct OtherSpot {
         pub pc: u8,
@@ -1105,7 +1120,8 @@ wire_struct! {
     /// second, and for a command of the PC before its reply.
     #[derive(Debug, Clone, Default, PartialEq, Eq)]
     pub struct Scene {
-        /// Changes of the arrangement in the headset this session, counted from 1.
+        /// The number of this `Scene` in the session: 0 in `Open`, one more for each
+        /// one after it.
         pub seq: u32,
         /// The PC's command this change answers; 0 for a change of the headset's own.
         pub ask: u32,
@@ -1132,7 +1148,8 @@ wire_struct! {
         /// The other PCs `others` name.
         #[wire(max = MAX_OTHER_PCS)]
         pub pcs: Vec<ScenePc>,
-        /// The monitors of the other PCs.
+        /// The monitors of the other PCs; where there are more than fit, hidden ones
+        /// are left out first, then the farthest.
         #[wire(max = MAX_OTHER_SPOTS)]
         pub others: Vec<OtherSpot>,
     }
@@ -1149,6 +1166,9 @@ impl Spot {
             || self.lean.abs() > MAX_TURN
         {
             return Err(WireError::Invalid("an angle of a monitor out of range"));
+        }
+        if self.bend != 0 && u64::from(self.bend) * 2 < u64::from(self.width) {
+            return Err(WireError::Invalid("a curve tighter than half a cylinder"));
         }
         Ok(())
     }

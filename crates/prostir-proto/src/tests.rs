@@ -189,7 +189,7 @@ fn spot(id: u32) -> Spot {
     let i = id as i32;
     Spot {
         id: DisplayId(id),
-        yaw: -9_000 + i * 500,
+        yaw: -9_000 + (i * 500) % 18_000,
         pitch: i * 37 - 600,
         distance: 1_200 + id * 10,
         width: 900,
@@ -287,8 +287,8 @@ pub(crate) fn headset_state() -> HeadsetState {
             ],
             active: Some(1),
         }),
-        // As many monitors as there may be: 32 of this PC, 32 of others.
-        scene: Some(Box::new(scene_of(MAX_DISPLAYS, state::MAX_OTHER_SPOTS))),
+        // 32 monitors of this PC, 32 of others.
+        scene: Some(Box::new(scene_of(MAX_DISPLAYS, 32))),
     }
 }
 
@@ -2398,18 +2398,18 @@ fn scene_example() -> Scene {
 
 /// The bytes `PROTOCOL.md` shows for its example of `Scene`.
 const SCENE_EXAMPLE: &str = concat!(
-    "a2 7d 00 00 00 ",
+    "a2 83 00 00 00 ",
     "03 00 00 00 00 00 00 00 00 01 01 78 05 00 00 00 00 00 00 ",
     "5e 01 00 00 70 17 00 00 c8 00 00 00 40 1f 00 00 ",
-    "01 00 02 00 00 00 24 fa ff ff 00 00 00 00 78 05 00 00 e8 03 00 00 30 02 00 00 ",
+    "01 00 25 00 02 00 00 00 24 fa ff ff 00 00 00 00 78 05 00 00 e8 03 00 00 30 02 00 00 ",
     "00 00 00 00 00 00 00 00 f0 0a 00 00 00 ",
-    "01 00 01 06 00 4c 61 70 74 6f 70 ",
-    "01 00 01 01 00 00 00 dc 05 00 00 0c fe ff ff 78 05 00 00 58 02 00 00 54 01 00 00 ",
+    "01 00 09 00 01 06 00 4c 61 70 74 6f 70 ",
+    "01 00 01 25 00 01 00 00 00 dc 05 00 00 0c fe ff ff 78 05 00 00 58 02 00 00 54 01 00 00 ",
     "00 00 00 00 00 00 00 00 00 00 00 00 02",
 );
 
 /// `Scene` reads back as it was written: with no monitors, with 32 of this PC and 32 of
-/// others, and as `PROTOCOL.md` shows it, byte for byte.
+/// others, with as many as there may be, and as `PROTOCOL.md` shows it, byte for byte.
 #[test]
 fn a_scene_round_trips() {
     for part in [
@@ -2418,6 +2418,7 @@ fn a_scene_round_trips() {
             pcs: Vec::new(),
             ..scene_of(1, 0)
         },
+        scene_of(MAX_DISPLAYS, 32),
         scene_of(MAX_DISPLAYS, state::MAX_OTHER_SPOTS),
         scene_example(),
     ] {
@@ -2455,16 +2456,17 @@ fn a_scene_is_checked() {
     two_pcs.others[1].spot.id = two_pcs.others[0].spot.id;
     assert_eq!(two_pcs.check(), Ok(()));
     let mut odd = Vec::new();
-    let changes: [fn(&mut Scene); 18] = [
+    let changes: [fn(&mut Scene); 19] = [
         |s| s.spots[0].width = 0,
         |s| s.spots[0].height = 0,
         |s| s.spots[0].distance = 0,
         |s| s.others[0].spot.width = 0,
         |s| s.spots[0].pitch = 9_001,
         |s| s.spots[0].pitch = -9_001,
-        |s| s.spots[0].yaw = 36_001,
+        |s| s.spots[0].yaw = 18_001,
         |s| s.spots[0].turn = -18_001,
         |s| s.others[0].spot.lean = 18_001,
+        |s| s.spots[0].bend = 449,
         |s| s.radius = 0,
         |s| s.tilt = 9_001,
         |s| s.near = 0,
@@ -2487,9 +2489,10 @@ fn a_scene_is_checked() {
     // At the edges: still in range.
     let mut edge = good;
     edge.spots[0].pitch = 9_000;
-    edge.spots[0].yaw = -36_000;
+    edge.spots[0].yaw = -18_000;
     edge.spots[0].turn = 18_000;
     edge.tilt = -9_000;
+    edge.spots[0].bend = 450;
     assert_eq!(edge.check(), Ok(()));
     // One monitor too many cannot be written, and is refused when read.
     let mut many = scene_of(MAX_DISPLAYS, 0);
@@ -2558,7 +2561,7 @@ fn the_largest_scene_fits() {
     let msg = ClientMsg::Scene { part: part.clone() };
     let mut body = Vec::new();
     msg.put_fields(&mut body).unwrap();
-    assert!(body.len() < 4 * 1024, "{} bytes", body.len());
+    assert!(body.len() < 8 * 1024, "{} bytes", body.len());
     assert_eq!(read_client(&client_bytes(&msg)).unwrap(), msg);
     let mut headset = headset_state();
     headset.profiles = Some(Profiles {
@@ -2680,4 +2683,170 @@ fn the_editors_numbers() {
         client_read(&mut buf.as_slice()).unwrap(),
         ClientMsg::Ping { seq: 1 }
     );
+}
+
+/// A monitor of a `Scene` takes a tail (a newer headset's fields at the end of a
+/// `Spot`, say a roll), and so does another PC's entry: the `Scene` reads the same.
+#[test]
+fn a_spot_takes_a_tail() {
+    let msg = ClientMsg::Scene {
+        part: scene_example(),
+    };
+    let mut payload = Vec::new();
+    msg.put_fields(&mut payload).unwrap();
+    // The header (35 bytes), the count of `spots`, then the first spot's count.
+    let at = 35 + 2;
+    assert_eq!(&payload[at..at + 2], &[37, 0]);
+    let longer = |payload: &[u8], at: usize, extra: &[u8]| {
+        let mut out = payload.to_vec();
+        let len = u16::from_le_bytes([out[at], out[at + 1]]) + extra.len() as u16;
+        out[at..at + 2].copy_from_slice(&len.to_le_bytes());
+        let end = at + 2 + usize::from(len) - extra.len();
+        out.splice(end..end, extra.iter().copied());
+        out
+    };
+    let grown = longer(&payload, at, &[0x10, 0x27, 0, 0]);
+    assert_eq!(read_client(&framed(162, &grown)).unwrap(), msg);
+    // The other PC's entry, after the spot (39 bytes) and the count of `pcs`.
+    let pc = at + 39 + 2;
+    assert_eq!(&payload[pc..pc + 3], &[9, 0, 1]);
+    let grown = longer(&grown, pc + 4, &tail(3));
+    assert_eq!(read_client(&framed(162, &grown)).unwrap(), msg);
+    // A count past the spot's own bytes: cut short.
+    let mut short = payload.clone();
+    short[at] = 200;
+    assert!(read_client(&framed(162, &short)).is_err());
+}
+
+/// A monitor's frame from its `Spot` alone, as a PC that knows only `PROTOCOL.md` works
+/// it out: its centre, its right, up and normal (out of its face) axes; x right, y up,
+/// z towards the back (straight ahead is -z), metres, in the frame of the arrangement.
+fn axes(s: &Spot) -> [[f64; 3]; 4] {
+    let rad = |a: i32| f64::from(a) / 100.0 * std::f64::consts::PI / 180.0;
+    let (yaw, pitch) = (rad(s.yaw), rad(s.pitch));
+    let d = f64::from(s.distance) / 1000.0;
+    let centre = [
+        d * yaw.sin() * pitch.cos(),
+        d * pitch.sin(),
+        -d * yaw.cos() * pitch.cos(),
+    ];
+    // It faces as a monitor facing the eye from `yaw - turn`, `pitch - lean` would.
+    let (h, e) = (rad(s.yaw - s.turn), rad(s.pitch - s.lean));
+    let right = [h.cos(), 0.0, h.sin()];
+    let up = [-h.sin() * e.sin(), e.cos(), h.cos() * e.sin()];
+    let normal = [-h.sin() * e.cos(), -e.sin(), h.cos() * e.cos()];
+    [centre, right, up, normal]
+}
+
+/// Its corners: top left, top right, bottom right, bottom left as the eye sees its face.
+fn corners(s: &Spot) -> [[f64; 3]; 4] {
+    let [c, r, u, _] = axes(s);
+    let (w, h) = (f64::from(s.width) / 2000.0, f64::from(s.height) / 2000.0);
+    [(-w, h), (w, h), (w, -h), (-w, -h)].map(|(x, y)| [0, 1, 2].map(|i| c[i] + x * r[i] + y * u[i]))
+}
+
+/// The middle of a curved monitor's arc: behind its centre, away from the eye, by the
+/// arc's sagitta.
+fn arc_middle(s: &Spot) -> [f64; 3] {
+    let [c, _, _, n] = axes(s);
+    let (r, half) = (f64::from(s.bend) / 1000.0, f64::from(s.width) / 2000.0);
+    let sagitta = r - (r * r - half * half).sqrt();
+    [0, 1, 2].map(|i| c[i] - n[i] * sagitta)
+}
+
+fn near(a: [f64; 3], b: [f64; 3]) -> bool {
+    (0..3).all(|i| (a[i] - b[i]).abs() < 1e-6)
+}
+
+/// The geometry of `Spot` as `PROTOCOL.md` gives it: where the corners of a monitor
+/// straight ahead, to the right, on a wall and above on a wall are, and where a curved
+/// one's arc lies.
+#[test]
+fn a_spot_gives_its_corners() {
+    let facing = Spot {
+        id: DisplayId(1),
+        yaw: 0,
+        pitch: 0,
+        distance: 2_000,
+        width: 1_000,
+        height: 500,
+        turn: 0,
+        lean: 0,
+        bend: 0,
+        flags: 0,
+    };
+    assert!(
+        corners(&facing)
+            .iter()
+            .zip([
+                [-0.5, 0.25, -2.0],
+                [0.5, 0.25, -2.0],
+                [0.5, -0.25, -2.0],
+                [-0.5, -0.25, -2.0]
+            ])
+            .all(|(a, b)| near(*a, b)),
+        "{:?}",
+        corners(&facing)
+    );
+    // 90° to the right, facing the eye: its right edge towards the back.
+    let right = Spot {
+        yaw: 9_000,
+        ..facing
+    };
+    let c = corners(&right);
+    assert!(
+        near(c[0], [2.0, 0.25, -0.5]) && near(c[1], [2.0, 0.25, 0.5]),
+        "{c:?}"
+    );
+    // Straight up, facing the eye: its face down, its top edge towards the back.
+    let up = Spot {
+        pitch: 9_000,
+        ..facing
+    };
+    let c = corners(&up);
+    assert!(
+        near(c[0], [-0.5, 2.0, 0.25]) && near(c[3], [-0.5, 2.0, -0.25]),
+        "{c:?}"
+    );
+    assert!(near(axes(&up)[3], [0.0, -1.0, 0.0]));
+    // On a wall: turned and leaned as far as it is to the side and up, its face is the
+    // wall's, every corner as far ahead.
+    for (yaw, pitch) in [(3_000, 0), (-4_500, 0), (0, 2_000), (2_500, -1_500)] {
+        let rad = |a: i32| f64::from(a) / 100.0 * std::f64::consts::PI / 180.0;
+        let on_wall = Spot {
+            yaw,
+            pitch,
+            turn: yaw,
+            lean: pitch,
+            // As far as it takes to the wall 2 m ahead.
+            distance: (2_000.0 / (rad(yaw).cos() * rad(pitch).cos())).round() as u32,
+            ..facing
+        };
+        let c = corners(&on_wall);
+        assert!(
+            c.iter().all(|p| (p[2] + 2.0).abs() < 1e-3),
+            "{yaw} {pitch}: {c:?}"
+        );
+        // Level and upright, as the wall: never rolled.
+        assert!((c[0][1] - c[1][1]).abs() < 1e-9 && (c[0][0] - c[3][0]).abs() < 1e-9);
+    }
+    // A turn above 0 takes the right edge away from the eye, a lean above 0 the top.
+    let dist = |p: [f64; 3]| (p[0] * p[0] + p[1] * p[1] + p[2] * p[2]).sqrt();
+    let turned = corners(&Spot {
+        turn: 1_000,
+        ..facing
+    });
+    assert!(dist(turned[1]) > dist(turned[0]));
+    let leaned = corners(&Spot {
+        lean: 1_000,
+        ..facing
+    });
+    assert!(dist(leaned[0]) > dist(leaned[3]));
+    // Curved with a radius of 1 m: the middle of its arc 0.134 m behind the centre.
+    let curved = Spot {
+        bend: 1_000,
+        ..facing
+    };
+    let m = arc_middle(&curved);
+    assert!(near(m, [0.0, 0.0, -2.0 - (1.0 - 0.75f64.sqrt())]), "{m:?}");
 }

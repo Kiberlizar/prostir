@@ -97,9 +97,10 @@ wire_struct! {
 
 impl Angles {
     /// Whether the headset can put a monitor there: across within ±180°, up or down
-    /// within ±90° (else it answers `BAD_ARGUMENT`).
+    /// within ±90°, the ranges of a [`crate::state::Spot`] (else it answers
+    /// `BAD_ARGUMENT`).
     pub fn in_range(&self) -> bool {
-        self.yaw.abs() <= 18_000 && self.pitch.abs() <= 9_000
+        self.yaw.abs() <= crate::state::MAX_YAW && self.pitch.abs() <= crate::state::MAX_PITCH
     }
 }
 
@@ -152,10 +153,14 @@ wire_enum! {
         /// with nothing changed. The headset puts it the way a hand does (its limits,
         /// not inside another, sticking to a neighbour), then sends the `Scene` and
         /// answers; where it ended up is in the `Scene`. `UNKNOWN_DISPLAY` for a monitor
-        /// it does not have, `BAD_ARGUMENT` for a value out of range, `BUSY` while the
-        /// monitor is in a hand or cinema mode is on, `STALE` when the monitor was
-        /// moved in the headset after `Scene` number `seen` (by a hand, a profile,
-        /// another PC; not by this PC's commands). Only to a headset with feature 80.
+        /// it does not have, `BAD_ARGUMENT` for a value out of range (see
+        /// [`Angles::in_range`]; a distance or width of 0; a `seen` past the newest
+        /// `Scene` sent), `BUSY` while the monitor is in a hand or cinema mode is on,
+        /// `STALE` when the monitor was moved in the headset after `Scene` number `seen`
+        /// (by a hand, a profile, another PC; not by this PC's commands). A field added
+        /// later that changes where it goes (a roll, say) comes, like `preview`, with a
+        /// capability, so an older headset never drops it silently. Only to a headset
+        /// with feature 80.
         59 => Place {
             pc: u8,
             id: DisplayId,
@@ -174,10 +179,12 @@ wire_enum! {
         /// `BAD_ARGUMENT`, a headset that shows no curved monitors `UNSUPPORTED`). Only to
         /// a headset with feature 80.
         60 => Curve { curve: u8 },
-        /// The distance of the whole arrangement, mm: everything grows or shrinks about
+        /// The distance of the whole arrangement, mm, within the `Scene`'s `near` and
+        /// `far` (else, and for 0, `BAD_ARGUMENT`): everything grows or shrinks about
         /// the eye and looks the same. The headset keeps every monitor within its
         /// limits, cutting the change short where it must, and answers `Done` once the
-        /// `Scene` shows what came of it. Only to a headset with feature 80.
+        /// `Scene` shows what came of it; `BUSY` while a monitor is in a hand or cinema
+        /// mode is on. Only to a headset with feature 80.
         61 => Radius { radius: u32 },
     }
 }

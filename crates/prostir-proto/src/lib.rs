@@ -29,7 +29,8 @@
 //! Inside values without a length (an item of a list, the fields of an enum's
 //! variant, an `Option`'s value) nothing may be added: bytes there make what follows
 //! misread, possibly silently, so a new field of a list's item comes as a new part
-//! beside it. Messages whose last
+//! beside it; only a framed item (see [`wire`]: `Spot`, `ScenePc`), which has its
+//! length in front, takes a tail of its own. Messages whose last
 //! field runs to the end of the payload (the frozen four, [`HostMsg::Frame`],
 //! [`HostMsg::Audio`], [`ClientMsg::Up`], [`HostMsg::CursorShape`]) have no tail: more
 //! bytes are more data. The tail counts toward the size limit of the message and
