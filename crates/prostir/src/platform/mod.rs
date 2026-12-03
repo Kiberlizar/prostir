@@ -123,8 +123,12 @@ pub use net::*;
 pub mod wifi;
 
 // Signals that ask the program to quit, the same on every Linux desktop and the fake one.
+// `on_quit_request` is what every operating system has: Windows asks a program to
+// quit with window messages and console events, not signals.
+#[cfg(unix)]
 pub mod signals;
-pub use signals::quit_on_signals;
+#[cfg(unix)]
+pub use signals::quit_on_signals as on_quit_request;
 
 // The sockets a headset reaches the PC through, opened here or passed from outside
 // (systemd, the sockets' watcher), the same with the fake desktop as with a real one.

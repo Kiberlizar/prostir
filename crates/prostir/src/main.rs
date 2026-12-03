@@ -989,7 +989,7 @@ fn full_with(
     // A signal from here on quits the usual way, putting everything back.
     {
         let (quit, window) = (events.clone(), events.clone());
-        platform::quit_on_signals(
+        platform::on_quit_request(
             move |_| {
                 quit.send(Event::Quit);
             },
