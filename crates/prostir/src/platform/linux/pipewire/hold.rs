@@ -89,6 +89,7 @@ fn run(
     started: &mpsc::Sender<std::result::Result<(), String>>,
 ) -> std::result::Result<(), String> {
     let main = pw::main_loop::MainLoopRc::new(None).map_err(|e| e.to_string())?;
+    let _entered = super::Entered::new(main.loop_());
     let context = pw::context::ContextRc::new(&main, None).map_err(|e| e.to_string())?;
     let core = context.connect_rc(None).map_err(|e| e.to_string())?;
     let props = pw::properties::properties! {

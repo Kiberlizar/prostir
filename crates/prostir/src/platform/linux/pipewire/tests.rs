@@ -220,3 +220,59 @@ fn a_gone_node_fails_at_once_as_the_source() {
     assert!(frames.lock().unwrap().is_empty());
     pipeline.set_state(gst::State::Null).unwrap();
 }
+
+/// A call another thread asks of a feed's loop (PipeWire's realtime thread asking for
+/// `process`) runs on the loop's thread while it iterates, never on the asking thread,
+/// also between two iterations. Needs no PipeWire daemon.
+#[test]
+fn another_threads_call_waits_for_the_loop() {
+    use std::ffi::c_void;
+    use std::thread::ThreadId;
+
+    static RAN_ON: Mutex<Option<ThreadId>> = Mutex::new(None);
+    unsafe extern "C" fn mark(
+        _: *mut ss::spa_loop,
+        _: bool,
+        _: u32,
+        _: *const c_void,
+        _: usize,
+        _: *mut c_void,
+    ) -> i32 {
+        *RAN_ON.lock().unwrap() = Some(std::thread::current().id());
+        0
+    }
+    struct Raw(*mut ss::spa_loop);
+    // SAFETY: only handed to `invoke`, which PipeWire allows from any thread.
+    unsafe impl Send for Raw {}
+
+    let main = pw::main_loop::MainLoopRc::new(None).unwrap();
+    let _entered = Entered::new(main.loop_());
+    // Not iterating now: as the feed's thread between two iterations.
+    let raw = Raw(main.loop_().as_raw().loop_);
+    std::thread::spawn(move || {
+        let raw = raw;
+        // SAFETY: the loop lives until after this thread is joined.
+        unsafe {
+            pw::spa::spa_interface_call_method!(
+                &raw mut (*raw.0).iface,
+                ss::spa_loop_methods,
+                invoke,
+                Some(mark),
+                1,
+                std::ptr::null(),
+                0,
+                false,
+                std::ptr::null_mut()
+            );
+        }
+    })
+    .join()
+    .unwrap();
+    assert_eq!(*RAN_ON.lock().unwrap(), None, "ran on the asking thread");
+    let until = Instant::now() + Duration::from_secs(2);
+    while RAN_ON.lock().unwrap().is_none() && Instant::now() < until {
+        main.loop_()
+            .iterate(pw::loop_::Timeout::Finite(Duration::from_millis(20)));
+    }
+    assert_eq!(*RAN_ON.lock().unwrap(), Some(std::thread::current().id()));
+}
