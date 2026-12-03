@@ -289,6 +289,11 @@ impl Events {
             .any(|at| at.elapsed() < LOCK_WITHIN && unlocked.is_none_or(|u| u < *at))
     }
 
+    /// The sessions of ours Mutter closed, whose closing is not forgotten yet.
+    pub fn closings(&self) -> Vec<String> {
+        self.closed.lock().unwrap().keys().cloned().collect()
+    }
+
     /// Forgets session `path` (stopped, or made anew).
     pub fn forget(&self, path: &str) {
         self.ours.lock().unwrap().remove(path);

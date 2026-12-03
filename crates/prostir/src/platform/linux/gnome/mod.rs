@@ -186,21 +186,40 @@ impl Gnome {
         })
     }
 
-    /// Whether the person stopped Prostir's streams, or the screen is locked, or
-    /// Mutter closed a stream of ours a moment ago for a reason not known yet: no new
-    /// monitor then.
+    /// Whether the person stopped Prostir's streams, or the screen is locked: no new
+    /// monitor then. Mutter closed a stream of ours a moment ago, why is first told
+    /// apart (up to [`LOCK_WITHIN`]): a session started meanwhile would turn the
+    /// person's Stop into each stream's end alone.
     fn refuse_new(&self) -> Result<()> {
         let events = self.mutter.events();
+        let until = Instant::now() + LOCK_WITHIN;
+        while events.deciding() && !events.locked() && Instant::now() < until {
+            std::thread::sleep(LOOK_EVERY);
+        }
+        settle(&*self.mutter);
         if events.stopped() {
             bail!("the screen sharing was stopped on the PC");
         }
         if events.locked() {
             return Err(anyhow!("the PC's screen is locked").context(UserError::Locked));
         }
-        if events.deciding() {
-            bail!("Mutter closed a stream a moment ago; why is not known yet");
-        }
         Ok(())
+    }
+}
+
+/// Whether Mutter still lists every display of `shown`.
+fn still_there(mutter: &dyn Mutter, shown: &[String]) -> bool {
+    mutter
+        .state()
+        .is_ok_and(|s| shown.iter().all(|c| s.monitor(c).is_some()))
+}
+
+/// Tells apart each closing heard whose moment is over (see [`events::Events::why_closed`]),
+/// so that the person's Stop is known before anything new is started.
+fn settle(mutter: &dyn Mutter) {
+    let events = mutter.events();
+    for path in events.closings() {
+        events.why_closed(&path, || mutter.locked_now(), |s| still_there(mutter, s));
     }
 }
 
@@ -604,6 +623,8 @@ struct Live {
     fed: Option<(AppSrc, Arc<Pause>)>,
     /// The next encoder is fed with the pointer apart.
     wants_apart: bool,
+    /// Not fed yet: its second stream waits until a closing is told apart.
+    other_due: bool,
     /// Lost to the lock screen since then; made again once it is unlocked.
     lost: Option<Instant>,
     /// When to try making it again.
@@ -641,6 +662,7 @@ impl GnomeOutput {
                 connector,
                 fed: None,
                 wants_apart: false,
+                other_due: false,
                 lost: None,
                 next_try: Instant::now(),
                 seen: (None, None, None),
@@ -674,6 +696,23 @@ impl GnomeOutput {
     /// wanted, else from a second stream of it that has (made if there is none yet).
     fn feed(&self, live: &mut Live) -> Result<()> {
         live.unfed();
+        live.other_due = false;
+        let wanted = if live.wants_apart {
+            CursorMode::Metadata
+        } else {
+            CursorMode::Embedded
+        };
+        let own = self.own_mode();
+        // A second stream waits while a closing is told apart (see `refuse_new`):
+        // fed once it is over (see `health`).
+        if wanted != own && live.other.is_none() && self.mutter.events().deciding() {
+            debug!(
+                "{}: its second stream waits while a closing is told apart",
+                self.key
+            );
+            live.other_due = true;
+            return Ok(());
+        }
         let Some((appsrc, pause)) = live.fed.clone() else {
             return Ok(());
         };
@@ -698,12 +737,6 @@ impl GnomeOutput {
                 tap
             }
         };
-        let wanted = if live.wants_apart {
-            CursorMode::Metadata
-        } else {
-            CursorMode::Embedded
-        };
-        let own = self.own_mode();
         // Its own stream, at the size it was made (Mutter takes the size read).
         let own_feed = |live: &Live| {
             let size = match self.made {
@@ -720,12 +753,7 @@ impl GnomeOutput {
             live.fed(feed);
             return Ok(());
         }
-        if live.other.is_none() && self.mutter.events().deciding() {
-            debug!(
-                "{}: no second stream while a closing is told apart",
-                self.key
-            );
-        } else if live.other.is_none() {
+        if live.other.is_none() {
             match self.mutter.record_monitor(&live.connector, wanted) {
                 Ok(cast) => {
                     info!(
@@ -767,12 +795,8 @@ impl GnomeOutput {
         let events = self.mutter.events();
         let mut why = Closed::No;
         for cast in [&live.cast, &live.other].into_iter().flatten() {
-            let still_there = |shown: &[String]| {
-                self.mutter
-                    .state()
-                    .is_ok_and(|s| shown.iter().all(|c| s.monitor(c).is_some()))
-            };
-            match events.why_closed(&cast.session, || self.mutter.locked_now(), still_there) {
+            let there = |shown: &[String]| still_there(&*self.mutter, shown);
+            match events.why_closed(&cast.session, || self.mutter.locked_now(), there) {
                 Closed::No => {}
                 Closed::NotYet if why == Closed::No => why = Closed::NotYet,
                 Closed::NotYet => {}
@@ -927,6 +951,17 @@ impl Output for GnomeOutput {
                 debug!("{}: not made again yet: {e:#}", self.key);
                 live.next_try = Instant::now() + REMAKE_EVERY;
                 return paused;
+            }
+        }
+        if live.other_due {
+            if self.mutter.events().deciding() {
+                return OutputHealth::Paused {
+                    error: prostir_proto::state::ErrorCode::OTHER,
+                    why: "Mutter closed a stream a moment ago; why is not known yet".into(),
+                };
+            }
+            if let Err(e) = self.feed(live) {
+                warn!("{}: not fed: {e:#}", self.key);
             }
         }
         if let Made::Monitor { w, h, .. } = self.made
