@@ -863,11 +863,24 @@ mod tests {
                 ..
             }]
         ));
-        // A folder: there, but not a file to read.
-        let mut f = ThemeFile::new(Some(std::env::temp_dir()));
+        // A file that is there but not text: the same on every system (opening a
+        // folder fails differently on Windows).
+        let path = std::env::temp_dir().join(format!(
+            "prostir-theme-not-text-{}.toml",
+            std::process::id()
+        ));
+        std::fs::write(&path, [0xff, 0xfe, 0x00, 0xc3]).unwrap();
+        let mut f = ThemeFile::new(Some(path.clone()));
         assert!(f.exists());
         assert!(matches!(f.content(), Some(Err(_))));
         assert!(!f.changed(0.0));
+        std::fs::remove_file(&path).unwrap();
+        // A folder: there, but not a regular file.
+        #[cfg(unix)]
+        {
+            let f = ThemeFile::new(Some(std::env::temp_dir()));
+            assert!(matches!(f.content(), Some(Err(_))));
+        }
     }
 
     #[test]
