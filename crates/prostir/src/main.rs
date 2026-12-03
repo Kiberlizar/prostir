@@ -512,7 +512,7 @@ impl Brain {
             // Why no monitor could start, where none could; else one that stopped.
             let why = displays
                 .why_none_started()
-                .unwrap_or_else(|| "a virtual monitor or encoder stopped on the PC".into());
+                .unwrap_or_else(|| i18n::t("pc-main-a-monitor-or-encoder-stopped").into());
             warn!("{why}");
             displays.router.send_all(&HostMsg::Problem {
                 error: ErrorCode::ENCODER,
@@ -713,7 +713,8 @@ fn main() -> Result<()> {
         Some(Sub::Window { mock }) => match prostir_window::run(mock) {
             Ok(()) => 0,
             Err(e) => {
-                eprintln!("prostir window: {e}");
+                let why = [("why", e.to_string().into())];
+                eprintln!("prostir: {}", i18n::f("pc-main-window-failed", &why));
                 1
             }
         },
@@ -736,6 +737,11 @@ fn main() -> Result<()> {
     std::process::exit(code);
 }
 
+/// What a terminal says when there is no session bus to ask Prostir on.
+fn no_bus(e: &impl std::fmt::Debug) -> String {
+    i18n::f("pc-ctl-no-session-bus", &[("why", format!("{e:?}").into())])
+}
+
 /// `prostir` (the menu entry): the settings window, from the running Prostir, which is
 /// woken or started first when it is not running. Its exit code.
 fn open_window() -> i32 {
@@ -746,7 +752,7 @@ fn open_window() -> i32 {
     match platform::local_api::Client::connect(ctl::WAIT) {
         Ok(client) => ctl::open(&client, &local::wake_for_window),
         Err(e) => {
-            eprintln!("prostir: no session bus ({e:?})");
+            eprintln!("prostir: {}", no_bus(&e));
             ctl::NOT_RUNNING
         }
     }
@@ -900,7 +906,7 @@ fn open_the_running_one(pid: Option<u32>, menu: bool) -> i32 {
     let client = match platform::local_api::Client::connect(ctl::WAIT) {
         Ok(client) => client,
         Err(e) => {
-            eprintln!("prostir: no session bus ({e:?})");
+            eprintln!("prostir: {}", no_bus(&e));
             return ctl::NOT_RUNNING;
         }
     };
@@ -948,12 +954,7 @@ fn open_sockets(args: &Args, discovery: Option<u16>) -> Result<platform::sockets
             if taken {
                 platform::dialogs::notify_and_wait(
                     i18n::t("pc-main-prostir-is-not-running"),
-                    &format!(
-                        "{} {} {}",
-                        i18n::t("pc-main-port"),
-                        args.port,
-                        i18n::t("pc-main-is-taken-by-another-program")
-                    ),
+                    &i18n::f("pc-main-port-taken", &[("port", args.port.into())]),
                 );
             }
             e

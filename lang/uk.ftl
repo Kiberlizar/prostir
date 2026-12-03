@@ -111,6 +111,80 @@ pc-ctl-headset-taken-off = Шолом зняли: { $headset }
 pc-ctl-prostir-did-not-come-on-the = Prostir не з'явився на шині вчасно
 # $how: how it ended, like exit status: 1
 pc-ctl-prostir-ended-before-it-started = Prostir завершився, не запустившись ({ $how })
+# A mistake in the words after `prostir ctl`.
+# $what: what was expected, one of the keys below
+# $given: yes when $word, what came instead (in quotes), is said, else no
+pc-ctl-error-expected = Очікується { $what ->
+    [on-off] on або off
+    [preset] номер пресета
+    [preset-range] номер пресета від 0 до 255
+    [display] номер екрана
+    [mbit] швидкість у Мбіт/с
+    [metres] число метрів
+    [monitor] номер монітора
+    [yaw] кут убік у градусах
+    [pitch] кут угору у градусах
+    [distance] відстань у метрах
+    [width] ширина в метрах
+    [pc] номер ПК
+    [pc-range] номер ПК від 0 до 255
+    [seen] номер розстановки
+    [profile] назва профілю або його номер, як у меню шолома
+    [profile-rename] номер або назва профілю, потім його нова назва
+    [curve] curve flat, gentle або strong
+    [monitor-size] WxH
+    [monitor-size-scale] WxH, WxH@1.25 або WxH@125%
+    [monitor-command] monitor list, add WxH, remove ID, retry ID або primary ID
+    [screen] screen show ID або screen hide ID
+    [codec] codec h264, hevc або auto
+    [sound] sound headset або sound pc
+    [forget] шолом (його ключ або назва) чи --all
+    [input] input on|off HEADSET (його ключ або назва)
+    [count] yes, no, unasked або status
+   *[place] YAW PITCH, distance METRES або width METRES
+}{ $given ->
+    [yes] , а не { $word }
+   *[no] { "" }
+}
+# $word: what came, in quotes
+pc-ctl-error-unexpected = Несподіване { $word }
+pc-ctl-error-no-command = Немає команди { $word }
+pc-ctl-error-twice = { $word } указано двічі
+pc-ctl-error-flags = --cpu вживається з codec, --all з forget
+# The help of `prostir ctl`: what each command does, beside the command, which stays as it is.
+pc-ctl-help-status = що зараз робить Prostir
+pc-ctl-help-watch = що відбувається, по рядку на подію, до Ctrl+C
+pc-ctl-help-profile = профіль шолома: його номер, як у меню шолома, або назва
+pc-ctl-help-profile-rename = дає профілю N (його номер або назва з одного слова) назву NEW NAME; без неї повертає номер
+pc-ctl-help-curve = вигин моніторів у шоломі
+pc-ctl-help-distance = відстань до всієї розстановки
+pc-ctl-help-place = ставить монітор ID у шоломі: його центр на YAW градусів убік (праворуч більше за 0) і на PITCH градусів угору, його відстань і ширина в метрах; pc N: монітор іншого ПК, як його нумерує `ctl status --json`; seen N: номер розстановки, за якою зроблено запит (за замовчуванням найновіша)
+pc-ctl-help-screenshot = знімок монітора: де його збережено
+pc-ctl-help-input = миша й клавіатура з цього шолома (його ключ або назва): дозволено чи ні
+pc-ctl-help-count = рахувати цей ПК серед користувачів (unasked: спитати знову)
+pc-ctl-help-exit-codes = Коди виходу: 0 зроблено, 1 не вдалося, 2 Prostir не працює або шолом не підключено, 3 немає відповіді вчасно, 64 неправильні аргументи.
+
+## src/cli.rs
+
+# `prostir --help`
+pc-cli-about = Віртуальні монітори для KDE Plasma і Hyprland, що транслюються на Meta Quest 3
+pc-cli-about-long =
+    Віртуальні монітори для KDE Plasma і Hyprland, що транслюються на Meta Quest 3.
+
+    Без команди: відкриває вікно налаштувань, за потреби запускаючи Prostir у фоні.
+pc-cli-serve = Працювати у фоні: чекати на шолом і обслуговувати його (так запускають автозапуск і systemd).
+pc-cli-ctl = Спитати щось у запущеного Prostir (`prostir ctl help` показує команди).
+pc-cli-mcp = Те саме через Model Context Protocol на stdin і stdout, для агента (`claude mcp add prostir -- prostir mcp`).
+
+## src/platform/mod.rs
+
+# A monitor given as `-m 2560x1440` or `-m 3840x2160@1.5`
+pc-spec-expected = Очікується ШИРИНАxВИСОТА, наприклад 2560x1440, або ШИРИНАxВИСОТА@МАСШТАБ, наприклад 3840x2160@1.5
+pc-spec-bad-width = Ширина не є числом: { $word }
+pc-spec-bad-height = Висота не є числом: { $word }
+pc-spec-bad-scale = Масштаб не є числом: { $word }
+# $w, $h (Number): the size in pixels, $scale (Number): the scale, 1 for 100%
+pc-spec-out-of-range = Монітор { $w }x{ $h }@{ $scale } поза допустимими межами
 
 ## src/control.rs
 
@@ -121,8 +195,11 @@ pc-control-no-headset-is-connected = Шолом не підключено
 pc-main-prostir-in-the-hyprland-config = Prostir у конфігу Hyprland
 pc-main-change-exec-once-prostir-to-exec = Замініть exec-once = prostir на exec-once = prostir serve: сам prostir тепер відкриває вікно налаштувань.
 pc-main-prostir-is-not-running = Prostir не працює
-pc-main-port = Порт
-pc-main-is-taken-by-another-program = зайнятий іншою програмою.
+# $port (Number): the port Prostir listens on
+pc-main-port-taken = Порт { $port } зайнятий іншою програмою.
+# $why: what the window said
+pc-main-window-failed = Вікно налаштувань зупинилося: { $why }
+pc-main-a-monitor-or-encoder-stopped = На ПК зупинився віртуальний монітор або кодувальник
 
 ## src/platform/linux/tray.rs
 

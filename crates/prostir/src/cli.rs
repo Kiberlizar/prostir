@@ -14,13 +14,7 @@ use clap::{ArgMatches, CommandFactory, FromArgMatches};
 use super::*;
 
 #[derive(Parser, Debug)]
-#[command(
-    about = "Virtual monitors for KDE Plasma and Hyprland, streamed to a Meta Quest 3",
-    long_about = "Virtual monitors for KDE Plasma and Hyprland, streamed to a Meta Quest 3.\n\n\
-                  Without a command: opens the settings window, starting Prostir in the \
-                  background if it is not running.",
-    args_conflicts_with_subcommands = true
-)]
+#[command(args_conflicts_with_subcommands = true)]
 pub(super) struct Cli {
     /// Print the version (as the log says it: `Prostir 0.2.0`) and exit.
     #[arg(short = 'v', long = "version", global = true)]
@@ -56,11 +50,22 @@ impl Cli {
 }
 
 /// The command line's parser, `serve`'s options at the top hidden.
+///
+/// What the help says about the program and its commands is in the language of the
+/// terminal; the options of `serve`, for people who work on Prostir, stay in English.
 pub(super) fn command_line() -> clap::Command {
-    Cli::command().mut_args(|a| match a.get_id().as_str() {
-        "version" | "help" => a,
-        _ => a.hide(true),
-    })
+    use crate::i18n::t;
+    let text = |c: clap::Command, id: &'static str| c.about(t(id)).long_about(None::<&str>);
+    Cli::command()
+        .about(t("pc-cli-about"))
+        .long_about(t("pc-cli-about-long"))
+        .mut_subcommand("serve", |c| text(c, "pc-cli-serve"))
+        .mut_subcommand("ctl", |c| text(c, "pc-cli-ctl"))
+        .mut_subcommand("mcp", |c| text(c, "pc-cli-mcp"))
+        .mut_args(|a| match a.get_id().as_str() {
+            "version" | "help" => a,
+            _ => a.hide(true),
+        })
 }
 
 /// Whether one of `serve`'s options was given without a command.

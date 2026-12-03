@@ -107,17 +107,11 @@ pub fn parse(args: &[String]) -> Result<(Ctl, bool), String> {
         .map(String::as_str)
         .filter(|a| !matches!(*a, "--json" | "--cpu" | "--all"))
         .collect();
-    let unexpected = |w: &str| format!("unexpected {w:?}");
     let on = |w: Option<&&str>| match w.copied() {
         Some("on") => Ok(true),
         Some("off") => Ok(false),
-        Some(other) => Err(format!("expected on or off, not {other:?}")),
-        None => Err("expected on or off".to_owned()),
-    };
-    let number = |w: Option<&&str>, what: &str| -> Result<u32, String> {
-        let w = w.ok_or_else(|| format!("expected {what}"))?;
-        w.parse()
-            .map_err(|_| format!("{what}: not a number: {w:?}"))
+        Some(other) => Err(expected("on-off", Some(other))),
+        None => Err(expected("on-off", None)),
     };
     let ask = |r: Request| Ok(Ctl::Ask(r));
     let (first, rest) = match words.split_first() {
@@ -144,16 +138,11 @@ pub fn parse(args: &[String]) -> Result<(Ctl, bool), String> {
                     profile: (*profile).to_owned(),
                     name: name.join(" "),
                 }),
-                Some((&"rename", [])) => {
-                    Err("expected the profile's number or name, then its new name".to_owned())
-                }
+                Some((&"rename", [])) => Err(expected("profile-rename", None)),
                 Some(_) => ask(Request::Profile {
                     name: rest.join(" "),
                 }),
-                None => Err(
-                    "expected the profile's name, or its number as the headset menu lists them"
-                        .to_owned(),
-                ),
+                None => Err(expected("profile", None)),
             }
         }
         "cinema" | "focus" | "follow" | "mic" | "nolimits" | "lock" => {
@@ -170,8 +159,9 @@ pub fn parse(args: &[String]) -> Result<(Ctl, bool), String> {
         }
         "preset" => {
             takes = 1;
-            let n = number(rest.first(), "a preset")?;
-            let preset = u8::try_from(n).map_err(|_| format!("preset: 0 to 255, not {n}"))?;
+            let n = number(rest.first(), "preset")?;
+            let preset =
+                u8::try_from(n).map_err(|_| expected("preset-range", Some(&n.to_string())))?;
             ask(Request::Preset { preset })
         }
         "curve" => {
@@ -181,7 +171,7 @@ pub fn parse(args: &[String]) -> Result<(Ctl, bool), String> {
                     Some("flat") => api::SceneCurve::Flat,
                     Some("gentle") => api::SceneCurve::Gentle,
                     Some("strong") => api::SceneCurve::Strong,
-                    _ => return Err("expected curve flat, gentle or strong".into()),
+                    _ => return Err(expected("curve", None)),
                 },
             })
         }
@@ -202,7 +192,8 @@ pub fn parse(args: &[String]) -> Result<(Ctl, bool), String> {
             }
             Some("add") => {
                 takes = 2;
-                let (w, h, scale) = size(rest.get(1).copied().ok_or("expected WxH")?)?;
+                let (w, h, scale) =
+                    size(rest.get(1).copied().ok_or_else(|| expected("monitor-size", None))?)?;
                 ask(Request::AddMonitor { w, h, scale })
             }
             Some(word @ ("remove" | "retry" | "primary")) => {
@@ -214,26 +205,26 @@ pub fn parse(args: &[String]) -> Result<(Ctl, bool), String> {
                     _ => Request::SetPrimary { id },
                 })
             }
-            _ => Err("expected monitor list, add WxH, remove ID, retry ID or primary ID".into()),
+            _ => Err(expected("monitor-command", None)),
         },
         "screen" => {
             takes = 2;
             let shown = match rest.first().copied() {
                 Some("show") => true,
                 Some("hide") => false,
-                _ => return Err("expected screen show ID or screen hide ID".into()),
+                _ => return Err(expected("screen", None)),
             };
-            let id = number(rest.get(1), "a display's id")?;
+            let id = number(rest.get(1), "display")?;
             ask(Request::ShowPhysical { id, shown })
         }
         "screenshot" => {
             takes = 1;
-            let id = number(rest.first(), "a display's id")?;
+            let id = number(rest.first(), "display")?;
             ask(Request::Screenshot { id })
         }
         "quality" => {
             takes = 1;
-            let mbit = number(rest.first(), "Mbit/s")?;
+            let mbit = number(rest.first(), "mbit")?;
             ask(Request::SetQuality { mbit })
         }
         "sharp" => {
@@ -248,7 +239,7 @@ pub fn parse(args: &[String]) -> Result<(Ctl, bool), String> {
                 Some("h264") => CodecChoice::H264,
                 Some("hevc" | "h265") => CodecChoice::H265,
                 Some("auto") => CodecChoice::Auto,
-                _ => return Err("expected codec h264, hevc or auto".into()),
+                _ => return Err(expected("codec", None)),
             };
             ask(Request::SetCodec { codec, cpu })
         }
@@ -257,7 +248,7 @@ pub fn parse(args: &[String]) -> Result<(Ctl, bool), String> {
             match rest.first().copied() {
                 Some("headset") => ask(Request::SoundToHeadset { on: true }),
                 Some("pc") => ask(Request::SoundToHeadset { on: false }),
-                _ => Err("expected sound headset or sound pc".into()),
+                _ => Err(expected("sound", None)),
             }
         }
         "pair" => match rest.first().copied() {
@@ -274,7 +265,7 @@ pub fn parse(args: &[String]) -> Result<(Ctl, bool), String> {
             takes = rest.len();
             let headset = rest.join(" ");
             if headset.is_empty() {
-                Err("expected a headset (its key or name) or --all".to_owned())
+                Err(expected("forget", None))
             } else {
                 ask(Request::ForgetHeadset { headset })
             }
@@ -284,7 +275,7 @@ pub fn parse(args: &[String]) -> Result<(Ctl, bool), String> {
             let on = on(rest.first())?;
             let headset = rest[1..].join(" ");
             if headset.is_empty() {
-                Err("expected input on|off HEADSET (its key or name)".to_owned())
+                Err(expected("input", None))
             } else {
                 ask(Request::SetInput { headset, on })
             }
@@ -306,19 +297,20 @@ pub fn parse(args: &[String]) -> Result<(Ctl, bool), String> {
                 Some("yes") => counting(api::Counting::Yes),
                 Some("no") => counting(api::Counting::No),
                 Some("unasked") => counting(api::Counting::Unasked),
-                Some(other) => Err(format!(
-                    "expected yes, no, unasked or status, not {other:?}"
-                )),
-                None => Err("expected yes, no, unasked or status".to_owned()),
+                Some(other) => Err(expected("count", Some(other))),
+                None => Err(expected("count", None)),
             }
         }
         "settings" => ask(Request::ShowSettings),
         "quit" => ask(Request::Quit),
-        other => Err(format!("no command {other:?}")),
+        other => Err(i18n::f(
+            "pc-ctl-error-no-command",
+            &[("word", format!("{other:?}").into())],
+        )),
     };
     let ctl = result?;
     if (cpu && first != "codec") || (all && first != "forget") {
-        return Err("--cpu goes with codec, --all with forget".into());
+        return Err(t("pc-ctl-error-flags").to_owned());
     }
     if let Some(extra) = rest.get(takes) {
         return Err(unexpected(extra));
@@ -328,11 +320,39 @@ pub fn parse(args: &[String]) -> Result<(Ctl, bool), String> {
 
 /// A finite number (a length in metres, an angle in degrees) the word `w` says.
 fn metres(w: Option<&&str>, what: &str) -> Result<f64, String> {
-    let w = w.ok_or_else(|| format!("expected {what}"))?;
+    let w = w.ok_or_else(|| expected(what, None))?;
     w.parse::<f64>()
         .ok()
         .filter(|n| n.is_finite())
-        .ok_or_else(|| format!("{what}: not a number: {w:?}"))
+        .ok_or_else(|| expected(what, Some(w)))
+}
+
+/// A whole number the word `w` says; `what` is what the command expected there (a key
+/// of `pc-ctl-error-expected`).
+fn number(w: Option<&&str>, what: &str) -> Result<u32, String> {
+    let w = w.ok_or_else(|| expected(what, None))?;
+    w.parse().map_err(|_| expected(what, Some(w)))
+}
+
+/// The mistake of a command line that expected `what` (a key of `pc-ctl-error-expected`),
+/// and got `got` instead, where it got something.
+fn expected(what: &str, got: Option<&str>) -> String {
+    i18n::f(
+        "pc-ctl-error-expected",
+        &[
+            ("what", what.into()),
+            ("given", if got.is_some() { "yes" } else { "no" }.into()),
+            ("word", got.map_or_else(String::new, |w| format!("{w:?}")).into()),
+        ],
+    )
+}
+
+/// The mistake of a command line that has `word` where nothing belongs.
+fn unexpected(word: &str) -> String {
+    i18n::f(
+        "pc-ctl-error-unexpected",
+        &[("word", format!("{word:?}").into())],
+    )
 }
 
 /// `place ID [YAW PITCH] [distance M] [width M] [pc N] [seen N]`: monitor `ID` of the
@@ -341,24 +361,19 @@ fn metres(w: Option<&&str>, what: &str) -> Result<f64, String> {
 /// width in metres; `seen N`: the arrangement's `seq` it goes by (the newest by
 /// default).
 fn place_around(rest: &[&str]) -> Result<Ctl, String> {
-    let number = |w: Option<&&str>, what: &str| -> Result<u32, String> {
-        let w = w.ok_or_else(|| format!("expected {what}"))?;
-        w.parse()
-            .map_err(|_| format!("{what}: not a number: {w:?}"))
-    };
-    let id = number(rest.first(), "a monitor's id")?;
+    let id = number(rest.first(), "monitor")?;
     let mut words = rest[1..].iter().peekable();
     let (mut yaw, mut pitch) = (None, None);
     // The angles come right after the id, as two numbers.
     if words.peek().is_some_and(|w| w.parse::<f64>().is_ok()) {
-        yaw = Some(metres(words.next(), "the angle across")?);
-        pitch = Some(metres(words.next(), "the angle up")?);
+        yaw = Some(metres(words.next(), "yaw")?);
+        pitch = Some(metres(words.next(), "pitch")?);
     }
     let (mut distance_m, mut width_m, mut pc, mut seen) = (None, None, None, None);
     while let Some(word) = words.next() {
         let taken = |is_set: bool| {
             if is_set {
-                Err(format!("{word} twice"))
+                Err(i18n::f("pc-ctl-error-twice", &[("word", (*word).into())]))
             } else {
                 Ok(())
             }
@@ -366,26 +381,28 @@ fn place_around(rest: &[&str]) -> Result<Ctl, String> {
         match *word {
             "distance" => {
                 taken(distance_m.is_some())?;
-                distance_m = Some(metres(words.next(), "a distance in metres")?);
+                distance_m = Some(metres(words.next(), "distance")?);
             }
             "width" => {
                 taken(width_m.is_some())?;
-                width_m = Some(metres(words.next(), "a width in metres")?);
+                width_m = Some(metres(words.next(), "width")?);
             }
             "pc" => {
                 taken(pc.is_some())?;
-                let n = number(words.next(), "the number of the PC")?;
-                pc = Some(u8::try_from(n).map_err(|_| format!("pc: 0 to 255, not {n}"))?);
+                let n = number(words.next(), "pc")?;
+                pc = Some(
+                    u8::try_from(n).map_err(|_| expected("pc-range", Some(&n.to_string())))?,
+                );
             }
             "seen" => {
                 taken(seen.is_some())?;
-                seen = Some(number(words.next(), "the arrangement's number")?);
+                seen = Some(number(words.next(), "seen")?);
             }
-            other => return Err(format!("unexpected {other:?}")),
+            other => return Err(unexpected(other)),
         }
     }
     if yaw.is_none() && distance_m.is_none() && width_m.is_none() {
-        return Err("expected YAW PITCH, distance METRES or width METRES".into());
+        return Err(expected("place", None));
     }
     Ok(Ctl::Ask(Request::PlaceAround {
         pc: pc.unwrap_or(0),
@@ -401,7 +418,7 @@ fn place_around(rest: &[&str]) -> Result<Ctl, String> {
 /// `2560x1440`, `2560x1440@1.25` or `2560x1440@125%`: the size and the scale in
 /// percent.
 fn size(text: &str) -> Result<(u32, u32, u16), String> {
-    let bad = || format!("expected WxH, WxH@1.25 or WxH@125%, not {text:?}");
+    let bad = || expected("monitor-size-scale", Some(text));
     let (size, scale) = match text.split_once('@') {
         Some((size, scale)) => {
             let percent = match scale.strip_suffix('%') {
@@ -421,44 +438,102 @@ fn size(text: &str) -> Result<(u32, u32, u16), String> {
     Ok((w, h, scale as u16))
 }
 
-const HELP: &str = "\
-prostir ctl COMMAND [--json]
+/// The commands of `ctl` as the help lists them: the syntax, the same in every language,
+/// and the message that says what the command does (none where the syntax says it).
+const COMMANDS: &[(&str, Option<&str>)] = &[
+    ("status", Some("pc-ctl-help-status")),
+    ("watch", Some("pc-ctl-help-watch")),
+    ("recenter | lineup | showmouse | reset", None),
+    ("profile N|NAME", Some("pc-ctl-help-profile")),
+    ("profile rename N NEW NAME", Some("pc-ctl-help-profile-rename")),
+    ("cinema | focus | follow | mic | nolimits | lock  on|off", None),
+    ("preset N", None),
+    ("curve flat|gentle|strong", Some("pc-ctl-help-curve")),
+    ("distance METRES", Some("pc-ctl-help-distance")),
+    (
+        "place ID [YAW PITCH] [distance M] [width M] [pc N] [seen N]",
+        Some("pc-ctl-help-place"),
+    ),
+    (
+        "monitor list | add WxH[@1.25|@125%] | remove ID | retry ID | primary ID",
+        None,
+    ),
+    ("screen show ID | screen hide ID", None),
+    ("screenshot ID", Some("pc-ctl-help-screenshot")),
+    (
+        "quality MBIT | sharp on|off | codec h264|hevc|auto [--cpu]",
+        None,
+    ),
+    ("sound headset|pc", None),
+    ("pair | pair stop", None),
+    ("headsets | forget HEADSET | forget --all", None),
+    ("input on|off HEADSET", Some("pc-ctl-help-input")),
+    ("autostart on|off|status", None),
+    ("count yes|no|unasked|status", Some("pc-ctl-help-count")),
+    ("settings", None),
+    ("quit", None),
+];
 
-  status                         what Prostir is doing
-  watch                          what happens, a line each, until Ctrl+C
-  recenter | lineup | showmouse | reset
-  profile N|NAME                 a profile of the headset: its number as its menu lists
-                                 them, or its name
-  profile rename N NEW NAME      gives profile N (its number, or a one-word name) the
-                                 name NEW NAME; with none, its number again
-  cinema | focus | follow | mic | nolimits | lock  on|off
-  preset N
-  curve flat|gentle|strong       the curve of the monitors in the headset
-  distance METRES                the distance of the whole arrangement
-  place ID [YAW PITCH] [distance M] [width M] [pc N] [seen N]
-                                 puts monitor ID in the headset: its centre YAW degrees
-                                 across (right above 0) and PITCH degrees up, its
-                                 distance and width in metres; pc N: a monitor of
-                                 another PC, as `ctl status --json` numbers it; seen N:
-                                 the arrangement's number it goes by (the newest by
-                                 default)
-  monitor list | add WxH[@1.25|@125%] | remove ID | retry ID | primary ID
-  screen show ID | screen hide ID
-  screenshot ID                  a picture of a monitor: where it was saved
-  quality MBIT | sharp on|off | codec h264|hevc|auto [--cpu]
-  sound headset|pc
-  pair | pair stop
-  headsets | forget HEADSET | forget --all
-  input on|off HEADSET           the mouse and keyboard from that headset (its key or
-                                 name), allowed or not
-  autostart on|off|status
-  count yes|no|unasked|status    count this PC among users (unasked: ask again)
-  settings
-  quit
+/// The widest a line of the help is, in characters.
+pub const HELP_WIDTH: usize = 80;
 
-Exit codes: 0 done, 1 failed, 2 Prostir not running or no headset connected,
-3 no answer in time, 64 wrong arguments.
-";
+/// The column the descriptions start in.
+const HELP_COLUMN: usize = 33;
+
+/// `text` in lines of at most `width` characters, broken between words.
+fn wrapped(text: &str, width: usize) -> Vec<String> {
+    let mut lines: Vec<String> = Vec::new();
+    for word in text.split_whitespace() {
+        match lines.last_mut() {
+            Some(line) if line.chars().count() + 1 + word.chars().count() <= width => {
+                line.push(' ');
+                line.push_str(word);
+            }
+            _ => lines.push(word.to_owned()),
+        }
+    }
+    lines
+}
+
+/// The help of `ctl`, in the language now: the commands, each with what it does where
+/// that is not plain from its syntax, and the exit codes, in lines of at most
+/// [`HELP_WIDTH`] characters whatever the language.
+pub fn help() -> String {
+    help_with(&|id| t(id).to_owned())
+}
+
+/// The help with the descriptions from `text`.
+fn help_with(text: &dyn Fn(&'static str) -> String) -> String {
+    let mut out = String::from("prostir ctl COMMAND [--json]\n\n");
+    for (syntax, what) in COMMANDS {
+        let head = format!("  {syntax}");
+        let Some(what) = what else {
+            out.push_str(&head);
+            out.push('\n');
+            continue;
+        };
+        let lines = wrapped(&text(what), HELP_WIDTH - HELP_COLUMN);
+        let mut lines = lines.iter();
+        // Beside a short syntax, below a long one.
+        if head.chars().count() < HELP_COLUMN - 1 {
+            out.push_str(&format!("{head:<HELP_COLUMN$}"));
+            out.push_str(lines.next().map_or("", String::as_str));
+            out.push('\n');
+        } else {
+            out.push_str(&head);
+            out.push('\n');
+        }
+        for line in lines {
+            out.push_str(&format!("{:HELP_COLUMN$}{line}\n", ""));
+        }
+    }
+    out.push('\n');
+    for line in wrapped(&text("pc-ctl-help-exit-codes"), HELP_WIDTH) {
+        out.push_str(&line);
+        out.push('\n');
+    }
+    out
+}
 
 /// Where `ctl` writes: the lines for people and JSON to `out`, problems to `err`.
 pub struct Output<'a> {
@@ -475,12 +550,12 @@ pub fn run(
     let (ctl, json) = match parse(args) {
         Ok(parsed) => parsed,
         Err(e) => {
-            let _ = writeln!(io.err, "prostir ctl: {e}\n\n{HELP}");
+            let _ = writeln!(io.err, "prostir ctl: {e}\n\n{}", help());
             return USAGE;
         }
     };
     if ctl == Ctl::Help {
-        let _ = write!(io.out, "{HELP}");
+        let _ = write!(io.out, "{}", help());
         return DONE;
     }
     let client = match client {

@@ -120,6 +120,80 @@ pc-ctl-headset-taken-off = Headset taken off: { $headset }
 pc-ctl-prostir-did-not-come-on-the = Prostir did not come on the bus in time
 # $how: how it ended, like exit status: 1
 pc-ctl-prostir-ended-before-it-started = Prostir ended before it started ({ $how })
+# A mistake in the words after `prostir ctl`.
+# $what: what was expected, one of the keys below
+# $given: yes when $word, what came instead (in quotes), is said, else no
+pc-ctl-error-expected = Expected { $what ->
+    [on-off] on or off
+    [preset] a preset number
+    [preset-range] a preset from 0 to 255
+    [display] a display's id
+    [mbit] the bitrate in Mbit/s
+    [metres] a number of metres
+    [monitor] a monitor's id
+    [yaw] the angle across, in degrees
+    [pitch] the angle up, in degrees
+    [distance] a distance in metres
+    [width] a width in metres
+    [pc] the number of the PC
+    [pc-range] a PC number from 0 to 255
+    [seen] the arrangement's number
+    [profile] the profile's name, or its number as the headset menu lists them
+    [profile-rename] the profile's number or name, then its new name
+    [curve] curve flat, gentle or strong
+    [monitor-size] WxH
+    [monitor-size-scale] WxH, WxH@1.25 or WxH@125%
+    [monitor-command] monitor list, add WxH, remove ID, retry ID or primary ID
+    [screen] screen show ID or screen hide ID
+    [codec] codec h264, hevc or auto
+    [sound] sound headset or sound pc
+    [forget] a headset (its key or name) or --all
+    [input] input on|off HEADSET (its key or name)
+    [count] yes, no, unasked or status
+   *[place] YAW PITCH, distance METRES or width METRES
+}{ $given ->
+    [yes] , not { $word }
+   *[no] { "" }
+}
+# $word: what came, in quotes
+pc-ctl-error-unexpected = Unexpected { $word }
+pc-ctl-error-no-command = No command { $word }
+pc-ctl-error-twice = { $word } is given twice
+pc-ctl-error-flags = --cpu goes with codec, --all with forget
+# The help of `prostir ctl`: what each command does, beside the command, which stays as it is.
+pc-ctl-help-status = what Prostir is doing
+pc-ctl-help-watch = what happens, a line each, until Ctrl+C
+pc-ctl-help-profile = a profile of the headset: its number as its menu lists them, or its name
+pc-ctl-help-profile-rename = gives profile N (its number, or a one-word name) the name NEW NAME; with none, its number again
+pc-ctl-help-curve = the curve of the monitors in the headset
+pc-ctl-help-distance = the distance of the whole arrangement
+pc-ctl-help-place = puts monitor ID in the headset: its centre YAW degrees across (right above 0) and PITCH degrees up, its distance and width in metres; pc N: a monitor of another PC, as `ctl status --json` numbers it; seen N: the arrangement's number it goes by (the newest by default)
+pc-ctl-help-screenshot = a picture of a monitor: where it was saved
+pc-ctl-help-input = the mouse and keyboard from that headset (its key or name), allowed or not
+pc-ctl-help-count = count this PC among users (unasked: ask again)
+pc-ctl-help-exit-codes = Exit codes: 0 done, 1 failed, 2 Prostir not running or no headset connected, 3 no answer in time, 64 wrong arguments.
+
+## src/cli.rs
+
+# `prostir --help`
+pc-cli-about = Virtual monitors for KDE Plasma and Hyprland, streamed to a Meta Quest 3
+pc-cli-about-long =
+    Virtual monitors for KDE Plasma and Hyprland, streamed to a Meta Quest 3.
+
+    Without a command: opens the settings window, starting Prostir in the background if it is not running.
+pc-cli-serve = Run in the background: wait for the headset and serve it (autostart and systemd start it so).
+pc-cli-ctl = Ask the running Prostir something (`prostir ctl help` lists the commands).
+pc-cli-mcp = The same over the Model Context Protocol on stdin and stdout, for an agent (`claude mcp add prostir -- prostir mcp`).
+
+## src/platform/mod.rs
+
+# A monitor given as `-m 2560x1440` or `-m 3840x2160@1.5`
+pc-spec-expected = Expected WIDTHxHEIGHT, like 2560x1440, or WIDTHxHEIGHT@SCALE, like 3840x2160@1.5
+pc-spec-bad-width = The width is not a number: { $word }
+pc-spec-bad-height = The height is not a number: { $word }
+pc-spec-bad-scale = The scale is not a number: { $word }
+# $w, $h (Number): the size in pixels, $scale (Number): the scale, 1 for 100%
+pc-spec-out-of-range = Monitor { $w }x{ $h }@{ $scale } is out of range
 
 ## src/control.rs
 
@@ -130,8 +204,11 @@ pc-control-no-headset-is-connected = No headset is connected
 pc-main-prostir-in-the-hyprland-config = Prostir in the Hyprland config
 pc-main-change-exec-once-prostir-to-exec = Change exec-once = prostir to exec-once = prostir serve: a bare prostir now opens the settings window.
 pc-main-prostir-is-not-running = Prostir is not running
-pc-main-port = Port
-pc-main-is-taken-by-another-program = is taken by another program.
+# $port (Number): the port Prostir listens on
+pc-main-port-taken = Port { $port } is taken by another program.
+# $why: what the window said
+pc-main-window-failed = The settings window stopped: { $why }
+pc-main-a-monitor-or-encoder-stopped = A virtual monitor or encoder stopped on the PC
 
 ## src/platform/linux/tray.rs
 
