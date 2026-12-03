@@ -14,8 +14,11 @@ use crate::lang::{Language, Moment, Texts};
 use crate::note::Note;
 use crate::platform::store::{NoStore, Store as _};
 use crate::settings::{Background, Curve, Drag, HandMode, Preset, Settings, Sky};
+use crate::ui::draw::area::Canvas;
+use crate::ui::draw::item::{Item, Style};
+use crate::ui::draw::shapes::overlap;
 use crate::ui::*;
-use crate::ui::{Canvas, Item, NOTE_GAP, NOTE_SIZE, NOTE_TOP, Style, overlap};
+use crate::ui::{NOTE_GAP, NOTE_SIZE, NOTE_TOP};
 
 mod damage;
 mod golden;
