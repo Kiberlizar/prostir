@@ -4,8 +4,10 @@
 //! look or behaviour (moving code between files, naming colours): they leave the
 //! file as it is. A change of the look on purpose writes it anew:
 //!
-//!     PROSTIR_BLESS=1 cargo test -p prostir-client --lib golden
-//!     PROSTIR_BLESS=1 cargo test -p prostir-client --lib --features preview golden
+//! ```text
+//! PROSTIR_BLESS=1 cargo test -p prostir-client --lib golden
+//! PROSTIR_BLESS=1 cargo test -p prostir-client --lib --features preview golden
+//! ```
 //!
 //! The hashes depend on tiny-skia, fontdue and the processor's float arithmetic
 //! (CI is x86_64, so is the file).
