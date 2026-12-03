@@ -866,7 +866,7 @@ crates/prostir-api/      the local API's types, shared by the PC program and its
 crates/prostir-lang/     the translation engine (Fluent) and the built-in language files
 crates/prostir/          the PC program: virtual outputs, encoders, sound, tray, discovery
 crates/prostir-window/   the PC settings window (a library of prostir: prostir window)
-crates/prostir-client/   the Quest app: OpenXR loop (app.rs), menu (ui.rs), layouts (layout.rs), …
+crates/prostir-client/   the Quest app: OpenXR loop (app.rs), menu (ui/), layouts (layout.rs), …
 crates/prostir-testkit/  a fake headset and a fake PC, for tests and for checking the programs by hand
 lang/     the texts of all three programs: one Fluent file per language (en.ftl, uk.ftl)
 scripts/  build-apk.sh, install.sh, install-kde-shortcut.sh, package-release.sh, third-party-licenses.py,
