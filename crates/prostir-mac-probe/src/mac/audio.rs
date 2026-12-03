@@ -58,22 +58,21 @@ fn record(s: &mut AudioStats, sample: &CMSampleBuffer) {
     }
 }
 
-pub fn check(ctx: &Ctx) -> Outcome {
-    let mut out = Outcome::default();
+pub fn check(ctx: &Ctx, out: &Outcome) {
     if !ctx.os_at_least(13, 0) {
         out.no("System sound capture", "needs macOS 13 or later");
         out.mean(
             "no capture of the system's sound on this macOS: Prostir would need a sound \
              driver of its own (such as BlackHole) for sound on the headset.",
         );
-        return out;
+        return;
     }
     let display = match VirtualDisplay::ready(Spec::hidpi_1080(61)) {
         Ok(d) => d,
         Err(e) => {
             out.error("Virtual display for the stream", e);
             out.mean("not checked: no virtual display (see Virtual displays).");
-            return out;
+            return;
         }
     };
     let sc_display = match find_display(display.id, Duration::from_secs(5)) {
@@ -81,7 +80,7 @@ pub fn check(ctx: &Ctx) -> Outcome {
         Err(e) => {
             out.error("Virtual display found by ScreenCaptureKit", &e);
             out.mean(format!("not checked: {e}."));
-            return out;
+            return;
         }
     };
     // SAFETY: plain setters with documented value types, all of macOS 13.
@@ -115,7 +114,7 @@ pub fn check(ctx: &Ctx) -> Outcome {
             out.mean(format!(
                 "capture of the system's sound did not start ({e})."
             ));
-            return out;
+            return;
         }
     };
     out.yes("System sound capture started", "");
@@ -163,5 +162,4 @@ pub fn check(ctx: &Ctx) -> Outcome {
              may be normal, so try once more with music playing.",
         );
     }
-    out
 }

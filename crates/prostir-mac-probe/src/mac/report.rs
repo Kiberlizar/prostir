@@ -1,6 +1,7 @@
 //! What a check found, and the report made of all of them.
 
 use std::fmt::Write as _;
+use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
 
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
 pub enum Status {
@@ -22,7 +23,7 @@ impl Status {
     }
 }
 
-#[derive(Debug)]
+#[derive(Clone, Debug)]
 pub struct Line {
     pub what: String,
     pub status: Status,
@@ -30,56 +31,67 @@ pub struct Line {
 }
 
 /// One check's lines, and what they mean for Prostir in a sentence or two.
-#[derive(Default, Debug)]
-pub struct Outcome {
+#[derive(Clone, Default, Debug)]
+pub struct Found {
     pub lines: Vec<Line>,
     pub meaning: Vec<String>,
 }
 
+/// Where a check writes what it finds, shared with the thread that waits for it: a
+/// check that hangs or crashes still leaves the lines it wrote before.
+#[derive(Clone, Default, Debug)]
+pub struct Outcome(Arc<Mutex<Found>>);
+
 impl Outcome {
-    pub fn line(&mut self, what: impl Into<String>, status: Status, detail: impl Into<String>) {
-        self.lines.push(Line {
+    fn found(&self) -> MutexGuard<'_, Found> {
+        self.0.lock().unwrap_or_else(PoisonError::into_inner)
+    }
+
+    /// What was written so far.
+    pub fn snapshot(&self) -> Found {
+        self.found().clone()
+    }
+
+    pub fn line(&self, what: impl Into<String>, status: Status, detail: impl Into<String>) {
+        self.found().lines.push(Line {
             what: what.into(),
             status,
             detail: detail.into(),
         });
     }
 
-    pub fn yes(&mut self, what: impl Into<String>, detail: impl Into<String>) {
+    pub fn yes(&self, what: impl Into<String>, detail: impl Into<String>) {
         self.line(what, Status::Yes, detail);
     }
 
-    pub fn no(&mut self, what: impl Into<String>, detail: impl Into<String>) {
+    pub fn no(&self, what: impl Into<String>, detail: impl Into<String>) {
         self.line(what, Status::No, detail);
     }
 
-    pub fn error(&mut self, what: impl Into<String>, detail: impl Into<String>) {
+    pub fn error(&self, what: impl Into<String>, detail: impl Into<String>) {
         self.line(what, Status::Error, detail);
     }
 
-    pub fn info(&mut self, what: impl Into<String>, detail: impl Into<String>) {
+    pub fn info(&self, what: impl Into<String>, detail: impl Into<String>) {
         self.line(what, Status::Info, detail);
     }
 
     /// Yes or no by `ok`, with the same detail either way.
-    pub fn check(&mut self, what: impl Into<String>, ok: bool, detail: impl Into<String>) {
+    pub fn check(&self, what: impl Into<String>, ok: bool, detail: impl Into<String>) {
         self.line(what, if ok { Status::Yes } else { Status::No }, detail);
     }
 
-    pub fn mean(&mut self, text: impl Into<String>) {
-        self.meaning.push(text.into());
-    }
-
-    /// Whether any line is an error or a no.
-    pub fn any_failed(&self) -> bool {
-        self.lines
-            .iter()
-            .any(|l| matches!(l.status, Status::No | Status::Error))
+    pub fn mean(&self, text: impl Into<String>) {
+        self.found().meaning.push(text.into());
     }
 }
 
-/// The whole report: a header, each check's lines, then what it all means.
-pub fn render(sections: &[(&str, Outcome)], save_video: bool) -> String {
+/// The width of the first column: fixed, since sections are printed one by one as
+/// their checks end.
+const WHAT_WIDTH: usize = 46;
+
+/// The report's first lines.
+pub fn header(save_video: bool) -> String {
     let mut out = String::new();
     let _ = writeln!(
         out,
@@ -88,35 +100,56 @@ pub fn render(sections: &[(&str, Outcome)], save_video: bool) -> String {
         std::env::consts::ARCH
     );
     out.push_str(
-        "This report names neither the computer nor its user, and nothing was sent anywhere.\n",
+        "Nothing about this Mac is sent anywhere: the report names neither the computer nor\n\
+         its user, and the only thing that leaves it is one Prostir discovery packet on the\n\
+         local network (see Network).\n",
     );
     if save_video {
         out.push_str("Started with --save-video.\n");
     }
-    let width = sections
-        .iter()
-        .flat_map(|(_, o)| o.lines.iter())
-        .map(|l| l.what.chars().count())
-        .max()
-        .unwrap_or(0)
-        .min(48);
-    for (i, (title, outcome)) in sections.iter().enumerate() {
-        let _ = writeln!(out, "\n{}. {title}", i + 1);
-        for line in &outcome.lines {
-            let _ = writeln!(
-                out,
-                "  {:<width$}  {:<5}  {}",
-                line.what,
-                line.status.word(),
-                line.detail
-            );
-        }
+    out
+}
+
+/// One check's section: its number, its title and its lines.
+pub fn section(number: usize, title: &str, found: &Found) -> String {
+    let mut out = String::new();
+    let _ = writeln!(out, "\n{number}. {title}");
+    for line in &found.lines {
+        let _ = writeln!(
+            out,
+            "  {:<WHAT_WIDTH$}  {:<5}  {}",
+            line.what,
+            line.status.word(),
+            line.detail
+        );
     }
-    out.push_str("\nWhat this means for Prostir\n");
-    for (title, outcome) in sections {
-        for text in &outcome.meaning {
+    out
+}
+
+/// What it all means, from the checks that ended; `total` checks were planned.
+pub fn meaning(sections: &[(&str, Found)], total: usize) -> String {
+    let mut out = String::from("\nWhat this means for Prostir\n");
+    for (title, found) in sections {
+        for text in &found.meaning {
             let _ = writeln!(out, "- {title}: {text}");
         }
     }
+    if sections.len() < total {
+        let _ = writeln!(
+            out,
+            "\nThe probe stopped after {} of {total} checks; this is what it found until then.",
+            sections.len()
+        );
+    }
+    out
+}
+
+/// The whole report so far.
+pub fn render(sections: &[(&str, Found)], total: usize, save_video: bool) -> String {
+    let mut out = header(save_video);
+    for (i, (title, found)) in sections.iter().enumerate() {
+        out.push_str(&section(i + 1, title, found));
+    }
+    out.push_str(&meaning(sections, total));
     out
 }

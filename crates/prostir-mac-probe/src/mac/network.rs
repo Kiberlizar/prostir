@@ -1,7 +1,10 @@
 //! Check 7, the network: Prostir's TCP port and UDP discovery port, and one discovery
-//! query sent as a broadcast, as the headset would. macOS 15 and later asks the user
-//! before a program may reach the local network; without that permission the send fails
-//! with "No route to host" (EHOSTUNREACH).
+//! query sent as a broadcast, as the headset would.
+//!
+//! macOS 15 and later asks the user before an app may reach the local network, and
+//! without that permission a send fails with "No route to host" (EHOSTUNREACH). Tools
+//! started from Terminal are exempt (Apple's TN3179), so the probe cannot test that
+//! permission: it only shows that the ports open and a broadcast leaves.
 
 use std::net::{Ipv4Addr, SocketAddrV4, TcpListener, UdpSocket};
 
@@ -11,8 +14,13 @@ use prostir_proto::{DISCOVERY_PORT, TCP_PORT};
 use super::Ctx;
 use super::report::Outcome;
 
-pub fn check(ctx: &Ctx) -> Outcome {
-    let mut out = Outcome::default();
+/// What the probe cannot tell about the Local Network permission.
+const LOCAL_NETWORK: &str = "Prostir's ports open and a discovery broadcast left this Mac. \
+     The Local Network permission cannot be tested from Terminal (tools started there are \
+     exempt), so this says nothing about discovery in the Prostir app: an app bundle will \
+     need NSLocalNetworkUsageDescription and the user's consent on macOS 15 and later.";
+
+pub fn check(_ctx: &Ctx, out: &Outcome) {
     match TcpListener::bind(SocketAddrV4::new(Ipv4Addr::UNSPECIFIED, TCP_PORT)) {
         Ok(_) => out.yes(format!("TCP port {TCP_PORT} opened"), ""),
         Err(e) => out.error(format!("TCP port {TCP_PORT} opened"), e.to_string()),
@@ -28,7 +36,7 @@ pub fn check(ctx: &Ctx) -> Outcome {
                 "the discovery port {DISCOVERY_PORT} could not be opened ({e}); another program \
                  may hold it."
             ));
-            return out;
+            return;
         }
     };
     if let Err(e) = udp.set_broadcast(true) {
@@ -41,25 +49,23 @@ pub fn check(ctx: &Ctx) -> Outcome {
     match udp.send_to(&query, to) {
         Ok(n) => {
             out.yes("Discovery query sent as a broadcast", format!("{n} bytes"));
-            out.mean("Prostir's ports open and discovery can broadcast on the local network.");
+            out.mean(LOCAL_NETWORK);
         }
         Err(e) if e.raw_os_error() == Some(libc::EHOSTUNREACH) => {
             out.no(
                 "Discovery query sent as a broadcast",
-                "Local Network permission missing (macOS 15+)",
+                "No route to host (in an app: Local Network permission missing, macOS 15+)",
             );
-            out.mean(if ctx.os_at_least(15, 0) {
-                "the Local Network permission is missing: allow it for Terminal in System \
-                 Settings, Privacy & Security, Local Network (or answer macOS's prompt), then \
-                 run again. Prostir will need it too."
-            } else {
-                "the broadcast found no route; this Mac may have no network connected."
-            });
+            out.mean(
+                "the broadcast found no route. From Terminal this is not the Local Network \
+                 permission (Terminal is exempt), so this Mac may have no network connected.",
+            );
+            out.mean(LOCAL_NETWORK);
         }
         Err(e) => {
             out.error("Discovery query sent as a broadcast", e.to_string());
             out.mean(format!("the discovery broadcast failed ({e})."));
+            out.mean(LOCAL_NETWORK);
         }
     }
-    out
 }

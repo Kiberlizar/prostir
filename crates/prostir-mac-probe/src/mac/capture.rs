@@ -249,19 +249,18 @@ struct CaptureStats {
 /// How long the capture check captures.
 const CAPTURE_SECONDS: u64 = 3;
 
-pub fn check(ctx: &Ctx) -> Outcome {
-    let mut out = Outcome::default();
+pub fn check(ctx: &Ctx, out: &Outcome) {
     if !ctx.os_at_least(12, 3) {
         out.no("ScreenCaptureKit", "needs macOS 12.3 or later");
         out.mean("no screen capture on this macOS: Prostir could not show this Mac's screens.");
-        return out;
+        return;
     }
     let display = match VirtualDisplay::ready(Spec::hidpi_1080(11)) {
         Ok(d) => d,
         Err(e) => {
             out.error("Virtual display to capture", e);
             out.mean("not checked: no virtual display to capture (see Virtual displays).");
-            return out;
+            return;
         }
     };
     let start = Instant::now();
@@ -273,7 +272,7 @@ pub fn check(ctx: &Ctx) -> Outcome {
                 "ScreenCaptureKit could not see the virtual display ({e}). Without the Screen \
                  Recording permission this is expected: grant it and run again."
             ));
-            return out;
+            return;
         }
     };
     out.yes(
@@ -323,7 +322,7 @@ pub fn check(ctx: &Ctx) -> Outcome {
                 "capture did not start ({e}). If it names a permission or the user declining, \
                  grant Screen Recording to Terminal and run again."
             ));
-            return out;
+            return;
         }
     };
     out.yes("Capture started", "");
@@ -392,5 +391,4 @@ pub fn check(ctx: &Ctx) -> Outcome {
             out.mean("some frames are not on an IOSurface: the encoder would need a copy.");
         }
     }
-    out
 }

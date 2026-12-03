@@ -17,7 +17,9 @@ publish = false
 [target.'cfg(target_os = "macos")'.dependencies]
 prostir-proto.workspace = true
 libc.workspace = true
-objc2 = "0.6.5"
+# `catch-all`: an Objective-C exception (a private API that changed, a method sent to
+# an older macOS) becomes a Rust panic, which the probe reports instead of dying.
+objc2 = { version = "0.6.5", features = ["catch-all"] }
 block2 = "0.6.2"
 dispatch2 = "0.3.1"
 objc2-foundation = "0.3.2"

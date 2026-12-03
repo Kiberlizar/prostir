@@ -127,7 +127,9 @@ fn status_text(status: i32) -> String {
 struct EncState {
     /// When each frame went in, by its number.
     sent: Vec<Instant>,
-    /// How long each frame took, in the order they came out.
+    /// How long the first frame took: it pays for whatever the encoder still sets up.
+    first_ms: Option<f64>,
+    /// How long each later frame took, in the order they came out.
     ms: Vec<f64>,
     bytes: u64,
     out_frames: u32,
@@ -152,8 +154,14 @@ unsafe extern "C-unwind" fn on_encoded(
         // session is invalidated (after which no callback comes).
         let state = unsafe { &*refcon.cast::<Mutex<EncState>>() };
         let Ok(mut s) = state.lock() else { return };
-        if let Some(t) = s.sent.get(frame.addr()).copied() {
-            s.ms.push(t.elapsed().as_secs_f64() * 1000.0);
+        let n = frame.addr();
+        if let Some(t) = s.sent.get(n).copied() {
+            let ms = t.elapsed().as_secs_f64() * 1000.0;
+            if n == 0 {
+                s.first_ms = Some(ms);
+            } else {
+                s.ms.push(ms);
+            }
         }
         if status != 0 {
             s.first_error.get_or_insert(status);
@@ -359,6 +367,13 @@ impl Encoder {
             // SAFETY: a static of VideoToolbox.
             encoder.set(profile, unsafe { kVTProfileLevel_HEVC_Main_AutoLevel });
         }
+        // The encoder sets itself up now rather than on the first frame, as a stream
+        // would before its first frame is due.
+        // SAFETY: a valid session.
+        let status = unsafe { encoder.session.prepare_to_encode_frames() };
+        if status != 0 {
+            return Err(format!("preparing to encode: {}", status_text(status)));
+        }
         Ok(encoder)
     }
 
@@ -431,15 +446,21 @@ impl Source {
 }
 
 /// A virtual display being captured, its latest frame kept for the encoder.
-fn captured_source() -> Result<(Source, (usize, usize)), String> {
+/// With `save_video` the pointer is left out of the frames: the video is shared.
+fn captured_source(save_video: bool) -> Result<(Source, (usize, usize)), String> {
     let display = VirtualDisplay::ready(Spec::hidpi_1080(51))?;
     let sc_display = find_display(display.id, Duration::from_secs(5))?;
     let size = pixel_size(display.id).unwrap_or((3840, 2160));
     let latest: Latest = Arc::new(Mutex::new(None));
     let sink = Arc::clone(&latest);
+    let config = video_config(display.id);
+    if save_video {
+        // SAFETY: a plain setter.
+        unsafe { config.setShowsCursor(false) };
+    }
     let stream = Stream::start(
         &sc_display,
-        &video_config(display.id),
+        &config,
         SCStreamOutputType::Screen,
         Box::new(move |sample, _kind| {
             if frame_status(sample) != Some(SCFrameStatus::Complete) {
@@ -545,7 +566,7 @@ fn feed(encoder: &mut Encoder, source: &Source, seconds: f64) -> Option<String> 
 /// One run: a session for `codec`, fed for `seconds`, and its lines in the report.
 /// Whether the hardware encoder worked; the Annex B stream when `keep` asked for it.
 fn run(
-    out: &mut Outcome,
+    out: &Outcome,
     label: &str,
     codec: CMVideoCodecType,
     source: &Source,
@@ -592,9 +613,12 @@ fn run(
             size.1
         ),
     );
+    if let Some(first) = s.first_ms {
+        out.info(format!("{label}: first frame"), format!("{first:.2} ms"));
+    }
     if let Some((mean, worst)) = mean_worst(&s.ms) {
         out.info(
-            format!("{label}: time per frame"),
+            format!("{label}: time per later frame"),
             format!("mean {mean:.2} ms, worst {worst:.2} ms"),
         );
     }
@@ -610,8 +634,7 @@ fn run(
     (s.out_frames > 0, s.annexb)
 }
 
-pub fn check(ctx: &Ctx) -> Outcome {
-    let mut out = Outcome::default();
+pub fn check(ctx: &Ctx, out: &Outcome) {
     match encoder_list() {
         Ok(list) => {
             out.info("Encoders listed", format!("{}", list.len()));
@@ -640,7 +663,7 @@ pub fn check(ctx: &Ctx) -> Outcome {
         Err(e) => out.error("Encoders listed", e),
     }
 
-    let (captured, size) = match captured_source() {
+    let (captured, size) = match captured_source(ctx.save_video) {
         Ok((source, size)) => {
             out.yes("Frames from the captured virtual display", "");
             (Some(source), size)
@@ -665,7 +688,7 @@ pub fn check(ctx: &Ctx) -> Outcome {
     let mut h264_ok = false;
     if let Some(source) = &captured {
         let (ok, stream) = run(
-            &mut out,
+            out,
             "HEVC, desktop",
             kCMVideoCodecType_HEVC,
             source,
@@ -684,7 +707,7 @@ pub fn check(ctx: &Ctx) -> Outcome {
             }
         }
         h264_ok |= run(
-            &mut out,
+            out,
             "H.264, desktop",
             kCMVideoCodecType_H264,
             source,
@@ -704,7 +727,7 @@ pub fn check(ctx: &Ctx) -> Outcome {
     }
     if let Some(source) = &made {
         hevc_ok |= run(
-            &mut out,
+            out,
             "HEVC, moving",
             kCMVideoCodecType_HEVC,
             source,
@@ -714,7 +737,7 @@ pub fn check(ctx: &Ctx) -> Outcome {
         )
         .0;
         h264_ok |= run(
-            &mut out,
+            out,
             "H.264, moving",
             kCMVideoCodecType_H264,
             source,
@@ -734,5 +757,4 @@ pub fn check(ctx: &Ctx) -> Outcome {
         (false, true) => "the hardware encodes H.264 but not HEVC here.",
         (false, false) => "no hardware encoding worked: Prostir could not stream from this Mac.",
     });
-    out
 }

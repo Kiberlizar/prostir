@@ -13,8 +13,7 @@ unsafe extern "C" {
     fn AXIsProcessTrusted() -> u8;
 }
 
-pub fn check(_ctx: &Ctx) -> Outcome {
-    let mut out = Outcome::default();
+pub fn check(_ctx: &Ctx, out: &Outcome) {
     if CGPreflightScreenCaptureAccess() {
         out.yes("Screen Recording", "granted");
         out.mean("Screen Recording is granted, so the capture checks could run.");
@@ -52,5 +51,4 @@ pub fn check(_ctx: &Ctx) -> Outcome {
              to type and click for the headset.",
         );
     }
-    out
 }

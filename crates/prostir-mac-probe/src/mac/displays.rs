@@ -12,7 +12,7 @@ use super::vdisplay::{self, Spec, VirtualDisplay, use_hidpi, wait_listed};
 const LIST_WAIT: Duration = Duration::from_secs(3);
 
 /// Makes a display, waits for it in the active list and reports both.
-fn make(out: &mut Outcome, label: &str, spec: Spec) -> Option<VirtualDisplay> {
+fn make(out: &Outcome, label: &str, spec: Spec) -> Option<VirtualDisplay> {
     let display = match VirtualDisplay::create(spec) {
         Ok(d) => d,
         Err(e) => {
@@ -37,8 +37,7 @@ fn make(out: &mut Outcome, label: &str, spec: Spec) -> Option<VirtualDisplay> {
     Some(display)
 }
 
-pub fn check(_ctx: &Ctx) -> Outcome {
-    let mut out = Outcome::default();
+pub fn check(_ctx: &Ctx, out: &Outcome) {
     let available = vdisplay::available();
     out.check(
         "CGVirtualDisplay (private API) present",
@@ -54,11 +53,11 @@ pub fn check(_ctx: &Ctx) -> Outcome {
             "this macOS has no CGVirtualDisplay: Prostir could not add displays of its own \
              here, only show the real ones.",
         );
-        return out;
+        return;
     }
 
     let before = active_displays().len();
-    let first = make(&mut out, "1920x1080 HiDPI, 60 Hz", Spec::hidpi_1080(1));
+    let first = make(out, "1920x1080 HiDPI, 60 Hz", Spec::hidpi_1080(1));
     let mut hidpi = false;
     if let Some(d) = &first {
         match use_hidpi(d.id, 1920) {
@@ -69,13 +68,9 @@ pub fn check(_ctx: &Ctx) -> Outcome {
             Err(e) => out.error("1920x1080 HiDPI: HiDPI mode in use", e),
         }
     }
-    let second = make(
-        &mut out,
-        "Second display, 1920x1080 HiDPI",
-        Spec::hidpi_1080(2),
-    );
+    let second = make(out, "Second display, 1920x1080 HiDPI", Spec::hidpi_1080(2));
     let uhd = make(
-        &mut out,
+        out,
         "3840x2160, 60 Hz",
         Spec {
             width: 3840,
@@ -125,5 +120,4 @@ pub fn check(_ctx: &Ctx) -> Outcome {
     if !gone {
         out.mean("a virtual display stayed after it was released; it goes when the probe ends.");
     }
-    out
 }

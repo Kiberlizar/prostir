@@ -20,12 +20,18 @@ use std::sync::mpsc;
 use std::thread;
 use std::time::{Duration, Instant};
 
+use objc2::rc::autoreleasepool;
 use objc2_core_foundation::{CFRunLoop, CFRunLoopRunResult, kCFRunLoopDefaultMode};
 
-use report::Outcome;
+use report::{Found, Outcome};
 
-/// How long one check may take before the report says it hung and the probe moves on.
+/// How long a check may take before the report says it hung and the probe moves on.
+/// Most need a few seconds; the encoding check runs four encoders for six seconds in
+/// all after making a display, and the displays check waits for three displays to
+/// appear and to go.
 const CHECK_TIMEOUT: Duration = Duration::from_secs(15);
+const ENCODE_TIMEOUT: Duration = Duration::from_secs(30);
+const DISPLAYS_TIMEOUT: Duration = Duration::from_secs(25);
 
 /// The report's file name, next to the program (or in the current folder).
 const REPORT_FILE: &str = "prostir-mac-probe-report.txt";
@@ -45,7 +51,7 @@ impl Ctx {
     }
 }
 
-type Check = fn(&Ctx) -> Outcome;
+type Check = fn(&Ctx, &Outcome);
 
 pub fn run() {
     let mut save_video = false;
@@ -72,89 +78,98 @@ pub fn run() {
         os: system::os_version(),
     };
 
-    let checks: [(&str, Check); 8] = [
-        ("System", system::check),
-        ("Virtual displays", displays::check),
-        ("Permissions", permissions::check),
-        ("Screen capture", capture::check),
-        ("Video encoding", encode::check),
-        ("System sound", audio::check),
-        ("Network", network::check),
-        ("Mouse pointer", mouse::check),
+    let checks: [(&str, Check, Duration); 8] = [
+        ("System", system::check, CHECK_TIMEOUT),
+        ("Virtual displays", displays::check, DISPLAYS_TIMEOUT),
+        ("Permissions", permissions::check, CHECK_TIMEOUT),
+        ("Screen capture", capture::check, CHECK_TIMEOUT),
+        ("Video encoding", encode::check, ENCODE_TIMEOUT),
+        ("System sound", audio::check, CHECK_TIMEOUT),
+        ("Network", network::check, CHECK_TIMEOUT),
+        ("Mouse pointer", mouse::check, CHECK_TIMEOUT),
     ];
-    println!(
-        "Prostir macOS probe: {} checks, about a minute.",
-        checks.len()
-    );
-    let mut sections = Vec::with_capacity(checks.len());
-    for (i, (title, check)) in checks.iter().enumerate() {
-        print!("[{}/{}] {title}... ", i + 1, checks.len());
+    let total = checks.len();
+    println!("Prostir macOS probe: {total} checks, about a minute.\n");
+    print!("{}", report::header(ctx.save_video));
+    // Each section is printed, and the whole file written again, as soon as its check
+    // ends: if the probe itself dies later, what it found so far is kept.
+    let mut sections = Vec::with_capacity(total);
+    let mut saved = None;
+    for (i, (title, check, timeout)) in checks.iter().enumerate() {
+        println!("\n[{}/{total}] {title}...", i + 1);
         let _ = std::io::stdout().flush();
-        let outcome = run_check(title, *check, &ctx);
-        println!(
-            "{}",
-            if outcome.any_failed() {
-                "see the report"
-            } else {
-                "done"
-            }
-        );
-        sections.push((*title, outcome));
+        let found = run_check(title, *check, *timeout, &ctx);
+        print!("{}", report::section(i + 1, title, &found));
+        let _ = std::io::stdout().flush();
+        sections.push((*title, found));
+        let text = report::render(&sections, total, ctx.save_video);
+        saved = Some(write_beside(REPORT_FILE, text.as_bytes()));
     }
-
-    let text = report::render(&sections, ctx.save_video);
-    println!("\n{text}");
-    match write_beside(REPORT_FILE, text.as_bytes()) {
-        Ok(path) => println!("The report is saved as {}", path.display()),
-        Err(e) => println!("Could not save the report ({e}); please copy the text above."),
+    print!("{}", report::meaning(&sections, total));
+    match saved {
+        Some(Ok(path)) => println!("\nThe report is saved as {}", path.display()),
+        Some(Err(e)) => println!("\nCould not save the report ({e}); please copy the text above."),
+        None => {}
     }
 }
 
-/// Runs `check` on a thread of its own and waits at most [`CHECK_TIMEOUT`]. A panic or
-/// a hang becomes an error line; a hung thread is left behind (whatever it holds, such
-/// as a virtual display, goes away with the process).
+/// Runs `check` on a thread of its own and waits at most `timeout`. What the check
+/// wrote stays when it crashes or hangs, and a line says which; a hung thread is left
+/// behind (whatever it holds, such as a virtual display, goes away with the process).
+/// An Objective-C exception becomes a panic here (objc2's `catch-all`), so it is
+/// caught like one.
 ///
 /// While it waits, the main thread runs its run loop: some of macOS's callbacks (the
 /// main dispatch queue, display changes) are delivered there, and a command-line
 /// program has nobody else to run it.
-fn run_check(title: &str, check: Check, ctx: &Ctx) -> Outcome {
+fn run_check(title: &str, check: Check, timeout: Duration, ctx: &Ctx) -> Found {
+    let outcome = Outcome::default();
     let (tx, rx) = mpsc::channel();
     let ctx = ctx.clone();
+    let shared = outcome.clone();
     let spawned = thread::Builder::new()
         .name(format!("check {title}"))
         .spawn(move || {
-            let result = panic::catch_unwind(AssertUnwindSafe(|| check(&ctx)));
+            // The objects macOS hands back autoreleased are freed when the check ends,
+            // not never (a thread of our own has no pool of its own).
+            let result = panic::catch_unwind(AssertUnwindSafe(|| {
+                autoreleasepool(|_| check(&ctx, &shared));
+            }));
             let _ = tx.send(result.map_err(|p| panic_text(&*p)));
         });
-    let mut failed = Outcome::default();
     if let Err(e) = spawned {
-        failed.error("Check started", format!("cannot start a thread: {e}"));
-        failed.mean(format!("not checked ({e})."));
-        return failed;
+        outcome.error("Check started", format!("cannot start a thread: {e}"));
+        outcome.mean(format!("not checked ({e})."));
+        return outcome.snapshot();
     }
-    let deadline = Instant::now() + CHECK_TIMEOUT;
+    let deadline = Instant::now() + timeout;
     loop {
         match rx.try_recv() {
-            Ok(Ok(outcome)) => return outcome,
+            Ok(Ok(())) => return outcome.snapshot(),
             Ok(Err(text)) => {
-                failed.error("Check finished", format!("it crashed: {text}"));
-                failed.mean(format!("not checked: the check crashed ({text})."));
-                return failed;
+                outcome.error("Check finished", format!("it crashed: {text}"));
+                outcome.mean(format!(
+                    "the check crashed ({text}); the lines above are what it found before."
+                ));
+                return outcome.snapshot();
             }
             Err(mpsc::TryRecvError::Disconnected) => {
-                failed.error("Check finished", "it ended without a result");
-                failed.mean("not checked: the check ended without a result.");
-                return failed;
+                outcome.error("Check finished", "it ended without a result");
+                outcome.mean("the check ended without a result.");
+                return outcome.snapshot();
             }
             Err(mpsc::TryRecvError::Empty) => {}
         }
         if Instant::now() >= deadline {
-            failed.error(
+            outcome.error(
                 "Check finished",
-                format!("no result within {} s", CHECK_TIMEOUT.as_secs()),
+                format!("timed out after {} s", timeout.as_secs()),
             );
-            failed.mean("not checked: macOS did not answer in time.");
-            return failed;
+            outcome.mean(format!(
+                "macOS did not finish within {} s; the lines above are what it found before.",
+                timeout.as_secs()
+            ));
+            return outcome.snapshot();
         }
         pump_run_loop();
     }

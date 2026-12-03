@@ -20,19 +20,18 @@ fn near(a: CGPoint, b: CGPoint) -> bool {
     (a.x - b.x).abs() <= 1.0 && (a.y - b.y).abs() <= 1.0
 }
 
-pub fn check(_ctx: &Ctx) -> Outcome {
-    let mut out = Outcome::default();
+pub fn check(_ctx: &Ctx, out: &Outcome) {
     let Some(original) = pointer() else {
         out.error("Pointer position read", "CGEventCreate gave nothing");
         out.mean("not checked: the pointer's position could not be read.");
-        return out;
+        return;
     };
     let display = match VirtualDisplay::ready(Spec::hidpi_1080(81)) {
         Ok(d) => d,
         Err(e) => {
             out.error("Virtual display for the pointer", e);
             out.mean("not checked: no virtual display (see Virtual displays).");
-            return out;
+            return;
         }
     };
     let bounds = CGDisplayBounds(display.id);
@@ -69,5 +68,4 @@ pub fn check(_ctx: &Ctx) -> Outcome {
         "the pointer could not be placed on a virtual display: Prostir would need \
          another way to move it there."
     });
-    out
 }

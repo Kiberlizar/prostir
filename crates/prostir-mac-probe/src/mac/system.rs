@@ -24,8 +24,7 @@ pub fn os_version() -> (u32, u32, u32) {
     )
 }
 
-pub fn check(ctx: &Ctx) -> Outcome {
-    let mut out = Outcome::default();
+pub fn check(ctx: &Ctx, out: &Outcome) {
     let version = sysctl_string("kern.osproductversion").unwrap_or_else(|| "unknown".into());
     let build = sysctl_string("kern.osversion").unwrap_or_default();
     out.info("macOS", format!("{version} ({build})"));
@@ -85,7 +84,6 @@ pub fn check(ctx: &Ctx) -> Outcome {
     if !ctx.os_at_least(13, 0) {
         out.mean("macOS before 13 cannot capture the system's sound with ScreenCaptureKit.");
     }
-    out
 }
 
 /// The displays macOS shows now (real and virtual).
