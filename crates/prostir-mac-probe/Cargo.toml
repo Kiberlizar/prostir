@@ -1,0 +1,36 @@
+[package]
+name = "prostir-mac-probe"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+authors.workspace = true
+repository.workspace = true
+homepage.workspace = true
+rust-version.workspace = true
+description = "A one-off check of a Mac: do the APIs a macOS part of Prostir would need work there"
+publish = false
+
+# Everything it checks is macOS's; on other systems it only says so, so the Linux and
+# Windows builds of the workspace just compile it. The objc2 crates are pure Rust
+# bindings (no Apple SDK needed to build them), with their default features: every
+# file of each framework, which costs build time but no guessing of feature names.
+[target.'cfg(target_os = "macos")'.dependencies]
+prostir-proto.workspace = true
+libc.workspace = true
+objc2 = "0.6.5"
+block2 = "0.6.2"
+dispatch2 = "0.3.1"
+objc2-foundation = "0.3.2"
+objc2-core-foundation = "0.3.2"
+objc2-core-graphics = "0.3.2"
+objc2-core-media = "0.3.2"
+# The IOSurface of a frame (`CVPixelBufferGetIOSurface`) is behind this feature.
+objc2-core-video = { version = "0.3.2", features = ["objc2-io-surface"] }
+# Only for its default features: without them its IOSurfaceRef is no CoreFoundation
+# type, and `CVPixelBufferGetIOSurface` does not build.
+objc2-io-surface = "0.3.2"
+objc2-screen-capture-kit = "0.3.2"
+objc2-video-toolbox = "0.3.2"
+
+[lints]
+workspace = true
