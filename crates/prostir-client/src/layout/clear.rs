@@ -2,7 +2,7 @@
 //! (plans/pc-display-placement.md, section 5): the group, one piece, turned down round
 //! the eye (or up, when it stands over the monitors) by the least angle at which no
 //! monitor is seen over any of it, from the eye or from the head leaning 10 cm any way,
-//! and none cuts into it in the room; its middles no lower than 45° below eye level,
+//! and none cuts into it in the room; its middle no lower than 60° below eye level,
 //! no lower than the floor. Where there is no such place it is made smaller, down to
 //! 60 %; where there is none then either, it goes where it is seen least into the
 //! monitors, if that is less than where it stands. Monitors never cut into each other:
@@ -27,13 +27,13 @@ use super::apart::Look;
 use super::limit::{Bounds, within};
 use super::{Key, Placement, SEEN_SLACK};
 
-/// The lowest the middle of a display of the group goes below eye level (45°: how one
-/// looks at a laptop on a desk).
-pub const LOW: f32 = 45.0 * std::f32::consts::PI / 180.0;
+/// The lowest the middle of the group goes below eye level (60°, the owner's choice of
+/// 2026-12-03: on the random desks half as many with no room as at 45°).
+pub const LOW: f32 = 60.0 * std::f32::consts::PI / 180.0;
 
 /// Where the floor is not known, how far below the eye the group's lower edge goes at
-/// most (1 m: eyes over a low sofa).
-pub const FLOOR_GUESS: f32 = 1.0;
+/// most (1.5 m, the owner's choice of 2026-12-03).
+pub const FLOOR_GUESS: f32 = 1.5;
 
 /// How far apart, as seen from the eye, a display of the group and a monitor stand
 /// once put apart (radians: a centimetre a metre away), but where they meet at an
@@ -66,6 +66,9 @@ const APART: f64 = 3.0 * GAP;
 /// How much higher than the middle of each monitor seen over it (radians, about 3°)
 /// the middle of a group is that goes up out of their way rather than down.
 const OVER: f64 = 0.05;
+
+/// The most the group is turned (degrees) to get out of a monitor it cuts into.
+const OUT_TURN: u32 = 70;
 
 /// How bad a cut is, past any depth seen (a sine, no more than 1).
 const CUT: f64 = 2.0;
@@ -403,12 +406,13 @@ impl<K: Key> Search<'_, K> {
         // cuts, further down, as low as a hand may put a monitor (70° below eye level,
         // or over the floor where it is known), the least turn to a place clear as
         // seen, or else to one that cuts into none; only where there is none, up as
-        // high as the view goes. The one way past 45° and the 1 m guess (for the
-        // owner's OK, plans/pc-display-placement.md).
+        // high as the view goes. The one way past 60° and the 1.5 m guess (the
+        // owner's OK of 2026-12-03, plans/pc-display-placement.md).
         let mut clear: Option<Found<K>> = None;
         let mut uncut: Option<Found<K>> = None;
         // Last, where even that cuts, the nearest place that cuts into none past those
-        // bounds (a quarter of a turn each way at most), but never under the floor.
+        // bounds, turned [`OUT_TURN`] degrees at most, never under the floor (or the
+        // guess of it).
         let mut out: Option<Found<K>> = None;
         for way in [Way::Down, Way::Up] {
             // Lower first: up only where down finds nothing within the bounds.
@@ -416,7 +420,7 @@ impl<K: Key> Search<'_, K> {
                 break;
             }
             let mut bounded = true;
-            for i in 1..=90 {
+            for i in 1..=OUT_TURN {
                 let angle = i as f32 * STEP;
                 let t = self.turn(way, angle, 1.0);
                 if *work + self.per > CLEAR_WORK || !self.over_floor(&t) {
@@ -459,14 +463,12 @@ impl<K: Key> Search<'_, K> {
     /// floor where it is known.
     fn over_floor(&self, t: &Turn) -> bool {
         let c = self.c;
-        let Some(floor) = c.floor else {
-            return true;
-        };
+        let floor = c.floor.map_or(c.frame.eye.y - c.limits.floor_guess, |y| {
+            y + c.bounds.floor_gap_m
+        });
         c.group.iter().all(|g| {
             let p = turned(&g.1, t);
-            p.corners(g.2 * t.scale)
-                .iter()
-                .all(|v| v.y >= floor + c.bounds.floor_gap_m - 1e-4)
+            p.corners(g.2 * t.scale).iter().all(|v| v.y >= floor - 1e-4)
         })
     }
 

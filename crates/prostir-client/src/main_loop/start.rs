@@ -267,7 +267,7 @@ pub fn start<'s>(
     let view = session.create_reference_space(xr::ReferenceSpaceType::VIEW, xr::Posef::IDENTITY)?;
     // The floor: `XR_EXT_local_floor` where the runtime has it, else the stage (its
     // origin is on the floor). Neither: the floor is not known, and the PC's displays
-    // go no lower than 1 m under the eyes (`layout::clear`).
+    // go no lower than 1.5 m under the eyes (`layout::clear`).
     let floor_type = if exts.ext_local_floor {
         Some(xr::ReferenceSpaceType::LOCAL_FLOOR)
     } else {

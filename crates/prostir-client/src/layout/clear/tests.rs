@@ -1,6 +1,6 @@
 //! The search for room for the PC's displays, on desks made by hand: a group left where
 //! nothing covers it, moved down the least, not past a monitor under it, within the
-//! floor and 45° below the eyes, smaller where it must, up when it stands over the
+//! floor and 60° below the eyes, smaller where it must, up when it stands over the
 //! monitors, the least bad place where there is no room, and no more work than allowed.
 
 use glam::{Quat, Vec3};
@@ -194,8 +194,8 @@ fn with_the_floor_near_the_group_is_made_smaller() {
 }
 
 #[test]
-fn without_the_floor_the_group_goes_no_lower_than_45_degrees_nor_a_metre() {
-    // Monitors from eye level far down: no room under them within 45°.
+fn without_the_floor_the_group_goes_no_lower_than_60_degrees_nor_a_metre_and_a_half() {
+    // Monitors from eye level far down.
     let others = [
         ahead(),
         monitor(2, Vec3::new(0.0, -0.36, -0.9), 0.6, 0.34),
@@ -315,4 +315,36 @@ fn what_a_lean_allows_is_not_allowed_from_the_eye() {
         Cleared::Stays,
         "deeper from the eye"
     );
+}
+
+#[test]
+fn out_of_a_cut_the_group_goes_no_lower_than_the_floor_guessed_nor_turns_too_far() {
+    // A monitor through the group, far wider and taller than it, near the eye: every
+    // place within the bounds cuts.
+    let group = [display(101, Vec3::new(0.0, -0.5, -0.5), 0.5, 0.28)];
+    let others = [(
+        1,
+        Placement {
+            position: Vec3::new(0.0, -0.5, -0.5),
+            rotation: Quat::from_rotation_y(0.6),
+            width: 3.0,
+        },
+        2.5,
+    )];
+    let mut work = 0;
+    let c = clear_group(&clear(&group, &others, None), &mut work);
+    if let Cleared::Moved(t) | Cleared::Least(Some(t), _) = c {
+        assert!(
+            t.angle.abs() <= (OUT_TURN as f32 + 0.5).to_radians(),
+            "{t:?}"
+        );
+    }
+    for g in moved(&group, &c) {
+        let lowest =
+            g.1.corners(g.2)
+                .iter()
+                .map(|v| v.y)
+                .fold(f32::MAX, f32::min);
+        assert!(lowest >= -FLOOR_GUESS - 1e-3, "{c:?}");
+    }
 }

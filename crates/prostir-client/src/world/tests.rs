@@ -3425,7 +3425,8 @@ fn turned_as_one(sim: &Sim, before: &HashMap<DisplayKey, Placement>) -> f32 {
 }
 
 /// The floor known: the PC's displays put clear of the monitors stand over it; not
-/// known, their middles no lower than 45° under the eyes.
+/// known, the group's middle no lower than 60° under the eyes (each display a little
+/// more at most) and nothing lower than 1.5 m under them.
 #[test]
 fn the_pcs_displays_stay_over_the_floor_and_within_45_degrees() {
     assert_eq!(floor_height(-1.2), Some(-1.2));
@@ -3455,8 +3456,8 @@ fn the_pcs_displays_stay_over_the_floor_and_within_45_degrees() {
                 None => {
                     let to = p.position - sim.world.center.0;
                     let down = (-to.y).atan2(to.x.hypot(to.z));
-                    assert!(down <= 45f32.to_radians() + 1e-3, "{n} {down}");
-                    assert!(lowest >= sim.world.center.0.y - 1.0 - 1e-3, "{n} {lowest}");
+                    assert!(down <= 62f32.to_radians(), "{n} {down}");
+                    assert!(lowest >= sim.world.center.0.y - 1.5 - 1e-3, "{n} {lowest}");
                 }
             }
         }
@@ -3724,7 +3725,7 @@ fn the_mirror_goes_down_to_the_first_clear_place_not_past_another_monitor() {
 }
 
 /// A wide monitor behind the whole mirror, down to the floor: the mirror is put clear
-/// of it or, where there is no room within 45° and 1 m under the eyes, not even
+/// of it or, where there is no room within 60° and 1.5 m under the eyes, not even
 /// smaller, where it is seen least into it, cutting into nothing; asked again with
 /// nothing new, it stays.
 #[test]
