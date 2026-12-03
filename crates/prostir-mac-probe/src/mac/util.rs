@@ -5,6 +5,8 @@ use std::sync::mpsc;
 use std::time::Duration;
 
 use block2::RcBlock;
+use dispatch2::DispatchQueue;
+use objc2::MainThreadMarker;
 use objc2_foundation::NSError;
 
 /// Moves an Objective-C or CoreFoundation object to another thread. The objects sent
@@ -14,6 +16,30 @@ pub struct SendBox<T>(pub T);
 
 // SAFETY: see above; each use is one of those objects.
 unsafe impl<T> Send for SendBox<T> {}
+
+impl<T> SendBox<T> {
+    /// The value, taken out whole (a closure that used the field would capture only
+    /// the field, which is not `Send`).
+    pub fn into_inner(self) -> T {
+        self.0
+    }
+}
+
+/// Runs `work` on the main thread (through the main queue, which the main thread
+/// serves while it waits for a check) and gives its result, or `None` when the main
+/// thread did not get to it within `timeout`. AppKit's windows and views live there.
+pub fn on_main<R: Send + 'static>(
+    timeout: Duration,
+    work: impl FnOnce(MainThreadMarker) -> R + Send + 'static,
+) -> Option<R> {
+    let (tx, rx) = mpsc::channel();
+    DispatchQueue::main().exec_async(move || {
+        if let Some(mtm) = MainThreadMarker::new() {
+            let _ = tx.send(work(mtm));
+        }
+    });
+    rx.recv_timeout(timeout).ok()
+}
 
 /// The text of an `NSError` out-parameter or callback argument, `None` for no error.
 pub fn ns_error_text(err: *mut NSError) -> Option<String> {

@@ -57,7 +57,7 @@ impl Spec {
 pub struct VirtualDisplay {
     pub id: CGDirectDisplayID,
     /// Held: the display goes away when this is released.
-    _display: Retained<AnyObject>,
+    display: Retained<AnyObject>,
     _queue: DispatchRetained<DispatchQueue>,
 }
 
@@ -103,8 +103,6 @@ impl VirtualDisplay {
     pub fn create(spec: Spec) -> Result<Self, String> {
         let descriptor_class = class(c"CGVirtualDisplayDescriptor")?;
         let display_class = class(c"CGVirtualDisplay")?;
-        let settings_class = class(c"CGVirtualDisplaySettings")?;
-        let mode_class = class(c"CGVirtualDisplayMode")?;
 
         let scale = if spec.hidpi { 2 } else { 1 };
         let (max_w, max_h) = (spec.width * scale, spec.height * scale);
@@ -148,37 +146,13 @@ impl VirtualDisplay {
             display.ok_or("macOS refused to make the display (initWithDescriptor: gave nil)")?
         };
 
-        // SAFETY: as above.
-        let applied: bool = unsafe {
-            let settings: Retained<AnyObject> = msg_send![settings_class, new];
-            need(&settings, sel!(setHiDPI:))?;
-            let () = msg_send![&settings, setHiDPI: u32::from(spec.hidpi)];
-            // With HiDPI the modes are in pixels, and macOS offers each at half size
-            // in points too; the plain size is listed as well so either is there.
-            let mut sizes = vec![(max_w, max_h)];
-            if spec.hidpi {
-                sizes.push((spec.width, spec.height));
-            }
-            let mut modes = Vec::new();
-            for (w, h) in sizes {
-                let allocated: Allocated<AnyObject> = msg_send![mode_class, alloc];
-                let mode: Option<Retained<AnyObject>> = msg_send![
-                    allocated,
-                    initWithWidth: w as usize,
-                    height: h as usize,
-                    refreshRate: spec.refresh
-                ];
-                modes.push(mode.ok_or("macOS refused a display mode")?);
-            }
-            let modes = NSArray::from_retained_slice(&modes);
-            need(&settings, sel!(setModes:))?;
-            let () = msg_send![&settings, setModes: &*modes];
-            need(&display, sel!(applySettings:))?;
-            msg_send![&display, applySettings: &*settings]
-        };
-        if !applied {
-            return Err("macOS refused the display's settings (applySettings: gave NO)".into());
+        // With HiDPI the modes are in pixels, and macOS offers each at half size in
+        // points too; the plain size is listed as well so either is there.
+        let mut modes = vec![(max_w, max_h, spec.refresh)];
+        if spec.hidpi {
+            modes.push((spec.width, spec.height, spec.refresh));
         }
+        apply_settings(&display, spec.hidpi, &modes)?;
         need(&display, sel!(displayID))?;
         // SAFETY: a property of the class, CGDirectDisplayID (unsigned int).
         let id: CGDirectDisplayID = unsafe { msg_send![&display, displayID] };
@@ -187,7 +161,7 @@ impl VirtualDisplay {
         }
         Ok(Self {
             id,
-            _display: display,
+            display,
             _queue: queue,
         })
     }
@@ -203,6 +177,53 @@ impl VirtualDisplay {
             let _ = use_hidpi(display.id, spec.width as usize);
         }
         Ok(display)
+    }
+}
+
+impl VirtualDisplay {
+    /// Gives a live display new modes (pixel width, height, refresh rate), as
+    /// `applySettings:` does when a display changes size. None may be larger than the
+    /// size the display was made with.
+    pub fn apply_modes(&self, hidpi: bool, modes: &[(u32, u32, f64)]) -> Result<(), String> {
+        apply_settings(&self.display, hidpi, modes)
+    }
+}
+
+/// Makes `CGVirtualDisplaySettings` with `modes` and applies them to `display`.
+fn apply_settings(
+    display: &AnyObject,
+    hidpi: bool,
+    modes: &[(u32, u32, f64)],
+) -> Result<(), String> {
+    let settings_class = class(c"CGVirtualDisplaySettings")?;
+    let mode_class = class(c"CGVirtualDisplayMode")?;
+    // SAFETY: the selectors are checked before they are sent; the argument types
+    // follow the class dump (unsigned int, NSUInteger, double, NSArray).
+    let applied: bool = unsafe {
+        let settings: Retained<AnyObject> = msg_send![settings_class, new];
+        need(&settings, sel!(setHiDPI:))?;
+        let () = msg_send![&settings, setHiDPI: u32::from(hidpi)];
+        let mut list = Vec::new();
+        for &(w, h, hz) in modes {
+            let allocated: Allocated<AnyObject> = msg_send![mode_class, alloc];
+            let mode: Option<Retained<AnyObject>> = msg_send![
+                allocated,
+                initWithWidth: w as usize,
+                height: h as usize,
+                refreshRate: hz
+            ];
+            list.push(mode.ok_or("macOS refused a display mode")?);
+        }
+        let list = NSArray::from_retained_slice(&list);
+        need(&settings, sel!(setModes:))?;
+        let () = msg_send![&settings, setModes: &*list];
+        need(display, sel!(applySettings:))?;
+        msg_send![display, applySettings: &*settings]
+    };
+    if applied {
+        Ok(())
+    } else {
+        Err("macOS refused the display's settings (applySettings: gave NO)".into())
     }
 }
 

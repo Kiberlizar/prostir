@@ -3,6 +3,8 @@
 use std::fmt::Write as _;
 use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
 
+use super::Ctx;
+
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
 pub enum Status {
     Yes,
@@ -91,7 +93,7 @@ impl Outcome {
 const WHAT_WIDTH: usize = 46;
 
 /// The report's first lines.
-pub fn header(save_video: bool) -> String {
+pub fn header(ctx: &Ctx) -> String {
     let mut out = String::new();
     let _ = writeln!(
         out,
@@ -104,8 +106,19 @@ pub fn header(save_video: bool) -> String {
          its user, and the only thing that leaves it is one Prostir discovery packet on the\n\
          local network (see Network).\n",
     );
-    if save_video {
-        out.push_str("Started with --save-video.\n");
+    out.push_str(if ctx.app {
+        "Started as the app (Prostir Probe.app): the permissions are the app's own.\n"
+    } else {
+        "Started from Terminal: the permissions are Terminal's.\n"
+    });
+    if !ctx.screen {
+        out.push_str("Screen Recording was not granted: the checks that need it were skipped.\n");
+    }
+    if ctx.save_video {
+        out.push_str("A video was asked for.\n");
+    }
+    if !ctx.input {
+        out.push_str("The input check was not asked for.\n");
     }
     out
 }
@@ -145,8 +158,8 @@ pub fn meaning(sections: &[(&str, Found)], total: usize) -> String {
 }
 
 /// The whole report so far.
-pub fn render(sections: &[(&str, Found)], total: usize, save_video: bool) -> String {
-    let mut out = header(save_video);
+pub fn render(sections: &[(&str, Found)], total: usize, ctx: &Ctx) -> String {
+    let mut out = header(ctx);
     for (i, (title, found)) in sections.iter().enumerate() {
         out.push_str(&section(i + 1, title, found));
     }

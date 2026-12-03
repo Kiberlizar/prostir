@@ -1,19 +1,13 @@
 //! Check 3, permissions: Screen Recording (asked for when missing) and Accessibility
-//! (only looked at, never asked for).
+//! (asked for at the start only when the input check is chosen; here only looked at).
 
 use objc2_core_graphics::{CGPreflightScreenCaptureAccess, CGRequestScreenCaptureAccess};
 
 use super::Ctx;
+use super::ax;
 use super::report::Outcome;
 
-#[link(name = "ApplicationServices", kind = "framework")]
-unsafe extern "C" {
-    /// Whether this process may use the Accessibility API (to send keys and clicks to
-    /// other programs). Returns a C `Boolean`. Asks nothing of the user.
-    fn AXIsProcessTrusted() -> u8;
-}
-
-pub fn check(_ctx: &Ctx, out: &Outcome) {
+pub fn check(ctx: &Ctx, out: &Outcome) {
     if CGPreflightScreenCaptureAccess() {
         out.yes("Screen Recording", "granted");
         out.mean("Screen Recording is granted, so the capture checks could run.");
@@ -29,26 +23,26 @@ pub fn check(_ctx: &Ctx, out: &Outcome) {
                 "not granted; macOS was asked to show its prompt"
             },
         );
-        out.mean(
+        out.mean(format!(
             "Screen Recording is missing: in System Settings, Privacy & Security, Screen & \
-             System Audio Recording, turn it on for Terminal, then run the probe again.",
-        );
+             System Audio Recording, turn it on for {}, then run the probe again.",
+            ctx.who()
+        ));
     }
-    // SAFETY: no arguments, no state.
-    let trusted = unsafe { AXIsProcessTrusted() } != 0;
+    let trusted = ax::trusted();
     out.check(
         "Accessibility",
         trusted,
-        if trusted {
-            "granted"
-        } else {
-            "not granted (only looked at, nothing was asked)"
+        match (trusted, ctx.input) {
+            (true, _) => "granted",
+            (false, true) => "not granted (asked for at the start)",
+            (false, false) => "not granted (not asked for: the input check was not chosen)",
         },
     );
     if !trusted {
         out.mean(
-            "Accessibility is not granted: fine for this probe; Prostir would ask for it only \
-             to type and click for the headset.",
+            "Accessibility is not granted: the input check cannot run; Prostir would ask for \
+             it only to type and click for the headset.",
         );
     }
 }

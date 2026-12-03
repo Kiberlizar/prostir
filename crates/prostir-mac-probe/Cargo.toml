@@ -23,6 +23,8 @@ objc2 = { version = "0.6.5", features = ["catch-all"] }
 block2 = "0.6.2"
 dispatch2 = "0.3.1"
 objc2-foundation = "0.3.2"
+# The windows of the app (`Prostir Probe.app`): alerts, a small progress window, Finder.
+objc2-app-kit = "0.3.2"
 objc2-core-foundation = "0.3.2"
 objc2-core-graphics = "0.3.2"
 objc2-core-media = "0.3.2"

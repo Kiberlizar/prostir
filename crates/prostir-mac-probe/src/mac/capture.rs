@@ -105,7 +105,7 @@ pub fn find_display(
 }
 
 /// What can be captured now. Fails without the Screen Recording permission.
-fn shareable_content() -> Result<Retained<SCShareableContent>, String> {
+pub fn shareable_content() -> Result<Retained<SCShareableContent>, String> {
     let (tx, rx) = mpsc::channel();
     let block = RcBlock::new(move |content: *mut SCShareableContent, err: *mut NSError| {
         let result = match ns_error_text(err) {
@@ -159,19 +159,33 @@ impl Stream {
         kind: SCStreamOutputType,
         on_sample: OnSample,
     ) -> Result<Self, String> {
+        // SAFETY: a documented initialiser, with objects of the types it takes.
+        let filter = unsafe {
+            SCContentFilter::initWithDisplay_excludingWindows(
+                SCContentFilter::alloc(),
+                display,
+                &NSArray::new(),
+            )
+        };
+        Self::start_filtered(&filter, config, kind, on_sample)
+    }
+
+    /// Starts a stream of what `filter` lets through (a display, or one program's
+    /// sound), as [`Stream::start`] does.
+    pub fn start_filtered(
+        filter: &SCContentFilter,
+        config: &SCStreamConfiguration,
+        kind: SCStreamOutputType,
+        on_sample: OnSample,
+    ) -> Result<Self, String> {
         let queue = DispatchQueue::new("prostir.probe.capture", None);
         let output = StreamOutput::new(on_sample);
         // SAFETY: documented initialisers and methods, with objects of the types they
         // take; the output and the queue are kept alive as long as the stream.
         let stream = unsafe {
-            let filter = SCContentFilter::initWithDisplay_excludingWindows(
-                SCContentFilter::alloc(),
-                display,
-                &NSArray::new(),
-            );
             let stream = SCStream::initWithFilter_configuration_delegate(
                 SCStream::alloc(),
-                &filter,
+                filter,
                 config,
                 None,
             );
@@ -320,7 +334,8 @@ pub fn check(ctx: &Ctx, out: &Outcome) {
             out.error("Capture started", &e);
             out.mean(format!(
                 "capture did not start ({e}). If it names a permission or the user declining, \
-                 grant Screen Recording to Terminal and run again."
+                 grant Screen Recording to {} and run again.",
+                ctx.who()
             ));
             return;
         }

@@ -11,12 +11,12 @@ use super::Ctx;
 use super::report::Outcome;
 use super::vdisplay::{Spec, VirtualDisplay};
 
-fn pointer() -> Option<CGPoint> {
+pub fn pointer() -> Option<CGPoint> {
     let event = CGEvent::new(None)?;
     Some(CGEvent::location(Some(&event)))
 }
 
-fn near(a: CGPoint, b: CGPoint) -> bool {
+pub fn near(a: CGPoint, b: CGPoint) -> bool {
     (a.x - b.x).abs() <= 1.0 && (a.y - b.y).abs() <= 1.0
 }
 
