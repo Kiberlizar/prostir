@@ -8,6 +8,7 @@ mod hyprland;
 mod input;
 mod kde;
 pub mod notifications;
+mod pipewire;
 mod screenshot;
 pub mod sound_source;
 mod sway;

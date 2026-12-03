@@ -21,8 +21,8 @@ use std::time::{Duration, Instant};
 
 use anyhow::{Context, Result, bail};
 
-use super::feed::Feed;
-use super::feed::pointer::CursorTap;
+use super::super::pipewire::pointer::CursorTap;
+use super::super::pipewire::{DEFAULT_REFRESH, Feed, KEEPALIVE_MS, input_for};
 use super::kscreen;
 use crate::encoder::{Input, Pause};
 use crate::platform::linux::is_panel;
@@ -55,72 +55,6 @@ const fn pointer_mode(apart: bool) -> u32 {
         POINTER_METADATA
     } else {
         POINTER_EMBEDDED
-    }
-}
-
-/// How often the last frame of a still screen is sent again, in ms, by the feed (as
-/// `pipewiresrc`'s `keepalive-time` did before it, at the same cadence). The session
-/// needs none of it (pings keep it), and with the frame rate and liveness told (see
-/// [`input_for`]) no encoder holds a frame back waiting for the next; it is what
-/// pushes out the keyframe a still screen gets. After a big change that keyframe
-/// sharpens the picture: asked for 0.65 s after the change (`displays::STILL_EARLY`)
-/// with the picture again, the feed sends it at once (through `pipewiresrc` it came
-/// with the repeat at 0.75 s, the earliest a repeat came after the frame before; at
-/// 0.5 s it came with the second one, at 1 s). Each repeat costs an encoding on the PC
-/// (a frame of 0 to 3 KB, the picture unchanged) and a decoding and a wake-up of the
-/// radio in the headset: 1.3 a second for each still monitor.
-const KEEPALIVE_MS: u32 = 750;
-
-/// The refresh rate in mHz of an output whose rate KWin did not say.
-const DEFAULT_REFRESH: u32 = 60_000;
-
-/// A refresh rate in mHz as a frame rate for GStreamer: `60/1`, `144/1`, `59940/1000`
-/// reduced to `2997/50`.
-fn frame_rate(mhz: u32) -> gstreamer::Fraction {
-    fn gcd(a: u32, b: u32) -> u32 {
-        if b == 0 { a } else { gcd(b, a % b) }
-    }
-    let mhz = if mhz == 0 { DEFAULT_REFRESH } else { mhz };
-    let d = gcd(mhz, 1000);
-    // Past i32 (millions of frames a second) no real output's rate.
-    gstreamer::Fraction::new(
-        i32::try_from(mhz / d).unwrap_or(i32::MAX),
-        (1000 / d) as i32,
-    )
-}
-
-/// The encoder's input for KWin's PipeWire node `node` of an output at `refresh` mHz:
-/// an `appsrc` the feed pushes KWin's frames into ([`super::feed`]).
-///
-/// KWin's stream says no frame rate (`0/1`, frames come when the screen changes),
-/// and an encoder without one budgets badly, so it is told the output's refresh rate
-/// ([`crate::encoder::tell_frame_rate`]); frames still come only when something
-/// changes. Nothing may stand between the `appsrc` and the encoder that hides which
-/// formats the encoder takes (as `capssetter` does): the feed asks the encoder's
-/// elements through it, as `pipewiresrc` did, and would offer PipeWire no format
-/// (`pipewiresrc` was then linked to nothing, "target not found").
-///
-/// It is live from the start. `pipewiresrc` said so only once its stream was up,
-/// after VA-API asked and chose to keep frames back (each picture of a still screen
-/// then waited for the keepalive 2 s later), so the encoder is still told so
-/// ([`crate::encoder::tell_live`]).
-///
-/// Only that node: when it is gone, WirePlumber would otherwise link the stream to
-/// the default video source, a webcam (seen here with a node that was not there:
-/// linked to one, it failed only on its format). The feed asks with
-/// `node.dont-fallback`, so it says "defined target not found" at once.
-fn input_for(node: u32, refresh: u32) -> Input {
-    Input {
-        // Caps are set by the feed once KWin chose a format; on a still screen KWin
-        // sends nothing and the feed sends the last frame again every 750 ms (see
-        // `KEEPALIVE_MS`). One frame waits in it at most, a newer one taking its
-        // place: the encoder lagging holds few of KWin's buffers.
-        source: "appsrc name=src is-live=true format=time do-timestamp=true \
-                 max-buffers=1 leaky-type=downstream"
-            .to_owned(),
-        label: format!("node {node}"),
-        frame_rate: Some(frame_rate(refresh)),
-        live: true,
     }
 }
 
@@ -801,6 +735,7 @@ impl Drop for VirtualOutput {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::platform::linux::pipewire::frame_rate;
 
     fn mode(width: i32, height: i32, flags: wl_output::Mode) -> wl_output::Event {
         wl_output::Event::Mode {

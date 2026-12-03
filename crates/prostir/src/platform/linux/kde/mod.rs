@@ -2,7 +2,6 @@
 //! shell keeps its panel and wallpapers.
 
 pub mod access;
-pub mod feed;
 pub mod kscreen;
 pub mod plasma;
 pub mod virtual_output;
@@ -20,8 +19,8 @@ use crate::platform::{
     GpuDevices, Injects, Memory, OpenInput, Origin, Output, OutputHealth, OutputKey, Outputs,
     PhysicalDisplay, Pointer, Scales, VirtualSpec, Windows,
 };
-use feed::Feed;
-use feed::pointer::{CursorTap, SinkSlot};
+use super::pipewire::Feed;
+use super::pipewire::pointer::{CursorTap, SinkSlot};
 use virtual_output::{Screencast, VirtualOutput};
 use windows::KdeWindows;
 
@@ -89,7 +88,7 @@ impl Kde {
     }
 }
 
-/// KWin tells the pointer apart in the metadata of streams made so (`feed/pointer.rs`):
+/// KWin tells the pointer apart in the metadata of streams made so (`pipewire/pointer.rs`):
 /// each output's stream with the pointer apart tells the core's sink, kept here.
 #[derive(Default)]
 struct KdeCursor {
@@ -367,7 +366,7 @@ impl Output for KdeOutput {
         }
     }
 
-    /// KWin's stream is read from PipeWire into the encoder (see [`feed`]); a stream
+    /// KWin's stream is read from PipeWire into the encoder (see [`Feed`]); a stream
     /// that cannot start fails as the source.
     fn attach(&mut self, encoder: &Encoder) -> Result<()> {
         self.feed = None;
@@ -380,7 +379,7 @@ impl Output for KdeOutput {
             return Ok(());
         }
         let tap = CursorTap::new(self.key.clone(), self.sink.clone());
-        // A display of the PC, copied off it (see `feed::pointer`).
+        // A display of the PC, copied off it (see `pipewire::pointer`).
         let tap = if self.origin == Origin::Capture {
             tap.on_a_pc_display()
         } else {
