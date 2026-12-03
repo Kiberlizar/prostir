@@ -35,8 +35,8 @@ const STANDARD_SIZES: [(u32, u32); 5] = [
     (1440, 2560),
 ];
 
-static REGULAR: &[u8] = include_bytes!("../assets/NotoSans-Regular.ttf");
-static MEDIUM: &[u8] = include_bytes!("../assets/NotoSans-Medium.ttf");
+static REGULAR: &[u8] = include_bytes!("../../assets/NotoSans-Regular.ttf");
+static MEDIUM: &[u8] = include_bytes!("../../assets/NotoSans-Medium.ttf");
 
 /// A change of how the PC encodes, from the menu: `None` leaves a setting as it is.
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
