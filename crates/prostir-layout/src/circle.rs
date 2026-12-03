@@ -608,10 +608,13 @@ pub fn arrange<K: Copy + Ord>(
             -EYE_DROP
         };
         // Curved: the laptop screen continues the cylinder of the monitor above it (on a
-        // cylinder row, and when that monitor fits within its curve; a wall, or a
-        // monitor wider than its curve, gets the flat hinge).
+        // cylinder row, and when that monitor fits within its curve, drawn on it; a
+        // wall, or a monitor too wide for its curve, gets the flat hinge).
         let curved = curve.zip(anchor).filter(|(factor, (above, _))| {
-            preset != Preset::Wall && above.width / 2.0 < factor * radius * 0.999
+            let curve = factor * radius;
+            preset != Preset::Wall
+                && above.width / 2.0 < curve * 0.999
+                && crate::space::arc_radius(above.width, curve) <= curve
         });
         if let Some((factor, (above, _))) = curved {
             let curve_radius = factor * radius;

@@ -805,12 +805,17 @@ fn cuts(a: &Placement, ah: f32, b: &Placement, bh: f32) -> bool {
 }
 
 /// The radius of the cylinder a curved monitor `width` wide is drawn on, for the
-/// arrangement's `curve` radius: at least a hair over half its width, so the monitor
-/// stays a part of the cylinder less than half of it round (the same as the headset
-/// draws it).
+/// arrangement's `curve` radius (the same as the headset draws it): at least
+/// `width / sqrt(3)`, so its arc spans no more than [`MOST_ARC`]. A monitor that wide
+/// for its curve is drawn on a wider cylinder, flatter.
 pub fn arc_radius(width: f32, curve: f32) -> f32 {
-    curve.max(width / 2.0 * 1.001)
+    curve.max(width / 3f32.sqrt())
 }
+
+/// The most a curved monitor's arc spans (120 degrees, the owner's limit): wider, a
+/// monitor would curl round the eye (5120 px on "Strong" was nearly half a cylinder,
+/// its middle 1.2 m behind its edges).
+pub const MOST_ARC: f32 = 2.0 * std::f32::consts::FRAC_PI_3;
 
 /// A monitor's face in the room: its flat chord (`at`, `height` high) and, when curved,
 /// the radius of the cylinder it is drawn on, as drawn (see [`arc_radius`]). The chord

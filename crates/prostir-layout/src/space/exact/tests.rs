@@ -181,7 +181,12 @@ fn neighbours_on_one_cylinder() {
     let mut wrong = Vec::new();
     for case in 0..20_000 {
         let r = rng.within(0.8, 2.2);
-        let (wa, wb) = (rng.within(0.3, 1.5), rng.within(0.3, 1.5));
+        // Within 120 degrees, on the cylinder they are given.
+        let most = 1.7 * r;
+        let (wa, wb) = (
+            rng.within(0.3, 1.5).min(most),
+            rng.within(0.3, 1.5).min(most),
+        );
         let (ha, hb) = (wa * ASPECTS[rng.below(4)], wb * ASPECTS[rng.below(4)]);
         let gap = rng.within(-0.003, 0.003);
         let (aa, ab) = (half_angle(r, wa), half_angle(r, wb));
@@ -306,6 +311,12 @@ fn flat_ones_as_before() {
 fn ones_that_stand_just_so() {
     let a = on_circle(R, 0.0, 0.0, 1.25, 0.7);
     let s = a.sagitta();
+    // As wide as the arc may span, and wider: drawn on a wider cylinder.
+    for width in [1.9, 2.5, 4.0] {
+        let f = Face::shown(Placement { width, ..a.at }, 0.5, Some(R));
+        let arc = 2.0 * (width / 2.0 / f.radius.unwrap_or(R)).asin();
+        assert!(arc <= super::super::MOST_ARC + 1e-4, "{width}: {arc}");
+    }
     assert!(
         (s - 0.195).abs() < 0.01,
         "the bow of 2560 px on Strong: {s}"
@@ -378,8 +389,8 @@ fn ones_that_stand_just_so() {
     let step = 2.0 * half_angle(R, 1.25);
     assert!(!cut(&gentle(0.0), &gentle(step)));
     assert!(cut(&gentle(0.0), &gentle(step - 0.01)));
-    // 5120 px on Strong, nearly half a cylinder: a monitor in the row behind it, half
-    // way into its bow, and one beside it, its chord's edge at the bow's edge.
+    // 5120 px on Strong, its arc 120 degrees at most: a monitor in the row behind it,
+    // half way into its bow.
     let wide = Face::shown(
         Placement {
             position: Vec3::new(0.0, 0.0, -1.0),
@@ -390,7 +401,7 @@ fn ones_that_stand_just_so() {
         Some(R),
     );
     let bow = wide.sagitta();
-    assert!(bow > 1.0, "{bow}");
+    assert!((bow - 2.5 / 3f32.sqrt() / 2.0).abs() < 1e-3, "{bow}");
     let into = Face::flat(
         Placement {
             position: Vec3::new(0.0, 0.0, -1.0 - bow / 2.0),
