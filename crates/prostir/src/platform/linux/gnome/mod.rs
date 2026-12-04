@@ -45,8 +45,8 @@ use crate::encoder::{Encoder, Pause};
 use crate::errors::UserError;
 use crate::platform::{
     AddModel, Cursor, CursorSink, CursorSource, DeskPlan, Desktop, DesktopCaps, FrameSource,
-    Geometry, GpuDevices, Injects, Memory, OpenInput, Origin, Output, OutputHealth, OutputKey,
-    Outputs, PhysicalDisplay, Pointer, Scales, VirtualSpec, Windows,
+    Geometry, GpuDevices, Injects, Memory, NotYet, OpenInput, Origin, Output, OutputHealth,
+    OutputKey, Outputs, PhysicalDisplay, Pointer, Scales, VirtualSpec, Windows,
 };
 use bus::{Cast, CursorMode, Mutter};
 use config::{Changes, Layout, Monitor, State};
@@ -187,21 +187,22 @@ impl Gnome {
     }
 
     /// Whether the person stopped Prostir's streams, or the screen is locked: no new
-    /// monitor then. Mutter closed a stream of ours a moment ago, why is first told
-    /// apart (up to [`LOCK_WITHIN`]): a session started meanwhile would turn the
-    /// person's Stop into each stream's end alone.
+    /// monitor then. Mutter closed a stream of ours a moment ago: not yet
+    /// ([`NotYet`], until why is told apart, up to [`LOCK_WITHIN`]), as a session
+    /// started meanwhile would turn the person's Stop into each stream's end alone.
+    /// Never waited for here: the core goes on with the other outputs meanwhile.
     fn refuse_new(&self) -> Result<()> {
         let events = self.mutter.events();
-        let until = Instant::now() + LOCK_WITHIN;
-        while events.deciding() && !events.locked() && Instant::now() < until {
-            std::thread::sleep(LOOK_EVERY);
-        }
         settle(&*self.mutter);
         if events.stopped() {
             bail!("the screen sharing was stopped on the PC");
         }
         if events.locked() {
             return Err(anyhow!("the PC's screen is locked").context(UserError::Locked));
+        }
+        if let Some(left) = events.deciding_for() {
+            return Err(anyhow!(NotYet(left.max(LOOK_EVERY)))
+                .context("Mutter closed a stream a moment ago; why is not known yet"));
         }
         Ok(())
     }
@@ -631,6 +632,9 @@ struct Live {
     next_try: Instant,
     /// Its size and scale as Mutter listed them, at a count of changes of the displays.
     seen: (Option<u64>, Option<(u32, u32)>, Option<u16>),
+    /// Closed for good (its stream could not be made again, or ended quietly): said at
+    /// each look until the core lets it go, which may look more than once.
+    closed: bool,
 }
 
 impl Live {
@@ -666,19 +670,31 @@ impl GnomeOutput {
                 lost: None,
                 next_try: Instant::now(),
                 seen: (None, None, None),
+                closed: false,
             }),
         };
         {
             let live = output.live.borrow();
-            output.own(live.cast.as_ref().expect("made with it"), &live.connector);
+            let virtual_ = matches!(output.made, Made::Monitor { .. });
+            output.own(
+                live.cast.as_ref().expect("made with it"),
+                &live.connector,
+                virtual_,
+            );
         }
         output
     }
 
     /// Session `cast` is this output's, of `connector`: Mutter closing it is news.
-    fn own(&self, cast: &Cast, connector: &str) {
-        let shows = (self.made == Made::Display).then_some(connector);
-        self.mutter.events().ours(&cast.session, shows);
+    /// `virtual_`: the monitor's own (`RecordVirtual`).
+    fn own(&self, cast: &Cast, connector: &str, virtual_: bool) {
+        let events = self.mutter.events();
+        if virtual_ {
+            events.ours_virtual(&cast.session);
+        } else {
+            let shows = (self.made == Made::Display).then_some(connector);
+            events.ours(&cast.session, shows);
+        }
     }
 
     /// The pointer mode of its own stream: apart for a monitor of ours (Mutter sends
@@ -766,7 +782,7 @@ impl GnomeOutput {
                         },
                         cast.node
                     );
-                    self.own(&cast, &live.connector);
+                    self.own(&cast, &live.connector, false);
                     live.other = Some(cast);
                 }
                 Err(e) => warn!("{}: no second stream: {e:#}", self.key),
@@ -804,6 +820,49 @@ impl GnomeOutput {
             }
         }
         why
+    }
+
+    /// Mutter closed a stream of it alone while what it shows is still there: Mutter
+    /// 46 closes every `RecordMonitor` session when the displays are configured (a
+    /// layout placed), so a display of the PC (or a monitor's second stream) shown
+    /// would close at each layout, and its going would lay the desktop out again. That
+    /// stream is made again and the encoder fed anew (its stream's break starts it
+    /// over). An error where it cannot be: a monitor of ours whose own stream
+    /// (`RecordVirtual`) closed is gone, as is a display no longer on.
+    fn reopen(&self, live: &mut Live) -> Result<()> {
+        let events = self.mutter.events();
+        let own_closed = live
+            .cast
+            .as_ref()
+            .is_some_and(|c| events.has_closed(&c.session));
+        if own_closed && self.made != Made::Display {
+            bail!("its monitor is gone");
+        }
+        let on = self
+            .mutter
+            .state()
+            .is_ok_and(|s| s.logical_of(&live.connector).is_some());
+        if !on {
+            bail!("{} is not on any more", live.connector);
+        }
+        live.unfed();
+        if let Some(other) = live.other.take_if(|o| events.has_closed(&o.session)) {
+            events.forget(&other.session);
+        }
+        if own_closed && let Some(old) = live.cast.take() {
+            events.forget(&old.session);
+            let cast = self
+                .mutter
+                .record_monitor(&live.connector, CursorMode::Embedded)?;
+            self.own(&cast, &live.connector, false);
+            live.node = cast.node;
+            live.cast = Some(cast);
+        }
+        info!(
+            "{}: Mutter closed its stream alone, {} still there: streamed again",
+            self.key, live.connector
+        );
+        self.feed(live)
     }
 
     /// Lost to the lock screen: its streams are gone, the encoder waits.
@@ -848,7 +907,11 @@ impl GnomeOutput {
             "{}: made again on {}, PipeWire node {}",
             self.key, live.connector, cast.node
         );
-        self.own(&cast, &live.connector);
+        self.own(
+            &cast,
+            &live.connector,
+            matches!(self.made, Made::Monitor { .. }),
+        );
         live.node = cast.node;
         live.cast = Some(cast);
         live.lost = None;
@@ -904,13 +967,18 @@ impl Output for GnomeOutput {
 
     /// Paused while the screen is locked, and made again once it is unlocked (a display
     /// of the PC unplugged meanwhile is closed then); closed when the person stopped it
-    /// on the PC, or when Mutter closed it alone (a display unplugged). Closed a moment
-    /// ago for a reason not known yet, or its stream ended a moment ago with no word
-    /// from Mutter yet, it is paused too: its stream breaking meanwhile makes nothing
-    /// anew.
+    /// on the PC, or when Mutter closed it alone and it cannot be streamed again (a
+    /// display unplugged; see [`GnomeOutput::reopen`]). Closed a moment ago for a
+    /// reason not known yet, or its stream ended a moment ago with no word from Mutter
+    /// yet, it is paused too: its stream breaking meanwhile makes nothing anew. Its
+    /// stream ended quietly (nothing on the encoder's bus) with no word from
+    /// Mutter in [`LOCK_WITHIN`], it is closed: nothing else would ever feed it.
     fn health(&self) -> OutputHealth {
         let mut live = self.live.borrow_mut();
         let live = &mut *live;
+        if live.closed {
+            return OutputHealth::Closed;
+        }
         if live.lost.is_none() {
             let not_yet = OutputHealth::Paused {
                 error: prostir_proto::state::ErrorCode::OTHER,
@@ -919,13 +987,30 @@ impl Output for GnomeOutput {
             match self.why_closed(live) {
                 // Its stream ended before Mutter said it closed the session (the
                 // signal may come later): the encoder's break makes nothing anew
-                // meanwhile. No word in a while, it goes on (its encoder starts over).
+                // meanwhile. No word in a while, it goes on: its encoder broke and
+                // starts over; where it did not (the stream ended quietly), the output
+                // is closed, and made again or shown again after a rest.
                 Closed::No if live.end.at().is_some_and(|at| at.elapsed() < LOCK_WITHIN) => {
                     return not_yet;
                 }
+                Closed::No if live.end.at().is_some() && !live.end.told() => {
+                    warn!(
+                        "{}: its stream ended without a word from Mutter or an error: closed",
+                        self.key
+                    );
+                    live.closed = true;
+                    return OutputHealth::Closed;
+                }
                 Closed::No => {}
                 Closed::NotYet => return not_yet,
-                Closed::Stopped | Closed::Gone => return OutputHealth::Closed,
+                Closed::Stopped => return OutputHealth::Closed,
+                Closed::Gone => {
+                    if let Err(e) = self.reopen(live) {
+                        warn!("{}: closed by Mutter: {e:#}", self.key);
+                        live.closed = true;
+                        return OutputHealth::Closed;
+                    }
+                }
                 Closed::Locked => self.lose(live),
             }
         }

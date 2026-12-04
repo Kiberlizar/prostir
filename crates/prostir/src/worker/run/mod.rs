@@ -26,8 +26,8 @@ use crate::events::{Event, EventSink};
 use crate::i18n::t;
 use crate::layout::panel_size;
 use crate::platform::{
-    ActiveWindow, CursorSink, DeskPlan, Desktop, Geometry, MonitorSpec, Output, OutputHealth,
-    OutputKey, VirtualSpec, dialogs,
+    ActiveWindow, CursorSink, DeskPlan, Desktop, Geometry, MonitorSpec, NotYet, Output,
+    OutputHealth, OutputKey, VirtualSpec, dialogs,
 };
 use crate::router::Router;
 use crate::screen::{ScreenId, SizeAction, SizeGuard};
@@ -203,7 +203,8 @@ struct Slot {
     cursor_apart: bool,
     /// The attempt it failed at (tried again only at another).
     failed: Option<u32>,
-    /// A display of the PC is shown again from then.
+    /// Its output is made (a display of the PC shown) again from then: after a rest,
+    /// or once the desktop can (see [`NotYet`]).
     rest_until: Option<Instant>,
     /// The encoder and codec wanted that did not start, so it went on with the one it
     /// had (`started_for`), and when to try the wanted one again.
@@ -248,6 +249,15 @@ impl Slot {
 
     fn key(&self) -> Option<&OutputKey> {
         self.output.as_ref().map(|o| o.key())
+    }
+
+    /// Lets its output go (its encoder stopped already): a pause and a stream broken
+    /// meanwhile end with it. Whether it was paused, which the control loop is to hear
+    /// is over (made again, the screen must not show it paused).
+    fn let_go_output(&mut self) -> bool {
+        drop(self.output.take());
+        self.broke_paused = false;
+        std::mem::take(&mut self.paused)
     }
 
     fn is_physical(&self) -> bool {
@@ -446,15 +456,24 @@ impl Worker {
     }
 
     /// When the worker has something to do by itself: a layout the desktop refused
-    /// or did not list yet. None: it sleeps until given something.
+    /// or did not list yet, an output to make or show again after its rest. None: it
+    /// sleeps until given something.
     fn own_time(&self) -> Option<Instant> {
-        if !self.layout_due || self.wanted.is_none() {
-            return None;
-        }
-        if self.layout_waits {
-            return Some(self.layout_retry.0.max(Instant::now() + LISTING_LOOK));
-        }
-        Some(self.layout_retry.0)
+        self.wanted.as_ref()?;
+        let now = Instant::now();
+        let rested = self
+            .slots
+            .values()
+            .filter(|s| s.output.is_none())
+            .filter_map(|s| s.rest_until)
+            .filter(|at| *at > now)
+            .min();
+        let layout = match (self.layout_due, self.layout_waits) {
+            (false, _) => None,
+            (true, true) => Some(self.layout_retry.0.max(now + LISTING_LOOK)),
+            (true, false) => Some(self.layout_retry.0),
+        };
+        layout.into_iter().chain(rested).min()
     }
 
     /// Takes the newest wanted state.

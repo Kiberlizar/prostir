@@ -204,18 +204,36 @@ impl Mail {
 }
 
 /// When a feed's stream ended (it failed, or KWin ended it) and was not connected
-/// again since; shared with the feed's thread. GNOME holds an output whose stream
-/// ended until Mutter says why (see `gnome`).
+/// again since, and whether the encoder heard of it; shared with the feed's thread.
+/// GNOME holds an output whose stream ended until Mutter says why (see `gnome`).
 #[derive(Clone, Default)]
-pub struct StreamEnd(Arc<Mutex<Option<Instant>>>);
+pub struct StreamEnd(Arc<Mutex<Option<(Instant, bool)>>>);
 
 impl StreamEnd {
     pub fn at(&self) -> Option<Instant> {
-        *self.0.lock().unwrap()
+        self.0.lock().unwrap().map(|(at, _)| at)
     }
 
-    pub fn set(&self, at: Option<Instant>) {
-        *self.0.lock().unwrap() = at;
+    /// Whether it ended with an error on the encoder's bus (the encoder breaks, and
+    /// starts over), not quietly (the compositor ended the stream: nothing more comes,
+    /// and nothing says so).
+    pub fn told(&self) -> bool {
+        self.0.lock().unwrap().is_some_and(|(_, told)| told)
+    }
+
+    /// It ends now; `told`: see [`StreamEnd::told`].
+    pub fn ended(&self, told: bool) {
+        self.set_at(Instant::now(), told);
+    }
+
+    /// It ended at `at`.
+    pub fn set_at(&self, at: Instant, told: bool) {
+        *self.0.lock().unwrap() = Some((at, told));
+    }
+
+    /// Connected again.
+    pub fn clear(&self) {
+        *self.0.lock().unwrap() = None;
     }
 }
 
@@ -386,7 +404,7 @@ fn failed(state: &Shared, why: String) {
         return;
     }
     st.over = true;
-    st.end.set(Some(Instant::now()));
+    st.end.ended(true);
     st.pictures.forget();
     if let Some(started) = st.started.take() {
         let _ = started.send(Err(why));
@@ -422,7 +440,7 @@ fn connect(stream: &Stream, state: &Shared, node: u32) -> Result<(), String> {
         st.possible = possible;
         st.layout = None;
         st.over = false;
-        st.end.set(None);
+        st.end.clear();
     }
     let mut params: Vec<&Pod> = offers.iter().filter_map(|b| Pod::from_bytes(b)).collect();
     // As `pipewiresrc`: linked by the session manager, never again once lost, frames
@@ -704,7 +722,7 @@ fn run(setup: Setup, hear: mpsc::Receiver<Say>) {
                     // closed; `pipewiresrc` said nothing on the bus either).
                     let mut st = state.borrow_mut();
                     st.over = true;
-                    st.end.set(Some(Instant::now()));
+                    st.end.ended(false);
                     st.pictures.forget();
                     if let Some(started) = st.started.take() {
                         let _ = started.send(Err("stream disconnected".to_owned()));

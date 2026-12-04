@@ -7,6 +7,7 @@ use crate::platform::{
     AddModel, Cursor, DesktopCaps, FrameSource, Memory, Origin, Outputs, PhysicalDisplay, Pointer,
     Scales, Windows,
 };
+use std::sync::atomic::AtomicU32;
 use std::sync::{Condvar, Mutex};
 
 /// What the stub desktop was asked to do, in order.
@@ -27,6 +28,10 @@ struct Stub {
     refuse_scales: Arc<AtomicBool>,
     /// Every output it made says it is paused while set (the lock screen).
     paused: Arc<AtomicBool>,
+    /// Every output it made says the desktop closed it while set.
+    closed: Arc<AtomicBool>,
+    /// Making a monitor is not yet possible this many times more (see [`NotYet`]).
+    not_yet: Arc<AtomicU32>,
 }
 
 type DeskScale = Arc<Mutex<Option<u16>>>;
@@ -37,6 +42,7 @@ struct StubOutput {
     outputs: Arc<Mutex<Outputs>>,
     scale: DeskScale,
     paused: Arc<AtomicBool>,
+    closed: Arc<AtomicBool>,
 }
 
 impl Drop for StubOutput {
@@ -63,6 +69,9 @@ impl Output for StubOutput {
             .push(format!("scale taken {percent}"));
     }
     fn health(&self) -> OutputHealth {
+        if self.closed.load(Ordering::Relaxed) {
+            return OutputHealth::Closed;
+        }
         if self.paused.load(Ordering::Relaxed) {
             OutputHealth::Paused {
                 error: ErrorCode::LOCKED,
@@ -72,13 +81,15 @@ impl Output for StubOutput {
             OutputHealth::Live
         }
     }
+    /// A test picture, which x264 encodes where a test starts an encoder.
     fn source(&self) -> FrameSource {
         FrameSource {
             input: Input {
-                source: String::new(),
+                source: "videotestsrc is-live=true ! video/x-raw,width=64,height=32,framerate=30/1"
+                    .into(),
                 label: self.key.to_string(),
                 frame_rate: None,
-                live: false,
+                live: true,
             },
             origin: Origin::Monitor,
             memory: Memory::System,
@@ -86,6 +97,10 @@ impl Output for StubOutput {
         }
     }
     fn attach(&mut self, _encoder: &Encoder) -> Result<()> {
+        self.calls
+            .lock()
+            .unwrap()
+            .push(format!("attach {}", self.key));
         Ok(())
     }
     fn detach(&mut self) {}
@@ -108,6 +123,13 @@ impl Desktop for Stub {
         if self.refuse.load(Ordering::Relaxed) {
             bail!("the stub desktop makes no {key} now");
         }
+        if self
+            .not_yet
+            .try_update(Ordering::Relaxed, Ordering::Relaxed, |n| n.checked_sub(1))
+            .is_ok()
+        {
+            return Err(anyhow!(NotYet(Duration::from_millis(50))).context("a moment"));
+        }
         let (shut, ring) = &*self.gate;
         let _open = ring.wait_while(shut.lock().unwrap(), |shut| *shut);
         let geometry = Geometry {
@@ -127,6 +149,7 @@ impl Desktop for Stub {
             outputs: self.outputs.clone(),
             scale: self.scale.clone(),
             paused: self.paused.clone(),
+            closed: self.closed.clone(),
         }))
     }
     fn show(&mut self, key: &OutputKey) -> Result<Box<dyn Output>> {
@@ -238,6 +261,8 @@ fn the_newest_wanted_state_wins_and_the_desktop_is_placed_once() {
         refuse: Arc::default(),
         refuse_scales: Arc::default(),
         paused: Arc::default(),
+        closed: Arc::default(),
+        not_yet: Arc::default(),
     };
     let (events, received) = crate::events::channel();
     let inbox: Arc<Inbox<Wanted, Job>> = Arc::default();
@@ -383,6 +408,8 @@ fn a_monitor_that_cannot_be_made_again_ends_its_stream() {
         refuse: refuse.clone(),
         refuse_scales: Arc::default(),
         paused: Arc::default(),
+        closed: Arc::default(),
+        not_yet: Arc::default(),
     };
     let (events, _received) = crate::events::channel();
     let router = Arc::new(Router::new());
@@ -454,9 +481,13 @@ struct Harness {
     scale: DeskScale,
     refuse_scales: Arc<AtomicBool>,
     paused: Arc<AtomicBool>,
+    closed: Arc<AtomicBool>,
+    not_yet: Arc<AtomicU32>,
     router: Arc<Router>,
     /// What the worker told of pauses, in order: the screen, and whether it paused.
     pauses: Mutex<Vec<(ScreenId, bool)>>,
+    /// The screens whose encoder it said started, in order.
+    started: Mutex<Vec<ScreenId>>,
     inbox: Arc<Inbox<Wanted, Job>>,
     received: std::sync::mpsc::Receiver<Event>,
     thread: std::thread::JoinHandle<()>,
@@ -473,6 +504,8 @@ impl Harness {
         let scale = DeskScale::default();
         let refuse_scales = Arc::new(AtomicBool::new(false));
         let paused = Arc::new(AtomicBool::new(false));
+        let not_yet = Arc::new(AtomicU32::new(0));
+        let closed = Arc::new(AtomicBool::new(false));
         let stub = Stub {
             caps: DesktopCaps {
                 name: "stub",
@@ -493,6 +526,8 @@ impl Harness {
             refuse: Arc::default(),
             refuse_scales: refuse_scales.clone(),
             paused: paused.clone(),
+            closed: closed.clone(),
+            not_yet: not_yet.clone(),
         };
         let (events, received) = crate::events::channel();
         let inbox: Arc<Inbox<Wanted, Job>> = Arc::default();
@@ -511,8 +546,11 @@ impl Harness {
             scale,
             refuse_scales,
             paused,
+            closed,
+            not_yet,
             router,
             pauses: Mutex::default(),
+            started: Mutex::default(),
             inbox,
             received,
             thread,
@@ -541,6 +579,7 @@ impl Harness {
                 Event::Desk(_, Done::Paused { id, pause }) => {
                     self.pauses.lock().unwrap().push((id, pause.is_some()));
                 }
+                Event::Desk(_, Done::Started { id, .. }) => self.started.lock().unwrap().push(id),
                 Event::Desk(_, Done::Settled(n)) if n >= upto => return jobs,
                 _ => {}
             }
@@ -623,6 +662,171 @@ fn a_stream_broken_while_paused_waits_for_its_output() {
     let made = calls.iter().filter(|c| *c == "make Prostir-1").count();
     assert_eq!(made, 1, "{calls:?}");
     assert!(!calls.iter().any(|c| c == "remove Prostir-1"), "{calls:?}");
+}
+
+/// A monitor the desktop cannot make just now (GNOME telling a closing apart) is no
+/// failure: the worker goes on (its answer comes at once) and makes it as soon as the
+/// desktop can, by itself, with no tick nor new state.
+#[test]
+fn a_monitor_not_made_yet_is_made_a_moment_later() {
+    let harness = Harness::start();
+    harness.not_yet.store(2, Ordering::Relaxed);
+    let asked = Instant::now();
+    let upto = harness.inbox.want(wanted(&[(1, 1, 640)]));
+    let (mut settled, mut made, mut failed) = (None, None, false);
+    while made.is_none() {
+        match harness
+            .received
+            .recv_timeout(Duration::from_secs(5))
+            .unwrap()
+        {
+            Event::Desk(_, Done::Settled(n)) if n >= upto && settled.is_none() => {
+                settled = Some(asked.elapsed());
+            }
+            Event::Desk(_, Done::Made { id, .. }) => made = Some((id, asked.elapsed())),
+            Event::Desk(_, Done::Failed { .. }) => failed = true,
+            _ => {}
+        }
+    }
+    let calls = harness.end();
+    assert!(!failed, "{calls:?}");
+    let (id, at) = made.unwrap();
+    assert!(
+        settled.is_some_and(|t| t < at),
+        "answered before: {settled:?}, {at:?}"
+    );
+    assert_eq!(id, ScreenId::saved(1));
+    assert!(at >= Duration::from_millis(100), "{at:?}");
+    let tries = calls.iter().filter(|c| *c == "make Prostir-1").count();
+    assert_eq!(tries, 3, "{calls:?}");
+}
+
+/// A paused output the desktop then closes is let go: the control loop hears that its
+/// pause is over (else the monitor made again would be listed paused until it pauses
+/// and comes back once more).
+#[test]
+fn a_paused_output_closed_is_told_not_paused() {
+    let harness = Harness::start();
+    harness.settle(wanted(&[(1, 1, 640)]));
+    let id = ScreenId::saved(1);
+    harness.paused.store(true, Ordering::Relaxed);
+    harness.tick();
+    harness.paused.store(false, Ordering::Relaxed);
+    harness.closed.store(true, Ordering::Relaxed);
+    harness.tick();
+    assert_eq!(*harness.pauses.lock().unwrap(), [(id, true), (id, false)]);
+    harness.end();
+}
+
+/// A stream that breaks while its output is paused (GNOME's lock screen took its
+/// source) starts over once the output is back: a new encoder on the same output, not
+/// made anew; while paused, nothing.
+#[test]
+fn a_stream_broken_while_paused_starts_over_once_back() {
+    gstreamer::init().unwrap();
+    if gstreamer::ElementFactory::find("x264enc").is_none() {
+        eprintln!("skipped: no x264enc");
+        return;
+    }
+    let harness = Harness::start();
+    let mut streamed = wanted(&[(1, 1, 640)]);
+    for (_, s) in &mut streamed.screens {
+        s.stream = true;
+    }
+    harness.settle(streamed);
+    let id = ScreenId::saved(1);
+    assert_eq!(*harness.started.lock().unwrap(), [id]);
+    harness.paused.store(true, Ordering::Relaxed);
+    harness.router.broke(id, true);
+    harness.tick();
+    harness.tick();
+    assert_eq!(*harness.started.lock().unwrap(), [id], "not while paused");
+    harness.paused.store(false, Ordering::Relaxed);
+    harness.tick();
+    harness.tick();
+    assert_eq!(
+        *harness.started.lock().unwrap(),
+        [id, id],
+        "started over once"
+    );
+    assert_eq!(*harness.pauses.lock().unwrap(), [(id, true), (id, false)]);
+    let calls = harness.end();
+    let count = |what: &str| calls.iter().filter(|c| *c == what).count();
+    assert_eq!(count("make Prostir-1"), 1, "{calls:?}");
+    assert_eq!(count("attach Prostir-1"), 2, "{calls:?}");
+    assert_eq!(
+        count("remove Prostir-1"),
+        1,
+        "only as the worker ends: {calls:?}"
+    );
+}
+
+/// A stream that breaks while its output is paused, the output back already when the
+/// pauses are looked at (in the same look: GNOME streams a display again as it is
+/// asked), still starts over, though its pause was never told.
+#[test]
+fn a_stream_broken_while_paused_starts_over_when_back_within_the_look() {
+    gstreamer::init().unwrap();
+    if gstreamer::ElementFactory::find("x264enc").is_none() {
+        eprintln!("skipped: no x264enc");
+        return;
+    }
+    let paused = Arc::new(AtomicBool::new(false));
+    let stub = Stub {
+        caps: DesktopCaps {
+            name: "stub",
+            virtual_monitors: Ok(AddModel::OneByOne),
+            has_primary: false,
+            origin_is_primary: false,
+            scales: Scales::Any { min: 50, max: 400 },
+            scales_in_place: false,
+            refresh: vec![60],
+            screenshot_one_output: true,
+            injects: crate::platform::Injects::NONE,
+            cleans_up_after_crash: true,
+        },
+        calls: Calls::default(),
+        gate: Arc::new((Mutex::new(false), Condvar::new())),
+        outputs: Arc::default(),
+        scale: DeskScale::default(),
+        refuse: Arc::default(),
+        refuse_scales: Arc::default(),
+        paused: paused.clone(),
+        closed: Arc::default(),
+        not_yet: Arc::default(),
+    };
+    let (events, received) = crate::events::channel();
+    let router = Arc::new(Router::new());
+    let shared = Shared {
+        inbox: Arc::default(),
+        steps: Arc::default(),
+        router: router.clone(),
+        events,
+        generation: 1,
+    };
+    let mut worker = Worker::with(shared, Box::new(stub), GpuDevices::default());
+    let mut streamed = wanted(&[(1, 1, 640)]);
+    for (_, s) in &mut streamed.screens {
+        s.stream = true;
+    }
+    worker.take(streamed);
+    let id = ScreenId::saved(1);
+    worker.make(id);
+    worker.start(id, None);
+    let started = || {
+        received
+            .try_iter()
+            .filter(|e| matches!(e, Event::Desk(_, Done::Started { .. })))
+            .count()
+    };
+    assert_eq!(started(), 1);
+    paused.store(true, Ordering::Relaxed);
+    router.broke(id, true);
+    worker.check_closed();
+    paused.store(false, Ordering::Relaxed);
+    worker.check_paused();
+    assert_eq!(started(), 1, "started over");
+    assert!(worker.slots[&id].output.is_some(), "not made anew");
 }
 
 /// A window panel asked for is tried once, however long the state asks for it, and
