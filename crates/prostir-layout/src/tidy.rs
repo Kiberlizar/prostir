@@ -116,6 +116,9 @@ pub const OVERLAP_MAX: f32 = 0.12;
 const OVERLAP_SAMPLES: usize = 17;
 /// Halving to find where a row meets or clears another stops here (a micrometre).
 const HALVED: f32 = 1e-6;
+/// The least gap (radians) a row left all the way round the user leaves between its
+/// ends behind them.
+const BEHIND: f32 = 0.05;
 
 /// Every monitor lined up (see the module's description), in the room. `main`: the
 /// primary monitor, whose row keeps its place while the others make room.
@@ -880,6 +883,24 @@ fn straighten<K: Copy + Ord>(row: &[(K, Placement, PixelSize)]) -> Vec<(K, Place
     // their edges are on a smaller circle, so they go round it as wide apart as there
     // (else their corners there reach into each other).
     let tallest = poses.iter().map(|p| p.height).fold(0.0f32, f32::max);
+    // All the way round, the row's ends would meet behind the user and go into each
+    // other (monitors made very large by hand): out to where it leaves a gap there.
+    let radius = {
+        let round = |r: f32| -> f32 {
+            poses
+                .iter()
+                .map(|p| 2.0 * cone_half(r, p.width, tallest, tilt))
+                .sum()
+        };
+        let mut r = radius;
+        for _ in 0..200 {
+            if round(r) <= std::f32::consts::TAU - BEHIND {
+                break;
+            }
+            r *= 1.02;
+        }
+        r
+    };
     let half = |w: f32| f64::from((w / 2.0 / radius).min(1.0).asin());
     let half_in = |w: f32| f64::from(cone_half(radius, w, tallest, tilt));
     // Directions around the axis, each near where the row's order puts it, side by side
@@ -1278,6 +1299,82 @@ mod tests {
                 let (ca, cb) = (a.corners(h), b.corners(h));
                 let meet = ca[1].distance(cb[0]).min(ca[2].distance(cb[3]));
                 assert!(meet < 2e-3, "tilt {tilt}: the near ends {meet} apart");
+            }
+        }
+    }
+
+    /// 2026-12-04, random desks: two monitors standing on end made over two metres wide
+    /// by hand, 65 cm from the eye, with two others: "Line up" put the four in one row
+    /// round the user, which took more than the whole turn, and its ends went into each
+    /// other behind the user. The row now goes out to where it leaves a gap there.
+    #[test]
+    fn a_row_more_than_all_the_way_round_goes_out_until_its_ends_part() {
+        let (tall, wide) = (PixelSize::new(1440, 2560), PixelSize::new(2560, 1440));
+        let at = |x: f32, y: f32, z: f32, q: [f32; 4], width: f32| Placement {
+            position: Vec3::new(x, y, z),
+            rotation: Quat::from_array(q),
+            width,
+        };
+        let all = [
+            (
+                1,
+                tall,
+                at(
+                    0.810_194_7,
+                    -0.110_266_88,
+                    -0.560_831_5,
+                    [-0.049_329_65, -0.463_413_15, -0.025_848_316, 0.884_390_65],
+                    2.238_74,
+                ),
+            ),
+            (
+                2,
+                tall,
+                at(
+                    -0.675_708_65,
+                    -0.08,
+                    0.713_695_17,
+                    [0.0, 0.929_023_15, 0.0, 0.370_021_76],
+                    0.988_042_5,
+                ),
+            ),
+            (
+                3,
+                wide,
+                at(
+                    0.440_401_08,
+                    -0.08,
+                    0.691_965_6,
+                    [0.0, -0.960_111_6, 0.0, 0.279_617],
+                    1.465_920_4,
+                ),
+            ),
+            (
+                4,
+                tall,
+                at(
+                    -0.818_017_5,
+                    -0.132_687_43,
+                    -0.529_693,
+                    [-0.059_394_933, 0.476_645_53, 0.032_299_59, 0.876_491_9],
+                    2.186_720_8,
+                ),
+            ),
+        ]
+        .map(|(id, px, placement)| Monitor { id, px, placement });
+        let frame = Frame::upright(Vec3::ZERO, 0.0);
+        let lined = line_up(&all, &frame, Some(1), None, None);
+        for a in &all {
+            for b in &all {
+                if a.id < b.id {
+                    let face = |m: &Monitor<u32>| Face::flat(lined[&m.id], m.height());
+                    assert!(
+                        !cut(&face(a), &face(b)),
+                        "{} through {}: {lined:?}",
+                        a.id,
+                        b.id
+                    );
+                }
             }
         }
     }
