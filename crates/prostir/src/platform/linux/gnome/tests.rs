@@ -629,7 +629,7 @@ fn a_stream_ended_before_mutter_says_why_waits() {
     let mutter = FakeMutter::new();
     let g = gnome(&mutter);
     let (out, end) = monitor(&g, 1);
-    end.set(Some(Instant::now()));
+    end.ended(true);
     assert!(matches!(
         out.health(),
         OutputHealth::Paused { error, .. } if error == prostir_proto::state::ErrorCode::OTHER
@@ -641,15 +641,44 @@ fn a_stream_ended_before_mutter_says_why_waits() {
     assert!(g.stopped_on_pc());
 }
 
-/// Its stream ended with no word from Mutter a while after: it goes on (its encoder
-/// starts over on the stream).
+/// Its stream broke (an error on its encoder's bus) with no word from Mutter a while
+/// after: it goes on (its encoder starts over on the stream).
 #[test]
 fn a_stream_ended_without_mutters_word_goes_on() {
     let mutter = FakeMutter::new();
     let g = gnome(&mutter);
     let (out, end) = monitor(&g, 1);
-    end.set(Some(Instant::now() - LOCK_WITHIN));
+    end.set_at(Instant::now() - LOCK_WITHIN, true);
     assert_eq!(out.health(), OutputHealth::Live);
+}
+
+/// Its stream ended quietly (Mutter disconnected it: nothing on the encoder's bus, no
+/// `Closed`): paused a moment as any end, then closed, so the core makes it again
+/// instead of the headset keeping its last picture for ever. A display of the PC too.
+#[test]
+fn a_stream_ended_quietly_without_mutters_word_closes() {
+    let mutter = FakeMutter::new();
+    let g = gnome(&mutter);
+    let (out, end) = monitor(&g, 1);
+    end.ended(false);
+    assert!(matches!(out.health(), OutputHealth::Paused { .. }));
+    end.set_at(Instant::now() - LOCK_WITHIN, false);
+    assert_eq!(out.health(), OutputHealth::Closed);
+    let cast = mutter.record_monitor("DP-1", CursorMode::Embedded).unwrap();
+    let shown = GnomeOutput::new(
+        OutputKey::new("DP-1"),
+        Made::Display,
+        cast,
+        "DP-1".into(),
+        &g,
+    );
+    shown
+        .live
+        .borrow_mut()
+        .end
+        .set_at(Instant::now() - LOCK_WITHIN, false);
+    assert_eq!(shown.health(), OutputHealth::Closed);
+    assert!(!g.stopped_on_pc());
 }
 
 /// A display of the PC unplugged while shown: Mutter closes its session alone. Its

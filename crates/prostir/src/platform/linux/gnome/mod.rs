@@ -908,7 +908,8 @@ impl Output for GnomeOutput {
     /// on the PC, or when Mutter closed it alone (a display unplugged). Closed a moment
     /// ago for a reason not known yet, or its stream ended a moment ago with no word
     /// from Mutter yet, it is paused too: its stream breaking meanwhile makes nothing
-    /// anew.
+    /// anew. Its stream ended quietly (nothing on the encoder's bus) with no word from
+    /// Mutter in [`LOCK_WITHIN`], it is closed: nothing else would ever feed it.
     fn health(&self) -> OutputHealth {
         let mut live = self.live.borrow_mut();
         let live = &mut *live;
@@ -920,9 +921,18 @@ impl Output for GnomeOutput {
             match self.why_closed(live) {
                 // Its stream ended before Mutter said it closed the session (the
                 // signal may come later): the encoder's break makes nothing anew
-                // meanwhile. No word in a while, it goes on (its encoder starts over).
+                // meanwhile. No word in a while, it goes on: its encoder broke and
+                // starts over; where it did not (the stream ended quietly), the output
+                // is closed, and made again or shown again after a rest.
                 Closed::No if live.end.at().is_some_and(|at| at.elapsed() < LOCK_WITHIN) => {
                     return not_yet;
+                }
+                Closed::No if live.end.at().is_some() && !live.end.told() => {
+                    warn!(
+                        "{}: its stream ended without a word from Mutter or an error: closed",
+                        self.key
+                    );
+                    return OutputHealth::Closed;
                 }
                 Closed::No => {}
                 Closed::NotYet => return not_yet,
