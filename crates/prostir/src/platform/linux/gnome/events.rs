@@ -54,10 +54,14 @@ pub struct Events {
     /// Prostir's sessions now, by path, each with the display it shows (which a
     /// panel's Stop leaves where it is), if it shows one.
     ours: Mutex<HashMap<String, Option<String>>>,
+    /// Those of them that are a monitor of ours (`RecordVirtual`): only the person's
+    /// Stop (and the lock screen) closes them, never a configuration.
+    virtuals: Mutex<HashSet<String>>,
     /// Sessions of ours closed by Mutter, by path, and when.
     closed: Mutex<HashMap<String, Instant>>,
-    /// How many times the displays changed.
+    /// How many times the displays changed, and when last.
     changes: AtomicU64,
+    changed_at: Mutex<Option<Instant>>,
     locked: AtomicBool,
     /// When the screen was last unlocked.
     unlocked_at: Mutex<Option<Instant>>,
@@ -170,6 +174,12 @@ impl Events {
             .insert(path.to_owned(), shows.map(str::to_owned));
     }
 
+    /// Session `path` of ours is a monitor of ours (`RecordVirtual`).
+    pub fn ours_virtual(&self, path: &str) {
+        self.ours(path, None);
+        self.virtuals.lock().unwrap().insert(path.to_owned());
+    }
+
     /// Session `path` closed: news when it is one of ours that Prostir did not stop.
     pub fn session_closed(&self, path: &str) {
         if !self.ours.lock().unwrap().contains_key(path) {
@@ -190,6 +200,7 @@ impl Events {
 
     pub fn monitors_changed(&self) {
         self.changes.fetch_add(1, Ordering::Relaxed);
+        *self.changed_at.lock().unwrap() = Some(Instant::now());
     }
 
     /// How many times the displays changed so far.
@@ -255,11 +266,25 @@ impl Events {
             let ours = self.ours.lock().unwrap();
             let closed = self.closed.lock().unwrap();
             let times: Option<Vec<Instant>> = ours.keys().map(|s| closed.get(s).copied()).collect();
-            let together = times.is_some_and(|t| {
-                let first = t.iter().min().copied();
-                let last = t.iter().max().copied();
-                first.zip(last).is_some_and(|(f, l)| l - f < LOCK_WITHIN)
+            let span = times.and_then(|t| t.iter().min().copied().zip(t.iter().max().copied()));
+            let together = span.is_some_and(|(f, l)| l - f < LOCK_WITHIN);
+            // Mutter 46 closes every `RecordMonitor` session when the displays are
+            // configured, and says they changed: where all of ours are such (only
+            // displays of the PC shown), that is no Stop. A Stop changes no display
+            // unless a monitor of ours goes with it.
+            let configured = span.is_some_and(|(f, l)| {
+                let virtuals = self.virtuals.lock().unwrap();
+                ours.keys().all(|s| !virtuals.contains(s))
+                    && self
+                        .changed_at
+                        .lock()
+                        .unwrap()
+                        .is_some_and(|c| c + LOCK_WITHIN >= f && c <= l + LOCK_WITHIN)
             });
+            if together && configured {
+                info!("GNOME: Mutter closed {path} as the displays were configured");
+                return Closed::Gone;
+            }
             together.then(|| ours.values().flatten().cloned().collect())
         };
         match shown {
@@ -310,6 +335,7 @@ impl Events {
     /// Forgets session `path` (stopped, or made anew).
     pub fn forget(&self, path: &str) {
         self.ours.lock().unwrap().remove(path);
+        self.virtuals.lock().unwrap().remove(path);
         self.closed.lock().unwrap().remove(path);
     }
 
@@ -325,6 +351,9 @@ impl Events {
             *at -= LOCK_WITHIN;
         }
         if let Some(at) = self.unlocked_at.lock().unwrap().as_mut() {
+            *at -= LOCK_WITHIN;
+        }
+        if let Some(at) = self.changed_at.lock().unwrap().as_mut() {
             *at -= LOCK_WITHIN;
         }
     }
@@ -493,6 +522,33 @@ mod tests {
         e.session_closed("/s/2");
         e.set_locked(false);
         assert!(!e.deciding(), "the lock's, over");
+    }
+
+    /// Only displays of the PC shown, Mutter closes them all as the displays are
+    /// configured (Mutter 46 does at each `ApplyMonitorsConfig`), saying they changed:
+    /// each its own end (shown again), no Stop. Without the change, it is the Stop; and
+    /// with a monitor of ours closed too, a change is no excuse.
+    #[test]
+    fn displays_closed_by_a_configuration_are_no_stop() {
+        let configured = |virtual_too: bool, changed: bool| {
+            let e = Events::default();
+            e.ours("/s/1", Some("DP-1"));
+            e.ours("/s/2", Some("HDMI-A-1"));
+            if virtual_too {
+                e.ours_virtual("/s/3");
+                e.session_closed("/s/3");
+            }
+            e.session_closed("/s/1");
+            e.session_closed("/s/2");
+            if changed {
+                e.monitors_changed();
+            }
+            e.age_closings();
+            (e.why_closed("/s/1", || Some(false), |_| true), e.stopped())
+        };
+        assert_eq!(configured(false, true), (Closed::Gone, false));
+        assert_eq!(configured(false, false), (Closed::Stopped, true));
+        assert_eq!(configured(true, true), (Closed::Stopped, true));
     }
 
     /// Sessions closed far apart are no Stop either.

@@ -632,6 +632,9 @@ struct Live {
     next_try: Instant,
     /// Its size and scale as Mutter listed them, at a count of changes of the displays.
     seen: (Option<u64>, Option<(u32, u32)>, Option<u16>),
+    /// Closed for good (its stream could not be made again, or ended quietly): said at
+    /// each look until the core lets it go, which may look more than once.
+    closed: bool,
 }
 
 impl Live {
@@ -667,19 +670,31 @@ impl GnomeOutput {
                 lost: None,
                 next_try: Instant::now(),
                 seen: (None, None, None),
+                closed: false,
             }),
         };
         {
             let live = output.live.borrow();
-            output.own(live.cast.as_ref().expect("made with it"), &live.connector);
+            let virtual_ = matches!(output.made, Made::Monitor { .. });
+            output.own(
+                live.cast.as_ref().expect("made with it"),
+                &live.connector,
+                virtual_,
+            );
         }
         output
     }
 
     /// Session `cast` is this output's, of `connector`: Mutter closing it is news.
-    fn own(&self, cast: &Cast, connector: &str) {
-        let shows = (self.made == Made::Display).then_some(connector);
-        self.mutter.events().ours(&cast.session, shows);
+    /// `virtual_`: the monitor's own (`RecordVirtual`).
+    fn own(&self, cast: &Cast, connector: &str, virtual_: bool) {
+        let events = self.mutter.events();
+        if virtual_ {
+            events.ours_virtual(&cast.session);
+        } else {
+            let shows = (self.made == Made::Display).then_some(connector);
+            events.ours(&cast.session, shows);
+        }
     }
 
     /// The pointer mode of its own stream: apart for a monitor of ours (Mutter sends
@@ -767,7 +782,7 @@ impl GnomeOutput {
                         },
                         cast.node
                     );
-                    self.own(&cast, &live.connector);
+                    self.own(&cast, &live.connector, false);
                     live.other = Some(cast);
                 }
                 Err(e) => warn!("{}: no second stream: {e:#}", self.key),
@@ -839,7 +854,7 @@ impl GnomeOutput {
             let cast = self
                 .mutter
                 .record_monitor(&live.connector, CursorMode::Embedded)?;
-            self.own(&cast, &live.connector);
+            self.own(&cast, &live.connector, false);
             live.node = cast.node;
             live.cast = Some(cast);
         }
@@ -892,7 +907,11 @@ impl GnomeOutput {
             "{}: made again on {}, PipeWire node {}",
             self.key, live.connector, cast.node
         );
-        self.own(&cast, &live.connector);
+        self.own(
+            &cast,
+            &live.connector,
+            matches!(self.made, Made::Monitor { .. }),
+        );
         live.node = cast.node;
         live.cast = Some(cast);
         live.lost = None;
@@ -957,6 +976,9 @@ impl Output for GnomeOutput {
     fn health(&self) -> OutputHealth {
         let mut live = self.live.borrow_mut();
         let live = &mut *live;
+        if live.closed {
+            return OutputHealth::Closed;
+        }
         if live.lost.is_none() {
             let not_yet = OutputHealth::Paused {
                 error: prostir_proto::state::ErrorCode::OTHER,
@@ -976,6 +998,7 @@ impl Output for GnomeOutput {
                         "{}: its stream ended without a word from Mutter or an error: closed",
                         self.key
                     );
+                    live.closed = true;
                     return OutputHealth::Closed;
                 }
                 Closed::No => {}
@@ -984,6 +1007,7 @@ impl Output for GnomeOutput {
                 Closed::Gone => {
                     if let Err(e) = self.reopen(live) {
                         warn!("{}: closed by Mutter: {e:#}", self.key);
+                        live.closed = true;
                         return OutputHealth::Closed;
                     }
                 }
