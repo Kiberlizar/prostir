@@ -176,11 +176,19 @@ pub(super) fn depths(desk: &Trial) -> Vec<Deep> {
 /// The two seen deepest into each other past what they were (`before`), and how much;
 /// those of which one was in front of the other by how far past an edge.
 pub(super) fn deeper(desk: &Trial, before: &[Deep]) -> ((u32, u32), f64) {
+    deeper_of(desk, before, |_| true)
+}
+
+/// [`deeper`] of the pairs `of` says.
+fn deeper_of(desk: &Trial, before: &[Deep], of: impl Fn((u32, u32)) -> bool) -> ((u32, u32), f64) {
     let all = faces(desk);
     let mut most = ((0, 0), 0.0);
     for (i, (a, fa)) in all.iter().enumerate() {
         for (b, fb) in &all[i + 1..] {
             let pair = (*a, *b);
+            if !of(pair) {
+                continue;
+            }
             let was = before.iter().find(|d| d.0 == pair);
             // Seen as they were: no deeper.
             if was.is_some_and(|d| d.3 == [*fa, *fb]) {
@@ -219,6 +227,35 @@ pub(super) fn furthest(desk: &Trial, from: &[(u32, Placement, f32)], but: u32) -
 }
 
 impl Trial {
+    /// Monitor `m`, resized, just let go and stuck by the magnet to `by` alone: notes in
+    /// `resized` a display it is now seen deeper into than as it was let go (`before`)
+    /// by a corner, a share of neither's face hidden: but `by`, and those glued to `by`
+    /// (hung over the seam between them, it may reach over one: the magnet's own rule,
+    /// `stick::SEAM_HUNG`).
+    pub(super) fn corner_seen_into(&mut self, m: u32, by: u32, before: &[Deep]) {
+        let eye = self.sim.world.center.0;
+        let all = self.every_display();
+        let of = |n: u32| all.iter().find(|d| d.0 == n).map(|d| (&d.1, d.2));
+        let corner = |(a, b): (u32, u32)| {
+            let other = if a == m { b } else { a };
+            // One glued to `by`: hung over the seam, `m` may reach over it.
+            let seam = of(by)
+                .zip(of(other))
+                .is_some_and(|(n, o)| layout::seen_edge_to_edge(n, o, eye));
+            (a == m || b == m)
+                && other != by
+                && !seam
+                && of(a).zip(of(b)).is_some_and(|(a, b)| {
+                    hidden_by(eye, a, b) <= 0.001 && hidden_by(eye, b, a) <= 0.001
+                })
+        };
+        let (pair, deep) = deeper_of(self, before, corner);
+        if deep > SEEN_DEEPER {
+            let said = format!("let go, stuck to {by}: {pair:?} seen {deep:.2} deeper");
+            self.resized.push(said);
+        }
+    }
+
     /// Every display placed, streaming now or not.
     pub(super) fn every_display(&self) -> Vec<(u32, Placement, f32)> {
         self.list
@@ -1191,4 +1228,46 @@ fn six_round_the_user_over_three_of_the_pcs_all_come_home() {
             assert!(off < 0.001, "{row:?} stick {stick}: {one} is {off} m off");
         }
     }
+}
+
+/// 2026-12-04, review of the resize: let go with the magnet on, a resized monitor was
+/// stuck where a corner of it is seen into another than the one it is stuck to by up to
+/// 3.7 thousandths of a radian (19 of 6400 random resizes, 10 of them so): the magnet
+/// took only the share of a face seen over another (0.1 %), and a corner over a corner
+/// is a small share however deep. On 200 desks of each, the standard size and 1:1:
+/// stuck alone, none is seen into another that way.
+#[test]
+fn the_magnet_sticks_a_resized_one_with_no_corner_seen_into_another() {
+    let mut wrong = Vec::new();
+    let mut stuck = 0;
+    for ppd in [None, Some(25.0)] {
+        let mut rng = Lcg(42);
+        for case in 0..200 {
+            let n = 2 + rng.below(3);
+            let first: Vec<(u32, u32)> = (0..n).map(|_| SIZES[rng.below(SIZES.len())]).collect();
+            let mut desk = Trial::of_on(&first, &SIZES, ppd);
+            if rng.f() < 0.4 {
+                desk.show_pc_displays(&mut rng);
+                desk.sim.after(1000);
+            }
+            for _ in 0..4 {
+                let Some(done) = desk.take(Step::Resize, &mut rng) else {
+                    continue;
+                };
+                stuck += usize::from(done.contains("stuck true"));
+                let said: Vec<_> = desk
+                    .resized
+                    .drain(..)
+                    .filter(|r| r.contains("stuck to"))
+                    .collect();
+                if !said.is_empty() {
+                    wrong.push(format!("{ppd:?} case {case} {first:?}: {done}: {said:?}"));
+                }
+                desk.resized.clear();
+                desk.sim.after(1000);
+            }
+        }
+    }
+    assert!(stuck > 100, "stuck {stuck}");
+    none_wrong("a corner seen into another", 800, &wrong);
 }

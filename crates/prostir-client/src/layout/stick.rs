@@ -462,6 +462,16 @@ fn seam_turn<K: Key>(
     Some(frame.place(moved(target)))
 }
 
+/// Whether `a` and `b` (place, height) are seen over or behind each other from `eye`
+/// by no more than an edge they share: by the share of either's face, and by how deep
+/// (a corner over a corner is a small share however deep it is), as a resize keeps
+/// them ([`super::apart::SEEN_SLACK`]).
+fn seen_apart(a: (&Placement, f32), b: (&Placement, f32), eye: Vec3) -> bool {
+    seen_over(a.0, a.1, b.0, b.1, eye) <= SEEN_SLACK
+        && seen_over(b.0, b.1, a.0, a.1, eye) <= SEEN_SLACK
+        && super::apart::seen_depth(a, b, eye) <= super::apart::SEEN_SLACK
+}
+
 /// Whether `m` at `p` stands clear of every other of `all`: facing the eye, through
 /// none (as drawn, curved on the cylinder of `curve`), and seen over or behind none,
 /// but for `n` and what it reaches over beside it (`under`), which may hide `cap` of it
@@ -482,8 +492,7 @@ fn fits<K: Key>(
                     hidden_by(&o.1, o.2, p, m.2, eye) <= SEEN_SLACK
                         && hidden_by(p, m.2, &o.1, o.2, eye) <= cap
                 } else {
-                    seen_over(p, m.2, &o.1, o.2, eye) <= SEEN_SLACK
-                        && seen_over(&o.1, o.2, p, m.2, eye) <= SEEN_SLACK
+                    seen_apart((p, m.2), (&o.1, o.2), eye)
                 }
         })
 }
@@ -631,8 +640,7 @@ pub fn stick_group<K: Key>(
                     p.normal().dot(eye - p.position) > 0.0
                         && rest.iter().all(|o| {
                             !cut(&Face::shown(p, f.2, curve), &Face::shown(o.1, o.2, curve))
-                                && seen_over(&p, f.2, &o.1, o.2, eye) <= SEEN_SLACK
-                                && seen_over(&o.1, o.2, &p, f.2, eye) <= SEEN_SLACK
+                                && seen_apart((&p, f.2), (&o.1, o.2), eye)
                         })
                 })
         };

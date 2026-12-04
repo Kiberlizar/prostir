@@ -942,6 +942,15 @@ impl Trial {
         p.position += Vec3::new(rng.f() - 0.5, rng.f() - 0.5, rng.f() - 0.5) * 0.01;
         p.rotation = layout::facing(p.position, eye);
         sim.world.drag(&sim.s, thing, p, eye);
+        // How deep each two are seen into each other as it is let go, and what the magnet
+        // will stick it to.
+        let seen_held = resize::depths(self);
+        let stuck_to = {
+            let sim = &mut self.sim;
+            let s = sim.s;
+            sim.world.stick_of(&s, k(m)).map(|st| st.neighbour.id.0)
+        };
+        let sim = &mut self.sim;
         // Now and then by the system menu opening over the app.
         let stuck = if rng.f() < 0.2 {
             sim.world.cancel_holds(&sim.s);
@@ -950,6 +959,12 @@ impl Trial {
             sim.world.let_go(thing, &sim.s, sim.now)
         };
         self.new_cuts(&cut_before, "let go");
+        if stuck
+            && group.is_empty()
+            && let Some(by) = stuck_to
+        {
+            self.corner_seen_into(m, by, &seen_held);
+        }
         let sim = &self.sim;
         Some(format!(
             "resize {m} (both {both}, group {group:?}, magnet {}, drag {:?}, stuck {stuck}): \
