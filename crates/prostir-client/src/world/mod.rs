@@ -3374,6 +3374,13 @@ impl World {
     /// app made outside them goes no further out), and with
     /// "move all together" the rest goes along as one piece. `head`: where the head is.
     pub fn drag(&mut self, s: &Settings, thing: Thing, mut p: Placement, head: Vec3) {
+        // A display no hand holds any more (let go of by "Line up", "Reset", another
+        // layout or cinema while the hand still carried it) stays where that put it:
+        // carried on, it would go through the others, and nothing would put it apart
+        // as it is let go.
+        if thing.display().is_some() && !self.holds(thing) {
+            return;
+        }
         let wall = s.preset == Preset::Wall && !self.cinema;
         if thing == Thing::Keyboard {
             // It follows the hand but stays flat, like the desk.

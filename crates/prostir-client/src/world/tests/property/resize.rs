@@ -479,6 +479,42 @@ fn carried_on_after_a_resize_it_moves_as_any() {
     }
 }
 
+/// 2026-12-04, resizes broken off on random desks: "Reset" of the size (the
+/// preview's), "Line up", another layout or cinema let go of what the hands hold, but
+/// the hand still carries it on. It went wherever the hand took it, through the others,
+/// and let go by a hand that no longer held it, nothing put it apart: 7 of 100 resizes
+/// broken off by "Reset" cut into another, two of them still after the let go. Now it
+/// stays where that put it. Here "Line up" as one is resized by the stick, then the hand
+/// carries it over its neighbour.
+#[test]
+fn a_monitor_let_go_of_by_line_up_stays_where_that_put_it() {
+    for preset in [Preset::Arc, Preset::Wall] {
+        let mut desk = plain_desk(preset, None, &[QHD, QHD, QHD], 0);
+        let thing = Thing::Display(k(2));
+        let from = desk.sim.world.hold(thing, &desk.sim.s).expect("taken");
+        for i in 1..=4 {
+            stick(
+                &mut desk,
+                &from,
+                2,
+                (0.0, 0.0),
+                from.width * (1.0 + 0.05 * i as f32),
+            );
+        }
+        let sim = &mut desk.sim;
+        sim.world.tidy_up(&sim.s, sim.now);
+        let lined = desk.sim.place(k(2));
+        for i in 1..=20 {
+            stick(&mut desk, &from, 2, (0.03 * i as f32, 0.0), lined.width);
+        }
+        assert_eq!(desk.sim.place(k(2)), lined, "{preset:?}");
+        let sim = &mut desk.sim;
+        sim.world.let_go(thing, &sim.s, sim.now);
+        sim.after(1000);
+        assert_eq!(desk.cutting(), [], "{preset:?}");
+    }
+}
+
 /// Item 2. Resized with both hands by one percent a step, up to two and a half times as
 /// large and back: from one step to the next no other display jumps.
 #[test]
