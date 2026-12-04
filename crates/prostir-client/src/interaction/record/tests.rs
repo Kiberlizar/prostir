@@ -584,6 +584,31 @@ fn palm_sideways(palm: Vec3, _left: bool) -> Joints {
     j
 }
 
+/// The right hand at `palm` held as `p` says, lying palm down (`down`) or standing on
+/// its edge.
+fn held(palm: Vec3, p: Pose, down: bool) -> Joints {
+    let k = if down {
+        palm_down(palm, false)
+    } else {
+        palm_sideways(palm, false)
+    };
+    let mut j = pose(palm, p);
+    j[7].0 = k[7].0;
+    j[22].0 = k[22].0;
+    j
+}
+
+/// `j` rolled about the line from its wrist forward by `deg`.
+fn rolled(j: &Joints, deg: f32) -> Joints {
+    let turn = Quat::from_rotation_z(deg.to_radians());
+    let wrist = j[signals::WRIST].0;
+    let mut out = *j;
+    for p in &mut out {
+        p.0 = wrist + turn * (p.0 - wrist);
+    }
+    out
+}
+
 /// Where the palms are on the stage's keyboard (its window lies at 0.75 m).
 const ON_KEYS: [Vec3; 2] = [Vec3::new(-0.12, 0.85, -0.42), Vec3::new(0.08, 0.85, -0.42)];
 
@@ -1476,4 +1501,126 @@ fn a_drag_does_not_cross_onto_a_window_panel() {
         journal[..up].iter().all(|l| !l.contains("display 2")),
         "{text}"
     );
+}
+
+/// A hand lying on a mouse turned 55 degrees (past where a rest starts, inside the
+/// margin where it goes on): its joints lost a frame, or the modes changed, it goes on
+/// resting, its ray moving no mouse and not drawn.
+#[test]
+fn a_rest_outlasts_a_lost_frame_and_the_modes() {
+    let palm = Vec3::new(0.35, 0.8, -0.4);
+    let down = held(palm, Pose::Open, true);
+    let tilted = rolled(&down, 55.0);
+    let script = |lost: bool| {
+        let mut s = Script::new();
+        s.monitors(Take::Hold);
+        s.hand(1, true).joints(1, Some(&down));
+        s.ray_from(1, palm, monitor(1)).frames(3);
+        s.joints(1, Some(&tilted)).frames(3);
+        if lost {
+            s.joints(1, None).frames(1);
+        }
+        s.joints(1, Some(&tilted)).frames(20);
+        s
+    };
+    let lost = script(true);
+    let journal = play_with(&lost, |_, _, _| {});
+    assert!(journal.is_empty(), "a frame lost: {journal:#?}");
+    let rays = watch(&lost, |h| h.ray(1).is_some());
+    assert!(rays.iter().all(|&r| !r), "a frame lost: a ray drawn");
+    let kept = script(false);
+    let journal = play_with(&kept, |i, _, stage| {
+        if i == 8 {
+            stage.modes.take = Take::Fist;
+        }
+    });
+    assert!(journal.is_empty(), "the modes changed: {journal:#?}");
+}
+
+/// A pinch on a menu button that lies down before letting go presses nothing; held on
+/// its edge, it presses the button. With step 8's modes on or off.
+#[test]
+fn a_pinch_on_the_menu_lying_down_presses_nothing() {
+    let palm = Vec3::new(0.1, 1.3, -0.4);
+    for monitors in [true, false] {
+        for lies in [true, false] {
+            let mut s = Script::new();
+            if monitors {
+                s.monitors(Take::Hold);
+            }
+            s.hand(1, true)
+                .joints(1, Some(&held(palm, Pose::Open, false)));
+            s.ray_from(1, palm, menu_button()).frames(3);
+            s.select(1, 1.0).frames(3);
+            s.joints(1, Some(&held(palm, Pose::Open, lies))).frames(3);
+            s.select(1, 0.0).frames(3);
+            let journal = play_with(&s, |_, _, _| {});
+            let pressed = journal.iter().any(|l| l.contains("press-menu"));
+            assert_eq!(pressed, !lies, "modes {monitors}: {journal:#?}");
+        }
+    }
+}
+
+/// A middle pinch scrolling a monitor that lies down: the scroll ends there, no more
+/// scrolls as the hand moves on and no right click as it lets go.
+#[test]
+fn a_scroll_ends_when_the_hand_lies_down() {
+    let palm = Vec3::new(0.0, 1.3, -0.3);
+    let mut s = Script::new();
+    s.monitors(Take::Fist);
+    s.hand(1, true)
+        .joints(1, Some(&held(palm, Pose::Open, false)));
+    s.ray_from(1, palm, monitor(1)).frames(3);
+    s.joints(1, Some(&held(palm, Pose::Middle, false)))
+        .frames(2);
+    let lay = s.t;
+    for i in 0..12u32 {
+        let at = palm + Vec3::new(0.0, 0.005 * i as f32, 0.0);
+        s.joints(1, Some(&held(at, Pose::Middle, true))).frames(1);
+    }
+    s.joints(1, Some(&held(palm, Pose::Open, true))).frames(3);
+    let journal = play_with(&s, |_, _, _| {});
+    assert!(from_time(&journal, lay).is_empty(), "{journal:#?}");
+    assert!(journal.iter().all(|l| !l.contains("right")), "{journal:#?}");
+}
+
+/// A hand that pointed at a monitor a moment ago, lying down as it closes into a fist
+/// (as on a mouse), takes nothing; standing on its edge, the fist takes it.
+#[test]
+fn a_lying_fist_takes_nothing() {
+    let palm = Vec3::new(0.0, 1.3, -0.3);
+    for lies in [true, false] {
+        let mut s = Script::new();
+        s.monitors(Take::Fist);
+        s.hand(1, true)
+            .joints(1, Some(&held(palm, Pose::Open, false)));
+        s.ray_from(1, palm, monitor(2)).frames(5);
+        s.no_ray(1);
+        for i in 0..15u32 {
+            let at = palm + Vec3::new(0.004 * i as f32, 0.0, 0.0);
+            s.joints(1, Some(&held(at, Pose::Fist, lies))).frames(1);
+        }
+        s.joints(1, Some(&held(palm, Pose::Open, lies))).frames(3);
+        let journal = play_with(&s, |_, _, _| {});
+        let took = journal.iter().any(|l| l.contains("take"));
+        assert_eq!(took, !lies, "{journal:#?}");
+    }
+}
+
+/// A controller never rests, whatever joints come with it: its ray shows, moves the
+/// mouse and clicks.
+#[test]
+fn a_controller_never_rests() {
+    let palm = Vec3::new(0.1, 1.3, -0.3);
+    let mut s = Script::new();
+    s.monitors(Take::Hold);
+    s.hand(1, false).joints(1, Some(&palm_down(palm, false)));
+    s.ray_from(1, palm, monitor(1)).frames(3);
+    s.select(1, 1.0).frames(3).select(1, 0.0).frames(3);
+    let journal = play_with(&s, |_, _, _| {});
+    let text = journal.join("\n");
+    assert!(text.contains("mouse display 1"), "{text}");
+    assert!(text.contains("left down display 1"), "{text}");
+    let rays = watch(&s, |h| h.ray(1).is_some());
+    assert!(rays.iter().all(|&r| r), "{rays:?}");
 }

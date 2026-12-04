@@ -274,10 +274,11 @@ impl Shared {
 /// Whether a hand (`right` or the left) rests (`was`: it did last frame): it lies with
 /// its palm turned down, as on a keyboard, a mouse or the desk, wherever it is; one
 /// standing on its edge (the palm sideways) points. With a margin to come out of it,
-/// so it does not flicker (see [`Feel::rest_palm_down`]).
+/// so it does not flicker (see [`Feel::rest_palm_down`]). Its joints not seen (a frame
+/// lost), it is as it was, so it does not lose that margin.
 fn resting(was: bool, joints: Option<&Joints>, right: bool, f: &Feel) -> bool {
     let Some(j) = joints else {
-        return false;
+        return was;
     };
     let wrist = j[1].0;
     // Across the knuckles, as for the palm menu: out of the palm.
@@ -393,10 +394,10 @@ impl Hands {
     }
 
     /// Whether each tracked hand rests (with step 8's modes on or off; see
-    /// [`resting`]). One that lies down ends what its ray pressed as nothing pressed: a button the PC
-    /// holds down goes up where the pointer is, a pinch not yet down clicks nothing, a
-    /// scroll ends without a right click. A fingertip's touch and what the hand
-    /// carries go on.
+    /// [`resting`]); a controller never does. One that lies down ends what its ray
+    /// pressed as nothing pressed: a button the PC holds down goes up where the pointer
+    /// is, a pinch not yet down clicks nothing, a scroll ends without a right click. A
+    /// fingertip's touch and what the hand carries go on.
     pub(super) fn rest(&mut self, now: Instant, input: &FrameInput, scene: &mut impl Scene) {
         let f = self.feel;
         for h in 0..2 {
@@ -1133,7 +1134,6 @@ impl Hands {
             }
             self.hands[h].m.touch_mode = false;
             self.hands[h].m.last_z = None;
-            self.hands[h].m.resting = false;
         }
         self.m.mouse_hand = None;
         self.sync(scene);
@@ -1301,7 +1301,9 @@ mod rest_tests {
                 assert!(!resting(true, Some(&side), !left, &f), "{at} sideways");
             }
         }
-        assert!(!resting(true, None, true, &f), "no joints");
+        // Its joints not seen: as it was.
+        assert!(resting(true, None, true, &f), "no joints, resting");
+        assert!(!resting(false, None, true, &f), "no joints, not resting");
     }
 
     /// Turning from lying toward standing: it starts to rest within 50 degrees of
