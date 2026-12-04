@@ -28,10 +28,6 @@ use crate::palette::{Palette, Shades};
 /// How many to make room for at the start: two hands, two rays and the effects.
 pub const CAPACITY: usize = 2048;
 
-/// How opaque the ray of a resting hand is, of a ray's usual (see
-/// `Hands::ray_rests`).
-const RESTING_RAY: f32 = 0.3;
-
 /// How a [`Fx`] is drawn.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Kind {
@@ -469,17 +465,11 @@ impl Draw<'_> {
         }
         for (h, hand) in input.hands.iter().enumerate() {
             if let Some((ray, length)) = hands.ray(h) {
-                // A resting hand's ray (typing) acts on nothing: faded, not a pointer.
-                let alpha = if hands.ray_rests(h) {
-                    p.ray_alpha * RESTING_RAY
-                } else {
-                    p.ray_alpha
-                };
                 ray_balls(
                     ray.origin,
                     ray.dir,
                     length,
-                    (p.ray_m, c.light, alpha),
+                    (p.ray_m, c.light, p.ray_alpha),
                     self.out,
                 );
             }
