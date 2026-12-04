@@ -376,9 +376,11 @@ fn stick(desk: &mut Trial, from: &Placement, id: u32, turn: (f32, f32), width: f
 }
 
 /// Item 1. Made larger by the stick, the stick let into its dead zone now and then (a
-/// frame that changes no width), and made smaller again to its size: the others are back
-/// where they were. Also past the least and the most it may be, carried about meanwhile
-/// and back, and let go only then.
+/// frame that changes no width; the hand drifts meanwhile, as a hand does), and made
+/// smaller again to its size: the others are back where they were. Also past the least
+/// and the most it may be, carried about meanwhile and back, and let go only then.
+/// (2026-12-05, review: a pause with the hand drifting by a centimetre at the monitor
+/// was taken for a carry, the resize ended, and the others stayed up to 0.26 m away.)
 #[test]
 fn the_stick_lets_the_others_back_after_a_pause() {
     for (what, most, carried) in [
@@ -392,31 +394,33 @@ fn the_stick_lets_the_others_back_after_a_pause() {
             let thing = Thing::Display(k(id));
             let from = desk.sim.world.hold(thing, &desk.sim.s).expect("taken");
             let steps = 30;
-            // Up, down past its size, and back to it. Carried about only as it is resized:
-            // carried on with no other size, it moves as any monitor, and the others
-            // make no room for it (`carried_on_after_a_resize_it_moves_as_any`).
+            // Up, down past its size, and back to it.
             let widths = (0..=steps)
                 .map(|i| 1.0 + (most - 1.0) * i as f32 / steps as f32)
                 .chain(
-                    (0..steps)
+                    (0..=steps)
                         .rev()
                         .map(|i| 0.1 + (most - 0.1) * i as f32 / steps as f32),
                 )
                 .chain([0.3, 0.6, 0.8, 1.0]);
-            let last = 2 * steps + 4;
             for (i, wide) in widths.enumerate() {
                 let t = (i as f32 * 0.2).sin();
-                // Back where it was taken as it gets as large as it was.
-                let turn = if carried && i < last {
+                let turn = if carried {
                     (0.15 * t, 0.06 * t)
                 } else {
                     (0.0, 0.0)
                 };
                 stick(&mut desk, &from, id, turn, from.width * wide);
                 if i % 3 == 0 {
-                    // Neither way, as the dead zone leaves it.
+                    // Neither way, as the dead zone leaves it, for four frames, the
+                    // hand drifting meanwhile by up to a hundredth and a half of a
+                    // radian round the eye (no carry: the resize goes on).
                     let width = desk.sim.place(k(id)).width;
-                    stick(&mut desk, &from, id, turn, width);
+                    for j in 1..=4 {
+                        let drift = 0.004 * j as f32;
+                        let turn = (turn.0 + drift, turn.1 - drift / 2.0);
+                        stick(&mut desk, &from, id, turn, width);
+                    }
                 }
             }
             stick(&mut desk, &from, id, (0.0, 0.0), from.width);
@@ -464,11 +468,15 @@ fn carried_on_after_a_resize_it_moves_as_any() {
             let made_room = desk.every_display();
             for i in 1..=20 {
                 stick(&mut desk, &from, 2, (0.025 * i as f32, 0.0), width);
-                let (one, went) = furthest(&desk, &made_room, 2);
-                assert!(
-                    went < 1e-4,
-                    "{preset:?} stick only {stick_only}: frame {i}: {one} went {went} m"
-                );
+                // Told from a drift past 0.04 rad, five frames running (the second to
+                // the sixth); then the others are back where they made room for it.
+                if i >= 6 {
+                    let (one, went) = furthest(&desk, &made_room, 2);
+                    assert!(
+                        went < 1e-4,
+                        "{preset:?} stick only {stick_only}: frame {i}: {one} went {went} m"
+                    );
+                }
             }
             assert_eq!(desk.sim.place(k(2)).width, width);
             let sim = &mut desk.sim;
@@ -512,6 +520,44 @@ fn a_monitor_let_go_of_by_line_up_stays_where_that_put_it() {
         sim.world.let_go(thing, &sim.s, sim.now);
         sim.after(1000);
         assert_eq!(desk.cutting(), [], "{preset:?}");
+    }
+}
+
+/// 2026-12-05, review: carried on after a resize, in the same hold, then made as small
+/// as it was again: the resize goes on, from where the others stood when it began, and
+/// they come home. Three 2560x1440, the middle one made 1.4 times as large by the stick,
+/// carried up out of the row (0.25 rad), made smaller again there.
+#[test]
+fn resized_again_after_a_carry_the_others_come_home() {
+    for preset in [Preset::Arc, Preset::Wall] {
+        let mut desk = plain_desk(preset, None, &[QHD, QHD, QHD], 0);
+        let before = desk.every_display();
+        let thing = Thing::Display(k(2));
+        let from = desk.sim.world.hold(thing, &desk.sim.s).expect("taken");
+        for i in 1..=10 {
+            stick(
+                &mut desk,
+                &from,
+                2,
+                (0.0, 0.0),
+                from.width * (1.0 + 0.04 * i as f32),
+            );
+        }
+        let width = desk.sim.place(k(2)).width;
+        let (_, made_room) = furthest(&desk, &before, 2);
+        assert!(
+            made_room > 0.05,
+            "{preset:?}: they made room, {made_room} m"
+        );
+        for i in 1..=20 {
+            stick(&mut desk, &from, 2, (0.0, 0.0125 * i as f32), width);
+        }
+        for i in 1..=10 {
+            let w = width + (from.width - width) * i as f32 / 10.0;
+            stick(&mut desk, &from, 2, (0.0, 0.25), w);
+        }
+        let (one, off) = furthest(&desk, &before, 2);
+        assert!(off < 0.001, "{preset:?}: {one} is {off} m off");
     }
 }
 
