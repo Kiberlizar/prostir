@@ -115,6 +115,13 @@ impl FakeMutter {
         self.changed(&mut state);
     }
 
+    /// Mutter closes session `session` alone (Mutter 46 closes each `RecordMonitor`
+    /// session when the displays are configured).
+    fn close(&self, session: &str) {
+        self.sessions.lock().unwrap().remove(session);
+        self.events.session_closed(session);
+    }
+
     /// Display `connector` unplugged: it goes, and Mutter closes the sessions that
     /// showed it.
     fn unplug(&self, connector: &str) {
@@ -695,6 +702,33 @@ fn a_shown_display_unplugged_is_no_stop() {
     assert_eq!(out.health(), OutputHealth::Live);
     assert!(!g.stopped_on_pc());
     assert!(g.make(&spec(2, 1920, 1080, 100)).is_ok());
+}
+
+/// Mutter 46 closes every `RecordMonitor` session when the displays are configured (as
+/// a layout placed does): a display of the PC shown, still there, is streamed again
+/// once that is told apart from a Stop, not closed (its going would lay the desktop out
+/// again, which would close it again); the monitors of ours go on. Unplugged, it is
+/// closed.
+#[test]
+fn a_display_closed_by_a_configuration_is_streamed_again() {
+    let mutter = FakeMutter::new();
+    let mut g = gnome(&mutter);
+    let out = g.make(&spec(1, 1920, 1080, 100)).unwrap();
+    let shown = g.show(&OutputKey::new("DP-1")).unwrap();
+    let before = mutter.session_of("shown DP-1");
+    mutter.close(&before);
+    assert!(matches!(shown.health(), OutputHealth::Paused { .. }));
+    mutter.events.age_closings();
+    assert_eq!(shown.health(), OutputHealth::Live);
+    let again = mutter.session_of("shown DP-1");
+    assert_ne!(again, before, "a new session");
+    assert_eq!(shown.health(), OutputHealth::Live);
+    assert_eq!(out.health(), OutputHealth::Live);
+    assert!(!g.stopped_on_pc());
+    mutter.unplug("DP-1");
+    mutter.events.age_closings();
+    assert_eq!(shown.health(), OutputHealth::Closed);
+    assert_eq!(out.health(), OutputHealth::Live);
 }
 
 /// The only session a shown display's, the display unplugged: all of ours closed at

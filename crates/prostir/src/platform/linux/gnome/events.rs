@@ -297,6 +297,11 @@ impl Events {
             .max()
     }
 
+    /// Whether Mutter closed session `path` of ours (not forgotten yet).
+    pub fn has_closed(&self, path: &str) -> bool {
+        self.closed.lock().unwrap().contains_key(path)
+    }
+
     /// The sessions of ours Mutter closed, whose closing is not forgotten yet.
     pub fn closings(&self) -> Vec<String> {
         self.closed.lock().unwrap().keys().cloned().collect()

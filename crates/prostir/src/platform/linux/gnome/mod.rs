@@ -807,6 +807,49 @@ impl GnomeOutput {
         why
     }
 
+    /// Mutter closed a stream of it alone while what it shows is still there: Mutter
+    /// 46 closes every `RecordMonitor` session when the displays are configured (a
+    /// layout placed), so a display of the PC (or a monitor's second stream) shown
+    /// would close at each layout, and its going would lay the desktop out again. That
+    /// stream is made again and the encoder fed anew (its stream's break starts it
+    /// over). An error where it cannot be: a monitor of ours whose own stream
+    /// (`RecordVirtual`) closed is gone, as is a display no longer on.
+    fn reopen(&self, live: &mut Live) -> Result<()> {
+        let events = self.mutter.events();
+        let own_closed = live
+            .cast
+            .as_ref()
+            .is_some_and(|c| events.has_closed(&c.session));
+        if own_closed && self.made != Made::Display {
+            bail!("its monitor is gone");
+        }
+        let on = self
+            .mutter
+            .state()
+            .is_ok_and(|s| s.logical_of(&live.connector).is_some());
+        if !on {
+            bail!("{} is not on any more", live.connector);
+        }
+        live.unfed();
+        if let Some(other) = live.other.take_if(|o| events.has_closed(&o.session)) {
+            events.forget(&other.session);
+        }
+        if own_closed && let Some(old) = live.cast.take() {
+            events.forget(&old.session);
+            let cast = self
+                .mutter
+                .record_monitor(&live.connector, CursorMode::Embedded)?;
+            self.own(&cast, &live.connector);
+            live.node = cast.node;
+            live.cast = Some(cast);
+        }
+        info!(
+            "{}: Mutter closed its stream alone, {} still there: streamed again",
+            self.key, live.connector
+        );
+        self.feed(live)
+    }
+
     /// Lost to the lock screen: its streams are gone, the encoder waits.
     fn lose(&self, live: &mut Live) {
         live.unfed();
@@ -905,10 +948,11 @@ impl Output for GnomeOutput {
 
     /// Paused while the screen is locked, and made again once it is unlocked (a display
     /// of the PC unplugged meanwhile is closed then); closed when the person stopped it
-    /// on the PC, or when Mutter closed it alone (a display unplugged). Closed a moment
-    /// ago for a reason not known yet, or its stream ended a moment ago with no word
-    /// from Mutter yet, it is paused too: its stream breaking meanwhile makes nothing
-    /// anew. Its stream ended quietly (nothing on the encoder's bus) with no word from
+    /// on the PC, or when Mutter closed it alone and it cannot be streamed again (a
+    /// display unplugged; see [`GnomeOutput::reopen`]). Closed a moment ago for a
+    /// reason not known yet, or its stream ended a moment ago with no word from Mutter
+    /// yet, it is paused too: its stream breaking meanwhile makes nothing anew. Its
+    /// stream ended quietly (nothing on the encoder's bus) with no word from
     /// Mutter in [`LOCK_WITHIN`], it is closed: nothing else would ever feed it.
     fn health(&self) -> OutputHealth {
         let mut live = self.live.borrow_mut();
@@ -936,7 +980,13 @@ impl Output for GnomeOutput {
                 }
                 Closed::No => {}
                 Closed::NotYet => return not_yet,
-                Closed::Stopped | Closed::Gone => return OutputHealth::Closed,
+                Closed::Stopped => return OutputHealth::Closed,
+                Closed::Gone => {
+                    if let Err(e) = self.reopen(live) {
+                        warn!("{}: closed by Mutter: {e:#}", self.key);
+                        return OutputHealth::Closed;
+                    }
+                }
                 Closed::Locked => self.lose(live),
             }
         }
