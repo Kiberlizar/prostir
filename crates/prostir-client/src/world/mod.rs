@@ -65,6 +65,9 @@ pub const PLACEHOLDER_FOR: Duration = Duration::from_secs(15);
 pub const ARRANGE_AFTER: Duration = Duration::from_millis(800);
 /// Focus mode: how bright a monitor without the mouse is.
 const DIMMED: f32 = 0.4;
+/// How far (metres) a monitor resized in a hand is carried on, with no other size, before
+/// it moves as any monitor does (see [`World::carry_on`]): past a hand's tremor.
+const CARRIED: f32 = 0.01;
 /// A monitor with more than this share of it hidden behind another is hidden (1 %;
 /// a seam seen at a slant hides less).
 const HIDDEN: f64 = 0.01;
@@ -347,6 +350,11 @@ pub struct World {
     /// since (with both hands, or a controller's stick): the magnet gives it its
     /// neighbour's size only when the hand moved it and did not resize it.
     taken: [Option<(Placement, bool)>; 2],
+    /// Where the hand put the monitor it holds in the last frame that resized it, while
+    /// that resize goes on: carried on further than [`CARRIED`] from there with no other
+    /// size asked for, it moves as any monitor does (see [`World::carry_on`]); none then,
+    /// and before it is resized.
+    sized_at: [Option<Vec3>; 2],
     /// The monitors whose size the magnet never gives the one each hand holds: those
     /// glued to it when it was taken, and the PC's own displays.
     same_size: [Vec<DisplayKey>; 2],
@@ -557,6 +565,7 @@ impl World {
             held: [None, None],
             groups: [Vec::new(), Vec::new()],
             taken: [None, None],
+            sized_at: [None, None],
             same_size: [Vec::new(), Vec::new()],
             resizing: None,
             apart: layout::Apart::default(),
@@ -2903,6 +2912,7 @@ impl World {
         (self.full, self.wanted) = (None, None);
         self.held = [None, None];
         self.taken = [None, None];
+        self.sized_at = [None, None];
         for group in &mut self.groups {
             group.clear();
         }
@@ -3314,6 +3324,7 @@ impl World {
             }
         };
         self.taken[free] = thing.display().map(|_| (at, false));
+        self.sized_at[free] = None;
         *self.held.get_mut(free)? = Some(thing);
         Some(at)
     }
@@ -3370,6 +3381,18 @@ impl World {
         } else if wall && thing != Thing::Menu {
             // On a wall, monitors stay parallel to it wherever they go.
             p.rotation = Quat::from_rotation_y(self.center.1);
+        }
+        // Where the hand puts one it resizes; resized in this hand and now carried on
+        // with no other size asked for, a move as any.
+        if let Some(id) = thing.display()
+            && let Some(slot) = self.slot_of(id)
+            && let Some(was) = self.placements.get(&id)
+        {
+            if (was.width - p.width).abs() > 1e-5 || self.resizing == Some(id) {
+                self.sized_at[slot] = Some(p.position);
+            } else if self.sized_at[slot].is_some_and(|at| p.position.distance(at) > CARRIED) {
+                self.carry_on(s, id, slot);
+            }
         }
         if let Some(id) = thing.display() {
             let aspect = self.aspect_of(id);
@@ -3475,10 +3498,7 @@ impl World {
 
     /// Whether monitor `id` is being resized, or was in the hand that still holds it.
     fn sizing(&self, id: DisplayKey) -> bool {
-        self.resizing == Some(id)
-            || self
-                .slot_of(id)
-                .is_some_and(|i| self.taken[i].is_some_and(|t| t.1))
+        self.resizing == Some(id) || self.slot_of(id).is_some_and(|i| self.resizes_in(i))
     }
 
     /// The bounds for monitor `id` at `was`, seen from `head`: loosened as far as it
@@ -3500,12 +3520,33 @@ impl World {
 
     /// A monitor was resized in a hand that still holds it, or is being resized.
     fn in_resize(&self) -> bool {
-        let held = self.held.iter().zip(&self.taken);
         self.apart.on()
             && (self.resizing.is_some()
-                || held.into_iter().any(|(h, t)| {
-                    h.is_some_and(|h| h.display().is_some()) && t.is_some_and(|t| t.1)
+                || (0..2).any(|i| {
+                    self.held[i].is_some_and(|h| h.display().is_some()) && self.resizes_in(i)
                 }))
+    }
+
+    /// Whether the monitor hand `slot` holds was resized in it, and is not carried on
+    /// since as any monitor is (see [`World::carry_on`]).
+    fn resizes_in(&self, slot: usize) -> bool {
+        self.taken[slot].is_some_and(|t| t.1) && self.sized_at[slot].is_some()
+    }
+
+    /// Monitor `id`, resized in hand `slot` (not with both hands now), is carried on in
+    /// it with no other size: from here it is moved as any monitor (it passes the others
+    /// freely, and they make no room for it), as if let go and taken again where it
+    /// stands. The others stay where they made room for it; it keeps its size, also by
+    /// the magnet. Resized again in that hand, a resize begins anew.
+    fn carry_on(&mut self, s: &Settings, id: DisplayKey, slot: usize) {
+        if self.resizes_in(slot) && self.makes_room(s, id) {
+            self.release(s, id, Some(slot), None);
+        }
+        self.sized_at[slot] = None;
+        if let (Some(t), Some(at)) = (&mut self.taken[slot], self.placements.get(&id)) {
+            t.0 = *at;
+        }
+        self.end_resize(s);
     }
 
     /// Whether the others make room for monitor `id` as it is resized (see
@@ -3594,7 +3635,7 @@ impl World {
                     } else if group.contains(&k) {
                         Role::Goes(moved_along(home, &from, &to, scale))
                     } else if let Some(i) = self.held_by_other(k, slot) {
-                        let sized = self.taken[i].is_some_and(|t| t.1);
+                        let sized = self.resizes_in(i);
                         Role::Held { sized }
                     } else {
                         Role::Free
@@ -3926,8 +3967,14 @@ impl World {
     /// Monitor `id` was resized in a hand (both hands, a controller's stick): the
     /// magnet keeps its size when it is let go.
     fn resized(&mut self, id: DisplayKey) {
-        if let Some((_, resized)) = self.slot_of(id).and_then(|i| self.taken[i].as_mut()) {
+        let Some(i) = self.slot_of(id) else {
+            return;
+        };
+        if let Some((_, resized)) = self.taken[i].as_mut() {
             *resized = true;
+            if self.sized_at[i].is_none() {
+                self.sized_at[i] = self.placements.get(&id).map(|p| p.position);
+            }
         }
     }
 
@@ -3938,7 +3985,7 @@ impl World {
     /// cinema nothing is kept. The group it carries sticks with it, one piece.
     pub fn let_go(&mut self, thing: Thing, s: &Settings, now: Instant) -> bool {
         let slot = self.held.iter().position(|h| *h == Some(thing));
-        let resized = slot.is_some_and(|i| self.taken[i].is_some_and(|t| t.1));
+        let resized = slot.is_some_and(|i| self.resizes_in(i));
         if self.apart.on() {
             // What the other hand resizes goes by where this one stood last.
             self.look_round(s, None);
@@ -3997,6 +4044,7 @@ impl World {
                 if let Some(i) = slot {
                     self.groups[i].clear();
                     self.taken[i] = None;
+                    self.sized_at[i] = None;
                 }
                 self.end_resize(s);
                 if self.physical().iter().any(|p| p.0 == id) {
@@ -4022,6 +4070,7 @@ impl World {
         if let Some(i) = slot {
             self.groups[i].clear();
             self.taken[i] = None;
+            self.sized_at[i] = None;
         }
         stuck
     }
@@ -4207,7 +4256,8 @@ impl World {
         }
         // Both hands let go at once: neither's is in the other's way for good.
         for (slot, thing) in std::mem::take(&mut self.held).into_iter().enumerate() {
-            if let (Some(Thing::Display(id)), Some((_, true))) = (thing, self.taken[slot])
+            if let Some(Thing::Display(id)) = thing
+                && self.resizes_in(slot)
                 && self.makes_room(s, id)
             {
                 self.release(s, id, Some(slot), None);

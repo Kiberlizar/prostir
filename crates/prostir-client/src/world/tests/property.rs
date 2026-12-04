@@ -796,6 +796,8 @@ impl Trial {
             self.sim.world.resize_start(k(m))?;
         }
         let (mut at, mut width) = ((0.0, 0.0), from.width);
+        // Where the hand last put it.
+        let mut hand = from;
         let mut done = Vec::new();
         // Until it is first resized, the stick's hand only carries it, and where a hand
         // puts it is its own.
@@ -858,6 +860,7 @@ impl Trial {
                 if !both {
                     p.width = width;
                 }
+                hand = p;
                 sim.world.drag(&sim.s, thing, p, eye);
                 let now = sim.world.place(thing)?.width;
                 // Also where there was no room for another size: the others made room.
@@ -931,7 +934,11 @@ impl Trial {
             self.resized.push(format!("hidden as it ended {hidden:?}"));
         }
         let sim = &mut self.sim;
-        let mut p = sim.world.place(thing)?;
+        // From where the hand was, at the size it is.
+        let mut p = Placement {
+            width: sim.world.place(thing)?.width,
+            ..hand
+        };
         p.position += Vec3::new(rng.f() - 0.5, rng.f() - 0.5, rng.f() - 0.5) * 0.01;
         p.rotation = layout::facing(p.position, eye);
         sim.world.drag(&sim.s, thing, p, eye);

@@ -355,18 +355,22 @@ fn the_stick_lets_the_others_back_after_a_pause() {
             let thing = Thing::Display(k(id));
             let from = desk.sim.world.hold(thing, &desk.sim.s).expect("taken");
             let steps = 30;
-            // Up, down past its size, and back to it.
+            // Up, down past its size, and back to it. Carried about only as it is resized:
+            // carried on with no other size, it moves as any monitor, and the others
+            // make no room for it (`carried_on_after_a_resize_it_moves_as_any`).
             let widths = (0..=steps)
                 .map(|i| 1.0 + (most - 1.0) * i as f32 / steps as f32)
                 .chain(
-                    (0..=steps)
+                    (0..steps)
                         .rev()
                         .map(|i| 0.1 + (most - 0.1) * i as f32 / steps as f32),
                 )
                 .chain([0.3, 0.6, 0.8, 1.0]);
+            let last = 2 * steps + 4;
             for (i, wide) in widths.enumerate() {
                 let t = (i as f32 * 0.2).sin();
-                let turn = if carried {
+                // Back where it was taken as it gets as large as it was.
+                let turn = if carried && i < last {
                     (0.15 * t, 0.06 * t)
                 } else {
                     (0.0, 0.0)
@@ -385,6 +389,56 @@ fn the_stick_lets_the_others_back_after_a_pause() {
             }
         });
         none_wrong(what, desks, &wrong);
+    }
+}
+
+/// The owner, 2026-12-04: a monitor resized and then carried on in the same hold (the
+/// other hand let go, or the stick left alone) moves as any monitor does. Before, a
+/// resize went on until it was let go, and the row made room for it all the way, up to
+/// 0.87 m round the user and 1.5 m on a wall; one touch of the stick was enough. The
+/// middle one of three made 1.4 times as large, with both hands and by the stick, then
+/// carried 0.5 rad to the right, over the third: the others stay where they made room
+/// for it, and let go it cuts into nothing.
+#[test]
+fn carried_on_after_a_resize_it_moves_as_any() {
+    for preset in [Preset::Arc, Preset::Wall] {
+        for stick_only in [false, true] {
+            let mut desk = plain_desk(preset, None, &[QHD, QHD, QHD], 0);
+            let thing = Thing::Display(k(2));
+            let from = desk.sim.world.hold(thing, &desk.sim.s).expect("taken");
+            let eye = desk.sim.head.0;
+            if !stick_only {
+                desk.sim.world.resize_start(k(2)).expect("resized");
+            }
+            for i in 1..=10 {
+                let width = from.width * (1.0 + 0.04 * i as f32);
+                if stick_only {
+                    stick(&mut desk, &from, 2, (0.0, 0.0), width);
+                } else {
+                    let sim = &mut desk.sim;
+                    sim.world.resize(&sim.s, width, eye);
+                }
+            }
+            if !stick_only {
+                desk.sim.world.resize_end();
+            }
+            let width = desk.sim.place(k(2)).width;
+            assert!(width > from.width * 1.3, "{preset:?} {stick_only}: {width}");
+            let made_room = desk.every_display();
+            for i in 1..=20 {
+                stick(&mut desk, &from, 2, (0.025 * i as f32, 0.0), width);
+                let (one, went) = furthest(&desk, &made_room, 2);
+                assert!(
+                    went < 1e-4,
+                    "{preset:?} stick only {stick_only}: frame {i}: {one} went {went} m"
+                );
+            }
+            assert_eq!(desk.sim.place(k(2)).width, width);
+            let sim = &mut desk.sim;
+            sim.world.let_go(thing, &sim.s, sim.now);
+            sim.after(1000);
+            assert_eq!(desk.cutting(), [], "{preset:?} stick only {stick_only}");
+        }
     }
 }
 
@@ -913,7 +967,13 @@ fn come_home(trip: &Trip) -> Option<Went> {
     let steps = trip.steps;
     let up = (0..=steps).map(|i| i as f32 / steps as f32);
     // Held there a moment at the end (a fifth of a second).
-    let along: Vec<f32> = up.clone().chain(up.rev()).chain([0.0; 20]).collect();
+    // (At the top no frame with the same size: carried on with no other size, it would
+    // move as any monitor.)
+    let along: Vec<f32> = up
+        .clone()
+        .chain(up.rev().skip(1))
+        .chain([0.0; 20])
+        .collect();
     let wide = |t: f32| from.width * (1.0 + (trip.most - 1.0) * t);
     let turn = |t: f32| (trip.turn.0 * t, trip.turn.1 * t);
     if !trip.stick {
