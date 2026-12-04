@@ -9,7 +9,8 @@
 //! still ([`Take`]); a middle pinch scrolls or right-clicks, a controller's stick
 //! scrolls; one pointer: the ray of the hand that pressed last moves the PC's mouse,
 //! and while that hand touches (its fingertip near a surface, its ray off) no ray
-//! moves it. One finger touches at a time ([`TOUCHES_AT_ONCE`]).
+//! moves it. One finger touches at a time ([`TOUCHES_AT_ONCE`]). A hand lying with its
+//! palm down rests, wherever it is (see [`resting`]).
 //!
 //! What goes to the PC is a [`PcInput`] said to the scene; how it reaches the PC (and
 //! whether it may) is the model's. With the modes off nothing here acts and the hands
@@ -25,7 +26,7 @@ use super::signals::{self, Gestures};
 use super::trial::Movement;
 use super::{Feel, FrameInput, Hands, Head, INDEX_TIP, Joints, Mark, Phase, Scene};
 use crate::ids::{DisplayKey, Target, Thing};
-use crate::layout::{Grab, Placement, Ray};
+use crate::layout::{Grab, Ray};
 use crate::world::{panel_height, panel_width};
 
 use super::feel::ms;
@@ -36,10 +37,6 @@ use super::feel::ms;
 /// hovers while the first touches, so a hand resting near a monitor makes no
 /// gesture of two fingers on the PC.
 pub const TOUCHES_AT_ONCE: usize = 1;
-
-/// How long the ray of a resting hand is drawn (metres): a short stub by the hand,
-/// reaching nothing (see [`Hands::ray_rests`]).
-const REST_RAY_M: f32 = 0.2;
 
 /// How a hand takes a monitor (with [`Modes::monitors`]).
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
@@ -243,10 +240,8 @@ pub(super) struct HandMonitors {
     /// The monitor under the fingertip in the last frame and how far in front.
     last_z: Option<(DisplayKey, f32)>,
     stick_acc: f32,
-    /// It rests on the keyboard, typing (see [`resting`]).
+    /// It lies with its palm down (see [`resting`]).
     resting: bool,
-    /// Its ray is drawn faded: it rests and points at nothing it could use.
-    ray_rests: bool,
     // ---- This frame ----
     /// Where it points or presses on a monitor (for the mouse): the ray's direction
     /// (none: not a ray).
@@ -276,22 +271,15 @@ impl Shared {
     }
 }
 
-/// Whether a hand (`right` or the left) rests as it types (`was`: it did last frame):
-/// its palm turned down, on the keyboard window (`keyboard`, lying in its plane; only
-/// while it shows) or, with none, low below the eyes (see [`Feel::rest_palm_down`]).
-/// Each with a margin to come out of it, so it does not flicker.
-fn resting(
-    was: bool,
-    joints: Option<&Joints>,
-    right: bool,
-    head: Head,
-    keyboard: Option<Placement>,
-    f: &Feel,
-) -> bool {
+/// Whether a hand (`right` or the left) rests (`was`: it did last frame): it lies with
+/// its palm turned down, as on a keyboard, a mouse or the desk, wherever it is; one
+/// standing on its edge (the palm sideways) points. With a margin to come out of it,
+/// so it does not flicker (see [`Feel::rest_palm_down`]).
+fn resting(was: bool, joints: Option<&Joints>, right: bool, f: &Feel) -> bool {
     let Some(j) = joints else {
         return false;
     };
-    let (palm, wrist) = (j[0].0, j[1].0);
+    let wrist = j[1].0;
     // Across the knuckles, as for the palm menu: out of the palm.
     let (index, little) = (j[7].0, j[22].0);
     let mut normal = (little - wrist).cross(index - wrist).normalize_or_zero();
@@ -303,32 +291,7 @@ fn resting(
     } else {
         f.rest_palm_down
     };
-    if normal.dot(Vec3::NEG_Y) < down {
-        return false;
-    }
-    match keyboard {
-        Some(k) => {
-            let m = if was {
-                f.rest_keyboard_off_m
-            } else {
-                f.rest_keyboard_m
-            };
-            // The window lies with its face up: x along it, y across, z up.
-            let local = k.rotation.inverse() * (palm - k.position);
-            let depth = k.width * crate::world::KEYBOARD_ASPECT;
-            local.x.abs() <= k.width / 2.0 + m
-                && local.y.abs() <= depth / 2.0 + m
-                && (-m..=m).contains(&local.z)
-        }
-        None => {
-            let below = if was {
-                f.rest_below_off_m
-            } else {
-                f.rest_below_m
-            };
-            head.position.y - palm.y > below
-        }
-    }
+    normal.dot(Vec3::NEG_Y) >= down
 }
 
 /// Degrees between two directions.
@@ -343,12 +306,6 @@ impl Hands {
     /// touches).
     pub fn ray(&self, h: usize) -> Option<(Ray, f32)> {
         self.hands[h].m.ray
-    }
-
-    /// Hand `h` rests (typing, see [`resting`]) and its ray points at nothing it could
-    /// use: the ray is drawn short and faded, so it does not look like a pointer.
-    pub fn ray_rests(&self, h: usize) -> bool {
-        self.hands[h].m.ray_rests
     }
 
     /// Hand `h`'s fingertip near a monitor this frame.
@@ -433,6 +390,40 @@ impl Hands {
                 hand.m.touch_mode = false;
             }
         }
+    }
+
+    /// Whether each tracked hand rests (with step 8's modes on; see [`resting`]). One
+    /// that lies down ends what its ray pressed as nothing pressed: a button the PC
+    /// holds down goes up where the pointer is, a pinch not yet down clicks nothing, a
+    /// scroll ends without a right click. A fingertip's touch and what the hand
+    /// carries go on.
+    pub(super) fn rest(&mut self, now: Instant, input: &FrameInput, scene: &mut impl Scene) {
+        let f = self.feel;
+        let monitors = self.m.modes.monitors;
+        for h in 0..2 {
+            let hand = &self.hands[h];
+            let resting = monitors
+                && input.hands[h].is_hand
+                && resting(hand.m.resting, input.joints[h].as_ref(), h == 1, &f);
+            self.hands[h].m.resting = resting;
+            if !resting {
+                continue;
+            }
+            match self.hands[h].phase {
+                Phase::RayPress(_) | Phase::Scroll(_) => {
+                    self.end_monitor(h, Some(now), scene, false);
+                }
+                Phase::Pressed { .. } => self.hands[h].phase = Phase::Idle,
+                _ => {}
+            }
+        }
+    }
+
+    /// Hand `h` rests and holds nothing: its ray points at nothing, moves no mouse,
+    /// presses nothing and is not drawn.
+    pub(super) fn rests(&self, h: usize) -> bool {
+        let hand = &self.hands[h];
+        hand.m.resting && matches!(hand.phase, Phase::Idle)
     }
 
     /// The fingertips against the monitors (see the module), for hands that touch.
@@ -651,16 +642,6 @@ impl Hands {
         }
         let f = self.feel;
         let hs = input.hands[h];
-        // The keyboard window as the headset tracks it, else as it was put; none while
-        // it is not shown (no rest over a window that is not there).
-        let keyboard = input
-            .keyboard
-            .map(|k| k.window().place)
-            .or_else(|| scene.keyboard_window());
-        let was = self.hands[h].m.resting;
-        let resting =
-            hs.is_hand && resting(was, input.joints[h].as_ref(), h == 1, head, keyboard, &f);
-        self.hands[h].m.resting = resting;
         // The same as the input before step 8: the source changing, a hand that just
         // touched pinching.
         let switched = self.hands[h].was_hand.is_some_and(|was| was != hs.is_hand);
@@ -691,19 +672,6 @@ impl Hands {
             Phase::Idle => {}
             _ => return false,
         }
-        // A hand resting on the keyboard (typing: its ray points by chance) points at
-        // no monitor, for this input nor the one before step 8.
-        if resting
-            && matches!(
-                self.picks[h],
-                Some(Target {
-                    thing: Thing::Display(_),
-                    ..
-                })
-            )
-        {
-            self.picks[h] = None;
-        }
         // What the ray points at on a monitor (not a detached window).
         let on = match self.picks[h] {
             Some(Target {
@@ -719,8 +687,13 @@ impl Hands {
             hand.latched = Some((id, uv, point, now));
             hand.point = Some((id, uv, hs.ray.map(|r| r.dir)));
         }
-        // A fist or a middle pinch: takes the monitor pointed at, or a moment ago.
-        if hs.is_hand && modes.hands && self.take_gesture(now, h, input, head, on, scene) {
+        // A fist or a middle pinch: takes the monitor pointed at, or a moment ago; not
+        // by a resting hand (a hand on a mouse closes as a fist does).
+        if hs.is_hand
+            && modes.hands
+            && !self.rests(h)
+            && self.take_gesture(now, h, input, head, on, scene)
+        {
             self.hands[h].was_hand = Some(hs.is_hand);
             return true;
         }
@@ -1217,24 +1190,17 @@ impl Hands {
     }
 
     /// The ray each hand shows this frame: its own, as long as what it points at (or a
-    /// little way), none while its fingertip touches; the palm's while it carries by
-    /// it.
+    /// little way), none while its fingertip touches or it rests; the palm's while it
+    /// carries by it.
     pub(super) fn shown_rays(&mut self, input: &FrameInput, head: Head) {
         let f = self.feel;
-        let monitors = self.m.modes.monitors;
         for h in 0..2 {
+            let rests = self.rests(h);
             let hand = &mut self.hands[h];
-            // Resting, its ray moves no mouse and presses nothing (what is left, the
-            // menu, it still uses as before).
-            hand.m.ray_rests = monitors
-                && hand.m.resting
-                && matches!(hand.phase, Phase::Idle)
-                && self.picks[h].is_none();
             hand.m.ray = match hand.phase {
                 Phase::Carry(c) if c.palm.is_some() => input.joints[h]
                     .map(|j| (c.palm_ray(&j, head, h == 0, &f), c.grab.distance.min(4.0))),
-                _ if hand.m.touch_mode => None,
-                _ if hand.m.ray_rests => input.hands[h].ray.map(|r| (r, REST_RAY_M)),
+                _ if hand.m.touch_mode || rests => None,
                 _ => input.hands[h]
                     .ray
                     .map(|r| (r, self.picks[h].map_or(1.2, |p| p.hit.t).min(4.0))),
@@ -1295,61 +1261,68 @@ mod rest_tests {
         j
     }
 
-    fn head(y: f32) -> Head {
-        Head {
-            position: Vec3::new(0.0, y, 0.0),
-            forward: Vec3::NEG_Z,
-            right: Vec3::X,
+    /// A hand at `palm`, standing on its edge (the palm sideways, the index knuckle
+    /// above the little one), fingers forward.
+    fn palm_sideways(palm: Vec3) -> Joints {
+        let mut j = [(palm, 0.01); 26];
+        j[1].0 = palm + Vec3::new(0.0, 0.0, 0.06);
+        j[7].0 = palm + Vec3::new(0.0, 0.03, -0.03);
+        j[22].0 = palm + Vec3::new(0.0, -0.03, -0.03);
+        j
+    }
+
+    /// `j` rolled about the forearm (the line from the wrist forward) by `deg`.
+    fn rolled(j: &Joints, deg: f32) -> Joints {
+        let turn = Quat::from_rotation_z(deg.to_radians());
+        let wrist = j[1].0;
+        let mut out = *j;
+        for p in &mut out {
+            p.0 = wrist + turn * (p.0 - wrist);
         }
+        out
     }
 
-    /// The keyboard window lying face up at `y`, 40 cm in front.
-    fn keys(y: f32) -> Option<Placement> {
-        Some(Placement {
-            position: Vec3::new(0.0, y, -0.4),
-            rotation: Quat::from_rotation_x(-std::f32::consts::FRAC_PI_2),
-            width: 0.4,
-        })
-    }
-
-    /// Seated (eyes at 1.2 m, the keyboard at 0.72 m, the palm 0.42 m below the eyes)
-    /// and standing (eyes at 1.7 m, a standing desk at 1.05 m): typing rests, with the
-    /// keyboard window and without; the hand raised to point does not; on the way up
-    /// it rests a little longer than it started to.
+    /// Lying palm down, a hand rests wherever it is: on a desk, over a mouse beside
+    /// the keyboard, held up at the eyes or above the head; standing on its edge it
+    /// rests nowhere. Either hand.
     #[test]
-    fn typing_rests_seated_and_standing() {
+    fn a_hand_rests_by_its_palm_alone() {
         let f = Feel::DEFAULT;
-        for (eyes, desk) in [(1.2, 0.72), (1.7, 1.05)] {
-            let typing = palm_down(Vec3::new(-0.1, desk + 0.06, -0.4), true);
-            let r = |was, j: &Joints, k| resting(was, Some(j), false, head(eyes), k, &f);
-            assert!(r(false, &typing, keys(desk)), "{eyes}: on the keyboard");
-            assert!(r(false, &typing, None), "{eyes}: without its window");
-            let raised = palm_down(Vec3::new(-0.1, eyes - 0.22, -0.4), true);
-            assert!(!r(true, &raised, keys(desk)), "{eyes}: raised");
-            assert!(
-                !r(true, &raised, None),
-                "{eyes}: raised, without its window"
-            );
-            // 18 cm above the keyboard: still resting, not starting to.
-            let lifted = palm_down(Vec3::new(-0.1, desk + 0.18, -0.4), true);
-            assert!(r(true, &lifted, keys(desk)));
-            assert!(!r(false, &lifted, keys(desk)));
-            // Turned up past the margin: no longer.
-            let mut turned = typing;
-            turned[7].0.y -= 0.1;
-            turned[22].0.y += 0.1;
-            assert!(!r(true, &turned, keys(desk)), "{eyes}: turned");
+        for at in [
+            Vec3::new(-0.1, 0.78, -0.4),
+            Vec3::new(0.45, 0.76, -0.3),
+            Vec3::new(0.0, 1.6, -0.5),
+            Vec3::new(0.3, 2.1, -0.2),
+        ] {
+            for left in [true, false] {
+                let down = palm_down(at, left);
+                assert!(resting(false, Some(&down), !left, &f), "{at} down");
+                assert!(resting(true, Some(&down), !left, &f), "{at} down");
+                let side = palm_sideways(at);
+                assert!(!resting(false, Some(&side), !left, &f), "{at} sideways");
+                assert!(!resting(true, Some(&side), !left, &f), "{at} sideways");
+            }
         }
-        // The right hand, mirrored, rests as well; no joints, never.
-        let right = palm_down(Vec3::new(0.1, 0.78, -0.4), false);
-        assert!(resting(
-            false,
-            Some(&right),
-            true,
-            head(1.2),
-            keys(0.72),
-            &f
-        ));
-        assert!(!resting(true, None, true, head(1.2), keys(0.72), &f));
+        assert!(!resting(true, None, true, &f), "no joints");
+    }
+
+    /// Turning from lying toward standing: it starts to rest within 50 degrees of
+    /// straight down and goes on resting until past 65, so it does not flicker in
+    /// between.
+    #[test]
+    fn the_rest_has_a_margin() {
+        let f = Feel::DEFAULT;
+        let down = palm_down(Vec3::new(0.0, 0.8, -0.4), true);
+        let r = |was, deg: f32| resting(was, Some(&rolled(&down, deg)), false, &f);
+        for deg in [-45.0, -20.0, 0.0, 20.0, 45.0] {
+            assert!(r(false, deg), "{deg}: starts");
+        }
+        for deg in [-60.0, 55.0, 60.0] {
+            assert!(!r(false, deg), "{deg}: does not start");
+            assert!(r(true, deg), "{deg}: goes on");
+        }
+        for deg in [-70.0, 70.0, 90.0, 180.0] {
+            assert!(!r(true, deg), "{deg}: ends");
+        }
     }
 }

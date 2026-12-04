@@ -40,10 +40,10 @@ page/uk/Settings(Paired) pixels=b76750d1189752b1 items=803a41780591a29b
 page/uk/Settings(Paired)/asking pixels=d2e6fcedda5dc318 items=daa6377ea504f43b
 page/uk/Settings(Paired)/five-paired pixels=c01a3a10e3ac49ec items=90f4baa0f2029b08
 page/uk/Settings(Paired)/six-monitors pixels=d2e6fcedda5dc318 items=daa6377ea504f43b
-page/uk/Settings(Help) pixels=7fe2fbc31957aba7 items=1e9e35f50e259680
-page/uk/Settings(Help)/asking pixels=76ccc6c273cc89a7 items=445557762bfdd2a5
-page/uk/Settings(Help)/five-paired pixels=76ccc6c273cc89a7 items=445557762bfdd2a5
-page/uk/Settings(Help)/six-monitors pixels=76ccc6c273cc89a7 items=445557762bfdd2a5
+page/uk/Settings(Help) pixels=ff3e9040d7b46ef8 items=0fb6b4aed2139283
+page/uk/Settings(Help)/asking pixels=3e0e8f6c0d6b5aca items=fb3811a89de0df93
+page/uk/Settings(Help)/five-paired pixels=3e0e8f6c0d6b5aca items=fb3811a89de0df93
+page/uk/Settings(Help)/six-monitors pixels=3e0e8f6c0d6b5aca items=fb3811a89de0df93
 page/uk/Profiles pixels=6416aba0b8edd195 items=b224af2e70710d91
 page/uk/Profiles/asking pixels=189c9758b584c007 items=72c20fd340baf274
 page/uk/Profiles/five-paired pixels=189c9758b584c007 items=72c20fd340baf274
@@ -102,10 +102,10 @@ page/en/Settings(Paired) pixels=3740986dcd6b2911 items=29da43661e80ac1a
 page/en/Settings(Paired)/asking pixels=b0cec612c31df69b items=f5744abc870b0558
 page/en/Settings(Paired)/five-paired pixels=3fbc8605fabb01ae items=2df7d4b5e987d522
 page/en/Settings(Paired)/six-monitors pixels=b0cec612c31df69b items=f5744abc870b0558
-page/en/Settings(Help) pixels=4c8ad20010007e45 items=32d4cda807b4a258
-page/en/Settings(Help)/asking pixels=278bd03006938d2b items=3d0458f61a78d030
-page/en/Settings(Help)/five-paired pixels=278bd03006938d2b items=3d0458f61a78d030
-page/en/Settings(Help)/six-monitors pixels=278bd03006938d2b items=3d0458f61a78d030
+page/en/Settings(Help) pixels=19a1450e8039dd49 items=80ae3ac4a33cbe20
+page/en/Settings(Help)/asking pixels=e6cb70c62af3a032 items=693d6bf092576c1e
+page/en/Settings(Help)/five-paired pixels=e6cb70c62af3a032 items=693d6bf092576c1e
+page/en/Settings(Help)/six-monitors pixels=e6cb70c62af3a032 items=693d6bf092576c1e
 page/en/Profiles pixels=5efcd336e01aa965 items=53543f386ef2eb46
 page/en/Profiles/asking pixels=c1391043509f58ad items=95559192358ae6b8
 page/en/Profiles/five-paired pixels=c1391043509f58ad items=95559192358ae6b8
@@ -164,10 +164,10 @@ page/qps/Settings(Paired) pixels=8c0511321ac1ae74 items=e3c69264a6c08109
 page/qps/Settings(Paired)/asking pixels=30ca90034ac81059 items=ea70647d90f26196
 page/qps/Settings(Paired)/five-paired pixels=83703a7dc1749e4f items=bf61674a2621d0ca
 page/qps/Settings(Paired)/six-monitors pixels=30ca90034ac81059 items=ea70647d90f26196
-page/qps/Settings(Help) pixels=d22fa08f6612b802 items=09092c1913a01d4a
-page/qps/Settings(Help)/asking pixels=59f4de2d9767b44b items=79c397712926676f
-page/qps/Settings(Help)/five-paired pixels=59f4de2d9767b44b items=79c397712926676f
-page/qps/Settings(Help)/six-monitors pixels=59f4de2d9767b44b items=79c397712926676f
+page/qps/Settings(Help) pixels=9fb5c5feed513ae5 items=32de51d26832e72f
+page/qps/Settings(Help)/asking pixels=7b42810f4a7e5cf5 items=be979ffb67bdbab0
+page/qps/Settings(Help)/five-paired pixels=7b42810f4a7e5cf5 items=be979ffb67bdbab0
+page/qps/Settings(Help)/six-monitors pixels=7b42810f4a7e5cf5 items=be979ffb67bdbab0
 page/qps/Profiles pixels=5d666423bdcf9998 items=4445474c1c19c09f
 page/qps/Profiles/asking pixels=12c1b4c8b1d11a2d items=48daacbbb61d00f5
 page/qps/Profiles/five-paired pixels=12c1b4c8b1d11a2d items=48daacbbb61d00f5
@@ -218,10 +218,10 @@ page/uk/Settings(Paired)/error-0 items=e26d6bdba04226fa
 page/uk/Settings(Paired)/error-1 items=d1ac46a1ac4e6da8
 page/uk/Settings(Paired)/error-2 items=950aae39e34887e1
 page/uk/Settings(Paired)/error-3 items=47b8ec34c6af604c
-page/uk/Settings(Help)/error-0 items=787c3afdd8840474
-page/uk/Settings(Help)/error-1 items=68139f46f74a55e6
-page/uk/Settings(Help)/error-2 items=6a9a7b8b60413928
-page/uk/Settings(Help)/error-3 items=37008c6b2650e064
+page/uk/Settings(Help)/error-0 items=b8f48159cec9ac5d
+page/uk/Settings(Help)/error-1 items=574666b096c52ec9
+page/uk/Settings(Help)/error-2 items=59bd01896d672348
+page/uk/Settings(Help)/error-3 items=555b9c27a77a816d
 page/uk/Profiles/error-0 items=9e4923c4d83dbb91
 page/uk/Profiles/error-1 items=45c0e88e093f79b3
 page/uk/Profiles/error-2 items=fae931341fd7d8c4
@@ -314,10 +314,10 @@ page/en/Settings(Paired)/error-0 items=bf961c8a451e2ee5
 page/en/Settings(Paired)/error-1 items=9802bbd089ef7dfb
 page/en/Settings(Paired)/error-2 items=93668e530f42c012
 page/en/Settings(Paired)/error-3 items=52952317eb171c61
-page/en/Settings(Help)/error-0 items=cf9ad1a9c73c32ec
-page/en/Settings(Help)/error-1 items=10bb97deeb861455
-page/en/Settings(Help)/error-2 items=49c80a4c8fbe6336
-page/en/Settings(Help)/error-3 items=51d4cacddeb32dc2
+page/en/Settings(Help)/error-0 items=56d2e5771724e981
+page/en/Settings(Help)/error-1 items=c7cb4107c495218c
+page/en/Settings(Help)/error-2 items=06c3e8298730f9a8
+page/en/Settings(Help)/error-3 items=f17d0fafd4e0e31f
 page/en/Profiles/error-0 items=23e04c3db9d9c827
 page/en/Profiles/error-1 items=1a1127dfab74c0ce
 page/en/Profiles/error-2 items=869ca7ec0a456ddf
@@ -410,10 +410,10 @@ page/qps/Settings(Paired)/error-0 items=cf0169df0769356a
 page/qps/Settings(Paired)/error-1 items=3de9e136e793d6be
 page/qps/Settings(Paired)/error-2 items=ea4d2507c8bea3d1
 page/qps/Settings(Paired)/error-3 items=d7068944107fe1bb
-page/qps/Settings(Help)/error-0 items=eeb928dfeb2a1053
-page/qps/Settings(Help)/error-1 items=2ce8aa0e309738e9
-page/qps/Settings(Help)/error-2 items=20cd9c8616d2e319
-page/qps/Settings(Help)/error-3 items=511a109331195c05
+page/qps/Settings(Help)/error-0 items=d9c27b7ecdeaefd3
+page/qps/Settings(Help)/error-1 items=b5cd7778b0d61bb6
+page/qps/Settings(Help)/error-2 items=91908567a7114e73
+page/qps/Settings(Help)/error-3 items=492fb6b6e0137bb5
 page/qps/Profiles/error-0 items=73cb6daca67e4dca
 page/qps/Profiles/error-1 items=b981c3c1195e22ee
 page/qps/Profiles/error-2 items=371c5e182fc4826e
@@ -1190,18 +1190,18 @@ page/uk/Settings(Paired)/error/button-0-failed note=33ae785277ccc357 items=fa9bb
 page/uk/Settings(Paired)/error/button-0-done note=d1a986a89711b9aa items=758e5baac326f3f9
 page/uk/Settings(Paired)/error/button-1-failed note=33ae785277ccc357 items=fa9bb2a3e11fc45a
 page/uk/Settings(Paired)/error/button-1-done note=d1a986a89711b9aa items=758e5baac326f3f9
-page/uk/Settings(Help)/bottom-waiting note=7a76f7bedb6a902b items=7cd5dd32162b7668
-page/uk/Settings(Help)/bottom-done note=4cf4aa06ad9db828 items=e65f0b0258d48b9a
-page/uk/Settings(Help)/bottom-failed note=4f3941a1c936e18c items=b9eed0f0c793c08d
-page/uk/Settings(Help)/bottom-info note=66bf8714843fc90f items=22a881b512846bde
-page/uk/Settings(Help)/button-0-failed note=b0d331dce89c0ca2 items=e5eb43423cc2c571
-page/uk/Settings(Help)/button-0-done note=4074849cccea080a items=ad91001f59001496
-page/uk/Settings(Help)/error/bottom-waiting note=7a76f7bedb6a902b items=77e346d006f7c4ee
-page/uk/Settings(Help)/error/bottom-done note=4cf4aa06ad9db828 items=2d79808537bfedb9
-page/uk/Settings(Help)/error/bottom-failed note=4f3941a1c936e18c items=3268fa0be4e156f2
-page/uk/Settings(Help)/error/bottom-info note=66bf8714843fc90f items=17689c3354f39a01
-page/uk/Settings(Help)/error/button-0-failed note=b0d331dce89c0ca2 items=c15d5c77d473233a
-page/uk/Settings(Help)/error/button-0-done note=4074849cccea080a items=48219f17fe94219c
+page/uk/Settings(Help)/bottom-waiting note=7a76f7bedb6a902b items=73a2d965dad5fa09
+page/uk/Settings(Help)/bottom-done note=4cf4aa06ad9db828 items=9e5597e746fb9d50
+page/uk/Settings(Help)/bottom-failed note=4f3941a1c936e18c items=93f3a13af1cfdd54
+page/uk/Settings(Help)/bottom-info note=66bf8714843fc90f items=247804c295c9a4e9
+page/uk/Settings(Help)/button-0-failed note=b0d331dce89c0ca2 items=299a95f0bf9d42aa
+page/uk/Settings(Help)/button-0-done note=4074849cccea080a items=c6664a5a8169c003
+page/uk/Settings(Help)/error/bottom-waiting note=7a76f7bedb6a902b items=4ce5866665980e30
+page/uk/Settings(Help)/error/bottom-done note=4cf4aa06ad9db828 items=d7b0eb352b31a4a5
+page/uk/Settings(Help)/error/bottom-failed note=4f3941a1c936e18c items=63b7e222e6526882
+page/uk/Settings(Help)/error/bottom-info note=66bf8714843fc90f items=766d289be1a09bbb
+page/uk/Settings(Help)/error/button-0-failed note=b0d331dce89c0ca2 items=5f0a1d26d8cb4f48
+page/uk/Settings(Help)/error/button-0-done note=4074849cccea080a items=e8d205b85bc5546b
 page/uk/Profiles/bottom-waiting note=7a76f7bedb6a902b items=4c129482e5a4baa5
 page/uk/Profiles/bottom-done note=4cf4aa06ad9db828 items=7e1ea674c064e014
 page/uk/Profiles/bottom-failed note=4f3941a1c936e18c items=918639847fe871d0
@@ -1514,18 +1514,18 @@ page/en/Settings(Paired)/error/bottom-failed note=09bc0ff41439ab17 items=725fcc3
 page/en/Settings(Paired)/error/bottom-info note=ecbe97dda0a8dede items=00d2379a63c4cd27
 page/en/Settings(Paired)/error/button-0-failed note=9a571ed155d48e86 items=8cd9f97f9cf61175
 page/en/Settings(Paired)/error/button-0-done note=8dff1177c4ec5325 items=11f02ba026d79958
-page/en/Settings(Help)/bottom-waiting note=202fcfc9d47e911a items=ec3dbd4f6e4befaa
-page/en/Settings(Help)/bottom-done note=a158e8881c27e3b9 items=38db50a2fd016e7b
-page/en/Settings(Help)/bottom-failed note=09bc0ff41439ab17 items=6be45ec8b2e6b2e7
-page/en/Settings(Help)/bottom-info note=ecbe97dda0a8dede items=3751f914cdf46077
-page/en/Settings(Help)/button-0-failed note=10f0b328682bee1b items=f4ad5aca963521dc
-page/en/Settings(Help)/button-0-done note=a2d56465da4777cc items=3a7394cfbf27eb98
-page/en/Settings(Help)/error/bottom-waiting note=202fcfc9d47e911a items=73b23da643dee539
-page/en/Settings(Help)/error/bottom-done note=a158e8881c27e3b9 items=dd0bcf2990bb9bd2
-page/en/Settings(Help)/error/bottom-failed note=09bc0ff41439ab17 items=770cbe4b426ef456
-page/en/Settings(Help)/error/bottom-info note=ecbe97dda0a8dede items=446848fb6ed7e03b
-page/en/Settings(Help)/error/button-0-failed note=10f0b328682bee1b items=6f4edec75636bd28
-page/en/Settings(Help)/error/button-0-done note=a2d56465da4777cc items=c93e6143a3bb4ef4
+page/en/Settings(Help)/bottom-waiting note=202fcfc9d47e911a items=3539a15fd6c557fb
+page/en/Settings(Help)/bottom-done note=a158e8881c27e3b9 items=5b04b3fe380ea902
+page/en/Settings(Help)/bottom-failed note=09bc0ff41439ab17 items=6ca6fbedcbd1e560
+page/en/Settings(Help)/bottom-info note=ecbe97dda0a8dede items=e3bfd32fa4af2b8d
+page/en/Settings(Help)/button-0-failed note=10f0b328682bee1b items=2e0f40d69e3de4a6
+page/en/Settings(Help)/button-0-done note=a2d56465da4777cc items=40967061f849509d
+page/en/Settings(Help)/error/bottom-waiting note=202fcfc9d47e911a items=d968ffa90cc5522e
+page/en/Settings(Help)/error/bottom-done note=a158e8881c27e3b9 items=1d93596fc7a805e6
+page/en/Settings(Help)/error/bottom-failed note=09bc0ff41439ab17 items=b0dba0ff846e5306
+page/en/Settings(Help)/error/bottom-info note=ecbe97dda0a8dede items=b43226f49d5cdb61
+page/en/Settings(Help)/error/button-0-failed note=10f0b328682bee1b items=33d249e1a6112dc3
+page/en/Settings(Help)/error/button-0-done note=a2d56465da4777cc items=8d0e84b18e6e5eb8
 page/en/Profiles/bottom-waiting note=202fcfc9d47e911a items=f8f476f4de5022cd
 page/en/Profiles/bottom-done note=a158e8881c27e3b9 items=4f91aa58013d40a7
 page/en/Profiles/bottom-failed note=09bc0ff41439ab17 items=7a505fdbc578ddfb
@@ -1796,18 +1796,18 @@ page/qps/Settings(Paired)/error/bottom-failed note=b6a19686e9feef24 items=d6bed1
 page/qps/Settings(Paired)/error/bottom-info note=05db56dffa86d2f9 items=8338521556819845
 page/qps/Settings(Paired)/error/button-0-failed note=b94b1e7558e98eeb items=524d43688c6cc301
 page/qps/Settings(Paired)/error/button-0-done note=0bead6bcc23109aa items=be1e33fabba59518
-page/qps/Settings(Help)/bottom-waiting note=396ed08d7d57e34f items=315e2e1baa98cf29
-page/qps/Settings(Help)/bottom-done note=d2dd48480a1cbc52 items=7f92159fdf461a37
-page/qps/Settings(Help)/bottom-failed note=f480b5a19a4f4145 items=4963abc136ea39e7
-page/qps/Settings(Help)/bottom-info note=05db56dffa86d2f9 items=1a5d17a6706f0da3
-page/qps/Settings(Help)/button-0-failed note=24693eebafc72ed9 items=a6baa0ee3aa86752
-page/qps/Settings(Help)/button-0-done note=38d7d5dc25d6c957 items=0694e21c055f4749
-page/qps/Settings(Help)/error/bottom-waiting note=396ed08d7d57e34f items=4f7b999e001da09d
-page/qps/Settings(Help)/error/bottom-done note=5a2b4b9d91649a3b items=94da99457e018c64
-page/qps/Settings(Help)/error/bottom-failed note=b6a19686e9feef24 items=4862d94fcb8c119a
-page/qps/Settings(Help)/error/bottom-info note=05db56dffa86d2f9 items=58608896caf50dd2
-page/qps/Settings(Help)/error/button-0-failed note=24693eebafc72ed9 items=b273bdcc3e47324e
-page/qps/Settings(Help)/error/button-0-done note=38d7d5dc25d6c957 items=0c8e60715835203d
+page/qps/Settings(Help)/bottom-waiting note=396ed08d7d57e34f items=270a72546810b30e
+page/qps/Settings(Help)/bottom-done note=d2dd48480a1cbc52 items=bf76e67b67195990
+page/qps/Settings(Help)/bottom-failed note=f480b5a19a4f4145 items=989299de5db201e8
+page/qps/Settings(Help)/bottom-info note=05db56dffa86d2f9 items=d32b130bfdb62846
+page/qps/Settings(Help)/button-0-failed note=24693eebafc72ed9 items=12e556bad1fc7f27
+page/qps/Settings(Help)/button-0-done note=38d7d5dc25d6c957 items=35eb7ecf2cd13972
+page/qps/Settings(Help)/error/bottom-waiting note=396ed08d7d57e34f items=abcb34c89a4af59f
+page/qps/Settings(Help)/error/bottom-done note=5a2b4b9d91649a3b items=a2991a4b4d234c67
+page/qps/Settings(Help)/error/bottom-failed note=b6a19686e9feef24 items=d4b993700dcf94cb
+page/qps/Settings(Help)/error/bottom-info note=05db56dffa86d2f9 items=9ef3d7fe4c5d6ad9
+page/qps/Settings(Help)/error/button-0-failed note=24693eebafc72ed9 items=be4ffd66ef87b7bf
+page/qps/Settings(Help)/error/button-0-done note=38d7d5dc25d6c957 items=c82cf18221092b35
 page/qps/Profiles/bottom-waiting note=396ed08d7d57e34f items=8b8400b92d8ba666
 page/qps/Profiles/bottom-done note=d2dd48480a1cbc52 items=1a2ca5ac1135f92f
 page/qps/Profiles/bottom-failed note=568c8602a11c70c6 items=9bdce34b8ab54e05
@@ -2000,8 +2000,8 @@ pointing/uk/Settings(Paired) pointed=1b08905302fd4423 hits=540611dc5d34cb54
 pointing/uk/Settings(Paired)/asking pointed=4dc85b19d85590db hits=540611dc5d34cb54
 pointing/uk/Settings(Paired)/five-paired pointed=85f6434982af50c1 hits=4939e89a1beea3a0
 pointing/uk/Settings(Paired)/six-monitors hits=540611dc5d34cb54
-pointing/uk/Settings(Help) pointed=41b000feb9215db6 hits=c0b529b04b05f537
-pointing/uk/Settings(Help)/asking pointed=0fab697759feaba3 hits=c0b529b04b05f537
+pointing/uk/Settings(Help) pointed=4d2a5085841032d3 hits=c0b529b04b05f537
+pointing/uk/Settings(Help)/asking pointed=5bab021013d98407 hits=c0b529b04b05f537
 pointing/uk/Settings(Help)/five-paired hits=c0b529b04b05f537
 pointing/uk/Settings(Help)/six-monitors hits=c0b529b04b05f537
 pointing/uk/Profiles pointed=1d53fb16876eb577 hits=de7f64aef3f7601d
@@ -2062,10 +2062,10 @@ pointing/en/Settings(Paired) pointed=0932fdd8aeb4c360 hits=540611dc5d34cb54
 pointing/en/Settings(Paired)/asking hits=540611dc5d34cb54
 pointing/en/Settings(Paired)/five-paired hits=4939e89a1beea3a0
 pointing/en/Settings(Paired)/six-monitors hits=540611dc5d34cb54
-pointing/en/Settings(Help) pointed=2f74a91882fc82ae hits=937bf0ae1d09913f
-pointing/en/Settings(Help)/asking hits=937bf0ae1d09913f
-pointing/en/Settings(Help)/five-paired hits=937bf0ae1d09913f
-pointing/en/Settings(Help)/six-monitors hits=937bf0ae1d09913f
+pointing/en/Settings(Help) pointed=518721d491986628 hits=c0b529b04b05f537
+pointing/en/Settings(Help)/asking hits=c0b529b04b05f537
+pointing/en/Settings(Help)/five-paired hits=c0b529b04b05f537
+pointing/en/Settings(Help)/six-monitors hits=c0b529b04b05f537
 pointing/en/Profiles pointed=15f3977bc725fe3b hits=de7f64aef3f7601d
 pointing/en/Profiles/asking hits=c5d1503f7d0b32d4
 pointing/en/Profiles/five-paired hits=c5d1503f7d0b32d4

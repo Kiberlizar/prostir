@@ -72,9 +72,6 @@ pub struct Stage {
     /// What the hands could do beyond the input before step 8.
     pub modes: Modes,
     pub pieces: Vec<Piece>,
-    /// The keyboard window (a piece) is not shown: it stays where it was put, but is
-    /// no place for the hands to rest.
-    pub keyboard_hidden: bool,
     /// The numbers played with (the recording's).
     feel: Feel,
     wrist: Option<Placement>,
@@ -105,7 +102,6 @@ impl Stage {
             left_handed: false,
             modes: Modes::default(),
             pieces,
-            keyboard_hidden: false,
             feel: Feel::DEFAULT,
             wrist: None,
             held: Vec::new(),
@@ -384,10 +380,6 @@ impl Scene for Stage {
             Thing::Menu => Some(self.menu),
             _ => self.piece(thing).map(|p| p.place),
         }
-    }
-    fn keyboard_window(&self) -> Option<Placement> {
-        self.place(Thing::Keyboard)
-            .filter(|_| !self.keyboard_hidden)
     }
     fn holds(&self, thing: Thing) -> bool {
         self.held.contains(&thing)

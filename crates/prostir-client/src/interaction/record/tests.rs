@@ -575,6 +575,15 @@ fn palm_down(palm: Vec3, left: bool) -> Joints {
     j
 }
 
+/// Hand `h` (`left` or the right) at `palm` standing on its edge (the palm sideways,
+/// the index knuckle above the little one), fingers forward, as it points.
+fn palm_sideways(palm: Vec3, _left: bool) -> Joints {
+    let mut j = pose(palm, Pose::Open);
+    j[7].0 = palm + Vec3::new(0.0, 0.03, -0.03);
+    j[22].0 = palm + Vec3::new(0.0, -0.03, -0.03);
+    j
+}
+
 /// Where the palms are on the stage's keyboard (its window lies at 0.75 m).
 const ON_KEYS: [Vec3; 2] = [Vec3::new(-0.12, 0.85, -0.42), Vec3::new(0.08, 0.85, -0.42)];
 
@@ -582,11 +591,16 @@ const ON_KEYS: [Vec3; 2] = [Vec3::new(-0.12, 0.85, -0.42), Vec3::new(0.08, 0.85,
 /// monitor 1 wandering a little, the right one pinching every `pinch` frames (0:
 /// as it is).
 fn typing(s: &mut Script, palms: [Vec3; 2], n: u32, pinch: u32) {
+    typing_as(s, palms, n, pinch, palm_down);
+}
+
+/// [`typing`] with the hands held as `hold` says (at the palm, `left`).
+fn typing_as(s: &mut Script, palms: [Vec3; 2], n: u32, pinch: u32, hold: fn(Vec3, bool) -> Joints) {
     for i in 0..n {
         let k = i as f32 * 0.4;
         for (h, at) in palms.into_iter().enumerate() {
             let palm = at + Vec3::new(0.01 * k.sin(), 0.0, 0.01 * k.cos());
-            s.hand(h, true).joints(h, Some(&palm_down(palm, h == 0)));
+            s.hand(h, true).joints(h, Some(&hold(palm, h == 0)));
             let aim = monitor(1) + Vec3::new(0.05 * k.sin(), 0.03 * k.cos(), 0.0);
             s.ray_from(h, palm, aim);
         }
@@ -627,10 +641,18 @@ fn monitor_scripts(out: &mut Vec<(&'static str, Script)>) {
         s.monitors(Take::Hold);
         typing(s, ON_KEYS, 120, 30);
     });
-    // The same hand raised, palm still down: it points, and the mouse goes.
+    // The same hand raised and turned on its edge (the palm sideways): it points,
+    // and the mouse goes.
     add("monitors-raised-hand-points", &|s| {
         s.monitors(Take::Hold);
-        typing(s, [ON_KEYS[0], ON_KEYS[1] + Vec3::Y * 0.45], 20, 30);
+        let hold = |p, left| {
+            if left {
+                palm_down(p, left)
+            } else {
+                palm_sideways(p, left)
+            }
+        };
+        typing_as(s, [ON_KEYS[0], ON_KEYS[1] + Vec3::Y * 0.45], 20, 30, hold);
     });
     // Typing, a pinch held: no monitor is taken (nor clicked).
     add("monitors-typing-pinch-held", &|s| {
@@ -641,7 +663,7 @@ fn monitor_scripts(out: &mut Vec<(&'static str, Script)>) {
         s.select(1, 0.0).frames(5);
     });
     // Typing on a keyboard the headset tracks, away from where its window was put:
-    // the hands rest on that one.
+    // the hands rest there as anywhere, lying palm down.
     add("monitors-typing-on-a-tracked-keyboard", &|s| {
         s.monitors(Take::Hold);
         s.input.keyboard = Some(crate::keyboard::Seen {
@@ -1242,61 +1264,110 @@ fn a_hand_that_touched_keeps_the_pointer_while_near() {
     );
 }
 
-/// A hand typing (palm down on the keyboard) rests: its ray moves no mouse, and it is
-/// drawn short and faded, so it does not look like a pointer. Raised to point, the
-/// ray is whole again; with step 8's modes off it never rests.
+/// Where a lying hand is put to rest in the tests: on the keyboard, beside it as on a
+/// mouse, held up 30 cm below the eyes, at the eyes, above the head.
+const LYING: [Vec3; 5] = [
+    ON_KEYS[1],
+    Vec3::new(0.35, 0.8, -0.4),
+    Vec3::new(0.1, 1.3, -0.4),
+    Vec3::new(0.1, 1.6, -0.5),
+    Vec3::new(0.1, 2.0, -0.3),
+];
+
+/// A hand lying palm down rests wherever it is, with the keyboard window shown or not:
+/// its ray (pointing at monitor 1, pinching now and then) moves no mouse, clicks
+/// nothing and is not drawn.
 #[test]
-fn a_resting_hand_shows_its_ray_faded() {
-    let mut s = Script::new();
-    s.monitors(Take::Hold);
-    typing(&mut s, ON_KEYS, 20, 0);
-    let typed = s.frames.len();
-    typing(&mut s, [ON_KEYS[0], ON_KEYS[1] + Vec3::Y * 0.45], 20, 0);
-    let seen = watch(&s, |h| (h.ray_rests(1), h.ray(1).map(|(_, l)| l)));
-    for (i, &(rests, length)) in seen.iter().enumerate() {
-        let typing = i < typed;
-        assert_eq!(rests, typing, "frame {i}");
-        let length = length.expect("a ray");
-        if typing {
-            assert!(length <= 0.25, "frame {i}: {length}");
-        } else {
-            assert!(length > 1.0, "frame {i}: {length}");
+fn a_lying_hand_rests_anywhere() {
+    for at in LYING {
+        let mut s = Script::new();
+        s.monitors(Take::Hold);
+        typing(&mut s, [ON_KEYS[0], at], 90, 30);
+        let rays = watch(&s, |h| h.ray(1).is_some());
+        assert!(rays.iter().all(|&r| !r), "{at}: a ray drawn");
+        for shown in [true, false] {
+            let journal = play_with(&s, |i, _, stage| {
+                if i == 0 && !shown {
+                    stage.pieces.retain(|p| p.thing != Thing::Keyboard);
+                }
+            });
+            assert!(journal.is_empty(), "{at}, window {shown}: {journal:#?}");
         }
     }
-    s.modes = Modes::default();
-    assert!(
-        watch(&s, |h| h.ray_rests(1)).iter().all(|&r| !r),
-        "modes off"
-    );
 }
 
-/// The keyboard window raised to a standing desk, just below the hands (palms 30 cm
-/// below the eyes, too high to rest by that alone): over it the hands rest; with the
-/// window turned off (its place kept) they point, and the mouse goes.
+/// A lying hand pointing at the menu and pinching presses nothing on it either.
 #[test]
-fn the_rest_over_the_keyboard_window_is_only_where_it_shows() {
-    let palms = ON_KEYS.map(|p| Vec3::new(p.x, HEAD.y - 0.3, p.z));
+fn a_lying_hand_presses_no_menu() {
+    let palm = Vec3::new(0.1, 1.3, -0.4);
     let mut s = Script::new();
     s.monitors(Take::Hold);
-    typing(&mut s, palms, 30, 0);
-    let play = |shown: bool| {
-        play_with(&s, |i, _, stage| {
-            if i == 0 {
-                let k = stage
-                    .pieces
-                    .iter_mut()
-                    .find(|p| p.thing == Thing::Keyboard)
-                    .expect("the keyboard window");
-                k.place.position.y = HEAD.y - 0.4;
-                stage.keyboard_hidden = !shown;
-            }
-        })
-    };
-    let moved = |journal: &[String]| journal.iter().any(|l| l.contains("mouse"));
-    let over = play(true);
-    assert!(!moved(&over), "{over:#?}");
-    let none = play(false);
-    assert!(moved(&none), "{none:#?}");
+    s.hand(1, true).joints(1, Some(&palm_down(palm, false)));
+    s.ray_from(1, palm, menu_button()).frames(5);
+    s.select(1, 1.0).frames(5).select(1, 0.0).frames(5);
+    let journal = play_with(&s, |_, _, _| {});
+    assert!(journal.is_empty(), "{journal:#?}");
+}
+
+/// A hand standing on its edge (the palm sideways) points wherever it is, on the
+/// keyboard window as well: the mouse goes (beside the keyboard onto the monitor within
+/// reach, in the way), and its ray is drawn to it.
+#[test]
+fn a_standing_hand_points_anywhere() {
+    for at in LYING {
+        let mut s = Script::new();
+        s.monitors(Take::Hold);
+        typing_as(&mut s, [ON_KEYS[0], at], 20, 0, palm_sideways);
+        let journal = play_with(&s, |_, _, _| {});
+        assert!(
+            journal.iter().any(|l| l.contains("mouse display")),
+            "{at}: {journal:#?}"
+        );
+        let rays = watch(&s, |h| h.ray(1).is_some());
+        assert!(rays.iter().all(|&r| r), "{at}: {rays:?}");
+    }
+}
+
+/// A hand dragging on a monitor that lies down, the pinch still held: the button goes
+/// up there and then, and the pointer moves no further. A pinch not yet down when the
+/// hand lies down clicks nothing.
+#[test]
+fn a_drag_ends_when_the_hand_lies_down() {
+    let palm = Vec3::new(0.1, 1.3, -0.3);
+    let mut s = Script::new();
+    s.monitors(Take::Hold);
+    s.hand(1, true).joints(1, Some(&palm_sideways(palm, false)));
+    s.ray_from(1, palm, monitor(1))
+        .frames(3)
+        .select(1, 1.0)
+        .frames(3)
+        .turn(1, 10, 0.5);
+    let lay = s.t;
+    s.joints(1, Some(&palm_down(palm, false))).turn(1, 10, 0.5);
+    s.select(1, 0.0).frames(5);
+    let journal = play_with(&s, |_, _, _| {});
+    let text = journal.join("\n");
+    assert!(text.contains("left down display 1"), "{text}");
+    let up = journal
+        .iter()
+        .position(|l| l.contains("left up"))
+        .expect("let go");
+    let after = from_time(&journal, lay);
+    assert_eq!(after.len(), 1, "{text}");
+    assert_eq!(after[0], &journal[up], "{text}");
+
+    // Pressed, not yet down (the pointer frozen), then lying down: no click.
+    let mut s = Script::new();
+    s.monitors(Take::Hold);
+    s.hand(1, true).joints(1, Some(&palm_sideways(palm, false)));
+    s.ray_from(1, palm, monitor(1))
+        .frames(3)
+        .select(1, 1.0)
+        .frames(3);
+    s.joints(1, Some(&palm_down(palm, false))).frames(5);
+    s.select(1, 0.0).frames(5);
+    let journal = play_with(&s, |_, _, _| {});
+    assert!(journal.iter().all(|l| !l.contains("left")), "{journal:#?}");
 }
 
 /// A pinch dragging from monitor 1 across to monitor 2 of the same PC: the pointer
