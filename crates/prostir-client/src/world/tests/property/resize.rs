@@ -955,6 +955,21 @@ struct Went {
     jump: (u32, f32),
 }
 
+/// Display `id`, just taken at `from`, as the hand first moves it (see `layout::grab`):
+/// facing the eye, upright, as any move (the others make no room for it). One that hangs
+/// tilted (lying down, or one of the PC's own) turns so before it is resized; where it
+/// stands then.
+fn face_the_eye(desk: &mut Trial, id: u32, from: &Placement) -> Placement {
+    let eye = desk.sim.head.0;
+    let p = Placement {
+        rotation: layout::facing(from.position, eye),
+        ..*from
+    };
+    let sim = &mut desk.sim;
+    sim.world.drag(&sim.s, Thing::Display(k(id)), p, eye);
+    sim.place(k(id))
+}
+
 /// The displays but the one resized `trip` says: whether they are back where they stood
 /// once it is as large as it was again, and how far one jumps in a frame meanwhile.
 fn come_home(trip: &Trip) -> Option<Went> {
@@ -963,6 +978,7 @@ fn come_home(trip: &Trip) -> Option<Went> {
     let id = all[trip.which % all.len()].0;
     let thing = Thing::Display(k(id));
     let from = desk.sim.world.hold(thing, &desk.sim.s)?;
+    let from = face_the_eye(&mut desk, id, &from);
     let eye = desk.sim.head.0;
     let steps = trip.steps;
     let up = (0..=steps).map(|i| i as f32 / steps as f32);
