@@ -252,18 +252,25 @@ impl Worker {
                     });
                 }
                 OutputHealth::Paused { .. } => {}
-                _ if slot.paused => {
-                    info!("{} sends pictures again", slot.name);
-                    slot.paused = false;
-                    if std::mem::take(&mut slot.broke_paused) && slot.encoder.is_some() {
+                health => {
+                    if slot.paused {
+                        info!("{} sends pictures again", slot.name);
+                        slot.paused = false;
+                        told.push(Done::Paused {
+                            id: *id,
+                            pause: None,
+                        });
+                    }
+                    // Also where the pause was over before it was told: the output
+                    // came back within the look that heard its stream break (GNOME
+                    // streams a display again as it is asked).
+                    if health != OutputHealth::Closed
+                        && std::mem::take(&mut slot.broke_paused)
+                        && slot.encoder.is_some()
+                    {
                         again.push(*id);
                     }
-                    told.push(Done::Paused {
-                        id: *id,
-                        pause: None,
-                    });
                 }
-                _ => {}
             }
         }
         for id in again {

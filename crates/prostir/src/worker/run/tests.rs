@@ -731,6 +731,73 @@ fn a_stream_broken_while_paused_starts_over_once_back() {
     );
 }
 
+/// A stream that breaks while its output is paused, the output back already when the
+/// pauses are looked at (in the same look: GNOME streams a display again as it is
+/// asked), still starts over, though its pause was never told.
+#[test]
+fn a_stream_broken_while_paused_starts_over_when_back_within_the_look() {
+    gstreamer::init().unwrap();
+    if gstreamer::ElementFactory::find("x264enc").is_none() {
+        eprintln!("skipped: no x264enc");
+        return;
+    }
+    let paused = Arc::new(AtomicBool::new(false));
+    let stub = Stub {
+        caps: DesktopCaps {
+            name: "stub",
+            virtual_monitors: Ok(AddModel::OneByOne),
+            has_primary: false,
+            origin_is_primary: false,
+            scales: Scales::Any { min: 50, max: 400 },
+            scales_in_place: false,
+            refresh: vec![60],
+            screenshot_one_output: true,
+            injects: crate::platform::Injects::NONE,
+            cleans_up_after_crash: true,
+        },
+        calls: Calls::default(),
+        gate: Arc::new((Mutex::new(false), Condvar::new())),
+        outputs: Arc::default(),
+        scale: DeskScale::default(),
+        refuse: Arc::default(),
+        refuse_scales: Arc::default(),
+        paused: paused.clone(),
+        not_yet: Arc::default(),
+    };
+    let (events, received) = crate::events::channel();
+    let router = Arc::new(Router::new());
+    let shared = Shared {
+        inbox: Arc::default(),
+        steps: Arc::default(),
+        router: router.clone(),
+        events,
+        generation: 1,
+    };
+    let mut worker = Worker::with(shared, Box::new(stub), GpuDevices::default());
+    let mut streamed = wanted(&[(1, 1, 640)]);
+    for (_, s) in &mut streamed.screens {
+        s.stream = true;
+    }
+    worker.take(streamed);
+    let id = ScreenId::saved(1);
+    worker.make(id);
+    worker.start(id, None);
+    let started = || {
+        received
+            .try_iter()
+            .filter(|e| matches!(e, Event::Desk(_, Done::Started { .. })))
+            .count()
+    };
+    assert_eq!(started(), 1);
+    paused.store(true, Ordering::Relaxed);
+    router.broke(id, true);
+    worker.check_closed();
+    paused.store(false, Ordering::Relaxed);
+    worker.check_paused();
+    assert_eq!(started(), 1, "started over");
+    assert!(worker.slots[&id].output.is_some(), "not made anew");
+}
+
 /// A window panel asked for is tried once, however long the state asks for it, and
 /// its answer comes once (here: the stub desktop has no windows).
 #[test]
