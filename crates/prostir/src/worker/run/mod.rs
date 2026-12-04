@@ -251,6 +251,15 @@ impl Slot {
         self.output.as_ref().map(|o| o.key())
     }
 
+    /// Lets its output go (its encoder stopped already): a pause and a stream broken
+    /// meanwhile end with it. Whether it was paused, which the control loop is to hear
+    /// is over (made again, the screen must not show it paused).
+    fn let_go_output(&mut self) -> bool {
+        drop(self.output.take());
+        self.broke_paused = false;
+        std::mem::take(&mut self.paused)
+    }
+
     fn is_physical(&self) -> bool {
         matches!(self.made, Made::Physical { .. })
     }

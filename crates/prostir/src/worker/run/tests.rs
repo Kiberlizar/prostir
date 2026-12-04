@@ -28,6 +28,8 @@ struct Stub {
     refuse_scales: Arc<AtomicBool>,
     /// Every output it made says it is paused while set (the lock screen).
     paused: Arc<AtomicBool>,
+    /// Every output it made says the desktop closed it while set.
+    closed: Arc<AtomicBool>,
     /// Making a monitor is not yet possible this many times more (see [`NotYet`]).
     not_yet: Arc<AtomicU32>,
 }
@@ -40,6 +42,7 @@ struct StubOutput {
     outputs: Arc<Mutex<Outputs>>,
     scale: DeskScale,
     paused: Arc<AtomicBool>,
+    closed: Arc<AtomicBool>,
 }
 
 impl Drop for StubOutput {
@@ -66,6 +69,9 @@ impl Output for StubOutput {
             .push(format!("scale taken {percent}"));
     }
     fn health(&self) -> OutputHealth {
+        if self.closed.load(Ordering::Relaxed) {
+            return OutputHealth::Closed;
+        }
         if self.paused.load(Ordering::Relaxed) {
             OutputHealth::Paused {
                 error: ErrorCode::LOCKED,
@@ -143,6 +149,7 @@ impl Desktop for Stub {
             outputs: self.outputs.clone(),
             scale: self.scale.clone(),
             paused: self.paused.clone(),
+            closed: self.closed.clone(),
         }))
     }
     fn show(&mut self, key: &OutputKey) -> Result<Box<dyn Output>> {
@@ -254,6 +261,7 @@ fn the_newest_wanted_state_wins_and_the_desktop_is_placed_once() {
         refuse: Arc::default(),
         refuse_scales: Arc::default(),
         paused: Arc::default(),
+        closed: Arc::default(),
         not_yet: Arc::default(),
     };
     let (events, received) = crate::events::channel();
@@ -400,6 +408,7 @@ fn a_monitor_that_cannot_be_made_again_ends_its_stream() {
         refuse: refuse.clone(),
         refuse_scales: Arc::default(),
         paused: Arc::default(),
+        closed: Arc::default(),
         not_yet: Arc::default(),
     };
     let (events, _received) = crate::events::channel();
@@ -472,6 +481,7 @@ struct Harness {
     scale: DeskScale,
     refuse_scales: Arc<AtomicBool>,
     paused: Arc<AtomicBool>,
+    closed: Arc<AtomicBool>,
     not_yet: Arc<AtomicU32>,
     router: Arc<Router>,
     /// What the worker told of pauses, in order: the screen, and whether it paused.
@@ -495,6 +505,7 @@ impl Harness {
         let refuse_scales = Arc::new(AtomicBool::new(false));
         let paused = Arc::new(AtomicBool::new(false));
         let not_yet = Arc::new(AtomicU32::new(0));
+        let closed = Arc::new(AtomicBool::new(false));
         let stub = Stub {
             caps: DesktopCaps {
                 name: "stub",
@@ -515,6 +526,7 @@ impl Harness {
             refuse: Arc::default(),
             refuse_scales: refuse_scales.clone(),
             paused: paused.clone(),
+            closed: closed.clone(),
             not_yet: not_yet.clone(),
         };
         let (events, received) = crate::events::channel();
@@ -534,6 +546,7 @@ impl Harness {
             scale,
             refuse_scales,
             paused,
+            closed,
             not_yet,
             router,
             pauses: Mutex::default(),
@@ -688,6 +701,23 @@ fn a_monitor_not_made_yet_is_made_a_moment_later() {
     assert_eq!(tries, 3, "{calls:?}");
 }
 
+/// A paused output the desktop then closes is let go: the control loop hears that its
+/// pause is over (else the monitor made again would be listed paused until it pauses
+/// and comes back once more).
+#[test]
+fn a_paused_output_closed_is_told_not_paused() {
+    let harness = Harness::start();
+    harness.settle(wanted(&[(1, 1, 640)]));
+    let id = ScreenId::saved(1);
+    harness.paused.store(true, Ordering::Relaxed);
+    harness.tick();
+    harness.paused.store(false, Ordering::Relaxed);
+    harness.closed.store(true, Ordering::Relaxed);
+    harness.tick();
+    assert_eq!(*harness.pauses.lock().unwrap(), [(id, true), (id, false)]);
+    harness.end();
+}
+
 /// A stream that breaks while its output is paused (GNOME's lock screen took its
 /// source) starts over once the output is back: a new encoder on the same output, not
 /// made anew; while paused, nothing.
@@ -762,6 +792,7 @@ fn a_stream_broken_while_paused_starts_over_when_back_within_the_look() {
         refuse: Arc::default(),
         refuse_scales: Arc::default(),
         paused: paused.clone(),
+        closed: Arc::default(),
         not_yet: Arc::default(),
     };
     let (events, received) = crate::events::channel();

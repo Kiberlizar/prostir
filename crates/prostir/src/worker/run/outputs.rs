@@ -124,6 +124,7 @@ impl Worker {
     /// again with each try. A failure at an attempt already said failed is said once.
     pub(super) fn failed(&mut self, id: ScreenId, attempt: u32, e: &anyhow::Error) {
         let mut told = false;
+        let mut unpaused = false;
         if let Some(slot) = self.slots.get_mut(&id) {
             if let Some(output) = slot.output.as_mut() {
                 output.detach();
@@ -136,18 +137,24 @@ impl Worker {
             );
             slot.started_for = None;
             if slot.is_physical() {
-                slot.output = None;
+                unpaused = slot.let_go_output();
                 slot.rest_until = Some(Instant::now() + PHYSICAL_REST);
             } else {
                 told = slot.failed == Some(attempt);
                 slot.failed = Some(attempt);
-                let had_output = output_at_fault(e) && slot.output.take().is_some();
+                let had_output = output_at_fault(e) && slot.output.is_some();
+                if had_output {
+                    unpaused = slot.let_go_output();
+                }
                 self.shared.router.remove_stream(id);
                 if had_output {
                     self.layout_due = true;
                     self.done(Done::Lost { id });
                 }
             }
+        }
+        if unpaused {
+            self.done(Done::Paused { id, pause: None });
         }
         if !told {
             self.say_failed(id, attempt, e);
@@ -388,10 +395,13 @@ impl Worker {
                 &self.behind,
             );
             slot.started_for = None;
-            drop(slot.output.take());
+            let unpaused = slot.let_go_output();
             slot.rest_until = Some(Instant::now() + PHYSICAL_REST);
             self.shared.router.remove_stream(id);
             self.layout_due = true;
+            if unpaused {
+                self.done(Done::Paused { id, pause: None });
+            }
             self.done(Done::Lost { id });
         }
     }
