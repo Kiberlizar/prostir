@@ -75,13 +75,15 @@ impl Output for StubOutput {
             OutputHealth::Live
         }
     }
+    /// A test picture, which x264 encodes where a test starts an encoder.
     fn source(&self) -> FrameSource {
         FrameSource {
             input: Input {
-                source: String::new(),
+                source: "videotestsrc is-live=true ! video/x-raw,width=64,height=32,framerate=30/1"
+                    .into(),
                 label: self.key.to_string(),
                 frame_rate: None,
-                live: false,
+                live: true,
             },
             origin: Origin::Monitor,
             memory: Memory::System,
@@ -89,6 +91,10 @@ impl Output for StubOutput {
         }
     }
     fn attach(&mut self, _encoder: &Encoder) -> Result<()> {
+        self.calls
+            .lock()
+            .unwrap()
+            .push(format!("attach {}", self.key));
         Ok(())
     }
     fn detach(&mut self) {}
@@ -470,6 +476,8 @@ struct Harness {
     router: Arc<Router>,
     /// What the worker told of pauses, in order: the screen, and whether it paused.
     pauses: Mutex<Vec<(ScreenId, bool)>>,
+    /// The screens whose encoder it said started, in order.
+    started: Mutex<Vec<ScreenId>>,
     inbox: Arc<Inbox<Wanted, Job>>,
     received: std::sync::mpsc::Receiver<Event>,
     thread: std::thread::JoinHandle<()>,
@@ -529,6 +537,7 @@ impl Harness {
             not_yet,
             router,
             pauses: Mutex::default(),
+            started: Mutex::default(),
             inbox,
             received,
             thread,
@@ -557,6 +566,7 @@ impl Harness {
                 Event::Desk(_, Done::Paused { id, pause }) => {
                     self.pauses.lock().unwrap().push((id, pause.is_some()));
                 }
+                Event::Desk(_, Done::Started { id, .. }) => self.started.lock().unwrap().push(id),
                 Event::Desk(_, Done::Settled(n)) if n >= upto => return jobs,
                 _ => {}
             }
@@ -676,6 +686,49 @@ fn a_monitor_not_made_yet_is_made_a_moment_later() {
     assert!(at >= Duration::from_millis(100), "{at:?}");
     let tries = calls.iter().filter(|c| *c == "make Prostir-1").count();
     assert_eq!(tries, 3, "{calls:?}");
+}
+
+/// A stream that breaks while its output is paused (GNOME's lock screen took its
+/// source) starts over once the output is back: a new encoder on the same output, not
+/// made anew; while paused, nothing.
+#[test]
+fn a_stream_broken_while_paused_starts_over_once_back() {
+    gstreamer::init().unwrap();
+    if gstreamer::ElementFactory::find("x264enc").is_none() {
+        eprintln!("skipped: no x264enc");
+        return;
+    }
+    let harness = Harness::start();
+    let mut streamed = wanted(&[(1, 1, 640)]);
+    for (_, s) in &mut streamed.screens {
+        s.stream = true;
+    }
+    harness.settle(streamed);
+    let id = ScreenId::saved(1);
+    assert_eq!(*harness.started.lock().unwrap(), [id]);
+    harness.paused.store(true, Ordering::Relaxed);
+    harness.router.broke(id, true);
+    harness.tick();
+    harness.tick();
+    assert_eq!(*harness.started.lock().unwrap(), [id], "not while paused");
+    harness.paused.store(false, Ordering::Relaxed);
+    harness.tick();
+    harness.tick();
+    assert_eq!(
+        *harness.started.lock().unwrap(),
+        [id, id],
+        "started over once"
+    );
+    assert_eq!(*harness.pauses.lock().unwrap(), [(id, true), (id, false)]);
+    let calls = harness.end();
+    let count = |what: &str| calls.iter().filter(|c| *c == what).count();
+    assert_eq!(count("make Prostir-1"), 1, "{calls:?}");
+    assert_eq!(count("attach Prostir-1"), 2, "{calls:?}");
+    assert_eq!(
+        count("remove Prostir-1"),
+        1,
+        "only as the worker ends: {calls:?}"
+    );
 }
 
 /// A window panel asked for is tried once, however long the state asks for it, and
