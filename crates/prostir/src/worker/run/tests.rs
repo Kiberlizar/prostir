@@ -7,6 +7,7 @@ use crate::platform::{
     AddModel, Cursor, DesktopCaps, FrameSource, Memory, Origin, Outputs, PhysicalDisplay, Pointer,
     Scales, Windows,
 };
+use std::sync::atomic::AtomicU32;
 use std::sync::{Condvar, Mutex};
 
 /// What the stub desktop was asked to do, in order.
@@ -27,6 +28,8 @@ struct Stub {
     refuse_scales: Arc<AtomicBool>,
     /// Every output it made says it is paused while set (the lock screen).
     paused: Arc<AtomicBool>,
+    /// Making a monitor is not yet possible this many times more (see [`NotYet`]).
+    not_yet: Arc<AtomicU32>,
 }
 
 type DeskScale = Arc<Mutex<Option<u16>>>;
@@ -107,6 +110,13 @@ impl Desktop for Stub {
         self.calls.lock().unwrap().push(format!("make {key}"));
         if self.refuse.load(Ordering::Relaxed) {
             bail!("the stub desktop makes no {key} now");
+        }
+        if self
+            .not_yet
+            .try_update(Ordering::Relaxed, Ordering::Relaxed, |n| n.checked_sub(1))
+            .is_ok()
+        {
+            return Err(anyhow!(NotYet(Duration::from_millis(50))).context("a moment"));
         }
         let (shut, ring) = &*self.gate;
         let _open = ring.wait_while(shut.lock().unwrap(), |shut| *shut);
@@ -238,6 +248,7 @@ fn the_newest_wanted_state_wins_and_the_desktop_is_placed_once() {
         refuse: Arc::default(),
         refuse_scales: Arc::default(),
         paused: Arc::default(),
+        not_yet: Arc::default(),
     };
     let (events, received) = crate::events::channel();
     let inbox: Arc<Inbox<Wanted, Job>> = Arc::default();
@@ -383,6 +394,7 @@ fn a_monitor_that_cannot_be_made_again_ends_its_stream() {
         refuse: refuse.clone(),
         refuse_scales: Arc::default(),
         paused: Arc::default(),
+        not_yet: Arc::default(),
     };
     let (events, _received) = crate::events::channel();
     let router = Arc::new(Router::new());
@@ -454,6 +466,7 @@ struct Harness {
     scale: DeskScale,
     refuse_scales: Arc<AtomicBool>,
     paused: Arc<AtomicBool>,
+    not_yet: Arc<AtomicU32>,
     router: Arc<Router>,
     /// What the worker told of pauses, in order: the screen, and whether it paused.
     pauses: Mutex<Vec<(ScreenId, bool)>>,
@@ -473,6 +486,7 @@ impl Harness {
         let scale = DeskScale::default();
         let refuse_scales = Arc::new(AtomicBool::new(false));
         let paused = Arc::new(AtomicBool::new(false));
+        let not_yet = Arc::new(AtomicU32::new(0));
         let stub = Stub {
             caps: DesktopCaps {
                 name: "stub",
@@ -493,6 +507,7 @@ impl Harness {
             refuse: Arc::default(),
             refuse_scales: refuse_scales.clone(),
             paused: paused.clone(),
+            not_yet: not_yet.clone(),
         };
         let (events, received) = crate::events::channel();
         let inbox: Arc<Inbox<Wanted, Job>> = Arc::default();
@@ -511,6 +526,7 @@ impl Harness {
             scale,
             refuse_scales,
             paused,
+            not_yet,
             router,
             pauses: Mutex::default(),
             inbox,
@@ -623,6 +639,43 @@ fn a_stream_broken_while_paused_waits_for_its_output() {
     let made = calls.iter().filter(|c| *c == "make Prostir-1").count();
     assert_eq!(made, 1, "{calls:?}");
     assert!(!calls.iter().any(|c| c == "remove Prostir-1"), "{calls:?}");
+}
+
+/// A monitor the desktop cannot make just now (GNOME telling a closing apart) is no
+/// failure: the worker goes on (its answer comes at once) and makes it as soon as the
+/// desktop can, by itself, with no tick nor new state.
+#[test]
+fn a_monitor_not_made_yet_is_made_a_moment_later() {
+    let harness = Harness::start();
+    harness.not_yet.store(2, Ordering::Relaxed);
+    let asked = Instant::now();
+    let upto = harness.inbox.want(wanted(&[(1, 1, 640)]));
+    let (mut settled, mut made, mut failed) = (None, None, false);
+    while made.is_none() {
+        match harness
+            .received
+            .recv_timeout(Duration::from_secs(5))
+            .unwrap()
+        {
+            Event::Desk(_, Done::Settled(n)) if n >= upto && settled.is_none() => {
+                settled = Some(asked.elapsed());
+            }
+            Event::Desk(_, Done::Made { id, .. }) => made = Some((id, asked.elapsed())),
+            Event::Desk(_, Done::Failed { .. }) => failed = true,
+            _ => {}
+        }
+    }
+    let calls = harness.end();
+    assert!(!failed, "{calls:?}");
+    let (id, at) = made.unwrap();
+    assert!(
+        settled.is_some_and(|t| t < at),
+        "answered before: {settled:?}, {at:?}"
+    );
+    assert_eq!(id, ScreenId::saved(1));
+    assert!(at >= Duration::from_millis(100), "{at:?}");
+    let tries = calls.iter().filter(|c| *c == "make Prostir-1").count();
+    assert_eq!(tries, 3, "{calls:?}");
 }
 
 /// A window panel asked for is tried once, however long the state asks for it, and

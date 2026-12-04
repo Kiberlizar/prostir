@@ -473,43 +473,66 @@ fn the_panels_stop_ends_it() {
     assert!(g.make(&spec(2, 1920, 1080, 100)).is_err());
 }
 
+/// Whether `e` says "not yet": asked again after a while (up to [`LOCK_WITHIN`]).
+fn not_yet(e: &anyhow::Error) -> bool {
+    e.downcast_ref::<NotYet>()
+        .is_some_and(|n| n.0 > Duration::ZERO && n.0 <= LOCK_WITHIN)
+}
+
 /// The panel's Stop: a monitor asked for while why the streams closed is not known
-/// yet waits until it is, then is refused as stopped; no session is started (it
-/// would not close with the others, and the Stop would look like each stream's end
-/// alone).
+/// yet is not made yet, at once (the core goes on with the other outputs, never
+/// waiting here); once that is known, it is refused as stopped. No session is started
+/// meanwhile (it would not close with the others, and the Stop would look like each
+/// stream's end alone).
 #[test]
-fn a_monitor_asked_for_during_the_stop_waits_and_is_refused() {
+fn a_monitor_asked_for_during_the_stop_is_not_made_yet_then_refused() {
     let mutter = FakeMutter::new();
     let mut g = gnome(&mutter);
     let out = g.make(&spec(1, 1920, 1080, 100)).unwrap();
     mutter.close_all();
     let asked = Instant::now();
-    let Err(refused) = g.make(&spec(2, 1920, 1080, 100)) else {
+    let Err(later) = g.make(&spec(2, 1920, 1080, 100)) else {
         panic!("made during the Stop");
     };
-    assert!(asked.elapsed() >= LOCK_WITHIN - LOOK_EVERY * 2);
-    assert!(format!("{refused:#}").contains("stopped"), "{refused:#}");
-    assert!(g.stopped_on_pc(), "told apart before answering");
-    assert!(g.show(&OutputKey::new("DP-1")).is_err());
+    assert!(asked.elapsed() < LOCK_WITHIN / 4, "{:?}", asked.elapsed());
+    assert!(not_yet(&later), "{later:#}");
+    let Err(later) = g.show(&OutputKey::new("DP-1")) else {
+        panic!("shown during the Stop");
+    };
+    assert!(not_yet(&later), "{later:#}");
     assert!(
         mutter.sessions.lock().unwrap().is_empty(),
         "no session started"
     );
+    mutter.events.age_closings();
+    let Err(refused) = g.make(&spec(2, 1920, 1080, 100)) else {
+        panic!("made after the Stop");
+    };
+    assert!(!not_yet(&refused));
+    assert!(format!("{refused:#}").contains("stopped"), "{refused:#}");
+    assert!(g.stopped_on_pc(), "told apart before answering");
+    assert!(g.show(&OutputKey::new("DP-1")).is_err());
+    assert!(mutter.sessions.lock().unwrap().is_empty());
     assert_eq!(out.health(), OutputHealth::Closed);
 }
 
-/// A shown display unplugged: a monitor asked for meanwhile waits until that is
-/// told apart from the panel's Stop, then is made (a short wait, no failure).
+/// A shown display unplugged: a monitor asked for meanwhile is not made yet, until
+/// that is told apart from the panel's Stop; then it is.
 #[test]
-fn a_monitor_asked_for_after_an_unplug_waits_and_is_made() {
+fn a_monitor_asked_for_after_an_unplug_is_made_a_moment_later() {
     let mutter = FakeMutter::new();
     let mut g = gnome(&mutter);
     let out = g.make(&spec(1, 1920, 1080, 100)).unwrap();
     let shown = g.show(&OutputKey::new("DP-1")).unwrap();
     mutter.unplug("DP-1");
     let asked = Instant::now();
+    let Err(later) = g.make(&spec(2, 1920, 1080, 100)) else {
+        panic!("made while a closing is told apart");
+    };
+    assert!(asked.elapsed() < LOCK_WITHIN / 4, "{:?}", asked.elapsed());
+    assert!(not_yet(&later), "{later:#}");
+    mutter.events.age_closings();
     let made = g.make(&spec(2, 1920, 1080, 100)).unwrap();
-    assert!(asked.elapsed() >= LOCK_WITHIN - LOOK_EVERY * 2);
     assert!(!g.stopped_on_pc());
     assert_eq!(shown.health(), OutputHealth::Closed);
     assert_eq!(out.health(), OutputHealth::Live);

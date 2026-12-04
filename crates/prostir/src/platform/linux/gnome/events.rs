@@ -281,12 +281,20 @@ impl Events {
     /// closed by the person's Stop, which would then look like each session's end
     /// alone. Closings of a lock that is over since are the lock's.
     pub fn deciding(&self) -> bool {
+        self.deciding_for().is_some()
+    }
+
+    /// How long [`Events::deciding`] lasts yet, if it does.
+    pub fn deciding_for(&self) -> Option<Duration> {
         let unlocked = *self.unlocked_at.lock().unwrap();
         self.closed
             .lock()
             .unwrap()
             .values()
-            .any(|at| at.elapsed() < LOCK_WITHIN && unlocked.is_none_or(|u| u < *at))
+            .filter(|at| unlocked.is_none_or(|u| u < **at))
+            .map(|at| LOCK_WITHIN.saturating_sub(at.elapsed()))
+            .filter(|left| !left.is_zero())
+            .max()
     }
 
     /// The sessions of ours Mutter closed, whose closing is not forgotten yet.

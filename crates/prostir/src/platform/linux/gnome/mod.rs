@@ -45,8 +45,8 @@ use crate::encoder::{Encoder, Pause};
 use crate::errors::UserError;
 use crate::platform::{
     AddModel, Cursor, CursorSink, CursorSource, DeskPlan, Desktop, DesktopCaps, FrameSource,
-    Geometry, GpuDevices, Injects, Memory, OpenInput, Origin, Output, OutputHealth, OutputKey,
-    Outputs, PhysicalDisplay, Pointer, Scales, VirtualSpec, Windows,
+    Geometry, GpuDevices, Injects, Memory, NotYet, OpenInput, Origin, Output, OutputHealth,
+    OutputKey, Outputs, PhysicalDisplay, Pointer, Scales, VirtualSpec, Windows,
 };
 use bus::{Cast, CursorMode, Mutter};
 use config::{Changes, Layout, Monitor, State};
@@ -187,21 +187,22 @@ impl Gnome {
     }
 
     /// Whether the person stopped Prostir's streams, or the screen is locked: no new
-    /// monitor then. Mutter closed a stream of ours a moment ago, why is first told
-    /// apart (up to [`LOCK_WITHIN`]): a session started meanwhile would turn the
-    /// person's Stop into each stream's end alone.
+    /// monitor then. Mutter closed a stream of ours a moment ago: not yet
+    /// ([`NotYet`], until why is told apart, up to [`LOCK_WITHIN`]), as a session
+    /// started meanwhile would turn the person's Stop into each stream's end alone.
+    /// Never waited for here: the core goes on with the other outputs meanwhile.
     fn refuse_new(&self) -> Result<()> {
         let events = self.mutter.events();
-        let until = Instant::now() + LOCK_WITHIN;
-        while events.deciding() && !events.locked() && Instant::now() < until {
-            std::thread::sleep(LOOK_EVERY);
-        }
         settle(&*self.mutter);
         if events.stopped() {
             bail!("the screen sharing was stopped on the PC");
         }
         if events.locked() {
             return Err(anyhow!("the PC's screen is locked").context(UserError::Locked));
+        }
+        if let Some(left) = events.deciding_for() {
+            return Err(anyhow!(NotYet(left.max(LOOK_EVERY)))
+                .context("Mutter closed a stream a moment ago; why is not known yet"));
         }
         Ok(())
     }

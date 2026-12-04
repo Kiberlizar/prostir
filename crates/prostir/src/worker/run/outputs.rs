@@ -102,6 +102,12 @@ impl Worker {
                 self.layout_due = true;
                 self.done(Done::Made { id, key });
             }
+            // The desktop makes it a moment later: asked again then, the others going
+            // on meanwhile; no failure.
+            Err(e) if let Some(NotYet(after)) = e.downcast_ref::<NotYet>().copied() => {
+                info!("{}: not made yet: {e:#}", w.name);
+                slot.rest_until = Some(Instant::now() + after);
+            }
             Err(e) => {
                 error!("{} cannot start: {e:#}", w.name);
                 self.failed(id, w.attempt, &e);

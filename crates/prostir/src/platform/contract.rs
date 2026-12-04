@@ -154,11 +154,12 @@ pub trait Desktop: Send {
         self.caps().scales.clone()
     }
 
-    /// A new virtual monitor. Dropping the output removes it from the desktop.
+    /// A new virtual monitor. Dropping the output removes it from the desktop. An
+    /// error with [`NotYet`] inside: asked again after it.
     fn make(&mut self, spec: &VirtualSpec) -> Result<Box<dyn Output>>;
 
     /// Streams display `key` of the PC as it is. Dropping the output stops the stream;
-    /// the display stays.
+    /// the display stays. An error with [`NotYet`] inside: asked again after it.
     fn show(&mut self, key: &OutputKey) -> Result<Box<dyn Output>>;
 
     /// Moves outputs where `plan` says, gives the monitors of [`DeskPlan::scales`]
@@ -458,6 +459,21 @@ impl std::fmt::Display for InputStopped {
 }
 
 impl std::error::Error for InputStopped {}
+
+/// The desktop makes or shows no output just now, but may in a moment (GNOME telling
+/// a closing of its streams apart): [`Desktop::make`] and [`Desktop::show`] fail with
+/// this inside instead of waiting, and the core asks again after it, as no failure,
+/// going on with the other outputs meanwhile.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct NotYet(pub std::time::Duration);
+
+impl std::fmt::Display for NotYet {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        write!(f, "not now; again in {} ms", self.0.as_millis())
+    }
+}
+
+impl std::error::Error for NotYet {}
 
 /// A point of the desktop for the mouse or a finger: `x`, `y` in logical pixels of the
 /// desktop (with their fractions), on output `output`, which is at `rect`; `desk` holds
