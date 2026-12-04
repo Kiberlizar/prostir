@@ -14,7 +14,7 @@
 //!
 //! What goes to the PC is a [`PcInput`] said to the scene; how it reaches the PC (and
 //! whether it may) is the model's. With the modes off nothing here acts and the hands
-//! are as before step 8.
+//! are as before step 8, but for the rest: a hand lying palm down rests either way.
 
 #![forbid(unsafe_code)]
 
@@ -392,18 +392,16 @@ impl Hands {
         }
     }
 
-    /// Whether each tracked hand rests (with step 8's modes on; see [`resting`]). One
-    /// that lies down ends what its ray pressed as nothing pressed: a button the PC
+    /// Whether each tracked hand rests (with step 8's modes on or off; see
+    /// [`resting`]). One that lies down ends what its ray pressed as nothing pressed: a button the PC
     /// holds down goes up where the pointer is, a pinch not yet down clicks nothing, a
     /// scroll ends without a right click. A fingertip's touch and what the hand
     /// carries go on.
     pub(super) fn rest(&mut self, now: Instant, input: &FrameInput, scene: &mut impl Scene) {
         let f = self.feel;
-        let monitors = self.m.modes.monitors;
         for h in 0..2 {
             let hand = &self.hands[h];
-            let resting = monitors
-                && input.hands[h].is_hand
+            let resting = input.hands[h].is_hand
                 && resting(hand.m.resting, input.joints[h].as_ref(), h == 1, &f);
             self.hands[h].m.resting = resting;
             if !resting {

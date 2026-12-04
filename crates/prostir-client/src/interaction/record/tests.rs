@@ -1296,17 +1296,41 @@ fn a_lying_hand_rests_anywhere() {
     }
 }
 
-/// A lying hand pointing at the menu and pinching presses nothing on it either.
+/// A lying hand pointing at the menu and pinching presses nothing on it either, and
+/// its ray is not drawn, with step 8's modes on or off ("Hands (trial)"). On its
+/// edge, the same pinch presses the menu.
 #[test]
 fn a_lying_hand_presses_no_menu() {
     let palm = Vec3::new(0.1, 1.3, -0.4);
-    let mut s = Script::new();
-    s.monitors(Take::Hold);
-    s.hand(1, true).joints(1, Some(&palm_down(palm, false)));
-    s.ray_from(1, palm, menu_button()).frames(5);
-    s.select(1, 1.0).frames(5).select(1, 0.0).frames(5);
-    let journal = play_with(&s, |_, _, _| {});
-    assert!(journal.is_empty(), "{journal:#?}");
+    for monitors in [true, false] {
+        for lying in [true, false] {
+            let mut s = Script::new();
+            if monitors {
+                s.monitors(Take::Hold);
+            }
+            let j = if lying {
+                palm_down(palm, false)
+            } else {
+                palm_sideways(palm, false)
+            };
+            s.hand(1, true).joints(1, Some(&j));
+            s.ray_from(1, palm, menu_button()).frames(5);
+            s.select(1, 1.0).frames(5).select(1, 0.0).frames(5);
+            let journal = play_with(&s, |_, _, _| {});
+            let rays = watch(&s, |h| h.ray(1).is_some());
+            let at = format!("modes {monitors}, lying {lying}");
+            if lying {
+                assert!(journal.is_empty(), "{at}: {journal:#?}");
+                assert!(rays.iter().all(|&r| !r), "{at}: a ray drawn");
+            } else {
+                assert!(
+                    journal.iter().any(|l| l.contains("press-menu")),
+                    "{at}: {journal:#?}"
+                );
+                assert!(rays.iter().all(|&r| r), "{at}: no ray");
+            }
+        }
+    }
 }
 
 /// A hand standing on its edge (the palm sideways) points wherever it is, on the
