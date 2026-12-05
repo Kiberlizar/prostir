@@ -386,9 +386,11 @@ fn all_together_on_the_largest_desk_takes_little_work() {
         cut.retain(|c| !before.contains(c));
         eprintln!("stacked {stacked}: the most in a frame: {most} pairs; x{grown}");
         assert_eq!(cut, [], "stacked {stacked}: x{grown}");
-        assert!(grown > 1.0, "stacked {stacked}: it grows");
+        assert!(grown > 1.0, "stacked {stacked}: it grows, x{grown}");
         if stacked {
-            assert!(most > 3 * STEP_WORK, "stacked: {most}: every pair near");
+            // Every pair near (those cutting at first remembered how deep after the
+            // first look, so the later frames look at fewer).
+            assert!(most > 2 * STEP_WORK, "stacked: {most}: every pair near");
         }
     }
 }
@@ -441,5 +443,164 @@ fn a_group_on_the_largest_desk_takes_little_work() {
     cut.retain(|c| !before.contains(c));
     eprintln!("the most in a frame: {most} pairs, {unbent} for the group's bows; x{grown}");
     assert_eq!(cut, [], "x{grown}");
-    assert_eq!(unbent, STEP_WORK, "the group's bows take all a step may");
+    // Most of a step's worth, never more (those cutting at first are remembered how
+    // deep after the first look).
+    assert!(
+        unbent > STEP_WORK / 2 && unbent <= STEP_WORK,
+        "the group's bows take {unbent}, a step may {STEP_WORK}"
+    );
+}
+
+/// 2026-12-05, CI (glibc 2.39, where `atan2f`, `asinf` and `acosf` round otherwise than
+/// glibc 2.43's): on a "Gentle" desk "All together" made smaller with both hands, the
+/// hand turning it. A turn of the hand left two of it, 1 and 4, in each other by a hair
+/// (0.09 mm past the slack) where they had touched; the next frame, which halved the
+/// way to a size a fifth smaller, took them 4.3 mm into each other: what cut as a step
+/// began was let cut however deep. Here the arrangement as it stood after that turn.
+#[test]
+fn all_together_made_smaller_cuts_no_deeper_than_it_did() {
+    let at = |x: f32, y: f32, z: f32, q: [f32; 4], width: f32| Placement {
+        position: Vec3::new(x, y, z),
+        rotation: Quat::from_array(q),
+        width,
+    };
+    let places = [
+        (
+            1,
+            at(
+                0.511_459_8,
+                -0.060_217_045,
+                -0.892_366_9,
+                [-0.009_344_851, -0.251_138_03, -0.076_122, 0.964_908_2],
+                0.690_725_15,
+            ),
+        ),
+        (
+            2,
+            at(
+                -0.818_04,
+                0.131_081_22,
+                -0.273_671_27,
+                [0.052_798_677, 0.584_877_9, -0.055_625_394, 0.807_487_4],
+                1.227_955_7,
+            ),
+        ),
+        (
+            3,
+            at(
+                0.700_286_75,
+                -0.109_331_24,
+                0.093_314_81,
+                [-0.050_522_16, -0.750_141_9, -0.057_700_913, 0.656_814_34],
+                1.650_065_5,
+            ),
+        ),
+        (
+            4,
+            at(
+                -0.097_356_08,
+                0.128_401_43,
+                -1.012_784_8,
+                [0.021_320_19, 0.063_324_93, -0.075_622_84, 0.994_895_3],
+                0.775_085_33,
+            ),
+        ),
+        (
+            101,
+            at(
+                -0.874_408_6,
+                -0.619_344_2,
+                -0.513_582_47,
+                [-0.089_230_01, 0.364_700_08, -0.018_160_913, 0.926_661_8],
+                0.490_272_76,
+            ),
+        ),
+        (
+            102,
+            at(
+                -0.514_211_06,
+                -0.667_844_6,
+                -0.843_984_25,
+                [-0.089_230_01, 0.364_700_08, -0.018_160_913, 0.926_661_8],
+                0.490_272_76,
+            ),
+        ),
+    ];
+    let sizes = [(1440, 2560), (2560, 1440), (3440, 1440), (1440, 2560)];
+    let mut desk = Trial::curved(&sizes, &SIZES, None, Curve::Gentle).with_pc_displays(2);
+    desk.sim.after(1000);
+    for (id, p) in places {
+        desk.sim.world.placements.insert(k(id), p);
+        desk.sim.world.shown.insert(k(id), p);
+    }
+    let depth = |desk: &Trial| {
+        let w = &desk.sim.world;
+        let face = |n: u32| {
+            let p = *w.placement(k(n)).expect("placed");
+            w.face(&desk.sim.s, k(n), &p, desk.height(n, &p))
+        };
+        space::cut_depth(&face(1), &face(4))
+    };
+    let was = depth(&desk);
+    assert!(was > 0.0 && was < 0.0002, "{was}");
+    let sim = &mut desk.sim;
+    (sim.s.drag, sim.s.magnet) = (Drag::All, false);
+    let thing = Thing::Display(k(3));
+    sim.world.hold(thing, &sim.s).expect("taken");
+    sim.world.resize_start(k(3)).expect("resized");
+    sim.world.resize(&sim.s, 1.215_527_8, sim.head.0);
+    // No deeper than the slack's half more (`cut_depth` finds it to a tenth of a
+    // millimetre).
+    let now = depth(&desk);
+    assert!(
+        now <= was + space::CUT_SLACK / 2.0 + 1e-4,
+        "{was} m deep before, {now} after"
+    );
+}
+
+/// Review of e61ef8cf: two of a piece that cut into each other as it is taken may go
+/// on so as it is made larger "All together", as deep as at first scaled as the piece
+/// is (a fixed depth let it grow by 0.06 % on the stacked largest desk). Two
+/// 2560x1440 on "Gentle", one turned 50 degrees through the other's middle, made 1.4
+/// times as large: it grows, and they are no deeper than at first times that.
+#[test]
+fn all_together_grows_with_two_in_each_other_as_deep_scaled() {
+    const QHD: (u32, u32) = (2560, 1440);
+    let mut desk = Trial::curved(&[QHD, QHD], &SIZES, None, Curve::Gentle);
+    let one = desk.sim.place(k(1));
+    let through = Placement {
+        rotation: (Quat::from_rotation_y(0.87) * one.rotation).normalize(),
+        ..one
+    };
+    desk.sim.world.placements.insert(k(2), through);
+    desk.sim.world.shown.insert(k(2), through);
+    let depth = |desk: &Trial| {
+        let w = &desk.sim.world;
+        let face = |n: u32| {
+            let p = *w.placement(k(n)).expect("placed");
+            w.face(&desk.sim.s, k(n), &p, desk.height(n, &p))
+        };
+        space::cut_depth(&face(1), &face(2))
+    };
+    let was = depth(&desk);
+    assert!(was > 0.05, "in each other: {was}");
+    let sim = &mut desk.sim;
+    (sim.s.drag, sim.s.magnet) = (Drag::All, false);
+    let thing = Thing::Display(k(1));
+    let from = sim.world.hold(thing, &sim.s).expect("taken");
+    sim.world.resize_start(k(1)).expect("resized");
+    for i in 1..=10 {
+        let sim = &mut desk.sim;
+        sim.world
+            .resize(&sim.s, from.width * (1.0 + 0.04 * i as f32), sim.head.0);
+        sim.after(11);
+    }
+    let grown = desk.sim.place(k(1)).width / from.width;
+    let now = depth(&desk);
+    eprintln!("x{grown}: {was} m deep at first, {now} now");
+    assert!(grown > 1.3, "it grows: x{grown}");
+    assert!(
+        now <= was * grown + space::CUT_SLACK / 2.0 + 1e-4,
+        "{was} m deep at first, {now} at x{grown}"
+    );
 }

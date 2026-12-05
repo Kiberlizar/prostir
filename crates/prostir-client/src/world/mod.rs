@@ -65,6 +65,14 @@ pub const PLACEHOLDER_FOR: Duration = Duration::from_secs(15);
 pub const ARRANGE_AFTER: Duration = Duration::from_millis(800);
 /// Focus mode: how bright a monitor without the mouse is.
 const DIMMED: f32 = 0.4;
+/// Two of a piece scaled as one that cut into each other when first looked at in a
+/// hold: how deep, and how wide the one held was then (see `World::unbent_first`).
+type FirstCuts = HashMap<(DisplayKey, DisplayKey), (f32, f32)>;
+
+/// Two of a piece by their places in it, how deep they cut when first looked at, and
+/// how wide the one held was then (see `World::unbent`).
+type KnownCut = ((usize, usize), (f32, f32));
+
 /// How far round the eye (radians, 2.3 degrees) a monitor resized in a hand is carried
 /// on with no other size asked for, for [`CARRY_FOR`] running, before it moves as any
 /// monitor does (see [`World::carry_on`]): well past a hand's drift as the stick rests
@@ -360,6 +368,11 @@ pub struct World {
     /// does (see [`World::carry_on`]); none then, and before it is resized. Whether it
     /// is that far now, and for how long it has been (seconds, counted by the frames).
     sized_at: [Option<(Vec3, Placement)>; 2],
+    /// Two of a piece scaled as one (see [`World::unbent`]) that cut into each other
+    /// when first looked at in the hands' hold, how deep, and how wide the one held was
+    /// then: no deeper while they hold it, frame after frame, than that as the piece is
+    /// scaled.
+    unbent_first: std::cell::RefCell<FirstCuts>,
     carrying: [bool; 2],
     carried_for: [f32; 2],
     /// Carried on so after a resize: the resize waits, the others' homes kept, until
@@ -576,6 +589,7 @@ impl World {
             groups: [Vec::new(), Vec::new()],
             taken: [None, None],
             sized_at: [None, None],
+            unbent_first: std::cell::RefCell::default(),
             carrying: [false, false],
             carried_for: [0.0, 0.0],
             paused: [false, false],
@@ -2858,18 +2872,25 @@ impl World {
             }
         }
         let spent = std::cell::Cell::new(0);
-        // The pairs (but those of `known`) that cut with it `width` wide, or the first
-        // of them; `None` where the pairs allowed ran out before that was known.
-        let cutting = |width: f32, known: &[(usize, usize)], every: bool| {
+        // The pairs that cut with it `width` wide, each but those of `known` (with how
+        // deep they may) at all, or the first of them; `None` where the pairs allowed
+        // ran out before that was known.
+        let cutting = |width: f32, known: &[KnownCut], every: bool| {
             let faces = faces(width);
             let mut out = Vec::new();
-            for &(i, j) in near.iter().filter(|c| !known.contains(c)) {
+            for &(i, j) in &near {
                 if spent.get() >= allowed {
                     return None;
                 }
                 spent.set(spent.get() + 1);
-                if space::cut(&faces[i], &faces[j]) {
-                    out.push((i, j));
+                // As deep as at first, scaled as the piece is, and half the slack.
+                let may = known.iter().find(|k| k.0 == (i, j)).map_or(0.0, |k| {
+                    let (depth, first) = k.1;
+                    depth * width / first.max(1e-3) + space::CUT_SLACK / 2.0
+                });
+                let (a, b) = (faces[i].grown(-may), faces[j].grown(-may));
+                if space::cut(&a, &b) {
+                    out.push(((i, j), (0.0, width)));
                     if !every {
                         break;
                     }
@@ -2877,8 +2898,10 @@ impl World {
             }
             Some(out)
         };
-        // Rigidly moved, as large as it stands, it cuts as it does now.
-        let Some(was) = cutting(before.width, &[], true) else {
+        // Rigidly moved, as large as it stands, it cuts as it does now: those that cut
+        // may go on so, no deeper than when first looked at in this hold (as a resize
+        // lets them, see `layout::Apart`; else each frame a little deeper).
+        let Some(mut was) = cutting(before.width, &[], true) else {
             return (
                 Placement {
                     width: before.width,
@@ -2887,6 +2910,26 @@ impl World {
                 spent.get(),
             );
         };
+        let mut first = self.unbent_first.borrow_mut();
+        for ((i, j), may) in &mut was {
+            let (a, b) = (piece[*i].0, piece[*j].0);
+            let key = if a < b { (a, b) } else { (b, a) };
+            *may = match first.get(&key) {
+                Some(&first) => first,
+                None => {
+                    // A depth is found by halving: about fourteen looks at the pair.
+                    if spent.get() + 14 > allowed {
+                        let width = before.width;
+                        return (Placement { width, ..after }, spent.get());
+                    }
+                    spent.set(spent.get() + 14);
+                    let at = (space::cut_depth(&now[*i], &now[*j]), before.width);
+                    first.insert(key, at);
+                    at
+                }
+            };
+        }
+        drop(first);
         let fine = |width: f32| cutting(width, &was, false).is_some_and(|c| c.is_empty());
         if fine(after.width) {
             return (after, spent.get());
@@ -2925,6 +2968,7 @@ impl World {
         (self.full, self.wanted) = (None, None);
         self.held = [None, None];
         self.taken = [None, None];
+        self.unbent_first.get_mut().clear();
         self.sized_at = [None, None];
         (self.carrying, self.carried_for) = ([false; 2], [0.0; 2]);
         self.paused = [false, false];
@@ -3339,6 +3383,9 @@ impl World {
             }
         };
         self.taken[free] = thing.display().map(|_| (at, false));
+        if self.held.iter().all(Option::is_none) {
+            self.unbent_first.get_mut().clear();
+        }
         (self.sized_at[free], self.paused[free]) = (None, false);
         (self.carrying[free], self.carried_for[free]) = (false, 0.0);
         *self.held.get_mut(free)? = Some(thing);
