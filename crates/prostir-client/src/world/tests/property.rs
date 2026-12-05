@@ -17,6 +17,7 @@
 use super::*;
 use crate::settings::Curve;
 use crate::world::auto::IfAdded;
+use prostir_layout::m;
 
 mod curved;
 mod resize;
@@ -308,7 +309,7 @@ impl Trial {
             return self.cutting_as_drawn();
         }
         // Further apart than both reach: they cannot.
-        let reach = |d: &(u32, Placement, f32)| d.1.width.hypot(d.2) / 2.0;
+        let reach = |d: &(u32, Placement, f32)| m::hypot(d.1.width, d.2) / 2.0;
         let near = |a: &(u32, Placement, f32), b: &(u32, Placement, f32)| {
             a.1.position.distance(b.1.position) <= reach(a) + reach(b)
         };
@@ -671,11 +672,11 @@ impl Trial {
         let reach = 1.0 + (rng.f() - 0.5) * 0.3;
         let d = from.position - eye;
         let r = d.length();
-        let (y0, p0) = ((-d.x).atan2(-d.z), (d.y / r).clamp(-1.0, 1.0).asin());
+        let (y0, p0) = (m::atan2(-d.x, -d.z), m::asin((d.y / r).clamp(-1.0, 1.0)));
         for i in 1..=12 {
             let t = i as f32 / 12.0;
             let (y, p) = (y0 + yaw * t, p0 + pitch * t);
-            let way = Vec3::new(-y.sin() * p.cos(), p.sin(), -y.cos() * p.cos());
+            let way = Vec3::new(-m::sin(y) * m::cos(p), m::sin(p), -m::cos(y) * m::cos(p));
             let at = eye + way * r * (1.0 + (reach - 1.0) * t);
             let p = Placement {
                 position: at,
@@ -2083,7 +2084,7 @@ fn a_resized_monitor_pushes_its_row_and_lets_it_back() {
                     if preset == Preset::Wall {
                         at.x
                     } else {
-                        at.x.atan2(-at.z)
+                        m::atan2(at.x, -at.z)
                     }
                 };
                 for (left, right) in [(1, 2), (2, 3)] {
@@ -2291,7 +2292,7 @@ fn monitors_reach(desk: &Trial) -> (f32, f32) {
         let h = desk.height(n, p);
         for c in p.corners(h) {
             let l = frame.to_local(c);
-            let yaw = l.x.atan2(-l.z);
+            let yaw = m::atan2(l.x, -l.z);
             (lo, hi) = (lo.min(yaw), hi.max(yaw));
         }
         nearest = nearest.min(layout::nearest(p, h, frame.eye));

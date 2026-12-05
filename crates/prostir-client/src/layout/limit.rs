@@ -15,6 +15,7 @@
 #![forbid(unsafe_code)]
 
 use glam::{Quat, Vec3};
+use prostir_layout::m;
 
 use super::Placement;
 use crate::interaction::Feel;
@@ -192,7 +193,7 @@ pub fn limit(
             }
             None if elevation(to) < -b.below => {
                 let flat = Vec3::new(to.x, 0.0, to.z).normalize_or(Vec3::NEG_Z);
-                let up = flat * b.below.cos() - Vec3::Y * b.below.sin();
+                let up = flat * m::cos(b.below) - Vec3::Y * m::sin(b.below);
                 let turn = Quat::from_rotation_arc(to.normalize(), up);
                 p.position = eye + up * to.length();
                 p.rotation = (turn * p.rotation).normalize();
@@ -249,7 +250,7 @@ fn widest(b: &Bounds, aspect: f32) -> f32 {
 
 /// Elevation of a direction from the eye: 0 at eye level, up positive.
 fn elevation(to: Vec3) -> f32 {
-    to.y.atan2(Vec3::new(to.x, 0.0, to.z).length())
+    m::atan2(to.y, Vec3::new(to.x, 0.0, to.z).length())
 }
 
 /// The lowest point of the monitor at `p`, `height` high.

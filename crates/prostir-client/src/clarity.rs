@@ -210,6 +210,7 @@ pub struct Metrics {
 mod tests {
     use super::*;
     use crate::layout::{RADIUS, facing};
+    use prostir_layout::m;
 
     /// Below 0.9 both filters, from 0.9 sharpening only, not known both as before; the
     /// choices of "For development" over the rule.
@@ -325,7 +326,7 @@ mod tests {
         assert!((flat - 1.0).abs() < 1e-3, "{flat}");
         // Curved around the eye: its pixels are as many degrees as there are of them.
         let curved = shown(&p, 1920, Vec3::ZERO, Some(RADIUS), 25.0);
-        let degrees = 2.0 * (w / 2.0 / RADIUS).asin().to_degrees();
+        let degrees = 2.0 * m::asin(w / 2.0 / RADIUS).to_degrees();
         assert!((curved - degrees * 25.0 / 1920.0).abs() < 1e-3, "{curved}");
         let nearer = shown(&p, 1920, Vec3::new(0.0, 0.0, -0.3), None, 25.0);
         assert!(nearer > flat);

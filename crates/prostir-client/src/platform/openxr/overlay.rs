@@ -7,6 +7,7 @@
 //! instances go into a buffer made once (larger only if a frame ever needs more), and
 //! a model's matrices into an array kept, so a frame takes no memory.
 
+use prostir_layout::m;
 use std::ptr;
 
 use anyhow::{Context, Result, anyhow};
@@ -720,8 +721,8 @@ pub fn projection_layer(
 
 /// OpenXR asymmetric-frustum projection for GL clip space.
 fn projection(fov: xr::Fovf) -> Mat4 {
-    let (l, r) = (fov.angle_left.tan(), fov.angle_right.tan());
-    let (u, d) = (fov.angle_up.tan(), fov.angle_down.tan());
+    let (l, r) = (m::tan(fov.angle_left), m::tan(fov.angle_right));
+    let (u, d) = (m::tan(fov.angle_up), m::tan(fov.angle_down));
     let (n, f) = (0.02f32, 50.0f32);
     Mat4::from_cols(
         Vec4::new(2.0 / (r - l), 0.0, 0.0, 0.0),

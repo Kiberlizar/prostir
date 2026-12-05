@@ -3,6 +3,7 @@
 //! small step to the next, and whether they come back as it gets smaller again.
 
 use glam::DVec3;
+use prostir_layout::m;
 
 use super::*;
 
@@ -115,7 +116,7 @@ impl Face {
             let next = (0..8)
                 .map(|i| {
                     let t = turn + f64::from(i) * std::f64::consts::TAU / 8.0;
-                    u * t.cos() + v * t.sin()
+                    u * m::cos(t) + v * m::sin(t)
                 })
                 .chain([ridge, -ridge])
                 .map(|way| (at + way * step).normalize())
@@ -407,7 +408,7 @@ fn the_stick_lets_the_others_back_after_a_pause() {
                 )
                 .chain([0.3, 0.6, 0.8, 1.0]);
             for (i, wide) in widths.enumerate() {
-                let t = (i as f32 * 0.2).sin();
+                let t = m::sin(i as f32 * 0.2);
                 let turn = if carried {
                     (0.15 * t, 0.06 * t)
                 } else {
@@ -592,7 +593,8 @@ fn nothing_jumps_as_one_is_resized_by_small_steps() {
         let mut last = desk.every_display();
         for i in (0..=92).chain((0..92).rev()) {
             let sim = &mut desk.sim;
-            sim.world.resize(&sim.s, from.width * 1.01f32.powi(i), eye);
+            sim.world
+                .resize(&sim.s, from.width * m::powi(1.01f32, i), eye);
             let jump = furthest(&desk, &last, id);
             most = most.max(jump.1);
             if jump.1 > JUMP {
@@ -625,7 +627,8 @@ fn no_corner_is_seen_into_another() {
         let mut said = false;
         for i in 1..=24 {
             let sim = &mut desk.sim;
-            sim.world.resize(&sim.s, from.width * 1.04f32.powi(i), eye);
+            sim.world
+                .resize(&sim.s, from.width * m::powi(1.04f32, i), eye);
             let deep = deeper(&desk, &before);
             most = most.max(deep.1);
             if deep.1 > SEEN_DEEPER && !said {
@@ -819,7 +822,7 @@ fn longest_frame_on(curve: Curve) {
             let wide = from.width * (1.0 + i as f32 * 0.05);
             sim.world.resize(&sim.s, wide, eye);
             let mut p = sim.world.place(thing).expect("held");
-            p.position += Vec3::new(1.0, 0.5, 0.0) * (i as f32).sin() * 0.001;
+            p.position += Vec3::new(1.0, 0.5, 0.0) * m::sin(i as f32) * 0.001;
             sim.world.drag(&sim.s, thing, p, eye);
             frames.push((began.elapsed(), format!("{case}: frame {i}")));
         }
@@ -909,7 +912,7 @@ fn a_resize_with_no_room_on(curve: Curve) {
             let wide = from.width * (1.0 + i as f32 * 0.1);
             sim.world.resize(&sim.s, wide, eye);
             let mut p = sim.world.place(thing).expect("held");
-            p.position += Vec3::new(1.0, 0.5, 0.0) * (i as f32).sin() * 0.001;
+            p.position += Vec3::new(1.0, 0.5, 0.0) * m::sin(i as f32) * 0.001;
             sim.world.drag(&sim.s, thing, p, eye);
             let work = sim.world.apart.work() - before;
             assert!(work <= 4 * STEP_WORK, "{case}: frame {i}: {work}");

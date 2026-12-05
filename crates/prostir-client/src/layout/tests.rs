@@ -3,6 +3,7 @@ use std::collections::HashMap;
 use glam::{Quat, Vec2, Vec3};
 use prostir_layout::circle;
 use prostir_layout::desk::{self, Spot};
+use prostir_layout::m;
 use prostir_layout::space::Frame;
 use prostir_layout::tidy;
 use prostir_layout::view::Room;
@@ -84,8 +85,8 @@ fn arc_has_no_gaps_and_faces_user() {
 /// Where each monitor is seen from the head: yaw span and height span.
 fn seen_spans(p: &Placement, h: f32) -> ((f32, f32), (f32, f32)) {
     let flat = Vec2::new(p.position.x, p.position.z).length();
-    let yaw = p.position.x.atan2(-p.position.z);
-    let half = (p.width / 2.0 / flat.max(0.1)).atan();
+    let yaw = m::atan2(p.position.x, -p.position.z);
+    let half = m::atan(p.width / 2.0 / flat.max(0.1));
     (
         (yaw - half, yaw + half),
         (p.position.y - h / 2.0, p.position.y + h / 2.0),
@@ -142,7 +143,7 @@ fn presets_never_overlap() {
         for (&(_, w, _), p) in mons.iter().map(|m| (m, l[&m.0])) {
             let half = w as f32 * METRES_PER_PIXEL / 2.0;
             let edge =
-                (Vec2::new(p.position.x, p.position.z).length().powi(2) + half * half).sqrt();
+                (m::powi(Vec2::new(p.position.x, p.position.z).length(), 2) + half * half).sqrt();
             assert!(
                 (edge - radius).abs() < 1e-3,
                 "case {case}: {edge} vs {radius}"
@@ -583,7 +584,7 @@ fn a_group_sticks_as_one_piece() {
     // The one next to 2, and the other.
     let by = |a: u32| laid[&a].position.distance(laid[&2].position);
     let (next, far) = if by(0) < by(1) { (0, 1) } else { (1, 0) };
-    let yaw = |p: &Placement| (-p.position.x).atan2(-p.position.z);
+    let yaw = |p: &Placement| m::atan2(-p.position.x, -p.position.z);
     let away = (yaw(&laid[&next]) - yaw(&laid[&2])).signum() * 0.03;
     let turn = Quat::from_rotation_y(away);
     let mut p = laid.clone();
@@ -782,17 +783,17 @@ fn six_overlapping_monitors_make_no_staircase() {
         (5, 3440, 1440),
     ];
     // The old preset: angles cut at asin(0.95), so they overlapped.
-    let angle = |w: f32| 2.0 * (w / 2.0 / RADIUS).min(0.95).asin();
+    let angle = |w: f32| 2.0 * m::asin((w / 2.0 / RADIUS).min(0.95));
     let widths: Vec<f32> = m.iter().map(|x| x.1 as f32 * METRES_PER_PIXEL).collect();
     let total: f32 = widths.iter().map(|w| angle(*w)).sum();
     let mut yaw = -total / 2.0;
     let mut p = HashMap::new();
     for (x, w) in m.iter().zip(&widths) {
         let a = angle(*w);
-        let half = (w / 2.0 / RADIUS).min(0.95).asin();
-        let r = RADIUS * half.cos();
+        let half = m::asin((w / 2.0 / RADIUS).min(0.95));
+        let r = RADIUS * m::cos(half);
         let at = yaw + a / 2.0;
-        let position = Vec3::new(r * at.sin(), -0.08, -r * at.cos());
+        let position = Vec3::new(r * m::sin(at), -0.08, -r * m::cos(at));
         p.insert(
             x.0,
             Placement {
@@ -1222,7 +1223,7 @@ fn line_up_keeps_a_row_tilted_back() {
 /// `p` mirrored in the vertical plane through the origin at azimuth `at` (0 ahead,
 /// positive right).
 fn mirrored(p: &Placement, at: f32) -> Placement {
-    let n = Vec3::new(at.cos(), 0.0, at.sin());
+    let n = Vec3::new(m::cos(at), 0.0, m::sin(at));
     let m = |v: Vec3| v - 2.0 * v.dot(n) * n;
     let right = -m(p.rotation * Vec3::X);
     let up = m(p.rotation * Vec3::Y);
@@ -2576,7 +2577,7 @@ fn a_monitor_grown_pushes_past_the_pcs_displays() {
     let mut yaw = -1.2f32;
     let mut placements = HashMap::new();
     for &(id, w) in &widths {
-        let half = (w / 2.0 / radius).asin();
+        let half = m::asin(w / 2.0 / radius);
         placements.insert(id, circle::on_cylinder(yaw + half, -0.08, w, radius));
         yaw += 2.0 * half;
     }

@@ -11,6 +11,7 @@
 
 #![forbid(unsafe_code)]
 
+use prostir_layout::m;
 use std::time::{Duration, Instant};
 
 use glam::{Quat, Vec3};
@@ -106,7 +107,7 @@ impl Follow {
         self.seen_at = Some(now);
         self.window = Some(match self.window {
             Some(w) if w.place.position.distance(goal.place.position) <= JUMP => {
-                let t = 1.0 - (-EASE * dt.max(0.0)).exp();
+                let t = 1.0 - m::exp(-EASE * dt.max(0.0));
                 Window {
                     place: Placement {
                         position: w.place.position.lerp(goal.place.position, t),

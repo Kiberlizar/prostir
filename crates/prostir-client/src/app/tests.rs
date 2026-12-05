@@ -8,6 +8,7 @@
     reason = "a test's own starting time; the code under test takes the time as a parameter"
 )]
 
+use prostir_layout::m;
 use std::net::{Ipv4Addr, SocketAddr};
 
 use glam::Vec3;
@@ -963,7 +964,7 @@ fn a_drag_tells_the_menu_only_what_it_shows() {
     let before = place(&sim);
     // A little to and fro: the menu shows nothing new.
     for i in 0..20 {
-        let wobble = Vec3::new((i as f32 * 0.3).sin() * 0.01, 0.0, 0.0);
+        let wobble = Vec3::new(m::sin(i as f32 * 0.3) * 0.01, 0.0, 0.0);
         assert_eq!(
             step(&mut sim, &mut hands, 1.0, (straight + wobble).normalize()),
             0
@@ -3277,7 +3278,7 @@ fn a_swaying_head_does_not_flip_the_monitor_left_out() {
     let mut seen: Vec<Vec<DisplayKey>> = Vec::new();
     for i in 0..600 {
         sim.now += 11 * MS;
-        let side = (i as f32 * 0.03).sin() * 0.06;
+        let side = m::sin(i as f32 * 0.03) * 0.06;
         let mut input = frame(HandState::default());
         input.head = Some(Head {
             position: Vec3::new(side, 0.0, side.abs() * 0.5),
