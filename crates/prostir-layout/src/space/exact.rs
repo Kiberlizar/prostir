@@ -22,6 +22,7 @@
 //! Only quadratics, sinusoids and a quartic on an interval, in `f64`. A sphere and a box
 //! round each face first: most pairs are far apart.
 
+use crate::m;
 use glam::{DVec3, Vec3};
 
 use super::{CUT_SLACK, FOLD_COS, FOLD_NEAR, Face};
@@ -78,7 +79,7 @@ impl Body {
             Some(r) => {
                 let r = f64::from(r).max(half);
                 let c = (r * r - half * half).max(0.0).sqrt();
-                let a = (half / r).min(1.0).asin() - by / r;
+                let a = m::asin((half / r).min(1.0)) - by / r;
                 (a > 0.0).then_some(())?;
                 Shape::Arc {
                     axis: o + z * c,
@@ -102,7 +103,7 @@ impl Body {
         match self.shape {
             Shape::Flat { hw } => (self.o, DVec3::new(hw, self.hh, 0.0)),
             Shape::Arc { axis, r, a } => {
-                let (s, c) = a.sin_cos();
+                let (s, c) = m::sin_cos(a);
                 (
                     axis - self.z * (r * (1.0 + c) / 2.0),
                     DVec3::new(r * s, self.hh, r * (1.0 - c) / 2.0),
@@ -256,7 +257,7 @@ impl Spans {
     /// What of these keeps `s sin t + k cos t + c < 0`.
     fn keep(&self, s: f64, k: f64, c: f64) -> Self {
         use std::f64::consts::{PI, TAU};
-        let rho = s.hypot(k);
+        let rho = m::hypot(s, k);
         let mut out = Self {
             at: [(0.0, 0.0); 8],
             n: 0,
@@ -272,8 +273,8 @@ impl Spans {
             return out;
         }
         // sin(t + psi) < q: t + psi within (pi - asin q, 2 pi + asin q), each turn.
-        let psi = k.atan2(s);
-        let (lo, hi) = (PI - q.asin() - psi, TAU + q.asin() - psi);
+        let psi = m::atan2(k, s);
+        let (lo, hi) = (PI - m::asin(q) - psi, TAU + m::asin(q) - psi);
         for &(l, h) in &self.at[..self.n] {
             let first = ((l - hi) / TAU).floor() as i64;
             let last = ((h - lo) / TAU).ceil() as i64;
@@ -340,11 +341,11 @@ fn arc_plane(a: &Body, b: &Body) -> bool {
         return spans.any();
     }
     // Parallel to the axis: P sin t + Q cos t + e = 0, a line along the axis for each t.
-    let rho = p.hypot(q);
+    let rho = m::hypot(p, q);
     if rho - e.abs() <= TOUCH {
         return false;
     }
-    let (psi, s) = (q.atan2(p), (-e / rho).asin());
+    let (psi, s) = (m::atan2(q, p), m::asin(-e / rho));
     [s - psi, std::f64::consts::PI - s - psi]
         .into_iter()
         .any(|t| {
@@ -352,7 +353,7 @@ fn arc_plane(a: &Body, b: &Body) -> bool {
             if t.abs() >= half {
                 return false;
             }
-            let at = axis + a.x * (r * t.sin()) - a.z * (r * t.cos()) - b.o;
+            let at = axis + a.x * (r * m::sin(t)) - a.z * (r * m::cos(t)) - b.o;
             let from = [at.dot(b.x), at.dot(b.y)];
             let dir = [a.y.dot(b.x), a.y.dot(b.y)];
             clip(from, dir, [hw, b.hh], (-a.hh, a.hh)).is_some()
@@ -409,7 +410,7 @@ impl Seen {
 
     /// `[x, z, y]` at angle `t`, height 0.
     fn at(&self, t: f64) -> [f64; 3] {
-        let (s, c) = t.sin_cos();
+        let (s, c) = m::sin_cos(t);
         [0, 1, 2].map(|i| self.k[i] * s + self.l[i] * c + self.m[i])
     }
 
@@ -425,7 +426,7 @@ fn on_arc(b: &Body, p: [f64; 3]) -> bool {
     let Shape::Arc { a, .. } = b.shape else {
         return false;
     };
-    p[2].abs() < b.hh && p[0].atan2(-p[1]).abs() < a
+    p[2].abs() < b.hh && m::atan2(p[0], -p[1]).abs() < a
 }
 
 /// Whether the line of curved `a` at angle `t` (within its height) goes through curved
@@ -461,7 +462,7 @@ fn arc_through(a: &Body, b: &Body, seen: &Seen, v: f64) -> bool {
         return false;
     };
     // The box round the edge first.
-    let (s, c) = half.sin_cos();
+    let (s, c) = m::sin_cos(half);
     let edge = (
         axis + a.y * v - a.z * (ra * (1.0 + c) / 2.0),
         [a.x, a.y, a.z],
@@ -486,11 +487,11 @@ fn arc_through(a: &Body, b: &Body, seen: &Seen, v: f64) -> bool {
     f[4] -= rr;
     f[2] -= 2.0 * rr;
     f[0] -= rr;
-    let end = (half / 2.0).tan();
+    let end = m::tan(half / 2.0);
     let mut found = false;
     roots(&f, -end, end, &mut |u| {
         if !found {
-            let t = 2.0 * u.atan();
+            let t = 2.0 * m::atan(u);
             let p = seen.at(t);
             found = on_arc(
                 b,
@@ -605,7 +606,7 @@ fn arc_arc(a: &Body, b: &Body) -> bool {
     if sine < ONE_SURFACE {
         let off = (d - a.y * d.dot(a.y)).length();
         if off + (ra - rb).abs() < f64::from(CUT_SLACK) {
-            let mid = (-b.z.dot(a.x)).atan2(b.z.dot(a.z));
+            let mid = m::atan2(-b.z.dot(a.x), b.z.dot(a.z));
             let round = ha.min(mid + hb) - (-ha).max(mid - hb);
             let level = (b.o - pa).dot(a.y);
             let up = a.hh.min(level + b.hh) - (-a.hh).max(level - b.hh);
@@ -648,12 +649,12 @@ fn closed(a: &Body, b: &Body, seen: &Seen, half: f64) -> bool {
     let lm = seen.m[0] * q[1] - seen.m[1] * q[0];
     let mut ts = [f64::NAN; 4];
     // L' = 0.
-    let top = ls.atan2(lc);
+    let top = m::atan2(ls, lc);
     (ts[0], ts[1]) = (top, top + PI);
     // L = 0.
-    let rho = ls.hypot(lc);
+    let rho = m::hypot(ls, lc);
     if rho > 0.0 && lm.abs() <= rho {
-        let (psi, s) = (lc.atan2(ls), (-lm / rho).asin());
+        let (psi, s) = (m::atan2(lc, ls), m::asin(-lm / rho));
         (ts[2], ts[3]) = (s - psi, PI - s - psi);
     }
     ts.into_iter()
@@ -726,7 +727,8 @@ fn alongside(a: &Body, b: &Body) -> bool {
     } else {
         return false;
     };
-    let within = |w: DVec3, x: DVec3, z: DVec3, half: f64| w.dot(x).atan2(-w.dot(z)).abs() < half;
+    let within =
+        |w: DVec3, x: DVec3, z: DVec3, half: f64| m::atan2(w.dot(x), -w.dot(z)).abs() < half;
     within(ways.0, a.x, a.z, ha) && within(ways.1, b.x, b.z, hb)
 }
 
@@ -739,7 +741,7 @@ fn parallel(a: &Body, b: &Body, ra: f64, rb: f64, ha: f64, hb: f64) -> bool {
     };
     let d = pb - pa;
     let (cx, cz) = (d.dot(a.x), d.dot(a.z));
-    let dist = cx.hypot(cz);
+    let dist = m::hypot(cx, cz);
     if dist < 1e-12 || dist >= ra + rb - TOUCH || dist <= (ra - rb).abs() + TOUCH {
         return false;
     }
@@ -748,11 +750,11 @@ fn parallel(a: &Body, b: &Body, ra: f64, rb: f64, ha: f64, hb: f64) -> bool {
     let (ux, uz) = (cx / dist, cz / dist);
     [1.0, -1.0].into_iter().any(|side| {
         let (px, pz) = (along * ux - side * off * uz, along * uz + side * off * ux);
-        if px.atan2(-pz).abs() >= ha {
+        if m::atan2(px, -pz).abs() >= ha {
             return false;
         }
         let at = pa + a.x * px + a.z * pz - pb;
-        if at.dot(b.x).atan2(-at.dot(b.z)).abs() >= hb {
+        if m::atan2(at.dot(b.x), -at.dot(b.z)).abs() >= hb {
             return false;
         }
         let (level, way) = (at.dot(b.y), a.y.dot(b.y).abs());
@@ -801,8 +803,8 @@ fn edges(f: &Face) -> [Option<(Vec3, Vec3, Vec3)>; 4] {
         }),
         Some(r) => {
             let r = r.max(x);
-            let a = (x / r).min(1.0).asin();
-            let (s, k) = a.sin_cos();
+            let a = m::asin((x / r).min(1.0));
+            let (s, k) = m::sin_cos(a);
             // Along the arc from a side edge: across and away from the viewer.
             let (right, front) = (p.rotation * Vec3::X, p.rotation * Vec3::Z);
             [

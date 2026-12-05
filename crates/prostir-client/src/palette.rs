@@ -10,6 +10,8 @@
 
 #![forbid(unsafe_code)]
 
+use prostir_layout::m;
+
 /// An sRGB colour, 0 to 255 each, as a theme writes it (`#ddecff`).
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct Srgb(pub [u8; 3]);
@@ -22,7 +24,7 @@ impl Srgb {
             if v <= 0.040_45 {
                 v / 12.92
             } else {
-                ((v + 0.055) / 1.055).powf(2.4)
+                m::powf((v + 0.055) / 1.055, 2.4)
             }
         })
     }

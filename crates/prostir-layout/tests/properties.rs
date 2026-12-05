@@ -6,6 +6,7 @@ mod common;
 use common::*;
 use prostir_layout::circle::{self, ARC, Limits, MAX_RADIUS, Preset, RADIUS};
 use prostir_layout::desk::{self, Desk, STEP, Size, View};
+use prostir_layout::m;
 use prostir_layout::rows::{JOIN, rows_of};
 use prostir_layout::space::{Frame, Monitor, PixelSize, Side, covers};
 
@@ -30,9 +31,9 @@ fn a_portrait_covering_its_neighbour_is_in_its_row() {
         let widest = beside.iter().map(|&p| metres(p)).fold(0.0, f32::max);
         let radius = rng
             .float(1.0, 1.6)
-            .max(widest / 2.0 / 60f32.to_radians().sin());
+            .max(widest / 2.0 / m::sin(60f32.to_radians()));
         let heading = rng.float(-3.0, 3.0);
-        let half = |w: f32| (w / 2.0 / radius).asin();
+        let half = |w: f32| m::asin(w / 2.0 / radius);
         let wp = metres(portrait);
         let hp = wp * portrait.aspect();
         let y = rng.float(-0.3, 0.3);

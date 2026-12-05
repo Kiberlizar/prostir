@@ -11,6 +11,7 @@ use std::fmt::Write as _;
 use glam::{Quat, Vec3};
 use prostir_layout::circle::{self, Limits, OVERHEAD_PITCH, Preset, on_cylinder};
 use prostir_layout::desk::{self, Boxes, Desk, Size, Spot, View, need};
+use prostir_layout::m;
 use prostir_layout::rows::{KEEP, rows_of};
 use prostir_layout::space::{
     Frame, METRES_PER_PIXEL, Monitor, PixelSize, Placement, Seen, Side, see,
@@ -351,7 +352,7 @@ pub fn rows_scene_of(
     let main_row = rows[0].clone();
     let tops = tops_of(&main_row, rng);
     lay(&main_row, &tops, 0.0, 0.0, &mut placed);
-    let azimuth = |p: &Placement| p.position.x.atan2(-p.position.z);
+    let azimuth = |p: &Placement| m::atan2(p.position.x, -p.position.z);
     let span = |id: u8, px: PixelSize, at: &BTreeMap<u8, Placement>| {
         let a = circle::angular_width(px.w as f32 * m, radius) / 2.0;
         let c = azimuth(&at[&id]);
@@ -1174,11 +1175,8 @@ pub fn mirror(p: &Placement) -> Placement {
 pub fn symmetric_scene(rng: &mut Rng) -> (Scene, Vec<(u8, u8)>, f32) {
     let radius = rng.float(1.0, 1.6);
     let middle = rng.chance(60);
-    let angle = |px: PixelSize| {
-        2.0 * (px.w as f32 * METRES_PER_PIXEL / 2.0 / radius)
-            .min(0.95)
-            .asin()
-    };
+    let angle =
+        |px: PixelSize| 2.0 * m::asin((px.w as f32 * METRES_PER_PIXEL / 2.0 / radius).min(0.95));
     let centre = random_px(rng);
     // The right half, out from the middle while it stays within 150°.
     let mut right_half: Vec<PixelSize> = Vec::new();
@@ -1380,7 +1378,7 @@ pub fn row_axis(scene: &Scene, row: &[u8]) -> Vec3 {
             }
         }
     }
-    let axis = if best.length() >= 10f32.to_radians().sin() {
+    let axis = if best.length() >= m::sin(10f32.to_radians()) {
         best.normalize()
     } else {
         row.first()
@@ -1399,7 +1397,7 @@ pub fn mean_direction(centres: &[Vec3], axis: Vec3) -> f64 {
     let z = x.cross(axis);
     let az: Vec<f64> = centres
         .iter()
-        .map(|c| f64::from(c.dot(x)).atan2(f64::from(-c.dot(z))))
+        .map(|c| m::atan2(f64::from(c.dot(x)), f64::from(-c.dot(z))))
         .collect();
     prostir_layout::space::contiguous(&az).iter().sum::<f64>() / centres.len().max(1) as f64
 }
@@ -1517,7 +1515,7 @@ pub fn measure_line_up(line: LineUp<'_>, cases: usize, seed: u64) -> Vec<Check> 
         // Two monitors, one leaning: no way to tell which way is up for the whole.
         let leaning = scene.monitors.iter().any(|m| {
             let r = scene.frame.unplace(m.placement).rotation * Vec3::X;
-            r.y.abs() > 0.5f32.to_radians().sin()
+            r.y.abs() > m::sin(0.5f32.to_radians())
         });
         if scene.monitors.len() < 3 && leaning {
             dir.skipped += 1;
@@ -1778,8 +1776,8 @@ pub fn measure_line_up(line: LineUp<'_>, cases: usize, seed: u64) -> Vec<Check> 
         // Measured against the frame's up, the axis of the tidy row: each keeps its tilt
         // and does not lean (closing a gap turns a monitor about the axis, which is fine).
         let up = tilted.frame.turn * Vec3::Y;
-        let tilt = |p: &Placement| p.normal().dot(up).clamp(-1.0, 1.0).asin();
-        let lean = |p: &Placement| (p.rotation * Vec3::X).dot(up).clamp(-1.0, 1.0).asin();
+        let tilt = |p: &Placement| m::asin(p.normal().dot(up).clamp(-1.0, 1.0));
+        let lean = |p: &Placement| m::asin((p.rotation * Vec3::X).dot(up).clamp(-1.0, 1.0));
         let off = tilted
             .monitors
             .iter()

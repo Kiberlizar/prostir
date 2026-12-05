@@ -4,6 +4,7 @@
 //! Azimuth is measured in the frame, 0 straight ahead (-Z), positive to the right (+X).
 //! Elevation is 0 at eye level, positive up (+Y). Both in radians.
 
+use crate::m;
 use glam::{DVec3, Quat, Vec2, Vec3};
 
 mod exact;
@@ -87,8 +88,8 @@ impl<K> Monitor<K> {
 /// The same as the headset's `layout::facing`, operation for operation.
 pub fn facing(position: Vec3, target: Vec3) -> Quat {
     let dir = (target - position).normalize_or(Vec3::Z);
-    let yaw = dir.x.atan2(dir.z);
-    let pitch = dir.y.clamp(-1.0, 1.0).asin();
+    let yaw = m::atan2(dir.x, dir.z);
+    let pitch = m::asin(dir.y.clamp(-1.0, 1.0));
     Quat::from_rotation_y(yaw) * Quat::from_rotation_x(-pitch)
 }
 
@@ -150,12 +151,12 @@ impl Frame {
 
 /// Azimuth of a frame-local point: 0 ahead, positive to the right.
 pub fn azimuth(p: DVec3) -> f64 {
-    p.x.atan2(-p.z)
+    m::atan2(p.x, -p.z)
 }
 
 /// Elevation of a frame-local point: 0 at eye level, positive up.
 pub fn elevation(p: DVec3) -> f64 {
-    p.y.atan2((p.x * p.x + p.z * p.z).sqrt())
+    m::atan2(p.y, (p.x * p.x + p.z * p.z).sqrt())
 }
 
 /// How far up or down from eye level the middle of a monitor may be seen and still be
@@ -868,14 +869,14 @@ impl Face {
         };
         let (r64, half) = (f64::from(r), f64::from(self.at.width) / 2.0);
         let r64 = r64.max(half);
-        let arc = (half / r64).min(1.0).asin();
+        let arc = m::asin((half / r64).min(1.0));
         let to = (arc + f64::from(by) / r64).min(89f64.to_radians());
         // From the chord to the axis, before and after.
-        let (c, c_to) = ((r64 * r64 - half * half).max(0.0).sqrt(), r64 * to.cos());
+        let (c, c_to) = ((r64 * r64 - half * half).max(0.0).sqrt(), r64 * m::cos(to));
         let normal = self.at.normal();
         let at = Placement {
             position: self.at.position + normal * (c - c_to) as f32,
-            width: (2.0 * r64 * to.sin()) as f32,
+            width: (2.0 * r64 * m::sin(to)) as f32,
             rotation: self.at.rotation,
         };
         Self {
@@ -970,7 +971,12 @@ mod tests {
         assert!(cuts(&a, 0.5, &upright(0.99, -1.0, 0.0, 1.0), 0.5));
         // Hinged on its right edge, turned towards the eye: they share the edge.
         let turn = 0.5f32;
-        let hinged = upright(0.5 + 0.5 * turn.cos(), -1.0 + 0.5 * turn.sin(), -turn, 1.0);
+        let hinged = upright(
+            0.5 + 0.5 * m::cos(turn),
+            -1.0 + 0.5 * m::sin(turn),
+            -turn,
+            1.0,
+        );
         assert!(!cuts(&a, 0.5, &hinged, 0.5));
         // The same, 5 cm to the left and 2 cm back: through it.
         let into = Placement {
@@ -1068,7 +1074,12 @@ mod tests {
         ));
         assert_eq!(hidden_by(&small, 0.1, &a, 0.5, Vec3::ZERO), 0.0);
         let turn = 0.5f32;
-        let hinged = upright(0.5 + 0.5 * turn.cos(), -1.0 + 0.5 * turn.sin(), -turn, 1.0);
+        let hinged = upright(
+            0.5 + 0.5 * m::cos(turn),
+            -1.0 + 0.5 * m::sin(turn),
+            -turn,
+            1.0,
+        );
         assert!(seen_over(&a, 0.5, &hinged, 0.5, Vec3::ZERO) < 1e-6);
         assert!(seen_over(&hinged, 0.5, &a, 0.5, Vec3::ZERO) < 1e-6);
         let behind = upright(0.0, 1.0, std::f32::consts::PI, 1.0);

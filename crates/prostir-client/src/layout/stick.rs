@@ -5,6 +5,7 @@ use std::collections::HashMap;
 
 use glam::{Quat, Vec2, Vec3};
 
+use prostir_layout::m;
 use prostir_layout::space::{Face, Frame, Monitor, PixelSize, Side, cut, hidden_by, seen_over};
 use prostir_layout::view::relate_pair;
 
@@ -175,9 +176,9 @@ fn hinge(n: &Placement, nh: f32, mw: f32, mh: f32, b: &Beside, eye: Vec3) -> Pla
     for _ in 0..8 {
         let d = eye_l - (pivot + turn(a) * arm);
         a = if b.across {
-            d.x.atan2(d.z)
+            m::atan2(d.x, d.z)
         } else {
-            (-d.y).atan2(d.z)
+            m::atan2(-d.y, d.z)
         };
     }
     let r = turn(a);
@@ -411,8 +412,8 @@ fn seam_turn<K: Key>(
 ) -> Option<Placement> {
     let local = frame.unplace(*at);
     let c = local.position;
-    let pitch = local.normal().y.clamp(-1.0, 1.0).asin();
-    let rotation = Quat::from_rotation_y((-c.x).atan2(-c.z)) * Quat::from_rotation_x(-pitch);
+    let pitch = m::asin(local.normal().y.clamp(-1.0, 1.0));
+    let rotation = Quat::from_rotation_y(m::atan2(-c.x, -c.z)) * Quat::from_rotation_x(-pitch);
     let up = Vec3::Y * b.side;
     let moved = |s: f32| Placement {
         position: c + up * s,

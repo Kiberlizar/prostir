@@ -4,6 +4,7 @@
 //! monitors, the least bad place where there is no room, and no more work than allowed.
 
 use glam::{Quat, Vec3};
+use prostir_layout::m;
 use prostir_layout::space::{Frame, elevation, facing};
 
 use super::*;
@@ -16,7 +17,7 @@ fn frame() -> Frame {
 /// A monitor `id` at `at`, `width` by `height`, facing the eye squarely across (its
 /// plane upright).
 fn monitor(id: u32, at: Vec3, width: f32, height: f32) -> Face<u32> {
-    let rotation = Quat::from_rotation_y((-at.x).atan2(-at.z));
+    let rotation = Quat::from_rotation_y(m::atan2(-at.x, -at.z));
     (
         id,
         Placement {
@@ -278,7 +279,7 @@ fn the_search_does_no_more_work_than_allowed() {
         let y = if i < 5 { 0.0 } else { -0.36 };
         others.push(monitor(
             i,
-            Vec3::new(-0.9 * yaw.sin(), y, -0.9 * yaw.cos()),
+            Vec3::new(-0.9 * m::sin(yaw), y, -0.9 * m::cos(yaw)),
             0.6,
             0.34,
         ));

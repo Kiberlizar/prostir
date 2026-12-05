@@ -26,6 +26,7 @@ mod tests;
 mod trial;
 mod volume;
 
+use prostir_layout::m;
 use std::collections::BTreeSet;
 use std::net::SocketAddr;
 use std::sync::Arc;
@@ -1720,7 +1721,7 @@ impl Model {
                 let (head, forward) = self.head;
                 let to = (p.position - head).normalize_or_zero();
                 // Right of where the user looks is positive.
-                to.dot(self.head_right).atan2(to.dot(forward))
+                m::atan2(to.dot(self.head_right), to.dot(forward))
             });
         self.effects.push(Effect::Sound(SoundCmd::Place(angle)));
     }

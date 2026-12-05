@@ -27,6 +27,7 @@ use std::time::{Duration, Instant};
 
 use glam::{Quat, Vec2, Vec3};
 use log::info;
+use prostir_layout::m;
 use prostir_layout::space::{self, Face};
 use prostir_proto::state::{
     DisplayId, DisplayKind, DisplayState, Displays, ErrorCode, Mode, ReqId, Row,
@@ -106,7 +107,7 @@ pub fn wrist_menu_height() -> f32 {
 /// keyboard on a desk.
 pub fn lying_flat(position: Vec3, head: Vec3) -> Quat {
     let away = Vec3::new(position.x - head.x, 0.0, position.z - head.z).normalize_or(-Vec3::Z);
-    Quat::from_rotation_y((-away.x).atan2(-away.z))
+    Quat::from_rotation_y(m::atan2(-away.x, -away.z))
         * Quat::from_rotation_x(-std::f32::consts::FRAC_PI_2)
 }
 
@@ -457,8 +458,8 @@ const GROUP_SLIVER: f64 = 0.02;
 fn turn_about(eye: Vec3, from: Vec3, to: Vec3) -> Quat {
     let way = |d: Vec3| {
         let d = d.normalize_or(Vec3::NEG_Z);
-        Quat::from_rotation_y((-d.x).atan2(-d.z))
-            * Quat::from_rotation_x(d.y.clamp(-1.0, 1.0).asin())
+        Quat::from_rotation_y(m::atan2(-d.x, -d.z))
+            * Quat::from_rotation_x(m::asin(d.y.clamp(-1.0, 1.0)))
     };
     (way(to - eye) * way(from - eye).inverse()).normalize()
 }
@@ -2330,7 +2331,7 @@ impl World {
             return;
         }
         let flat = Vec3::new(forward.x, 0.0, forward.z).normalize_or(-Vec3::Z);
-        let yaw = (-flat.x).atan2(-flat.z);
+        let yaw = m::atan2(-flat.x, -flat.z);
         let (pos, center_yaw) = self.center;
         let mut turn = yaw - center_yaw;
         turn =
@@ -2380,7 +2381,7 @@ impl World {
     /// placed, lays it all out in front.
     pub fn recenter(&mut self, s: &Settings, (head, forward): (Vec3, Vec3), now: Instant) {
         let flat = Vec3::new(forward.x, 0.0, forward.z).normalize_or(-Vec3::Z);
-        let yaw = (-flat.x).atan2(-flat.z);
+        let yaw = m::atan2(-flat.x, -flat.z);
         if self.cinema || self.placements.is_empty() {
             self.center = (head, yaw);
             self.arrange_all(s, now);
@@ -2405,7 +2406,7 @@ impl World {
     /// displays and what the hands held stay out of it (what they held is let go).
     pub fn reset_arrangement(&mut self, s: &Settings, (head, forward): (Vec3, Vec3), now: Instant) {
         let flat = Vec3::new(forward.x, 0.0, forward.z).normalize_or(-Vec3::Z);
-        self.center = (head, (-flat.x).atan2(-flat.z));
+        self.center = (head, m::atan2(-flat.x, -flat.z));
         self.preset_chosen(s, now);
     }
 
@@ -4701,8 +4702,8 @@ impl World {
         };
         let (eye, unturn) = self.map_view(eye);
         let local = unturn * (p.position - eye);
-        let side = local.x.atan2(-local.z);
-        let up = local.y.atan2(Vec2::new(local.x, local.z).length());
+        let side = m::atan2(local.x, -local.z);
+        let up = m::atan2(local.y, Vec2::new(local.x, local.z).length());
         if up > 0.35 {
             ui::Place::Above
         } else if up < -0.35 {
@@ -4728,7 +4729,7 @@ impl World {
         }
         self.moving_now(s);
         // About a quarter of a second to settle.
-        let k = 1.0 - (-dt * 12.0).exp();
+        let k = 1.0 - m::exp(-dt * 12.0);
         for (id, target) in &self.placements {
             match self.shown.get_mut(id) {
                 Some(drawn) if !self.moving.contains(id) => {

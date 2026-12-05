@@ -5,6 +5,7 @@
     reason = "the audio thread is part of the shell"
 )]
 
+use prostir_layout::m;
 use std::collections::VecDeque;
 use std::sync::Arc;
 use std::sync::atomic::{AtomicU32, Ordering};
@@ -57,8 +58,8 @@ impl Gains {
             None => (1.0, 1.0),
             Some(a) => {
                 // Towards the side, keeping some of the other ear (never hard-panned).
-                let pan = (a.sin() * 0.8).clamp(-1.0, 1.0);
-                let behind = if a.cos() < 0.0 { 0.8 } else { 1.0 };
+                let pan = (m::sin(a) * 0.8).clamp(-1.0, 1.0);
+                let behind = if m::cos(a) < 0.0 { 0.8 } else { 1.0 };
                 let l = ((1.0 - pan) / 2.0).sqrt() * std::f32::consts::SQRT_2 * behind;
                 let r = ((1.0 + pan) / 2.0).sqrt() * std::f32::consts::SQRT_2 * behind;
                 (l.min(1.0), r.min(1.0))

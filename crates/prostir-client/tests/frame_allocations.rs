@@ -24,6 +24,7 @@
     reason = "the test's own starting time; the code under test takes the time as a parameter"
 )]
 
+use prostir_layout::m;
 use std::alloc::{GlobalAlloc, Layout, System};
 use std::cell::Cell;
 use std::net::{Ipv4Addr, SocketAddr};
@@ -580,7 +581,7 @@ fn a_frame_takes_no_memory() {
         if i > 30 {
             grab.update(1.0);
         }
-        let t = target + Vec3::new((i as f32 * 0.05).sin() * 0.05, 0.0, 0.0);
+        let t = target + Vec3::new(m::sin(i as f32 * 0.05) * 0.05, 0.0, 0.0);
         HandState {
             ray: ray_at(t),
             grab,
@@ -874,7 +875,7 @@ fn a_drag_over_a_seam_takes_no_memory() {
             grab.update(1.0);
         }
         let t = (i as f32 / 60.0).min(1.0);
-        let at = three.position.lerp(over, t) + Vec3::new((i as f32 * 0.05).sin() * 0.01, 0.0, 0.0);
+        let at = three.position.lerp(over, t) + Vec3::new(m::sin(i as f32 * 0.05) * 0.01, 0.0, 0.0);
         HandState {
             ray: Some(Ray {
                 origin: hand,
@@ -972,7 +973,7 @@ fn the_effects_take_no_memory() {
             pressed: i == 30,
             released: false,
         };
-        let drift = Vec3::new((i as f32 * 0.03).sin() * 0.002, 0.0, 0.0);
+        let drift = Vec3::new(m::sin(i as f32 * 0.03) * 0.002, 0.0, 0.0);
         HandState {
             ray: ray_at(target + drift),
             select,
@@ -1075,7 +1076,7 @@ fn step_8s_hands_take_no_memory() {
 
     // A fingertip in and out of the monitor's surface: touches, again and again.
     let touch = |i: u32| {
-        let z = 0.03 - 0.035 * ((i as f32 * 0.2).sin() * 0.5 + 0.5);
+        let z = 0.03 - 0.035 * (m::sin(i as f32 * 0.2) * 0.5 + 0.5);
         (hand, Some(right_hand(before(z), false)))
     };
     assert_eq!(l.measure_with(300, touch), 0, "touching a monitor");
@@ -1092,7 +1093,7 @@ fn step_8s_hands_take_no_memory() {
     // The ray as the mouse: a controller's, a little further each frame.
     let target = one.position;
     let mouse = |i: u32| {
-        let t = target + Vec3::new((i as f32 * 0.05).sin() * 0.2, 0.0, 0.0);
+        let t = target + Vec3::new(m::sin(i as f32 * 0.05) * 0.2, 0.0, 0.0);
         let ray = ray_at(t);
         (
             HandState {
@@ -1120,7 +1121,7 @@ fn step_8s_hands_take_no_memory() {
     // A controller's trigger on the monitor: clicks, drags and holds (its place said
     // again while held), and its stick scrolls between the presses.
     let press = |i: u32| {
-        let t = target + Vec3::new((i as f32 * 0.02).sin() * 0.1, 0.0, 0.0);
+        let t = target + Vec3::new(m::sin(i as f32 * 0.02) * 0.1, 0.0, 0.0);
         let at = i % 80;
         let select = Button {
             down: at < 60,
@@ -1146,7 +1147,7 @@ fn step_8s_hands_take_no_memory() {
 
     // The ray gives way to touch and comes back, the fingertip 30 to 5 cm away.
     let switch = |i: u32| {
-        let z = 0.05 + 0.25 * ((i as f32 * 0.05).sin() * 0.5 + 0.5);
+        let z = 0.05 + 0.25 * (m::sin(i as f32 * 0.05) * 0.5 + 0.5);
         let joints = right_hand(before(z), false);
         let ray = ray_at(target);
         (
@@ -1176,7 +1177,7 @@ fn step_8s_hands_take_no_memory() {
             .shown(DisplayKey::new(PC, DisplayId(2)))
             .expect("drawn");
     let palm_at = |i: u32| {
-        let k = ((i as f32) * 0.03).sin() * 0.5 + 0.5;
+        let k = m::sin((i as f32) * 0.03) * 0.5 + 0.5;
         Vec3::new(0.05 + 0.1 * k, -0.3, -0.35)
     };
     let carry = move |i: u32| {
@@ -1217,7 +1218,7 @@ fn a_tracked_keyboard_takes_no_memory() {
         s.caps.keyboard_tracking = true;
     });
     let seen = |i: u32| Seen {
-        position: Vec3::new((i as f32 * 0.05).sin() * 0.02, -0.4, -0.45),
+        position: Vec3::new(m::sin(i as f32 * 0.05) * 0.02, -0.4, -0.45),
         rotation: Quat::IDENTITY,
         width: 0.44,
         depth: 0.14,

@@ -3,6 +3,7 @@
 //! the app tells it, and what comes out is checked: the places, what is drawn, what a
 //! ray hits, the rows for the PC and the files to write.
 
+use prostir_layout::m;
 use std::collections::HashMap;
 use std::time::{Duration, Instant};
 
@@ -276,7 +277,7 @@ fn connecting_puts_monitors_where_the_file_says() {
     let start = sim.world.hold(Thing::Display(k(2)), &sim.s).unwrap();
     for i in 0..200 {
         let mut p = sim.world.place(Thing::Display(k(2))).unwrap();
-        p.position.y = start.position.y + 0.6 * ((i as f32) * 0.05).sin();
+        p.position.y = start.position.y + 0.6 * m::sin((i as f32) * 0.05);
         sim.world.drag(&sim.s, Thing::Display(k(2)), p, sim.head.0);
         sim.after(11);
     }
@@ -3454,7 +3455,7 @@ fn the_pcs_displays_stay_over_the_floor_and_within_45_degrees() {
                 Some(y) => assert!(lowest >= y + 0.05 - 1e-3, "{n} over the floor: {lowest}"),
                 None => {
                     let to = p.position - sim.world.center.0;
-                    let down = (-to.y).atan2(to.x.hypot(to.z));
+                    let down = m::atan2(-to.y, m::hypot(to.x, to.z));
                     assert!(down <= 62f32.to_radians(), "{n} {down}");
                     assert!(lowest >= sim.world.center.0.y - 1.5 - 1e-3, "{n} {lowest}");
                 }

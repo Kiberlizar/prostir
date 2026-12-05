@@ -1,6 +1,7 @@
 //! Where a ray meets a monitor, flat or curved, and the point on its image.
 
 use glam::{Quat, Vec2, Vec3};
+use prostir_layout::m;
 
 use super::Placement;
 
@@ -45,7 +46,7 @@ impl Cylinder {
         Self {
             center: p.position + normal * (radius * radius - half * half).sqrt(),
             radius,
-            central_angle: 2.0 * (half / radius).asin(),
+            central_angle: 2.0 * m::asin(half / radius),
         }
     }
 
@@ -96,14 +97,14 @@ pub fn hit_surface(ray: Ray, p: &Placement, height: f32, curve_radius: Option<f3
     roots.sort_by(f32::total_cmp);
     roots.into_iter().filter(|t| *t > 0.0).find_map(|t| {
         let q = o + d * t;
-        let angle = q.x.atan2(-q.z);
+        let angle = m::atan2(q.x, -q.z);
         if angle.abs() > c.central_angle / 2.0 || q.y.abs() > height / 2.0 {
             return None;
         }
         let point = ray.origin + ray.dir * t;
         let normal = p.rotation * Vec3::new(-q.x, 0.0, -q.z).normalize();
         // Flat-equivalent coordinate: position along the chord.
-        let local = Vec2::new(c.radius * angle.sin(), q.y);
+        let local = Vec2::new(c.radius * m::sin(angle), q.y);
         Some(Hit {
             t,
             local,
@@ -143,13 +144,13 @@ pub fn against(p: &Placement, height: f32, curve_radius: Option<f32>, at: Vec3) 
         Some(radius) => {
             let c = Cylinder::new(p, radius);
             let q = inv * (at - c.center);
-            let r = q.x.hypot(q.z).max(1e-4);
-            let angle = q.x.atan2(-q.z);
+            let r = m::hypot(q.x, q.z).max(1e-4);
+            let angle = m::atan2(q.x, -q.z);
             if angle.abs() > c.central_angle / 2.0 || q.y.abs() > height / 2.0 {
                 return None;
             }
             Some(Against {
-                local: Vec2::new(c.radius * angle.sin(), q.y),
+                local: Vec2::new(c.radius * m::sin(angle), q.y),
                 z: c.radius - r,
                 point: c.center
                     + p.rotation * Vec3::new(q.x / r * c.radius, q.y, q.z / r * c.radius),
@@ -167,7 +168,7 @@ pub fn image_uv(p: &Placement, height: f32, curve_radius: Option<f32>, local: Ve
         None => local.x / p.width + 0.5,
         Some(radius) => {
             let c = Cylinder::new(p, radius);
-            (local.x / c.radius).clamp(-1.0, 1.0).asin() / c.central_angle + 0.5
+            m::asin((local.x / c.radius).clamp(-1.0, 1.0)) / c.central_angle + 0.5
         }
     };
     Vec2::new(u.clamp(0.0, 1.0), v.clamp(0.0, 1.0))
@@ -192,7 +193,7 @@ pub fn image_frame(
         Some(radius) => {
             let c = Cylinder::new(p, radius);
             let angle = (uv.x - 0.5) * c.central_angle;
-            let q = Vec3::new(c.radius * angle.sin(), y, -c.radius * angle.cos());
+            let q = Vec3::new(c.radius * m::sin(angle), y, -c.radius * m::cos(angle));
             // The normal there is the monitor's turned about its up by -angle.
             (
                 c.center + p.rotation * q,
@@ -228,7 +229,7 @@ pub fn image_point(
         Some(radius) => {
             let c = Cylinder::new(p, radius);
             let angle = (uv.x - 0.5) * c.central_angle;
-            let q = Vec3::new(c.radius * angle.sin(), y, -c.radius * angle.cos());
+            let q = Vec3::new(c.radius * m::sin(angle), y, -c.radius * m::cos(angle));
             let normal = p.rotation * Vec3::new(-q.x, 0.0, -q.z).normalize();
             (c.center + p.rotation * q + normal * 0.004, normal)
         }

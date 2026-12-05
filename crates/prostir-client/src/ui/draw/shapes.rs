@@ -1,5 +1,6 @@
 //! Shapes, and the items made of them: rectangles, circles, texts, buttons.
 
+use prostir_layout::m;
 use tiny_skia::{FillRule, Paint, Path, PathBuilder, Rect, Stroke};
 
 use crate::ui::action::Action;
@@ -189,7 +190,7 @@ pub(in crate::ui) fn rounded(r: Rect, radius: f32) -> Option<Path> {
 fn arc(pb: &mut PathBuilder, (cx, cy): (f32, f32), r: f32, a0: f32, a1: f32, n: usize) {
     for i in 1..=n {
         let a = a0 + (a1 - a0) * i as f32 / n as f32;
-        pb.line_to(cx + r * a.cos(), cy + r * a.sin());
+        pb.line_to(cx + r * m::cos(a), cy + r * m::sin(a));
     }
 }
 

@@ -10,6 +10,7 @@
     reason = "the test's own starting time, and the journals it reads and writes"
 )]
 
+use prostir_layout::m;
 use std::path::PathBuf;
 
 use super::*;
@@ -411,8 +412,8 @@ fn scripts() -> Vec<(&'static str, Script)> {
     add("hands-typing", &|s| {
         for i in 0..90u32 {
             let k = i as f32 * 0.3;
-            let left = Vec3::new(-0.15 + 0.01 * k.sin(), 0.9, -0.35);
-            let right = Vec3::new(0.15, 0.9 + 0.01 * k.cos(), -0.35);
+            let left = Vec3::new(-0.15 + 0.01 * m::sin(k), 0.9, -0.35);
+            let right = Vec3::new(0.15, 0.9 + 0.01 * m::cos(k), -0.35);
             s.hand(0, true).hand(1, true);
             s.joints(
                 0,
@@ -624,9 +625,9 @@ fn typing_as(s: &mut Script, palms: [Vec3; 2], n: u32, pinch: u32, hold: fn(Vec3
     for i in 0..n {
         let k = i as f32 * 0.4;
         for (h, at) in palms.into_iter().enumerate() {
-            let palm = at + Vec3::new(0.01 * k.sin(), 0.0, 0.01 * k.cos());
+            let palm = at + Vec3::new(0.01 * m::sin(k), 0.0, 0.01 * m::cos(k));
             s.hand(h, true).joints(h, Some(&hold(palm, h == 0)));
-            let aim = monitor(1) + Vec3::new(0.05 * k.sin(), 0.03 * k.cos(), 0.0);
+            let aim = monitor(1) + Vec3::new(0.05 * m::sin(k), 0.03 * m::cos(k), 0.0);
             s.ray_from(h, palm, aim);
         }
         if pinch > 0 {

@@ -6,6 +6,7 @@ use std::collections::HashMap;
 use glam::{Quat, Vec3};
 use log::debug;
 use prostir_layout::circle::{self, Limits};
+use prostir_layout::m;
 use prostir_layout::size::Sizes;
 use prostir_layout::space::{Face, Frame, Monitor, azimuth, covers, cut, see};
 use prostir_layout::view::Room;
@@ -676,7 +677,7 @@ pub fn further(p: Placement, frame: &Frame, k: f32, wall: bool) -> Placement {
 pub fn level_towards(p: &Placement, (center, tilt): ((Vec3, f32), f32)) -> Vec3 {
     let frame = frame(center, tilt);
     let az = azimuth(frame.to_local(p.position).as_dvec3()) as f32;
-    frame.turn * Vec3::new(az.sin(), 0.0, -az.cos())
+    frame.turn * Vec3::new(m::sin(az), 0.0, -m::cos(az))
 }
 
 /// Seen overlaps smaller than this share of the smaller monitor are a shared edge (as
@@ -767,14 +768,14 @@ pub fn seam_gaps<K: Key>(
         let m = monitor_of(placements, monitors, k)?;
         Some((frame.unplace(m.placement), m.height()))
     };
-    let az = |v: Vec3| v.x.atan2(-v.z);
+    let az = |v: Vec3| m::atan2(v.x, -v.z);
     let around = |a: f32, c: f32| {
         c + (a - c + std::f32::consts::PI).rem_euclid(std::f32::consts::TAU) - std::f32::consts::PI
     };
     // Where the edge from `a` to `b` is seen up or down at azimuth `at`.
     let seen_at = |(a, b): (Vec3, Vec3), at: f32| {
         let d = b - a;
-        let (c, s) = (at.cos(), at.sin());
+        let (c, s) = (m::cos(at), m::sin(at));
         let across = d.x * c + d.z * s;
         let t = if across.abs() < 1e-9 {
             0.5
@@ -782,7 +783,7 @@ pub fn seam_gaps<K: Key>(
             -(a.x * c + a.z * s) / across
         };
         let q = a + d * t.clamp(0.0, 1.0);
-        q.y.atan2(Vec3::new(q.x, 0.0, q.z).length())
+        m::atan2(q.y, Vec3::new(q.x, 0.0, q.z).length())
     };
     pairs
         .iter()
@@ -1238,10 +1239,10 @@ pub fn facing_yaw<K: Key>(placements: &HashMap<K, Placement>, eye: Vec3) -> Opti
         .filter_map(|k| placements.get(&k))
         .map(|p| {
             let d = p.position - eye;
-            (-d.x).atan2(-d.z)
+            m::atan2(-d.x, -d.z)
         })
-        .fold((0.0f32, 0.0f32), |(s, c), a| (s + a.sin(), c + a.cos()));
-    (sin.abs() > 1e-6 || cos.abs() > 1e-6).then(|| sin.atan2(cos))
+        .fold((0.0f32, 0.0f32), |(s, c), a| (s + m::sin(a), c + m::cos(a)));
+    (sin.abs() > 1e-6 || cos.abs() > 1e-6).then(|| m::atan2(sin, cos))
 }
 
 /// `p`, laid out around `from` (eye and yaw, as the headset's `center`), standing the
@@ -1268,7 +1269,7 @@ pub fn ahead<K: Key>(
 ) -> Option<f32> {
     let direction = |p: &Placement| {
         let d = p.position - eye;
-        (-d.x).atan2(-d.z)
+        m::atan2(-d.x, -d.z)
     };
     primary
         .and_then(|id| placements.get(&id))
@@ -1278,7 +1279,7 @@ pub fn ahead<K: Key>(
                 .iter()
                 .filter_map(|id| placements.get(id))
                 .map(direction)
-                .fold((0.0f32, 0.0f32), |(s, c), a| (s + a.sin(), c + a.cos()));
-            (sin != 0.0 || cos != 0.0).then(|| sin.atan2(cos))
+                .fold((0.0f32, 0.0f32), |(s, c), a| (s + m::sin(a), c + m::cos(a)));
+            (sin != 0.0 || cos != 0.0).then(|| m::atan2(sin, cos))
         })
 }

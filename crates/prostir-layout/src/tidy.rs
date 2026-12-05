@@ -66,6 +66,7 @@ use glam::{Mat3, Quat, Vec3};
 
 use crate::circle::least_radius;
 use crate::desk::TOUCH_GAP;
+use crate::m;
 use crate::rows::rows_of;
 use crate::space::Side;
 use crate::space::{Face, Frame, Monitor, PixelSize, Placement, covers, cut, facing, unwrap};
@@ -246,12 +247,12 @@ impl Pose {
 
     /// How far it leans off `axis` (its right edge out of square), radians.
     fn lean(&self, axis: Vec3) -> f32 {
-        self.right.dot(axis).clamp(-1.0, 1.0).asin()
+        m::asin(self.right.dot(axis).clamp(-1.0, 1.0))
     }
 
     /// How far its face looks up along `axis`, radians.
     fn tilt(&self, axis: Vec3) -> f32 {
-        self.face.dot(axis).clamp(-1.0, 1.0).asin()
+        m::asin(self.face.dot(axis).clamp(-1.0, 1.0))
     }
 }
 
@@ -278,8 +279,8 @@ fn fit_axis(poses: &[Pose], up: Vec3) -> Option<Vec3> {
     let proposal = |i: usize, j: usize| -> Option<Vec3> {
         let c = poses[i].right.cross(poses[j].right);
         let a = orient(c.normalize_or_zero());
-        let upright = |p: &Pose| a.dot(p.up).abs() >= UPRIGHT.cos();
-        (c.length() >= PAIR.sin() && upright(&poses[i]) && upright(&poses[j])).then_some(a)
+        let upright = |p: &Pose| a.dot(p.up).abs() >= m::cos(UPRIGHT);
+        (c.length() >= m::sin(PAIR) && upright(&poses[i]) && upright(&poses[j])).then_some(a)
     };
     // What a proposal of the pair `i`, `j` leaves: the lean of every monitor, and how far
     // each tilts from the pair's own tilt (a monitor that leans on its own then disagrees
@@ -323,7 +324,7 @@ fn fit_axis(poses: &[Pose], up: Vec3) -> Option<Vec3> {
             refined += if c.dot(best) < 0.0 { -c } else { c };
         }
     }
-    Some(if refined.length() >= PAIR.sin() {
+    Some(if refined.length() >= m::sin(PAIR) {
         orient(refined.normalize())
     } else {
         best
@@ -776,7 +777,7 @@ fn lined_up<K>(row: &[(K, Placement, PixelSize)], flat: bool) -> bool {
     let Some(first) = poses.first() else {
         return true;
     };
-    let square = SQUARE.sin();
+    let square = m::sin(SQUARE);
     let tilt = first.tilt(Vec3::Y);
     let upright = poses
         .iter()
@@ -802,8 +803,8 @@ fn lined_up<K>(row: &[(K, Placement, PixelSize)], flat: bool) -> bool {
         let radius = level(sides(first).0).length();
         let tallest = poses.iter().map(|p| p.height).fold(0.0f32, f32::max);
         let more =
-            |w: f32| cone_half(radius, w, tallest, tilt) - (w / 2.0 / radius).min(1.0).asin();
-        2.0 * radius * ((more(a.width) + more(b.width)) / 2.0).sin()
+            |w: f32| cone_half(radius, w, tallest, tilt) - m::asin((w / 2.0 / radius).min(1.0));
+        2.0 * radius * m::sin((more(a.width) + more(b.width)) / 2.0)
     };
     let together = poses.windows(2).all(|w| {
         level(sides(&w[0]).1).distance(level(sides(&w[1]).0)) <= apart(&w[0], &w[1]) + SNUG
@@ -836,7 +837,7 @@ fn lined_up<K>(row: &[(K, Placement, PixelSize)], flat: bool) -> bool {
     }
     let tall: Vec<f32> = poses
         .iter()
-        .map(|p| p.height * p.tilt(Vec3::Y).cos())
+        .map(|p| p.height * m::cos(p.tilt(Vec3::Y)))
         .collect();
     let spans: Vec<(f32, f32)> = poses
         .iter()
@@ -855,10 +856,10 @@ fn lined_up<K>(row: &[(K, Placement, PixelSize)], flat: bool) -> bool {
 /// smaller circle there, so it takes more of a turn), so that neighbours meet at those
 /// ends and go into each other nowhere.
 fn cone_half(radius: f32, w: f32, tallest: f32, tilt: f32) -> f32 {
-    let half = (w / 2.0 / radius).min(1.0).asin();
-    let middle = radius * half.cos();
-    let near = (middle - tallest / 2.0 * tilt.sin().abs()).max(middle * 0.5);
-    (w / 2.0).atan2(near)
+    let half = m::asin((w / 2.0 / radius).min(1.0));
+    let middle = radius * m::cos(half);
+    let near = (middle - tallest / 2.0 * m::sin(tilt).abs()).max(middle * 0.5);
+    m::atan2(w / 2.0, near)
 }
 
 /// One row straightened in its own frame (its axis along +Y through the eye at the
@@ -871,7 +872,7 @@ fn straighten<K: Copy + Ord>(row: &[(K, Placement, PixelSize)]) -> Vec<(K, Place
     let radius = {
         let r = poses
             .iter()
-            .map(|p| (flat_distance(p.centre).powi(2) + p.width.powi(2) / 4.0).sqrt())
+            .map(|p| (m::powi(flat_distance(p.centre), 2) + m::powi(p.width, 2) / 4.0).sqrt())
             .sum::<f32>()
             / poses.len() as f32;
         // A monitor far wider than the others' circle would come right up to the eye
@@ -901,7 +902,7 @@ fn straighten<K: Copy + Ord>(row: &[(K, Placement, PixelSize)]) -> Vec<(K, Place
         }
         r
     };
-    let half = |w: f32| f64::from((w / 2.0 / radius).min(1.0).asin());
+    let half = |w: f32| f64::from(m::asin((w / 2.0 / radius).min(1.0)));
     let half_in = |w: f32| f64::from(cone_half(radius, w, tallest, tilt));
     // Directions around the axis, each near where the row's order puts it, side by side
     // to the right of the one before, so the row keeps its own order and ends (as its
@@ -910,7 +911,7 @@ fn straighten<K: Copy + Ord>(row: &[(K, Placement, PixelSize)]) -> Vec<(K, Place
     // other way: the mean direction of the row then lands behind the user.
     let mut az: Vec<f64> = Vec::with_capacity(row.len());
     for (i, p) in poses.iter().enumerate() {
-        let a = f64::from(p.centre.x).atan2(f64::from(-p.centre.z));
+        let a = m::atan2(f64::from(p.centre.x), f64::from(-p.centre.z));
         az.push(az.last().map_or(a, |&before| {
             unwrap(a, before + half_in(poses[i - 1].width) + half_in(p.width))
         }));
@@ -925,7 +926,7 @@ fn straighten<K: Copy + Ord>(row: &[(K, Placement, PixelSize)]) -> Vec<(K, Place
     let n = row.len() as f64;
     let start = az.iter().sum::<f64>() / n - offsets.iter().sum::<f64>() / n;
     // Up and down: one line, the heights as they will stand.
-    let tall: Vec<f32> = poses.iter().map(|p| p.height * tilt.cos()).collect();
+    let tall: Vec<f32> = poses.iter().map(|p| p.height * m::cos(tilt)).collect();
     let spans: Vec<(f32, f32)> = poses
         .iter()
         .zip(&tall)
@@ -936,8 +937,8 @@ fn straighten<K: Copy + Ord>(row: &[(K, Placement, PixelSize)]) -> Vec<(K, Place
     (0..row.len())
         .map(|i| {
             let yaw = (start + offsets[i]) as f32;
-            let r = radius * half(poses[i].width).cos() as f32;
-            let position = Vec3::new(r * yaw.sin(), ys[i], -r * yaw.cos());
+            let r = radius * m::cos(half(poses[i].width)) as f32;
+            let position = Vec3::new(r * m::sin(yaw), ys[i], -r * m::cos(yaw));
             // Facing the axis; one that faced away from it (the surface does not suit
             // it) keeps facing its own way.
             let inward = Vec3::new(-position.x, 0.0, -position.z);
@@ -985,7 +986,7 @@ fn straighten_flat<K: Copy + Ord>(row: &[(K, Placement, PixelSize)]) -> Vec<(K, 
         .map(|p| (p.centre.y + p.height / 2.0, p.centre.y - p.height / 2.0))
         .collect();
     let ys = one_line(&spans, &tall);
-    let rotation = Quat::from_rotation_y(face.x.atan2(face.z));
+    let rotation = Quat::from_rotation_y(m::atan2(face.x, face.z));
     (0..row.len())
         .map(|i| {
             let position = right * (start + offsets[i]) - face * depth + Vec3::Y * ys[i];
@@ -1272,7 +1273,7 @@ mod tests {
             let rough: Vec<(u32, Placement, PixelSize)> = (0..3)
                 .map(|i| {
                     let yaw = (i as f32 - 1.0) * 0.62 + 0.01 * i as f32;
-                    let position = Vec3::new(yaw.sin(), 0.02 * i as f32, -yaw.cos());
+                    let position = Vec3::new(m::sin(yaw), 0.02 * i as f32, -m::cos(yaw));
                     let rotation =
                         (Quat::from_rotation_y(-yaw) * Quat::from_rotation_x(-tilt)).normalize();
                     let p = Placement {

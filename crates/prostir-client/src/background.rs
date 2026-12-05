@@ -2,6 +2,11 @@
 //! as a sphere around the user. Generated here (a calm night sky) unless the
 //! user supplies their own picture.
 
+#![expect(
+    clippy::disallowed_methods,
+    reason = "pixels of the sky, not layout: bit-identical results buy nothing and libm's powf is 5x slower"
+)]
+
 /// Width × height of the generated panorama (2:1 equirectangular).
 pub const WIDTH: u32 = 4096;
 pub const HEIGHT: u32 = 2048;

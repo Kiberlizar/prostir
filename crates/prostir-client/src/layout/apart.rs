@@ -18,6 +18,7 @@ use std::cell::{Cell, RefCell};
 use std::collections::HashMap;
 
 use glam::{DVec3, Vec3};
+use prostir_layout::m;
 use prostir_layout::space::{
     CUT_SLACK, Face, Frame, PixelSize, azimuth, cut, cut_depth, seen_over, unwrap,
 };
@@ -117,7 +118,7 @@ impl Look {
         });
         let reach = corners
             .iter()
-            .map(|c| c.dot(middle).clamp(-1.0, 1.0).acos())
+            .map(|c| m::acos(c.dot(middle).clamp(-1.0, 1.0)))
             .fold(0.0, f64::max);
         Self {
             corners,
@@ -137,7 +138,7 @@ impl Look {
         self.reach < WIDEST
             && other.reach < WIDEST
             && reach < std::f64::consts::PI
-            && self.middle.dot(other.middle) < reach.cos()
+            && self.middle.dot(other.middle) < m::cos(reach)
     }
 
     /// How deep this and `other` are seen into each other (radians, its sine; below 0
@@ -216,7 +217,7 @@ impl Look {
         self.reach < WIDEST
             && other.reach < WIDEST
             && reach < std::f64::consts::PI
-            && self.middle.dot(other.middle) < reach.cos()
+            && self.middle.dot(other.middle) < m::cos(reach)
     }
 }
 

@@ -1,6 +1,7 @@
 //! The items a page is made of (a text, a button, a note, a sector of the round menu), and the
 //! math of the sectors.
 
+use prostir_layout::m;
 use tiny_skia::{Path, PathBuilder, Rect};
 
 use crate::note::Kind;
@@ -122,7 +123,7 @@ impl Item {
         };
         let (dx, dy) = (x - cx, y - cy);
         let r = (dx * dx + dy * dy).sqrt();
-        let a = dx.atan2(-dy).rem_euclid(std::f32::consts::TAU);
+        let a = m::atan2(dx, -dy).rem_euclid(std::f32::consts::TAU);
         // A sector may run past a full turn (the one straight up).
         let within = |a: f32| a >= *a0 && a <= *a1;
         r >= *r0 && r <= *r1 && (within(a) || within(a + std::f32::consts::TAU))
@@ -142,12 +143,12 @@ pub(in crate::ui) fn wedge_center(
         return (cx, cy);
     }
     let (r, a) = ((r0 + r1) / 2.0, (a0 + a1) / 2.0);
-    (cx + r * a.sin(), cy - r * a.cos())
+    (cx + r * m::sin(a), cy - r * m::cos(a))
 }
 
 /// The box around a ring sector (see [`Item::Wedge`]).
 pub(in crate::ui) fn sector_bounds(cx: f32, cy: f32, r0: f32, r1: f32, a0: f32, a1: f32) -> Rect {
-    let at = |r: f32, a: f32| (cx + r * a.sin(), cy - r * a.cos());
+    let at = |r: f32, a: f32| (cx + r * m::sin(a), cy - r * m::cos(a));
     let (mut x0, mut y0, mut x1, mut y1) = (f32::MAX, f32::MAX, f32::MIN, f32::MIN);
     for i in 0..=32 {
         let a = a0 + (a1 - a0) * i as f32 / 32.0;
@@ -164,7 +165,7 @@ pub(in crate::ui) fn sector(cx: f32, cy: f32, r0: f32, r1: f32, a0: f32, a1: f32
     if r0 <= 0.0 && a1 - a0 >= std::f32::consts::TAU - 1e-3 {
         return circle(cx, cy, r1);
     }
-    let at = |r: f32, a: f32| (cx + r * a.sin(), cy - r * a.cos());
+    let at = |r: f32, a: f32| (cx + r * m::sin(a), cy - r * m::cos(a));
     let steps = 32;
     let mut pb = PathBuilder::new();
     let (x, y) = at(r1, a0);

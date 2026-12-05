@@ -17,6 +17,7 @@
 //! of these that the checks above do not catch; the desks of the headset's tests ask
 //! only for cuts deeper than a millimetre.
 
+use crate::m;
 use glam::DVec3;
 
 use super::Face;
@@ -66,13 +67,13 @@ impl Shape {
             Some(r) => {
                 let r = f64::from(r).max(half);
                 let axis = o + z * (r * r - half * half).max(0.0).sqrt();
-                let a = (half / r).min(1.0).asin() - shrink / r;
+                let a = m::asin((half / r).min(1.0)) - shrink / r;
                 (a > 0.0).then_some(Self {
                     o,
                     x,
                     y,
                     z,
-                    hw: r * a.sin(),
+                    hw: r * m::sin(a),
                     hh,
                     arc: Some((axis, r, a)),
                 })
@@ -94,7 +95,7 @@ impl Shape {
                 None => self.o + self.x * (s * self.hw),
                 Some((axis, r, a)) => {
                     let t = s * a;
-                    axis + self.x * (r * t.sin()) - self.z * (r * t.cos())
+                    axis + self.x * (r * m::sin(t)) - self.z * (r * m::cos(t))
                 }
             }
         })
@@ -109,7 +110,7 @@ impl Shape {
             }
             Some((axis, _, a)) => {
                 let d = p - axis;
-                d.dot(self.y).abs() < self.hh && d.dot(self.x).atan2(-d.dot(self.z)).abs() < a
+                d.dot(self.y).abs() < self.hh && m::atan2(d.dot(self.x), -d.dot(self.z)).abs() < a
             }
         }
     }
@@ -148,7 +149,7 @@ fn through(a: &Shape, b: &Shape, step: f64) -> bool {
                     let root = disc.sqrt();
                     return within((-h - root) / k) || within((-h + root) / k);
                 }
-                dx.hypot(dz) - r
+                m::hypot(dx, dz) - r
             }
         };
         let before = last.replace((from, off));
@@ -189,7 +190,7 @@ fn lies_on(a: &Shape, b: &Shape, from: DVec3) -> bool {
         }
         Some((axis, _, half)) => {
             let d = from - axis;
-            if d.dot(b.x).atan2(-d.dot(b.z)).abs() >= half {
+            if m::atan2(d.dot(b.x), -d.dot(b.z)).abs() >= half {
                 return false;
             }
             keep(d.dot(b.y), a.y.dot(b.y), b.hh);
@@ -211,8 +212,8 @@ pub fn cuts_by_step(a: &Face, b: &Face, shrink: f64, step: f64) -> bool {
     };
     // Further apart than both reach: they cannot.
     let reach = |s: &Shape| {
-        let deep = s.arc.map_or(0.0, |(_, r, a)| r * (1.0 - a.cos()));
-        s.hw.hypot(s.hh).hypot(deep)
+        let deep = s.arc.map_or(0.0, |(_, r, a)| r * (1.0 - m::cos(a)));
+        m::hypot(m::hypot(s.hw, s.hh), deep)
     };
     if x.o.distance(y.o) > reach(&x) + reach(&y) {
         return false;

@@ -24,8 +24,13 @@ prostir-window = { path = "crates/prostir-window" }
 prostir-testkit = { path = "crates/prostir-testkit" }
 anyhow = "1"
 env_logger = "0.11"
-glam = "0.30"
+# `libm`: glam's sin, atan2 and the like are the pure Rust ones, the same bits on every
+# C library and operating system, not the C library's (see `prostir_layout::m`).
+glam = { version = "0.30", features = ["libm"] }
 libc = "0.2"
+# Exactly this one: the pinned results in `prostir_layout::m`'s tests are made with it,
+# and another libm is a commit of its own that pins them again.
+libm = "=0.2.16"
 log = "0.4"
 serde = "1"
 snow = "0.10.3"

@@ -2,6 +2,7 @@
 //! [`Feel`]); or a monitor moved on a sphere round the eye (step 8.3).
 
 use glam::{Quat, Vec2, Vec3};
+use prostir_layout::m;
 
 use super::{Placement, Ray, facing};
 use crate::ids::Thing;
@@ -114,9 +115,9 @@ impl OnSphere {
 /// `d` within `lo` to `hi`, slowing down over the last knee before each.
 fn soft_clamp(d: f32, (lo, knee_lo): (f32, f32), (hi, knee_hi): (f32, f32)) -> f32 {
     if knee_lo > 0.0 && d < lo + knee_lo {
-        lo + knee_lo * ((d - lo - knee_lo) / knee_lo).exp()
+        lo + knee_lo * m::exp((d - lo - knee_lo) / knee_lo)
     } else if knee_hi > 0.0 && d > hi - knee_hi {
-        hi - knee_hi * (-(d - hi + knee_hi) / knee_hi).exp()
+        hi - knee_hi * m::exp(-(d - hi + knee_hi) / knee_hi)
     } else {
         d.clamp(lo, hi)
     }
@@ -251,7 +252,7 @@ impl Grab {
                         s.past_dead = Some(s.reached.signum() * f.reach_dead_m);
                     }
                     let dr = s.past_dead.map_or(0.0, |dead| s.reached - dead);
-                    let d = s.d0 * ((s.r0 + dr) / s.r0).max(0.05).powf(s.power);
+                    let d = s.d0 * m::powf(((s.r0 + dr) / s.r0).max(0.05), s.power);
                     (turn * s.dir0, d)
                 }
             };
@@ -277,7 +278,7 @@ impl Grab {
         let f = feel;
         let dead = |v: f32| if v.abs() < f.stick_dead { 0.0 } else { v };
         self.distance = match self.reach {
-            Some((d0, r0)) => d0 * (ray.origin.distance(head) / r0).powf(f.reach_power),
+            Some((d0, r0)) => d0 * m::powf(ray.origin.distance(head) / r0, f.reach_power),
             None => self.distance * (1.0 + dead(stick.y) * f.stick_distance_per_s * dt),
         }
         .clamp(f.distance_min_m, f.distance_max_m);
