@@ -5,6 +5,7 @@ use std::net::TcpListener;
 use prostir_proto::handshake::Answer;
 use prostir_proto::link::tcp::Plain;
 use prostir_proto::link::{StreamReader, StreamWriter};
+use prostir_testkit::classic::ClassicHeadset;
 
 /// The headset's end of a connection in a test.
 struct Headset {
@@ -255,6 +256,15 @@ fn connect<T: Send + 'static>(
     pc: &TestPc,
     headset: impl FnOnce(&mut Headset) -> T + Send + 'static,
 ) -> (Result<()>, T) {
+    connect_as(pc, None, headset)
+}
+
+/// As [`connect`], the headset's handshake the classic one of `classic` when given.
+fn connect_as<T: Send + 'static>(
+    pc: &TestPc,
+    classic: Option<ClassicHeadset>,
+    headset: impl FnOnce(&mut Headset) -> T + Send + 'static,
+) -> (Result<()>, T) {
     let l = TcpListener::bind("127.0.0.1:0").unwrap();
     let addr = l.local_addr().unwrap();
     let name = pc
@@ -267,7 +277,15 @@ fn connect<T: Send + 'static>(
         let stream = TcpStream::connect(addr).unwrap();
         let dir = std::env::temp_dir().join(name);
         let id = Identity::load_or_create(&dir.join("key")).unwrap();
-        let got = headset(&mut Headset::connect(stream, id));
+        let mut h = match classic {
+            Some(old) => Headset {
+                link: old.connect(stream).unwrap(),
+                packets: HostMsg::assembler(),
+                id,
+            },
+            None => Headset::connect(stream, id),
+        };
+        let got = headset(&mut h);
         std::fs::remove_dir_all(dir).unwrap();
         got
     });
@@ -428,6 +446,76 @@ fn a_protocol_1_pairing_request_is_told_to_update() {
     assert!(refused.is_err(), "no pairing and no session");
     assert_told_to_update(&msgs);
     assert!(pc.security.trusted.lock().unwrap().is_empty());
+}
+
+/// A 0.1 headset (the classic handshake) says hello in protocol 1 and is told to
+/// update, in bytes it reads.
+#[test]
+fn a_classic_headset_saying_hello_is_told_to_update() {
+    let pc = TestPc::new("classic-hello");
+    let (refused, msgs) = connect_as(&pc, Some(ClassicHeadset::new()), |h| {
+        let mut hello = vec![101, 13, 0, 0, 0, 1, 0, 0, 0, 1, 0, 0, 0];
+        hello.extend_from_slice(b"0.1.3");
+        h.write_as_v1(&hello);
+        h.read_as_v1()
+    });
+    assert!(refused.is_err(), "the session must not start");
+    assert_told_to_update(&msgs);
+}
+
+/// A 0.1 headset (the classic handshake) that asks to pair first is told to update,
+/// and nothing is paired.
+#[test]
+fn a_classic_headset_asking_to_pair_is_told_to_update() {
+    let pc = TestPc::new("classic-pair");
+    let (refused, msgs) = connect_as(&pc, Some(ClassicHeadset::new()), |h| {
+        let mut begin = vec![109, 11, 0, 0, 0, 1];
+        begin.extend_from_slice(b"Meta Quest");
+        let (_, msg) = Pairing::start("123456");
+        begin.extend_from_slice(&[110, 33, 0, 0, 0]);
+        begin.extend_from_slice(&msg);
+        h.write_as_v1(&begin);
+        h.read_as_v1()
+    });
+    assert!(refused.is_err(), "no pairing and no session");
+    assert_told_to_update(&msgs);
+    assert!(pc.security.trusted.lock().unwrap().is_empty());
+}
+
+/// A headset of the classic handshake gets no further than being told to update even
+/// when the PC trusts its key and it says the hello of this very build, then asks to
+/// pair and to open its session: no welcome, no pairing, no session.
+#[test]
+fn a_trusted_classic_headset_with_this_hello_is_still_only_told_to_update() {
+    let pc = TestPc::new("classic-trusted");
+    let old = ClassicHeadset::new();
+    pc.security
+        .trusted
+        .lock()
+        .unwrap()
+        .add(old.public, "an old headset")
+        .unwrap();
+    let (refused, msgs) = connect_as(&pc, Some(old), |h| {
+        let mut bytes = Vec::new();
+        ClientMsg::Hello {
+            version: PROTOCOL_VERSION,
+            min: PROTOCOL_VERSION,
+            app: prostir_proto::app_version(env!("CARGO_PKG_VERSION")),
+        }
+        .write(&mut bytes)
+        .unwrap();
+        h.write_as_v1(&bytes);
+        h.send(ClientMsg::PairBegin {
+            headset_shows: false,
+            name: "Quest".into(),
+        });
+        h.send(ClientMsg::Open { parts: Vec::new() });
+        h.read_as_v1()
+    });
+    let e = refused.unwrap_err();
+    assert!(!e.is::<HungUpBeforeHello>(), "{e:#}");
+    assert_told_to_update(&msgs);
+    assert_eq!(pc.security.trusted.lock().unwrap().len(), 1);
 }
 
 /// The tests that show a code in the tray, one at a time (the tray's code is one).

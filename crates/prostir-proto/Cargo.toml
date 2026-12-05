@@ -24,7 +24,7 @@ hmac = "0.12"
 libcrux-ml-kem = { version = "=0.0.12", default-features = false, features = ["mlkem768"] }
 log.workspace = true
 sha2 = "0.10"
-snow = "0.10.3"
+snow.workspace = true
 spake2 = "0.4"
 
 [dev-dependencies]

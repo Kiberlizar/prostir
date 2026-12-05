@@ -12,7 +12,7 @@ use anyhow::{Context, Result, bail};
 use log::{debug, info, warn};
 use prostir_proto::discovery::{FindSecret, new_secret};
 use prostir_proto::handshake::{self, First};
-use prostir_proto::link::tcp::{Accepted, NoiseTcp};
+use prostir_proto::link::tcp::{Accepted, LegacyLink, NoiseTcp};
 use prostir_proto::link::{Closer, Link, PeerInfo};
 use prostir_proto::packet::{self, Assembler, FRAGMENT, lane};
 use prostir_proto::secure::{self, Identity, Pairing, TrustStore, confirmation, tags_match};
@@ -667,7 +667,7 @@ fn accept_within(
         Arc::new(crate::platform::TcpOptions),
     )? {
         Accepted::Link(link) => link,
-        Accepted::Legacy(_) => bail!("a headset of the classic handshake"),
+        Accepted::Legacy(old) => return Err(refuse_classic(old)),
     };
     // However this connection ends, the tray stops showing a code it showed.
     let tray_code = TrayCode::new(tray);
@@ -675,10 +675,7 @@ fn accept_within(
     // Versions first, before pairing: this exchange is the same in every version, so
     // a headset of any version learns which side to update.
     let first = handshake::read_first(&mut *link.receiver).map_err(before_hello)?;
-    let headset_app = match &first {
-        First::Hello { app, .. } => peer_version(app),
-        First::Other => String::new(),
-    };
+    let headset_app = said_app(&first);
     match first {
         First::Hello {
             version, min, app, ..
@@ -1004,9 +1001,45 @@ enum Update {
     Both,
 }
 
-/// The headset speaks another protocol: tell both the headset and the person at the PC
-/// which side needs the update. `false` when this was logged and shown a moment ago.
-fn incompatible(link: &mut Link, update: Update, headset_app: &str) -> Result<bool> {
+/// The app version the headset said in its hello, as [`peer_version`] keeps it (none
+/// when it said something else first).
+fn said_app(first: &First) -> String {
+    match first {
+        First::Hello { app, .. } => peer_version(app),
+        First::Other => String::new(),
+    }
+}
+
+/// A headset of the classic handshake (0.1, or a development build from before the
+/// hybrid one), whatever its key and whatever it says: it is told to update, and the
+/// person at the PC too; it is never welcomed, paired or given a session. The error
+/// that ends the connection.
+fn refuse_classic(old: LegacyLink) -> anyhow::Error {
+    let ours = prostir_proto::app_version(env!("CARGO_PKG_VERSION"));
+    // Only a 0.1 headset says anything but hello first.
+    let app = |first: &First| match first {
+        First::Hello { .. } => said_app(first),
+        First::Other => "0.1.x".to_owned(),
+    };
+    let refused = old.refuse(&ours, |first| {
+        let (title, body) = update_texts(Update::Headset, &app(first));
+        format!("{title}. {body}")
+    });
+    let app = match refused {
+        Ok(first) => app(&first),
+        Err(e) => return before_hello(e),
+    };
+    let (title, body) = update_texts(Update::Headset, &app);
+    let first_time = tell_once(title, &body, &app);
+    turned_away(
+        first_time,
+        format!("headset {app} speaks the classic handshake, without ML-KEM"),
+    )
+}
+
+/// What the headset and the person at the PC are told when `update` says which side
+/// to update: a title, and what it is about.
+fn update_texts(update: Update, headset_app: &str) -> (&'static str, String) {
     let ours = prostir_proto::app_version(env!("CARGO_PKG_VERSION"));
     // A headset that did not say its version (an old one) is older than this PC.
     let versions = [
@@ -1021,7 +1054,7 @@ fn incompatible(link: &mut Link, update: Update, headset_app: &str) -> Result<bo
         ),
         ("pc", ours.as_str().into()),
     ];
-    let (title, body) = match update {
+    match update {
         Update::Pc => (
             t("pc-pairing-update-prostir-on-the-pc"),
             crate::i18n::f("pc-pairing-the-headset-app-is-newer", &versions),
@@ -1041,7 +1074,14 @@ fn incompatible(link: &mut Link, update: Update, headset_app: &str) -> Result<bo
             t("pc-pairing-the-headset-and-pc-builds-are"),
             crate::i18n::f("pc-pairing-the-headset-has", &versions),
         ),
-    };
+    }
+}
+
+/// The headset speaks another protocol: tell both the headset and the person at the PC
+/// which side needs the update. `false` when this was logged and shown a moment ago.
+fn incompatible(link: &mut Link, update: Update, headset_app: &str) -> Result<bool> {
+    let ours = prostir_proto::app_version(env!("CARGO_PKG_VERSION"));
+    let (title, body) = update_texts(update, headset_app);
     // Headsets from before `Incompatible` existed still show this text.
     let error = HostMsg::Error {
         text: format!("{title}. {body}"),
@@ -1052,6 +1092,12 @@ fn incompatible(link: &mut Link, update: Update, headset_app: &str) -> Result<bo
         app: ours,
     };
     handshake::send_from_pc(&mut *link.sender, &answer)?;
+    Ok(tell_once(title, &body, headset_app))
+}
+
+/// Logs and shows the person at the PC that a headset (of version `headset_app`) needs
+/// an update: `false` when this was done a moment ago.
+fn tell_once(title: &str, body: &str, headset_app: &str) -> bool {
     // Once per headset version, and at most once in ten minutes whatever versions a
     // peer claims: not on every reconnection attempt.
     static TOLD: Mutex<(Vec<String>, Option<Instant>)> = Mutex::new((Vec::new(), None));
@@ -1064,11 +1110,11 @@ fn incompatible(link: &mut Link, update: Update, headset_app: &str) -> Result<bo
         told.0.push(headset_app.to_owned());
         told.1 = Some(Instant::now());
         warn!("{title}: {body}");
-        notify(title, &body);
+        notify(title, body);
     } else {
         debug!("{title}: {body}");
     }
-    Ok(first)
+    first
 }
 
 /// The app version a peer that has not proved anything yet says it has, as it may go

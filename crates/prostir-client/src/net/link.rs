@@ -19,7 +19,7 @@ use std::time::{Duration, Instant};
 
 use log::{info, warn};
 use prostir_proto::handshake::{self, Answer};
-use prostir_proto::link::tcp::{NoiseTcp, Plain};
+use prostir_proto::link::tcp::{NoiseTcp, OlderPc, Plain};
 use prostir_proto::link::{Closer, Link, PeerInfo, RecordReceiver};
 use prostir_proto::packet::Assembler;
 use prostir_proto::secure::{self, Pairing, confirmation, tags_match};
@@ -54,6 +54,8 @@ const PAIR_ATTEMPTS: u32 = 3;
 /// After the PC's words of refusal, how long its answer that ends the attempt is
 /// waited for.
 const REFUSAL_ENDS_WITHIN: Duration = Duration::from_secs(2);
+/// The version said of a PC that answered with an older handshake, which says none.
+const OLDER_PC: &str = "0.1.x";
 
 /// A dial the core asked for, with what the network thread knew then.
 pub(super) struct Dial {
@@ -237,7 +239,22 @@ fn before_trust(conn: &mut Conn, stream: TcpStream) -> io::Result<Option<(Wire, 
         mut receiver,
         closer: noise_closer,
         peer,
-    } = NoiseTcp::connect(stream, &shared.identity, Arc::new(Plain))?;
+    } = match NoiseTcp::connect(stream, &shared.identity, Arc::new(Plain)) {
+        Ok(link) => link,
+        // The PC answered with an older handshake (0.1, or a development build from
+        // before ML-KEM): only an update of the PC helps, and nothing older is tried.
+        // Which PC it is stays unknown: its key did not come.
+        Err(e) if OlderPc::is(&e) => {
+            info!("the PC at {} answered with an older handshake", conn.addr);
+            shared.tell(NetEvent::Incompatible {
+                pc_newer: false,
+                pc_app: OLDER_PC.into(),
+            });
+            conn.ended.incompatible = true;
+            return Ok(None);
+        }
+        Err(e) => return Err(e),
+    };
     // One connection to a PC at a time, and none once the app closes: closed now,
     // before anything is asked of the PC.
     let pc = PcId::of(&peer.key);

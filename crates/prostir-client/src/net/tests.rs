@@ -1150,3 +1150,60 @@ fn the_last_address_of_earlier_builds_is_kept() {
     pc.stop();
     let _ = std::fs::remove_dir_all(&dir);
 }
+
+/// A PC of the classic handshake (0.1, or a development build from before ML-KEM)
+/// answers the first message as its own: the headset says the PC needs an update (it
+/// cannot know its version), ends the connection there and tries nothing older.
+#[test]
+fn a_pc_of_the_classic_handshake_is_to_be_updated() {
+    let dir = temp_dir("classic-pc");
+    let listener = TcpListener::bind((Ipv4Addr::LOCALHOST, 0)).unwrap();
+    let addr = listener.local_addr().unwrap();
+    let classic = std::thread::spawn(move || {
+        let (stream, _) = listener.accept().unwrap();
+        stream
+            .set_read_timeout(Some(Duration::from_secs(10)))
+            .unwrap();
+        prostir_testkit::classic::answer_as_classic_pc(&stream).unwrap()
+    });
+    let (tx, rx) = mpsc::channel();
+    let mut net = Net::start(
+        Config {
+            discovery_port: None,
+            broadcast: false,
+            ..Config::in_dir(&dir, None, "Test headset")
+        },
+        tx,
+        Arc::new(FakeSource(Arc::default())),
+        HeadsetState::default(),
+    )
+    .unwrap();
+    net.send(NetCmd::Dial {
+        step: StepId(1),
+        to: Dest::Addr(addr),
+        pair: None,
+        pc_shows_code: false,
+        takes: Takes::Any,
+    });
+    let seen = until_ended(&rx, 1);
+    let told: Vec<_> = seen
+        .iter()
+        .filter_map(|e| match e {
+            NetEvent::Incompatible { pc_newer, pc_app } => Some((*pc_newer, pc_app.as_str())),
+            _ => None,
+        })
+        .collect();
+    assert_eq!(told, [(false, "0.1.x")], "update the PC");
+    let Some(NetEvent::Ended { pc, ended, .. }) = seen.last() else {
+        panic!("no end");
+    };
+    assert_eq!(*pc, None, "its key never came");
+    assert!(ended.incompatible);
+    assert!(net.stop(Duration::from_secs(2)));
+    assert_eq!(
+        classic.join().unwrap(),
+        b"",
+        "nothing after the PC's answer"
+    );
+    let _ = std::fs::remove_dir_all(&dir);
+}
