@@ -772,56 +772,70 @@ pub fn stick_group_on_wall<K: Key>(
     let size_from = size_from.filter(|_| followers.is_empty());
     let mut best: Option<(Stick<K>, f32)> = None;
     for &g in wall_moving.iter() {
-        let Some(w) = on_wall(g, wall_rest, size_from) else {
-            continue;
-        };
-        let by = w.at - g.1;
-        let clear = wall_moving.iter().filter(|f| f.0 != g.0).all(|f| {
-            wall_rest
-                .iter()
-                .all(|o| !on_top(f.1 + by, f.2, f.3, o.1, o.2, o.3))
-        });
-        // One not in the wall's plane (the PC's own displays hang tilted): kept clear of
-        // as seen, as [`fits`] keeps the magnet round the eye.
-        let width = if g.0 == anchor.0 { w.width } else { anchor.2 };
-        let seen_clear = || {
-            wall_moving.iter().all(|f| {
-                let (fw, fh) = if f.0 == g.0 {
-                    (width, width * f.3 / f.2.max(1e-6))
-                } else {
-                    (f.2, f.3)
-                };
-                let at = if f.0 == g.0 { w.at } else { f.1 + by };
-                let p = Placement {
-                    position: center.0 + turn * at,
-                    rotation: turn,
-                    width: fw,
-                };
-                wall_rest.iter().filter(|o| o.0 != w.neighbour).all(|o| {
-                    placements.get(&o.0).is_none_or(|q| {
-                        q.rotation.angle_between(turn) < 0.01
-                            || seen_apart((&p, fh), (q, o.3), center.0)
+        // The nearest neighbour first; where no spot by it is clear, the next ones.
+        for nth in 0..3 {
+            let Some(mut w) = on_wall(g, wall_rest, size_from, nth) else {
+                break;
+            };
+            let width = if g.0 == anchor.0 { w.width } else { anchor.2 };
+            // Each of what moves, with `g` at `at`: in the wall's plane on none of the
+            // others; and clear as seen (share and depth, as [`fits`] keeps the magnet
+            // round the eye) of those not in that plane, the PC's own displays hanging
+            // tilted, the neighbour too: edge to edge in the plane is not as seen.
+            let fits_at = |at: Vec3| {
+                let by = at - g.1;
+                wall_moving.iter().all(|f| {
+                    let (fw, fh) = if f.0 == g.0 {
+                        (width, width * f.3 / f.2.max(1e-6))
+                    } else {
+                        (f.2, f.3)
+                    };
+                    let p = Placement {
+                        position: center.0 + turn * (f.1 + by),
+                        rotation: turn,
+                        width: fw,
+                    };
+                    wall_rest.iter().all(|o| {
+                        let tilted = placements
+                            .get(&o.0)
+                            .filter(|q| q.rotation.angle_between(turn) >= 0.01);
+                        match tilted {
+                            Some(q) => seen_apart((&p, fh), (q, o.3), center.0),
+                            None => f.0 == g.0 || !on_top(f.1 + by, f.2, f.3, o.1, o.2, o.3),
+                        }
                     })
                 })
-            })
-        };
-        if !clear || !seen_clear() {
-            continue;
+            };
+            // Out of the way of one hanging tilted: a little further from the neighbour
+            // (2 mm at a time, 15 cm at most), the way it sticks.
+            let way = if w.across { Vec3::X } else { Vec3::Y } * w.side;
+            let mut fits = fits_at(w.at);
+            for _ in 0..75 {
+                if fits {
+                    break;
+                }
+                w.at += way * 0.002;
+                w.gap += 0.002;
+                fits = fits_at(w.at);
+            }
+            if !fits {
+                continue;
+            }
+            if best.as_ref().is_none_or(|b| w.gap < b.1) {
+                let stick = Stick {
+                    placement: Placement {
+                        position: center.0 + turn * (anchor.1 + w.at - g.1),
+                        rotation: turn,
+                        width,
+                    },
+                    neighbour: w.neighbour,
+                    across: w.across,
+                    side: w.side,
+                };
+                best = Some((stick, w.gap));
+            }
+            break;
         }
-        if best.as_ref().is_some_and(|b| b.1 <= w.gap) {
-            continue;
-        }
-        let stick = Stick {
-            placement: Placement {
-                position: center.0 + turn * (anchor.1 + by),
-                rotation: turn,
-                width,
-            },
-            neighbour: w.neighbour,
-            across: w.across,
-            side: w.side,
-        };
-        best = Some((stick, w.gap));
     }
     best.map(|b| b.0)
 }
@@ -858,17 +872,24 @@ fn on_wall<K: Key>(
     m: OnWall<K>,
     others: &[OnWall<K>],
     size_from: Option<&[K]>,
+    nth: usize,
 ) -> Option<OnWallStick<K>> {
     let (_, mut at, mut mw, mut mh) = m;
     let sep = |o: &OnWall<K>| {
         let (gx, gy) = wall_gaps(at, mw, mh, o.1, o.2, o.3);
         (gx.max(gy).max(0.0), at.distance(o.1))
     };
-    let n = *others.iter().min_by(|a, b| {
+    // The `nth` nearest (0: the nearest), without allocating.
+    let nearer = |a: &OnWall<K>, b: &OnWall<K>| {
         let (sa, da) = sep(a);
         let (sb, db) = sep(b);
-        sa.total_cmp(&sb).then(da.total_cmp(&db))
-    })?;
+        sa.total_cmp(&sb)
+            .then(da.total_cmp(&db))
+            .then(a.0.cmp(&b.0))
+    };
+    let n = *others
+        .iter()
+        .find(|o| others.iter().filter(|p| nearer(p, o).is_lt()).count() == nth)?;
     let depth = at.z / n.1.z.min(-0.1);
     let gap = sep(&n).0;
     if gap >= mw.min(n.2) / 3.0 || !(0.7..=1.45).contains(&depth) {

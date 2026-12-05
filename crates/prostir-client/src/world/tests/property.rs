@@ -1554,6 +1554,20 @@ fn the_magnet_cuts_into_nothing_on_many_desks() {
     }
 }
 
+/// The magnet on a wall, with the PC's own displays hanging tilted under the monitors
+/// (one monitor taken alone, or the row). Not yet: on one desk of 300 a monitor carried
+/// earlier half a metre in front of the wall and over one of the PC's displays (which a
+/// hand had moved, so it stays), let go with no neighbour near enough to stick to,
+/// hides 55 % of it.
+#[test]
+#[ignore = "known: a monitor let go well off the wall, over one of the PC's displays a hand put"]
+fn the_magnet_on_a_wall_with_the_pcs_displays_cuts_into_nothing() {
+    holds_through(
+        &[Step::Wall, Step::PcDisplays, Step::Drop, Step::DropOne],
+        300,
+    );
+}
+
 /// A monitor swapped or grown next to the PC's own displays: they move as one group,
 /// still glued, and nothing cuts.
 #[test]

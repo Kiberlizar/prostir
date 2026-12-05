@@ -1292,6 +1292,88 @@ fn carried_back_where_it_was_taken_the_others_stay_home() {
     assert!(off < 0.001, "{one} is {off} m off");
 }
 
+/// 2026-12-05, re-review: on a wall the magnet kept a monitor off the PC's displays
+/// (which hang tilted under it) only as seen, and no spot by them was: a lone monitor
+/// let go next to two or three of them often did not stick, and let go a little into
+/// them it stayed so (up to 55 mrad seen into one). Now a spot is moved a little further
+/// from the neighbour until it is clear as seen (the neighbour too), and the next
+/// neighbours are tried. One monitor over one to three of them, let go beside the group,
+/// under it and over itself, a centimetre to ten off: it sticks every time, seen into
+/// none.
+#[test]
+fn by_the_pcs_displays_on_a_wall_the_magnet_sticks_clear_of_them() {
+    let (mut runs, mut stuck, mut deepest, mut bad) = (0, 0, 0.0f64, 0);
+    for pcs in [1u32, 2, 3] {
+        for (place, dy) in [
+            (0, 0.0f32),
+            (0, -0.03),
+            (0, 0.03),
+            (1, 0.0),
+            (1, -0.03),
+            (1, 0.03),
+            (2, 0.0),
+            (2, -0.03),
+            (2, 0.03),
+            (3, 0.0),
+        ] {
+            for gap in [0.01f32, 0.03, 0.06, 0.1] {
+                let mut desk = plain_desk(Preset::Wall, None, &[QHD], pcs);
+                desk.sim.s.magnet = true;
+                desk.sim.s.drag = Drag::One;
+                let eye = desk.sim.head.0;
+                let first = desk.sim.place(k(101));
+                let last = desk.sim.place(k(100 + pcs));
+                let m = desk.sim.place(k(1));
+                let mh = m.width * 1440.0 / 2560.0;
+                let ph = first.width * 1080.0 / 1920.0;
+                let y = first.position.y;
+                let position = match place {
+                    0 => Vec3::new(
+                        first.position.x - first.width / 2.0 - m.width / 2.0 - gap,
+                        y + dy,
+                        m.position.z,
+                    ),
+                    1 => Vec3::new(
+                        last.position.x + last.width / 2.0 + m.width / 2.0 + gap,
+                        y + dy,
+                        m.position.z,
+                    ),
+                    2 => Vec3::new(dy * 3.0, y - ph / 2.0 - mh / 2.0 - gap, m.position.z),
+                    _ => Vec3::new(0.0, m.position.y + gap, m.position.z),
+                };
+                let to = Placement { position, ..m };
+                let thing = Thing::Display(k(1));
+                desk.sim.world.hold(thing, &desk.sim.s).unwrap();
+                let sim = &mut desk.sim;
+                sim.world.drag(&sim.s, thing, to, eye);
+                let s1 = sim.world.let_go(thing, &sim.s, sim.now);
+                runs += 1;
+                stuck += usize::from(s1);
+                let now = desk.sim.place(k(1));
+                let mut worst = 0.0f64;
+                for p in 101..101 + pcs {
+                    let q = desk.sim.place(k(p));
+                    let d = layout::seen_depth((&now, mh), (&q, q.width * 1080.0 / 1920.0), eye);
+                    worst = worst.max(d);
+                }
+                deepest = deepest.max(worst);
+                if worst > 0.0005 || !s1 {
+                    bad += usize::from(worst > 0.0005);
+                    eprintln!(
+                        "pcs {pcs} place {place} dy {dy} gap {gap}: stuck {s1}, seen {:.1} mrad",
+                        worst * 1000.0
+                    );
+                }
+            }
+        }
+    }
+    eprintln!(
+        "runs {runs}, stuck {stuck}, seen into a PC display {bad}, deepest {:.1} mrad",
+        deepest * 1000.0
+    );
+    assert_eq!((stuck, bad), (runs, 0));
+}
+
 /// 2026-12-02, review: made three times as large with both hands and smaller again, on
 /// a desk with the PC's own displays shown after the monitors came: one step on the way
 /// down found no way (one of the PC's displays pushed both ways), the size it had no
