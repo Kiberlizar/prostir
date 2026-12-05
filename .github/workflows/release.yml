@@ -58,8 +58,8 @@ jobs:
           (umask 077 && printf '%s' "$KEYSTORE_B64" | base64 -d > "$KEYSTORE")
           unset KEYSTORE_B64
           # No paths of the build machine in the programs (the panics of dependencies
-          # name their files): the later matching prefix wins. Added to the flags of
-          # .cargo/config.toml, not instead of them.
+          # name their files): the later matching prefix wins. Added to any flags
+          # .cargo/config.toml sets for a target (it sets none now).
           remap="--remap-path-prefix=$HOME=~ --remap-path-prefix=${CARGO_HOME:-$HOME/.cargo}=/cargo --remap-path-prefix=$GITHUB_WORKSPACE=/prostir"
           export CARGO_TARGET_X86_64_UNKNOWN_LINUX_GNU_RUSTFLAGS="$remap"
           export CARGO_TARGET_AARCH64_LINUX_ANDROID_RUSTFLAGS="$remap"

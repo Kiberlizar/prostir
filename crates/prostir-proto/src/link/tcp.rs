@@ -62,9 +62,12 @@ const LEGACY_FIRST: usize = 32;
 /// encrypted (32 + 16) and the empty payload's tag.
 const LEGACY_SECOND: usize = 96;
 /// The hybrid suite's messages, without their 2-byte length: the suite's byte, the
-/// ephemeral key and the encapsulation key encrypted (under a key from the ephemeral
-/// key alone, as Noise does in a `psk` pattern); the ephemeral key, the long-term key
-/// and the ciphertext encrypted; the long-term key and the empty payload encrypted.
+/// ephemeral key and the encapsulation key encrypted (as Noise does in a `psk`
+/// pattern, under a key anyone can derive from the ephemeral key, which travels in the
+/// clear: the encapsulation key is readable by anyone, and only bound to the handshake
+/// hash); the ephemeral key, the long-term key and the ciphertext encrypted (the
+/// ciphertext is the confidential part); the long-term key and the empty payload
+/// encrypted.
 const FIRST: usize = 1 + 32 + kem::ENCAPSULATION_KEY + 16;
 const SECOND: usize = 32 + 48 + kem::CIPHERTEXT + 16;
 const THIRD: usize = 48 + 16;
@@ -386,10 +389,15 @@ fn accept_with(
     send_frame(&stream, &buf[..n])?;
     // -> s, se, psk, payload()
     let len = read_frame(&stream, &mut buf)?;
-    if len != THIRD || hs.read_message(&buf[..len], &mut payload).map_err(err)? != 0 {
-        return Err(err(
-            "the headset's last handshake message carried a payload",
-        ));
+    let read = match len {
+        THIRD => hs.read_message(&buf[..len], &mut payload).ok(),
+        _ => None,
+    };
+    if read != Some(0) {
+        return Err(err(format!(
+            "the headset's last handshake message does not read: {len} bytes (the suite's \
+             are {THIRD}), a tag that does not authenticate, or a payload"
+        )));
     }
     let link = transport(stream, hs, options, via, every)?;
     log::debug!(

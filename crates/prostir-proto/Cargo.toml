@@ -20,7 +20,9 @@ rekey-often = []
 getrandom = "0.3"
 hmac = "0.12"
 # ML-KEM-768 for the hybrid handshake (`link::kem`): its formally verified portable
-# code (the module calls it by name), no other parameter set, no `rand`.
+# code (the module calls it by name), no other parameter set, and without its `rand`
+# feature (the randomness is `getrandom`'s). Its `libcrux-traits` still brings `rand`
+# 0.10 and `rand_core`, which nothing here calls.
 libcrux-ml-kem = { version = "=0.0.12", default-features = false, features = ["mlkem768"] }
 log.workspace = true
 sha2 = "0.10"

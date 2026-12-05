@@ -8,8 +8,10 @@
 //! it. The randomness is the system's (`getrandom`).
 //!
 //! What this module holds of the secrets it wipes once they are used: the decapsulation
-//! key, the shared secret and the randomness they came from. Copies the library makes
-//! on the stack while it computes are out of its reach (the library wipes nothing).
+//! key, the shared secret and the randomness they came from. That is only part of it:
+//! copies the library makes on the stack while it computes are out of reach (it wipes
+//! nothing), and `snow` keeps its own copy of the shared secret as the pre-shared key
+//! (in its handshake state) and never zeroes it.
 
 use std::io;
 

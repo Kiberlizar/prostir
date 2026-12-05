@@ -209,9 +209,12 @@ fn the_records_keys_depend_on_the_kem_secret() {
 }
 
 /// With the same keys and another pre-shared key at one end, the PC cannot read the
-/// headset's third message (the suite's name and prologue, in `snow`).
+/// headset's third message. This checks `snow` with the suite's name and prologue
+/// only, not this module's handshake (which has no way to give one end another
+/// secret); `the_records_keys_depend_on_the_kem_secret` and
+/// `the_first_key_takes_the_kem_secret_in_as_noise_says` go through it.
 #[test]
-fn another_kem_secret_at_one_end_breaks_the_third_message() {
+fn snow_with_the_suite_breaks_the_third_message_on_another_psk() {
     for (theirs, reads) in [([1u8; 32], true), ([2u8; 32], false)] {
         let (h_id, p_id) = (fixed_identity(1), fixed_identity(2));
         let prologue = prologue(SUITE);
@@ -396,6 +399,71 @@ fn a_changed_suite_byte_is_a_pc_to_update() {
     assert!(OlderPc::is(&e), "{e}");
     assert_eq!(down, [vec![0, 0]]);
     assert_eq!(up.len(), 1, "the headset sends nothing more");
+}
+
+/// The key and the handshake hash that encrypt the first message's payload, as anyone
+/// on the path computes them from the cleartext ephemeral key `e` (Noise, `psk` rule:
+/// the hash of the suite's name, the prologue and `e`; the chaining key mixed with `e`).
+fn first_payload_key(e: &[u8]) -> ([u8; 32], [u8; 32]) {
+    use blake2::{Blake2s256, Digest};
+    let h0: [u8; 32] = Blake2s256::digest(NOISE.as_bytes()).into();
+    let h1: [u8; 32] = Blake2s256::new()
+        .chain_update(h0)
+        .chain_update(prologue(SUITE))
+        .finalize()
+        .into();
+    let h2: [u8; 32] = Blake2s256::new()
+        .chain_update(h1)
+        .chain_update(e)
+        .finalize()
+        .into();
+    (hkdf(&h0, e, 2)[1], h2)
+}
+
+/// Opens the first message's payload on the way, puts another valid encapsulation key
+/// in its place and seals it again with a valid tag (the frame keeps its length).
+fn swap_the_encapsulation_key(frame: &mut [u8]) {
+    use aes_gcm::aead::{AeadInOut, KeyInit};
+    let (head, sealed) = frame.split_at_mut(2 + 1 + 32);
+    let (key, ad) = first_payload_key(&head[3..]);
+    let cipher = aes_gcm::Aes256Gcm::new(&key.into());
+    let nonce = [0u8; 12].into();
+    let (ek, tag) = sealed.split_at_mut(kem::ENCAPSULATION_KEY);
+    cipher
+        .decrypt_inout_detached(&nonce, &ad, ek.into(), (&*tag).try_into().unwrap())
+        .expect("anyone can open the first payload");
+    let other = KeyPair::from_seed(&[0x55; 64]);
+    assert_ne!(ek, other.encapsulation_key().as_slice());
+    ek.copy_from_slice(other.encapsulation_key());
+    let new_tag = cipher
+        .encrypt_inout_detached(&nonce, &ad, ek.into())
+        .unwrap();
+    tag.copy_from_slice(&new_tag);
+}
+
+/// The encapsulation key is readable on the way, but swapped for another valid one
+/// (sealed again with a valid tag) it breaks the handshake at the headset's reading of
+/// the PC's answer: the key is in the handshake hash. Were it not, the PC would answer
+/// normally and only the third message would fail.
+#[test]
+fn a_swapped_encapsulation_key_breaks_the_second_message() {
+    let (e, (up, down)) = run(
+        (fixed_identity(1), fixed_identity(2)),
+        Default::default(),
+        |up, n, f| {
+            if up && n == 0 {
+                swap_the_encapsulation_key(f);
+            }
+        },
+    )
+    .failed();
+    assert!(!OlderPc::is(&e), "{e}");
+    assert_eq!(
+        down.iter().map(Vec::len).collect::<Vec<_>>(),
+        [2 + SECOND],
+        "the PC answered"
+    );
+    assert_eq!(up.len(), 1, "no third message from the headset");
 }
 
 /// The suite's byte and the encapsulation key taken away on the way: the PC sees the
