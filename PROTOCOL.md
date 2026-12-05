@@ -290,34 +290,75 @@ headset connecting again takes over its own earlier session.
 
 ### Noise handshake
 
-Every connection starts with a Noise handshake, before any protocol message:
+Every connection starts with a Noise handshake, before any protocol message. Its
+suite is hybrid: classic X25519 together with the post-quantum ML-KEM-768 (FIPS 203),
+so that whoever records a connection today has to break both to read it later:
 
 ```
-Noise_XX_25519_AESGCM_BLAKE2s
+Noise_XXpsk3_25519_AESGCM_BLAKE2s
 ```
 
-- Pattern `XX`: mutual authentication; both static keys travel encrypted.
+- Pattern `XX`: mutual authentication; both static keys travel encrypted. Modifier
+  `psk3`: a pre-shared key is mixed in at the end of the third message.
 - DH: Curve25519. Cipher: AES-256-GCM. Hash: BLAKE2s.
 - The client (the side that connects) is the **initiator**, the host the **responder**.
-- No prologue and no pre-shared key. All three handshake messages carry an empty payload.
+- Prologue: the 13 ASCII bytes `prostir suite` followed by the suite's byte (`1`), 14
+  bytes in all.
+- The pre-shared key is not shared beforehand: it is the secret of an ML-KEM-768
+  exchange whose two halves travel as the payloads of the first two messages.
 
 ```
-client -> host   e
-host -> client   e, ee, s, es
-client -> host   s, se
+client -> host   suite, e, payload(ek)          ek: a new ML-KEM-768 encapsulation key, 1184 bytes
+host -> client   e, ee, s, es, payload(ct)      ct, ss = ML-KEM.Encaps(ek); ct: 1088 bytes
+client -> host   s, se, psk, payload()          ss = ML-KEM.Decaps(dk, ct); psk = ss (32 bytes)
 ```
+
+The client makes a new ML-KEM key pair for every connection. The host checks the
+encapsulation key as FIPS 203 (section 7.2) requires before it encapsulates. A payload
+of any other length (1184, 1088 and 0 bytes) ends the handshake. As Noise does in a
+`psk` pattern, the first payload is already encrypted, under a key from the client's
+ephemeral key alone.
 
 Each handshake message is sent as a 2-byte **big-endian** length followed by the Noise
-message (at most 65535 bytes). After the third message both sides switch to transport
-mode (see [Records](#records)).
+message (at most 65535 bytes); in the client's first message the suite's byte comes
+first, then the Noise message, both inside the length. With their lengths the three
+messages are 1235, 1186 and 66 bytes. After the third message both sides switch to
+transport mode (see [Records](#records)).
 
-The implementation uses the Rust crate `snow` 0.10.
+Why this is hybrid: mixing the pre-shared key in sets the chaining key to
+`HKDF(ck, ss)`, where `ck` already holds `ee`, `es` and `se`, and the transport keys
+come from it. Someone with a quantum computer who learns `ck` from a recording still
+lacks `ss`; if ML-KEM were ever broken, `ck` would still be needed. `ek` and `ct` are
+in the handshake hash, so a byte changed in either breaks the handshake (a changed `ct`
+gives another `ss`, by ML-KEM's implicit rejection). The static keys are encrypted
+before `ss` is mixed in: someone able to break X25519 one day could learn from a
+recording which devices talked, never what they said. Authentication (pairing, the
+static keys) stays classic for now; it cannot be broken after the fact, only at the
+time.
 
-The suite is frozen as `Hello` is: it comes before any message, so a later one
-(another cipher, a post-quantum exchange) can only come as one a host tells apart by
-the client's first handshake message, which in this suite is always 32 bytes (the
-ephemeral key, an empty payload). A new suite differs there (its length, or a payload),
-and a host keeps answering this one.
+The implementation uses the Rust crates `snow` 0.10 and `libcrux-ml-kem` 0.0.12 (its
+portable code).
+
+**Suites and versions.** The suite is frozen as `Hello` is: it comes before any
+message, so a later one can only come as one a host tells apart by the client's first
+message. The host reads that message whole before it builds its handshake state:
+
+| First message (inside its length) | What the host does |
+|---|---|
+| Exactly 32 bytes | The classic suite of 0.1 and of development builds before this one (`Noise_XX_25519_AESGCM_BLAKE2s`, no prologue, empty payloads). The host finishes that handshake, reads the client's first message and always answers `Error` and `Incompatible` ("update the headset"), then closes. It never sends `Welcome`, never pairs and never opens a session in it, even for a trusted key. |
+| Suite's byte `1`, then the Noise message | This suite. |
+| Any other suite's byte, or nothing | The host answers a frame of length 0 (two zero bytes) and closes. |
+
+A client of this suite never speaks the classic one. A 0.1 host reads this suite's
+first message as a classic one (an ephemeral key, then a payload it never looks at)
+and answers with the classic second message, which is always 96 bytes; a client that
+gets a second message of exactly 96 bytes, or of length 0, knows the host is older and
+says "update the PC" (it cannot learn the host's version), and does not try again in
+another suite. Someone on the path can fake either answer, but that only denies the
+connection, which they can do anyway. A client cannot be talked down to the classic
+suite: if the suite's byte and `ek` are taken out of its first message, the host takes
+the classic path, and the client cannot read the host's answer. A changed suite's byte
+breaks the handshake too, since the byte is in the prologue.
 
 ### Static keys and identity
 
@@ -445,9 +486,10 @@ For the timeouts in the session see [End of session](#end-of-session).
 ### What is encrypted
 
 Everything after the Noise handshake: every protocol message in both directions,
-including `Hello`, pairing, video, PC sound and the microphone. Not encrypted: the
-discovery queries and answers, and the Noise handshake messages themselves (which carry ephemeral keys in the clear and static
-keys encrypted, as Noise `XX` does).
+including `Hello`, pairing, video, PC sound and the microphone, under keys from both
+X25519 and ML-KEM-768. Not encrypted: the discovery queries and answers, and the Noise
+handshake messages themselves (which carry ephemeral keys in the clear, static keys
+encrypted as Noise `XX` does, and the ML-KEM key and ciphertext encrypted).
 
 ## 3. Framing
 
@@ -649,7 +691,7 @@ apps, at `debug`: so a newer peer shows). A writer writes its fields and nothing
 ```
 client                                         host
   TCP connect                          ->
-  Noise XX handshake (3 messages)      <->
+  Noise handshake (3 messages)         <->
   Hello{version, min, app}             ->
                                                not compatible:
                                        <-        Error{text}, Incompatible{protocol, app}, close
@@ -785,12 +827,16 @@ stands in `Displays` as `Failed`.
 
 ### What a version 1 peer sees
 
+A 0.1.x client speaks the classic Noise suite, which the host finishes only to say
+this (see [Suites and versions](#noise-handshake)); what follows is the same whatever
+the client's key.
+
 | Peer | What happens |
 |---|---|
 | 0.1.x client, trusts the host | Sends `Hello{1, 1}`. The host sends `Error` ("Update Prostir in the headset…") and `Incompatible{2, …}`; the client shows its "update the headset" page. |
 | 0.1.x client, pairing first, code shown in the headset (its default) | Sends `PairBegin` and its `PairMsg` first. The host sends the same `Error` and `Incompatible` and closes. The client shows the error text, treats `Incompatible` during pairing as unexpected and reconnects, every few hundred milliseconds while the user's approval holds (10 min). |
 | 0.1.x client, pairing first, code shown on the PC | Sends `PairBegin`, then waits for the user to type the code the PC would show, up to 300 s; the host shows none, only its "update the headset" notification, and closes. Once a code is typed the client reads the `Error` text, shows it and reconnects as above; after 300 s without one it gives up the attempt and reconnects. |
-| 0.1.x host | Gets `Hello{2, 2}` and answers `Error` ("Update Prostir on the PC…") and `Incompatible{1, …}`; the client shows "update the PC". The host also shows a desktop notification. |
+| 0.1.x host | Answers the client's first handshake message with the classic second message (96 bytes); the client closes the connection there and shows "update the PC" (see [Suites and versions](#noise-handshake)). Nothing reaches the host past the handshake, so it shows no notification. |
 
 ### State
 
