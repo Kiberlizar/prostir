@@ -21,13 +21,13 @@ getrandom = "0.3"
 hmac = "0.12"
 log.workspace = true
 sha2 = "0.10"
-snow = "0.10"
+snow = "0.10.3"
 spake2 = "0.4"
 
 [dev-dependencies]
 # AES-GCM straight, to check the key changes against the Noise specification apart from
 # `snow` (the same crate `snow` uses).
-aes-gcm = { version = "0.10", default-features = false, features = ["aes"] }
+aes-gcm = { version = "0.11", default-features = false, features = ["aes"] }
 
 [lints]
 workspace = true

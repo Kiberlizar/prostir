@@ -537,12 +537,12 @@ mod tests {
     /// the 64-bit counter big-endian; no associated data. `data` is sealed in place,
     /// its tag after it.
     fn aes_gcm(key: &[u8; 32], nonce: u64, data: &mut Vec<u8>) {
-        use aes_gcm::aead::{AeadInPlace, KeyInit};
+        use aes_gcm::aead::{AeadInOut, KeyInit};
         let mut n = [0u8; 12];
         n[4..].copy_from_slice(&nonce.to_be_bytes());
         let cipher = aes_gcm::Aes256Gcm::new(key.into());
         let tag = cipher
-            .encrypt_in_place_detached(&n.into(), &[], data)
+            .encrypt_inout_detached(&n.into(), &[], data.as_mut_slice().into())
             .unwrap();
         data.extend_from_slice(&tag);
     }
