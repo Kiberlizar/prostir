@@ -781,10 +781,36 @@ pub fn stick_group_on_wall<K: Key>(
                 .iter()
                 .all(|o| !on_top(f.1 + by, f.2, f.3, o.1, o.2, o.3))
         });
-        if !clear || best.as_ref().is_some_and(|b| b.1 <= w.gap) {
+        // One not in the wall's plane (the PC's own displays hang tilted): kept clear of
+        // as seen, as [`fits`] keeps the magnet round the eye.
+        let width = if g.0 == anchor.0 { w.width } else { anchor.2 };
+        let seen_clear = || {
+            wall_moving.iter().all(|f| {
+                let (fw, fh) = if f.0 == g.0 {
+                    (width, width * f.3 / f.2.max(1e-6))
+                } else {
+                    (f.2, f.3)
+                };
+                let at = if f.0 == g.0 { w.at } else { f.1 + by };
+                let p = Placement {
+                    position: center.0 + turn * at,
+                    rotation: turn,
+                    width: fw,
+                };
+                wall_rest.iter().filter(|o| o.0 != w.neighbour).all(|o| {
+                    placements.get(&o.0).is_none_or(|q| {
+                        q.rotation.angle_between(turn) < 0.01
+                            || seen_apart((&p, fh), (q, o.3), center.0)
+                    })
+                })
+            })
+        };
+        if !clear || !seen_clear() {
             continue;
         }
-        let width = if g.0 == anchor.0 { w.width } else { anchor.2 };
+        if best.as_ref().is_some_and(|b| b.1 <= w.gap) {
+            continue;
+        }
         let stick = Stick {
             placement: Placement {
                 position: center.0 + turn * (anchor.1 + by),

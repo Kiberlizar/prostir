@@ -230,18 +230,19 @@ impl Trial {
     /// Monitor `m`, resized, just let go and stuck by the magnet to `by` alone: notes in
     /// `resized` a display it is now seen deeper into than as it was let go (`before`)
     /// by a corner, a share of neither's face hidden: but `by`, and those glued to `by`
-    /// (hung over the seam between them, it may reach over one: the magnet's own rule,
-    /// `stick::SEAM_HUNG`).
+    /// or seen beside it (hung over the seam between them, it may reach over one: the
+    /// magnet's own rule, `stick::SEAM_HUNG`).
     pub(super) fn corner_seen_into(&mut self, m: u32, by: u32, before: &[Deep]) {
         let eye = self.sim.world.center.0;
         let all = self.every_display();
         let of = |n: u32| all.iter().find(|d| d.0 == n).map(|d| (&d.1, d.2));
         let corner = |(a, b): (u32, u32)| {
             let other = if a == m { b } else { a };
-            // One glued to `by`: hung over the seam, `m` may reach over it.
-            let seam = of(by)
-                .zip(of(other))
-                .is_some_and(|(n, o)| layout::seen_edge_to_edge(n, o, eye));
+            // One glued to `by`, or seen beside it within a hundredth of a radian: hung
+            // over the seam, `m` may reach over it.
+            let seam = of(by).zip(of(other)).is_some_and(|(n, o)| {
+                layout::seen_edge_to_edge(n, o, eye) || layout::seen_depth(n, o, eye) > -0.01
+            });
             (a == m || b == m)
                 && other != by
                 && !seam

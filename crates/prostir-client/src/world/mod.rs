@@ -4299,13 +4299,22 @@ impl World {
         if self.apart.on() {
             self.look_round(s, None);
         }
-        // Both hands let go at once: neither's is in the other's way for good.
+        // Both hands let go at once: neither's is in the other's way for good. One
+        // carried as any monitor (also on after a resize) is put clear of what it was
+        // carried into, as when a hand lets go of it.
         for (slot, thing) in std::mem::take(&mut self.held).into_iter().enumerate() {
-            if let Some(Thing::Display(id)) = thing
-                && self.resizes_in(slot)
-                && self.makes_room(s, id)
+            let Some(Thing::Display(id)) = thing else {
+                continue;
+            };
+            if self.resizes_in(slot) {
+                if self.makes_room(s, id) {
+                    self.release(s, id, Some(slot), None);
+                }
+            } else if !self.carries_all(s, id)
+                && !self.in_resize()
+                && let Some((taken, _)) = self.taken[slot]
             {
-                self.release(s, id, Some(slot), None);
+                self.clear_dropped(s, id, slot, &taken);
             }
         }
         self.drop_holds();

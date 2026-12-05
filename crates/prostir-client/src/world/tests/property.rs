@@ -933,6 +933,43 @@ impl Trial {
         if !hidden.is_empty() && begun && !carried && !whole {
             self.resized.push(format!("hidden as it ended {hidden:?}"));
         }
+        // Now and then carried on in the hand that resized it, a quarter of a radian round
+        // the eye: told from a drift within a few frames, it then moves as any monitor,
+        // and the others stay where they are.
+        let carried_on = rng.f() < 0.3 && begun && !whole;
+        if carried_on {
+            let width = self.sim.place(k(m)).width;
+            let slot = self.sim.world.slot_of(k(m));
+            let (mut still, mut told): (Option<Vec<_>>, bool) = (None, false);
+            for f in 1..=12 {
+                let turn = Quat::from_rotation_y(-0.02 * f as f32);
+                let at = eye + turn * (hand.position - eye);
+                let p = Placement {
+                    position: at,
+                    rotation: layout::facing(at, eye),
+                    width,
+                };
+                let sim = &mut self.sim;
+                sim.world.drag(&sim.s, thing, p, eye);
+                if let Some(still) = &still {
+                    let (one, went) = resize::furthest(self, still, m);
+                    if went > 1e-4 && !told {
+                        told = true;
+                        let said = format!("carried on, frame {f}: {one} went {went:.3} m");
+                        self.resized.push(said);
+                    }
+                } else if slot.is_some_and(|i| !self.sim.world.resizes_in(i)) {
+                    still = Some(self.every_display());
+                }
+                if f == 12 {
+                    hand = p;
+                }
+            }
+            if still.is_none() && slot.is_some() {
+                self.resized
+                    .push("carried on 0.24 rad, still a resize".into());
+            }
+        }
         let sim = &mut self.sim;
         // From where the hand was, at the size it is.
         let mut p = Placement {
@@ -967,8 +1004,8 @@ impl Trial {
         }
         let sim = &self.sim;
         Some(format!(
-            "resize {m} (both {both}, group {group:?}, magnet {}, drag {:?}, stuck {stuck}): \
-             {done:?}",
+            "resize {m} (both {both}, group {group:?}, magnet {}, drag {:?}, stuck {stuck}, \
+             carried on {carried_on}): {done:?}",
             sim.s.magnet, sim.s.drag
         ))
     }
