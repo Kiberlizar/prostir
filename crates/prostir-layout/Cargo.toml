@@ -10,9 +10,12 @@ rust-version.workspace = true
 description = "Where Prostir's monitors go: pure layout rules shared by the PC and the headset"
 
 # Only vector math: no input or output, nothing tied to an operating system, so the PC
-# and the headset share it and everything here is tested on the PC.
+# and the headset share it and everything here is tested on the PC. The functions of
+# sin, atan2 and the like are libm's, in pure Rust (`m`), not the C library's: the same
+# bits on every system, so the same desks and the same layout everywhere.
 [dependencies]
 glam.workspace = true
+libm.workspace = true
 
 [features]
 # For the tests of the crates that use it: a brute-force cut of two faces
