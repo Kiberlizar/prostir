@@ -862,6 +862,8 @@ impl Trial {
                 }
                 hand = p;
                 sim.world.drag(&sim.s, thing, p, eye);
+                // A frame of the app between (the world settles in each).
+                sim.after(11);
                 let now = sim.world.place(thing)?.width;
                 // Also where there was no room for another size: the others made room.
                 begun |= sim.world.apart.on();
@@ -869,6 +871,8 @@ impl Trial {
                     // A moment in the stick's dead zone: no other size.
                     p.width = now;
                     sim.world.drag(&sim.s, thing, p, eye);
+                    // A frame of the app between (the world settles in each).
+                    sim.after(11);
                 }
                 if whole {
                     self.larger = was_larger * (now / from.width).max(1.0);
@@ -951,6 +955,8 @@ impl Trial {
                 };
                 let sim = &mut self.sim;
                 sim.world.drag(&sim.s, thing, p, eye);
+                // A frame of the app between (the world settles in each).
+                sim.after(11);
                 if let Some(still) = &still {
                     let (one, went) = resize::furthest(self, still, m);
                     if went > 1e-4 && !told {
@@ -968,6 +974,9 @@ impl Trial {
             if still.is_none() && slot.is_some() {
                 self.resized
                     .push("carried on 0.24 rad, still a resize".into());
+            } else if !self.sim.world.in_resize() {
+                // The resize waits as it is carried, the others' homes kept.
+                self.resized.push("carried on, the resize ended".into());
             }
         }
         let sim = &mut self.sim;

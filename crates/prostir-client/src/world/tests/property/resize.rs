@@ -374,6 +374,8 @@ fn stick(desk: &mut Trial, from: &Placement, id: u32, turn: (f32, f32), width: f
     };
     let sim = &mut desk.sim;
     sim.world.drag(&sim.s, Thing::Display(k(id)), p, eye);
+    // A frame of the app (the world settles in each).
+    sim.after(11);
 }
 
 /// Item 1. Made larger by the stick, the stick let into its dead zone now and then (a
@@ -446,6 +448,7 @@ fn carried_on_after_a_resize_it_moves_as_any() {
     for preset in [Preset::Arc, Preset::Wall] {
         for stick_only in [false, true] {
             let mut desk = plain_desk(preset, None, &[QHD, QHD, QHD], 0);
+            let before = desk.every_display();
             let thing = Thing::Display(k(2));
             let from = desk.sim.world.hold(thing, &desk.sim.s).expect("taken");
             let eye = desk.sim.head.0;
@@ -469,9 +472,10 @@ fn carried_on_after_a_resize_it_moves_as_any() {
             let made_room = desk.every_display();
             for i in 1..=20 {
                 stick(&mut desk, &from, 2, (0.025 * i as f32, 0.0), width);
-                // Told from a drift past 0.04 rad, five frames running (the second to
-                // the sixth); then the others are back where they made room for it.
-                if i >= 6 {
+                // Told from a drift past 0.04 rad for 55 ms running (a frame of 11 ms
+                // each, from the second); then the others are back where they made room
+                // for it.
+                if i >= 8 {
                     let (one, went) = furthest(&desk, &made_room, 2);
                     assert!(
                         went < 1e-4,
@@ -480,6 +484,17 @@ fn carried_on_after_a_resize_it_moves_as_any() {
                 }
             }
             assert_eq!(desk.sim.place(k(2)).width, width);
+            // Frames of the app on (the world settles in each): the resize waits, the
+            // others' homes where they stood as it began.
+            desk.sim.after(200);
+            assert!(
+                desk.sim.world.in_resize(),
+                "{preset:?} {stick_only}: it waits"
+            );
+            for (id, p, _) in before.iter().filter(|d| d.0 != 2) {
+                let home = desk.sim.world.apart.home(k(*id));
+                assert_eq!(home, Some(*p), "{preset:?} {stick_only}: home of {id}");
+            }
             let sim = &mut desk.sim;
             sim.world.let_go(thing, &sim.s, sim.now);
             sim.after(1000);
