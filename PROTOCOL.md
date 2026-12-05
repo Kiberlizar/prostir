@@ -316,8 +316,10 @@ client -> host   s, se, psk, payload()          ss = ML-KEM.Decaps(dk, ct); psk 
 The client makes a new ML-KEM key pair for every connection. The host checks the
 encapsulation key as FIPS 203 (section 7.2) requires before it encapsulates. A payload
 of any other length (1184, 1088 and 0 bytes) ends the handshake. As Noise does in a
-`psk` pattern, the first payload is already encrypted, under a key from the client's
-ephemeral key alone.
+`psk` pattern, the first payload is already encrypted, but under a key derived from the
+client's ephemeral key alone, which travels in the clear: anyone can read `ek`, as
+anyone may (it is a public key). The handshake hash covers it all the same, so `ek`
+cannot be swapped on the way. Only `ct`, in the second message, is confidential.
 
 Each handshake message is sent as a 2-byte **big-endian** length followed by the Noise
 message (at most 65535 bytes); in the client's first message the suite's byte comes
@@ -359,6 +361,12 @@ connection, which they can do anyway. A client cannot be talked down to the clas
 suite: if the suite's byte and `ek` are taken out of its first message, the host takes
 the classic path, and the client cannot read the host's answer. A changed suite's byte
 breaks the handshake too, since the byte is in the prologue.
+
+An empty frame means "this host is older" to a client, and the client never tries
+another suite after it. So a future host that no longer speaks suite 1 must still
+finish that suite's handshake to refuse it (`Error` and `Incompatible`, as it does with
+the classic suite), and never answer suite 1 with an empty frame: the client would tell
+its user to update the newer host.
 
 ### Static keys and identity
 
@@ -488,8 +496,10 @@ For the timeouts in the session see [End of session](#end-of-session).
 Everything after the Noise handshake: every protocol message in both directions,
 including `Hello`, pairing, video, PC sound and the microphone, under keys from both
 X25519 and ML-KEM-768. Not encrypted: the discovery queries and answers, and the Noise
-handshake messages themselves (which carry ephemeral keys in the clear, static keys
-encrypted as Noise `XX` does, and the ML-KEM key and ciphertext encrypted).
+handshake messages themselves. They carry the ephemeral keys in the clear and the static
+keys encrypted, as Noise `XX` does. The ML-KEM encapsulation key is encrypted only under
+a key anyone can derive from the client's ephemeral key, so it is readable by anyone
+(it is a public key). The ciphertext is confidential.
 
 ## 3. Framing
 
@@ -794,6 +804,11 @@ Revision 8 sets the rules of the wire before the release: the tail (see
 their number and time and a length within 100 ms, messages of the headset up to 1 MiB
 in the session, longer limits of `PcInfo.language` (35), `Profiles.list` (255) and
 `Outcome::Saved.path` (4096), and the camera's and the poses' numbers kept unused.
+
+Revision 10 changes the Noise suite to the hybrid one with ML-KEM-768 (see
+[Noise handshake](#noise-handshake)). A build of revision 9 or earlier speaks the
+classic suite, and a host of revision 10 only tells it to update. A client of
+revision 10 tells its user to update a host of an earlier revision.
 
 Revision 9 moves every number into its area (see [Numbers](#numbers)) and adds
 `DisplayState::Paused`. Within it came the editor's messages (the part `Scene`, the
