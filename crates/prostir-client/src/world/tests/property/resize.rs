@@ -1299,10 +1299,12 @@ fn carried_back_where_it_was_taken_the_others_stay_home() {
 /// from the neighbour until it is clear as seen (the neighbour too), and the next
 /// neighbours are tried. One monitor over one to three of them, let go beside the group,
 /// under it and over itself, a centimetre to ten off: it sticks every time, seen into
-/// none.
+/// none, and stays on the wall (stuck to one of them it took that one's depth, up to
+/// 15 cm off the wall towards the user).
 #[test]
 fn by_the_pcs_displays_on_a_wall_the_magnet_sticks_clear_of_them() {
     let (mut runs, mut stuck, mut deepest, mut bad) = (0, 0, 0.0f64, 0);
+    let mut off_wall = 0;
     for pcs in [1u32, 2, 3] {
         for (place, dy) in [
             (0, 0.0f32),
@@ -1350,6 +1352,11 @@ fn by_the_pcs_displays_on_a_wall_the_magnet_sticks_clear_of_them() {
                 runs += 1;
                 stuck += usize::from(s1);
                 let now = desk.sim.place(k(1));
+                let off = (now.position - m.position).dot(m.rotation * Vec3::Z);
+                if off.abs() > 0.001 {
+                    off_wall += 1;
+                    eprintln!("pcs {pcs} place {place} dy {dy} gap {gap}: {off:.3} m off the wall");
+                }
                 let mut worst = 0.0f64;
                 for p in 101..101 + pcs {
                     let q = desk.sim.place(k(p));
@@ -1368,10 +1375,11 @@ fn by_the_pcs_displays_on_a_wall_the_magnet_sticks_clear_of_them() {
         }
     }
     eprintln!(
-        "runs {runs}, stuck {stuck}, seen into a PC display {bad}, deepest {:.1} mrad",
+        "runs {runs}, stuck {stuck}, seen into a PC display {bad}, deepest {:.1} mrad, off \
+         the wall {off_wall}",
         deepest * 1000.0
     );
-    assert_eq!((stuck, bad), (runs, 0));
+    assert_eq!((stuck, bad, off_wall), (runs, 0, 0));
 }
 
 /// 2026-12-02, review: made three times as large with both hands and smaller again, on

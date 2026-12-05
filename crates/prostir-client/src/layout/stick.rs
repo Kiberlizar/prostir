@@ -774,7 +774,12 @@ pub fn stick_group_on_wall<K: Key>(
     for &g in wall_moving.iter() {
         // The nearest neighbour first; where no spot by it is clear, the next ones.
         for nth in 0..3 {
-            let Some(mut w) = on_wall(g, wall_rest, size_from, nth) else {
+            let tilted = |k: K| {
+                placements
+                    .get(&k)
+                    .is_some_and(|q| q.rotation.angle_between(turn) >= 0.01)
+            };
+            let Some(mut w) = on_wall(g, wall_rest, size_from, nth, &tilted) else {
                 break;
             };
             let width = if g.0 == anchor.0 { w.width } else { anchor.2 };
@@ -807,10 +812,10 @@ pub fn stick_group_on_wall<K: Key>(
                 })
             };
             // Out of the way of one hanging tilted: a little further from the neighbour
-            // (2 mm at a time, 15 cm at most), the way it sticks.
+            // (2 mm at a time, 40 cm at most), the way it sticks: the nearest spot clear.
             let way = if w.across { Vec3::X } else { Vec3::Y } * w.side;
             let mut fits = fits_at(w.at);
-            for _ in 0..75 {
+            for _ in 0..200 {
                 if fits {
                     break;
                 }
@@ -873,6 +878,7 @@ fn on_wall<K: Key>(
     others: &[OnWall<K>],
     size_from: Option<&[K]>,
     nth: usize,
+    tilted: &dyn Fn(K) -> bool,
 ) -> Option<OnWallStick<K>> {
     let (_, mut at, mut mw, mut mh) = m;
     let sep = |o: &OnWall<K>| {
@@ -920,7 +926,11 @@ fn on_wall<K: Key>(
     } else {
         side(at.y, n.1.y)
     };
-    at.z = n.1.z;
+    // As far from the eye as the neighbour, on the wall; one not in the wall's plane
+    // (one of the PC's displays, hanging tilted off it) leaves it at the wall's depth.
+    if !tilted(n.0) {
+        at.z = n.1.z;
+    }
     if across {
         at.x = n.1.x + dir * (n.2 + mw) / 2.0;
         at.y = align(at.y, mh / 2.0, n.1.y, n.3 / 2.0);
