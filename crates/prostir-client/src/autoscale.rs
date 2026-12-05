@@ -828,7 +828,7 @@ mod tests {
         (asked, had)
     }
 
-    /// Two of a row that the PC gives different scales (a 2560x1440 on GNOME 100, 125
+    /// Two of a row that the PC gives different scales (a 2560x1440 at 100, 125
     /// and 200 %, the other 100, 150 and 175 %), each the nearest of its own to what is
     /// asked: the row settles on the first answers (the one the PC kept is asked of the
     /// other once), instead of walking through every scale to find one both take.
