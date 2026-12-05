@@ -107,7 +107,9 @@ fn run(pc_code: &'static str, headset_code: &'static str) -> (bool, bool) {
     });
     let (s, _) = l.accept().unwrap();
     let id = identity(&format!("pair-p-{pc_code}{headset_code}"));
-    let link = NoiseTcp::accept(s, &id, Arc::new(Plain)).unwrap();
+    let Accepted::Link(link) = NoiseTcp::accept(s, &id, Arc::new(Plain)).unwrap() else {
+        panic!("the classic suite");
+    };
     let peer = link.peer.clone();
     let mut conn = Connection {
         link,

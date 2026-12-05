@@ -21,7 +21,7 @@ use std::time::{Duration, Instant};
 use anyhow::{Context, Result, anyhow, bail};
 use prostir_proto::discovery::{Answer, FindSecret, MAX_ANSWER, MAX_QUERY, QueryRef, flags};
 use prostir_proto::handshake::{self, First};
-use prostir_proto::link::tcp::{NoiseTcp, Plain};
+use prostir_proto::link::tcp::{Accepted, NoiseTcp, Plain};
 use prostir_proto::link::{Closer, Link, RecordReceiver, RecordSender};
 use prostir_proto::packet::{self, FRAGMENT, lane};
 use prostir_proto::request::Outcome;
@@ -597,7 +597,10 @@ fn session(
         mut receiver,
         closer,
         peer,
-    } = NoiseTcp::accept(stream, identity, Arc::new(Plain))?;
+    } = match NoiseTcp::accept(stream, identity, Arc::new(Plain))? {
+        Accepted::Link(link) => link,
+        Accepted::Legacy(_) => bail!("a headset of the classic handshake"),
+    };
     // However the session ends, the connection closes: the reader stops with it.
     struct CloseOnExit(Closer);
     impl Drop for CloseOnExit {

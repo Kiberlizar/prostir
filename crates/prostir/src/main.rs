@@ -653,7 +653,7 @@ fn turn_away(mut conn: pairing::Connection, text: String) {
         .name("turn-away".into())
         .spawn(move || {
             let _ = conn.send(HostMsg::Error { text });
-            pairing::close_gently(&mut conn.link);
+            conn.link.close_gently();
         });
     if let Err(e) = spawned {
         warn!("cannot tell the headset why: {e}");

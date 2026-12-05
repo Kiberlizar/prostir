@@ -802,7 +802,7 @@ fn refusing_pc(
     no_result: bool,
 ) -> (SocketAddr, [u8; 32], JoinHandle<Vec<String>>) {
     use prostir_proto::handshake;
-    use prostir_proto::link::tcp::{NoiseTcp, Plain};
+    use prostir_proto::link::tcp::{Accepted, NoiseTcp, Plain};
     use prostir_proto::packet::{self, lane};
     let identity = Identity::load_or_create(&dir.join("pc-identity")).unwrap();
     let key = identity.public;
@@ -813,7 +813,11 @@ fn refusing_pc(
         stream
             .set_read_timeout(Some(Duration::from_secs(10)))
             .unwrap();
-        let mut link = NoiseTcp::accept(stream, &identity, Arc::new(Plain)).unwrap();
+        let Accepted::Link(mut link) =
+            NoiseTcp::accept(stream, &identity, Arc::new(Plain)).unwrap()
+        else {
+            panic!("the classic suite");
+        };
         handshake::read_first(&mut *link.receiver).unwrap();
         handshake::send_from_pc(
             &mut *link.sender,

@@ -12,7 +12,7 @@ use anyhow::{Context, Result, bail};
 use log::{debug, info, warn};
 use prostir_proto::discovery::{FindSecret, new_secret};
 use prostir_proto::handshake::{self, First};
-use prostir_proto::link::tcp::NoiseTcp;
+use prostir_proto::link::tcp::{Accepted, NoiseTcp};
 use prostir_proto::link::{Closer, Link, PeerInfo};
 use prostir_proto::packet::{self, Assembler, FRAGMENT, lane};
 use prostir_proto::secure::{self, Identity, Pairing, TrustStore, confirmation, tags_match};
@@ -661,11 +661,14 @@ fn accept_within(
         let _ = socket.shutdown(std::net::Shutdown::Both);
     });
     let deadline = Deadline::new(&closer, setup)?;
-    let mut link = NoiseTcp::accept(
+    let mut link = match NoiseTcp::accept(
         stream,
         &security.identity,
         Arc::new(crate::platform::TcpOptions),
-    )?;
+    )? {
+        Accepted::Link(link) => link,
+        Accepted::Legacy(_) => bail!("a headset of the classic handshake"),
+    };
     // However this connection ends, the tray stops showing a code it showed.
     let tray_code = TrayCode::new(tray);
     let peer = link.peer.clone();
@@ -687,7 +690,7 @@ fn accept_within(
                 Update::Headset
             };
             let first = incompatible(&mut link, update, &app)?;
-            close_gently(&mut link);
+            link.close_gently();
             return Err(turned_away(
                 first,
                 format!("headset speaks protocol v{version} (app {app}), PC v{PROTOCOL_VERSION}"),
@@ -698,7 +701,7 @@ fn accept_within(
         First::Hello { app, .. } if !prostir_proto::same_revision(&app) => {
             let app = peer_version(&app);
             let first = incompatible(&mut link, Update::Both, &app)?;
-            close_gently(&mut link);
+            link.close_gently();
             return Err(turned_away(
                 first,
                 format!(
@@ -715,7 +718,7 @@ fn accept_within(
         // could ask to pair before saying hello.
         First::Other => {
             let first = incompatible(&mut link, Update::Headset, "0.1.x")?;
-            close_gently(&mut link);
+            link.close_gently();
             return Err(turned_away(
                 first,
                 format!("headset from before protocol {PROTOCOL_VERSION}: no hello first"),
@@ -989,24 +992,6 @@ fn turned_away(first: bool, why: String) -> anyhow::Error {
         anyhow::anyhow!(why)
     } else {
         TurnedAwayAgain(why).into()
-    }
-}
-
-/// Lets the headset read what was sent before the connection closes. Closing with
-/// unread data from the peer resets the connection, which can throw away what was
-/// sent (over `adb reverse` it does): so the sending half closes first, and what the
-/// headset still sends is read and dropped for a moment.
-pub fn close_gently(link: &mut Link) {
-    let _ = link.sender.finish();
-    let until = Instant::now() + Duration::from_millis(500);
-    while let Some(left) = until.checked_duration_since(Instant::now()) {
-        if left.is_zero() {
-            break;
-        }
-        link.receiver.set_idle_limit(Some(left));
-        if link.receiver.recv().is_err() {
-            break;
-        }
     }
 }
 
