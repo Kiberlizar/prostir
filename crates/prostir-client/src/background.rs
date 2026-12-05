@@ -2,7 +2,10 @@
 //! as a sphere around the user. Generated here (a calm night sky) unless the
 //! user supplies their own picture.
 
-use prostir_layout::m;
+#![expect(
+    clippy::disallowed_methods,
+    reason = "pixels of the sky, not layout: bit-identical results buy nothing and libm's powf is 5x slower"
+)]
 
 /// Width × height of the generated panorama (2:1 equirectangular).
 pub const WIDTH: u32 = 4096;
@@ -97,9 +100,9 @@ fn direction(u: f32, elev: f32) -> [f32; 3] {
     let phi = (u - 0.5) * std::f32::consts::TAU;
     let theta = elev * std::f32::consts::FRAC_PI_2;
     [
-        m::cos(theta) * m::sin(phi),
-        m::sin(theta),
-        -m::cos(theta) * m::cos(phi),
+        theta.cos() * phi.sin(),
+        theta.sin(),
+        -theta.cos() * phi.cos(),
     ]
 }
 
@@ -137,14 +140,14 @@ fn stars(out: &mut [u8], count: u32, min_elev: f32, seed: u64, strength: f32) {
     for _ in 0..count {
         let x = rng.unit() * w as f32;
         // Uniform on the sphere: sin(elevation angle) uniform.
-        let elev = m::asin(2.0 * rng.unit() - 1.0) / std::f32::consts::FRAC_PI_2;
+        let elev = (2.0 * rng.unit() - 1.0).asin() / std::f32::consts::FRAC_PI_2;
         if elev < min_elev {
             continue;
         }
         let y = (1.0 - elev) * 0.5 * h as f32;
         // Equirect pixels get narrower towards the poles: stretch stars to stay round.
-        let stretch = 1.0 / m::cos(elev * std::f32::consts::FRAC_PI_2).max(0.05);
-        let brightness = (m::powf(rng.unit(), 6.0) * 0.9 + 0.08) * strength;
+        let stretch = 1.0 / (elev * std::f32::consts::FRAC_PI_2).cos().max(0.05);
+        let brightness = (rng.unit().powf(6.0) * 0.9 + 0.08) * strength;
         let color = mix([0.75, 0.82, 1.0], [1.0, 0.88, 0.75], rng.unit());
         let radius = 0.6 + brightness * 1.4;
         plot_star(out, w, h, x, y, radius * stretch, radius, brightness, color);
@@ -160,10 +163,10 @@ pub fn night_sky() -> Vec<u8> {
     let ground = [0.018, 0.020, 0.032];
     let mut out = render(|u, elev| {
         let mut c = if elev >= 0.0 {
-            let base = mix(horizon, sky, m::powf(elev / 0.25, 0.7));
+            let base = mix(horizon, sky, (elev / 0.25).powf(0.7));
             mix(base, zenith, ((elev - 0.25) / 0.75).max(0.0))
         } else {
-            mix(horizon, ground, m::powf(-elev / 0.08, 0.6))
+            mix(horizon, ground, (-elev / 0.08).powf(0.6))
         };
         if elev > 0.0 {
             let n = noise(u * 24.0, elev * 10.0, 24, 7) * 0.6
@@ -172,7 +175,7 @@ pub fn night_sky() -> Vec<u8> {
             let k = band * n * n * 0.10;
             c = [c[0] + k * 0.25, c[1] + k * 0.55, c[2] + k * 0.75];
         }
-        let g = m::exp(-(elev.abs() / 0.045)) * (0.55 + 0.45 * noise(u * 8.0, 0.0, 8, 3));
+        let g = (-(elev.abs() / 0.045)).exp() * (0.55 + 0.45 * noise(u * 8.0, 0.0, 8, 3));
         mix(c, glow, g * 0.6)
     });
     stars(&mut out, 18000, 0.04, 0x5EED_CAFE_F00D, 1.0);
@@ -187,7 +190,7 @@ pub fn sunset() -> Vec<u8> {
     let sun_u = 0.47;
     let mut out = render(|u, elev| {
         // Hills: a ragged silhouette a few degrees high.
-        let hill = 0.010 + 0.075 * m::powf(fbm(u * 7.0, 0.5, 7, 21, 5), 1.6);
+        let hill = 0.010 + 0.075 * fbm(u * 7.0, 0.5, 7, 21, 5).powf(1.6);
         if elev < hill {
             let rim = (1.0 - (hill - elev) / 0.01).max(0.0) * 0.05;
             let depth = (-elev).max(0.0);
@@ -195,12 +198,12 @@ pub fn sunset() -> Vec<u8> {
             return [(0.022 + rim) * k, (0.012 + rim * 0.4) * k, 0.032 * k];
         }
         let t = (elev / 0.35).clamp(0.0, 1.0);
-        let mut c = mix(horizon, mid, m::powf(t, 0.6));
-        c = mix(c, zenith, m::powf(((elev - 0.3) / 0.7).max(0.0), 0.8));
+        let mut c = mix(horizon, mid, t.powf(0.6));
+        c = mix(c, zenith, ((elev - 0.3) / 0.7).max(0.0).powf(0.8));
         // Sun glow.
         let du = (u - sun_u).abs().min(1.0 - (u - sun_u).abs()) * 4.0;
         let d2 = du * du + (elev - 0.01) * (elev - 0.01) * 16.0;
-        let glow = m::exp(-d2 / 0.03) + m::exp(-d2 / 0.4) * 0.25;
+        let glow = (-d2 / 0.03).exp() + (-d2 / 0.4).exp() * 0.25;
         c = [c[0] + glow * 1.2, c[1] + glow * 0.55, c[2] + glow * 0.18];
         // Clouds in a band, lit pink near the sun and violet away from it.
         let band = (1.0 - ((elev - 0.14) / 0.10).abs()).max(0.0);
@@ -209,7 +212,7 @@ pub fn sunset() -> Vec<u8> {
         let lit = mix(
             [0.25, 0.10, 0.20],
             [1.00, 0.45, 0.35],
-            m::exp(-du * du / 0.3),
+            (-du * du / 0.3).exp(),
         );
         mix(c, lit, cloud * 0.85)
     });
@@ -231,12 +234,12 @@ pub fn space() -> Vec<u8> {
         let mut c = [0.003, 0.004, 0.010];
         let neb = fbm(u * 12.0, elev * 6.0, 12, 77, 5);
         let hue = fbm(u * 5.0, elev * 3.0, 5, 91, 3);
-        let k = m::powf(((neb - 0.45) * 2.5).clamp(0.0, 1.0), 2.0) * 0.35;
+        let k = ((neb - 0.45) * 2.5).clamp(0.0, 1.0).powf(2.0) * 0.35;
         let tint = mix([0.30, 0.04, 0.40], [0.02, 0.28, 0.34], hue);
         c = [c[0] + tint[0] * k, c[1] + tint[1] * k, c[2] + tint[2] * k];
-        let band = m::exp(-(dist * dist) / 0.004) + m::exp(-(dist * dist) / 0.03) * 0.25;
+        let band = (-(dist * dist) / 0.004).exp() + (-(dist * dist) / 0.03).exp() * 0.25;
         let dust = fbm(u * 60.0, elev * 30.0, 60, 13, 5);
-        let b = band * m::powf(0.25 + 0.75 * dust, 2.0) * 0.16;
+        let b = band * (0.25 + 0.75 * dust).powf(2.0) * 0.16;
         // Dark lanes through the band.
         let lane = ((dust - 0.58) * 5.0).clamp(0.0, 1.0) * band.min(1.0);
         [
@@ -254,7 +257,7 @@ pub fn aurora() -> Vec<u8> {
     let mut out = render(|u, elev| {
         if elev < 0.0 {
             // Snow: brightest near the horizon, where it catches the aurora.
-            let k = m::exp(-(-elev) / 0.12);
+            let k = (-(-elev) / 0.12).exp();
             return [0.008 + k * 0.012, 0.012 + k * 0.035, 0.024 + k * 0.03];
         }
         let mut c = mix(
@@ -264,15 +267,15 @@ pub fn aurora() -> Vec<u8> {
         );
         // Curtains fold and sway: bend the horizontal coordinate with height.
         let fold =
-            0.015 * m::sin(elev * 18.0 + u * 40.0) + 0.04 * fbm(u * 4.0, elev * 2.0, 4, 61, 3);
+            0.015 * (elev * 18.0 + u * 40.0).sin() + 0.04 * fbm(u * 4.0, elev * 2.0, 4, 61, 3);
         let uu = u + fold;
         let base = 0.05 + 0.16 * fbm(uu * 3.0, 0.0, 3, 31, 3);
         if elev > base {
             let h = (elev - base) / 0.4;
-            let fade = m::powf((1.0 - h).max(0.0), 2.0) * (h * 10.0).min(1.0);
+            let fade = (1.0 - h).max(0.0).powf(2.0) * (h * 10.0).min(1.0);
             let streak = fbm(uu * 70.0, elev * 1.5, 70, 47, 3);
             let curtain = fbm(uu * 6.0, 0.3, 6, 53, 4);
-            let k = fade * m::powf(streak, 1.6) * ((curtain - 0.38) * 3.0).clamp(0.0, 1.0) * 0.8;
+            let k = fade * streak.powf(1.6) * ((curtain - 0.38) * 3.0).clamp(0.0, 1.0) * 0.8;
             let col = mix([0.08, 0.80, 0.42], [0.40, 0.12, 0.62], (h * 1.3).min(1.0));
             c = [c[0] + col[0] * k, c[1] + col[1] * k, c[2] + col[2] * k];
         }
@@ -306,7 +309,7 @@ fn plot_star(
         for x in x0..=x1 {
             let dx = (x as f32 + 0.5 - cx) / rx;
             let dy = (y as f32 + 0.5 - cy) / ry;
-            let a = m::exp(-(dx * dx + dy * dy) * 2.5) * brightness;
+            let a = (-(dx * dx + dy * dy) * 2.5).exp() * brightness;
             if a < 0.004 {
                 continue;
             }
@@ -325,7 +328,7 @@ fn to_srgb(c: f32) -> f32 {
     if c <= 0.003_130_8 {
         c * 12.92
     } else {
-        1.055 * m::powf(c, 1.0 / 2.4) - 0.055
+        1.055 * c.powf(1.0 / 2.4) - 0.055
     }
 }
 
@@ -333,7 +336,7 @@ fn from_srgb(c: f32) -> f32 {
     if c <= 0.040_45 {
         c / 12.92
     } else {
-        m::powf((c + 0.055) / 1.055, 2.4)
+        ((c + 0.055) / 1.055).powf(2.4)
     }
 }
 
