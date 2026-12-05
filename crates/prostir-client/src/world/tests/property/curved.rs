@@ -386,7 +386,7 @@ fn all_together_on_the_largest_desk_takes_little_work() {
         cut.retain(|c| !before.contains(c));
         eprintln!("stacked {stacked}: the most in a frame: {most} pairs; x{grown}");
         assert_eq!(cut, [], "stacked {stacked}: x{grown}");
-        assert!(grown > 1.0, "stacked {stacked}: it grows");
+        assert!(grown > 1.0, "stacked {stacked}: it grows, x{grown}");
         if stacked {
             // Every pair near (those cutting at first remembered how deep after the
             // first look, so the later frames look at fewer).
@@ -555,5 +555,52 @@ fn all_together_made_smaller_cuts_no_deeper_than_it_did() {
     assert!(
         now <= was + space::CUT_SLACK / 2.0 + 1e-4,
         "{was} m deep before, {now} after"
+    );
+}
+
+/// Review of e61ef8cf: two of a piece that cut into each other as it is taken may go
+/// on so as it is made larger "All together", as deep as at first scaled as the piece
+/// is (a fixed depth let it grow by 0.06 % on the stacked largest desk). Two
+/// 2560x1440 on "Gentle", one turned 50 degrees through the other's middle, made 1.4
+/// times as large: it grows, and they are no deeper than at first times that.
+#[test]
+fn all_together_grows_with_two_in_each_other_as_deep_scaled() {
+    const QHD: (u32, u32) = (2560, 1440);
+    let mut desk = Trial::curved(&[QHD, QHD], &SIZES, None, Curve::Gentle);
+    let one = desk.sim.place(k(1));
+    let through = Placement {
+        rotation: (Quat::from_rotation_y(0.87) * one.rotation).normalize(),
+        ..one
+    };
+    desk.sim.world.placements.insert(k(2), through);
+    desk.sim.world.shown.insert(k(2), through);
+    let depth = |desk: &Trial| {
+        let w = &desk.sim.world;
+        let face = |n: u32| {
+            let p = *w.placement(k(n)).expect("placed");
+            w.face(&desk.sim.s, k(n), &p, desk.height(n, &p))
+        };
+        space::cut_depth(&face(1), &face(2))
+    };
+    let was = depth(&desk);
+    assert!(was > 0.05, "in each other: {was}");
+    let sim = &mut desk.sim;
+    (sim.s.drag, sim.s.magnet) = (Drag::All, false);
+    let thing = Thing::Display(k(1));
+    let from = sim.world.hold(thing, &sim.s).expect("taken");
+    sim.world.resize_start(k(1)).expect("resized");
+    for i in 1..=10 {
+        let sim = &mut desk.sim;
+        sim.world
+            .resize(&sim.s, from.width * (1.0 + 0.04 * i as f32), sim.head.0);
+        sim.after(11);
+    }
+    let grown = desk.sim.place(k(1)).width / from.width;
+    let now = depth(&desk);
+    eprintln!("x{grown}: {was} m deep at first, {now} now");
+    assert!(grown > 1.3, "it grows: x{grown}");
+    assert!(
+        now <= was * grown + space::CUT_SLACK / 2.0 + 1e-4,
+        "{was} m deep at first, {now} at x{grown}"
     );
 }

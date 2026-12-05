@@ -65,6 +65,14 @@ pub const PLACEHOLDER_FOR: Duration = Duration::from_secs(15);
 pub const ARRANGE_AFTER: Duration = Duration::from_millis(800);
 /// Focus mode: how bright a monitor without the mouse is.
 const DIMMED: f32 = 0.4;
+/// Two of a piece scaled as one that cut into each other when first looked at in a
+/// hold: how deep, and how wide the one held was then (see `World::unbent_first`).
+type FirstCuts = HashMap<(DisplayKey, DisplayKey), (f32, f32)>;
+
+/// Two of a piece by their places in it, how deep they cut when first looked at, and
+/// how wide the one held was then (see `World::unbent`).
+type KnownCut = ((usize, usize), (f32, f32));
+
 /// How far round the eye (radians, 2.3 degrees) a monitor resized in a hand is carried
 /// on with no other size asked for, for [`CARRY_FOR`] running, before it moves as any
 /// monitor does (see [`World::carry_on`]): well past a hand's drift as the stick rests
@@ -361,9 +369,10 @@ pub struct World {
     /// is that far now, and for how long it has been (seconds, counted by the frames).
     sized_at: [Option<(Vec3, Placement)>; 2],
     /// Two of a piece scaled as one (see [`World::unbent`]) that cut into each other
-    /// when first looked at in the hands' hold, and how deep: no deeper while they hold
-    /// it, frame after frame.
-    unbent_first: std::cell::RefCell<HashMap<(DisplayKey, DisplayKey), f32>>,
+    /// when first looked at in the hands' hold, how deep, and how wide the one held was
+    /// then: no deeper while they hold it, frame after frame, than that as the piece is
+    /// scaled.
+    unbent_first: std::cell::RefCell<FirstCuts>,
     carrying: [bool; 2],
     carried_for: [f32; 2],
     /// Carried on so after a resize: the resize waits, the others' homes kept, until
@@ -2866,7 +2875,7 @@ impl World {
         // The pairs that cut with it `width` wide, each but those of `known` (with how
         // deep they may) at all, or the first of them; `None` where the pairs allowed
         // ran out before that was known.
-        let cutting = |width: f32, known: &[((usize, usize), f32)], every: bool| {
+        let cutting = |width: f32, known: &[KnownCut], every: bool| {
             let faces = faces(width);
             let mut out = Vec::new();
             for &(i, j) in &near {
@@ -2874,10 +2883,14 @@ impl World {
                     return None;
                 }
                 spent.set(spent.get() + 1);
-                let may = known.iter().find(|k| k.0 == (i, j)).map_or(0.0, |k| k.1);
+                // As deep as at first, scaled as the piece is, and half the slack.
+                let may = known.iter().find(|k| k.0 == (i, j)).map_or(0.0, |k| {
+                    let (depth, first) = k.1;
+                    depth * width / first.max(1e-3) + space::CUT_SLACK / 2.0
+                });
                 let (a, b) = (faces[i].grown(-may), faces[j].grown(-may));
                 if space::cut(&a, &b) {
-                    out.push(((i, j), 0.0));
+                    out.push(((i, j), (0.0, width)));
                     if !every {
                         break;
                     }
@@ -2901,8 +2914,8 @@ impl World {
         for ((i, j), may) in &mut was {
             let (a, b) = (piece[*i].0, piece[*j].0);
             let key = if a < b { (a, b) } else { (b, a) };
-            let depth = match first.get(&key) {
-                Some(&depth) => depth,
+            *may = match first.get(&key) {
+                Some(&first) => first,
                 None => {
                     // A depth is found by halving: about fourteen looks at the pair.
                     if spent.get() + 14 > allowed {
@@ -2910,12 +2923,11 @@ impl World {
                         return (Placement { width, ..after }, spent.get());
                     }
                     spent.set(spent.get() + 14);
-                    let depth = space::cut_depth(&now[*i], &now[*j]);
-                    first.insert(key, depth);
-                    depth
+                    let at = (space::cut_depth(&now[*i], &now[*j]), before.width);
+                    first.insert(key, at);
+                    at
                 }
             };
-            *may = depth + space::CUT_SLACK / 2.0;
         }
         drop(first);
         let fine = |width: f32| cutting(width, &was, false).is_some_and(|c| c.is_empty());
