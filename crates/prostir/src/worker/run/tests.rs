@@ -751,11 +751,11 @@ fn a_stream_broken_while_paused_starts_over_once_back() {
     );
     assert_eq!(*harness.pauses.lock().unwrap(), [(id, true), (id, false)]);
     let calls = harness.end();
-    let count = |what: &str| calls.iter().filter(|c| *c == what).count();
-    assert_eq!(count("make Prostir-1"), 1, "{calls:?}");
-    assert_eq!(count("attach Prostir-1"), 2, "{calls:?}");
+    let times = |what: &str| calls.iter().filter(|c| *c == what).count();
+    assert_eq!(times("make Prostir-1"), 1, "{calls:?}");
+    assert_eq!(times("attach Prostir-1"), 2, "{calls:?}");
     assert_eq!(
-        count("remove Prostir-1"),
+        times("remove Prostir-1"),
         1,
         "only as the worker ends: {calls:?}"
     );
