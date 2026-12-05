@@ -107,12 +107,13 @@ pub fn compatible(version: u32, min: u32) -> bool {
 /// The revision of the messages on a development branch, raised with every change of
 /// them there that an older development build cannot skip (a message it knows read
 /// differently; a new message it skips is not one), and with every change of how
-/// records are encrypted (7: keys change every [`link::tcp::REKEY_EVERY`] records).
+/// records are encrypted (7: keys change every [`link::tcp::REKEY_EVERY`] records; 10:
+/// the hybrid handshake with ML-KEM-768).
 /// Two development builds both say [`PROTOCOL_VERSION`] but may read different
 /// messages: the revision in their app versions ([`app_version`]) lets the PC turn a
 /// build of another revision away with a clear word instead of a session that fails to
 /// parse. `None` in released builds, where the protocol version alone decides.
-pub const PROTO_REVISION: Option<u32> = Some(9);
+pub const PROTO_REVISION: Option<u32> = Some(10);
 
 /// What a development build says after its revision when its keys change every 64
 /// records (feature `rekey-often`, for the end-to-end tests): `r64`, so that it and

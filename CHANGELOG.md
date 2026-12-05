@@ -538,6 +538,11 @@
   log instead of being waited for.
 - A headset can be given more or fewer rights with a line in `settings.txt` (see the
   README). A mistyped line gives that headset no rights rather than all of them.
+- The connection is also protected against quantum computers of the future: its keys
+  come from both X25519 and ML-KEM-768 (FIPS 203), so a connection recorded today stays
+  unreadable even if one of them is broken later. A headset with Prostir 0.1 is told to
+  update, as before; a new headset that reaches a PC with Prostir 0.1 says to update
+  Prostir on the PC.
 - The encryption keys of a connection change every 1048576 records in each direction,
   well within what AES-GCM allows one key, so a session that streams for a whole day
   stays safe. Both sides change them by the count alone, with nothing sent for it.

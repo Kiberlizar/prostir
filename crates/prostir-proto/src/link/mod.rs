@@ -3,19 +3,20 @@
 //! of messages, packets or priorities.
 //!
 //! * [`tcp::NoiseTcp`]: one TCP connection (Wi-Fi, or USB through `adb reverse`) with a
-//!   Noise `XX` handshake.
+//!   Noise `XX` handshake and ML-KEM-768 ([`kem`]) together.
 //! * [`memory`]: a pair of linked ends in one process, for tests.
 //!
 //! Everything blocks (no async runtime): each half lives on a thread of its own.
 //! Accepting connections stays outside: a transport is built from a connection that
 //! is already there.
 
+pub mod kem;
 pub mod memory;
 pub mod tcp;
 
 use std::io::{self, Read, Write};
 use std::sync::Arc;
-use std::time::Duration;
+use std::time::{Duration, Instant};
 
 /// Most bytes in one record: a Noise message (65535 bytes) less its 16-byte tag.
 pub const MAX_RECORD: usize = 65535 - 16;
@@ -111,6 +112,26 @@ pub struct Link {
     pub receiver: Box<dyn RecordReceiver>,
     pub closer: Closer,
     pub peer: PeerInfo,
+}
+
+impl Link {
+    /// Lets the peer read what was sent before the connection closes. Closing with
+    /// unread data from the peer resets the connection, which can throw away what was
+    /// sent (over `adb reverse` it does): so the sending half closes first, and what
+    /// the peer still sends is read and dropped for a moment.
+    pub fn close_gently(&mut self) {
+        let _ = self.sender.finish();
+        let until = Instant::now() + Duration::from_millis(500);
+        while let Some(left) = until.checked_duration_since(Instant::now()) {
+            if left.is_zero() {
+                break;
+            }
+            self.receiver.set_idle_limit(Some(left));
+            if self.receiver.recv().is_err() {
+                break;
+            }
+        }
+    }
 }
 
 /// Reads records as one byte stream, the way protocol 1 framed everything. Only the
