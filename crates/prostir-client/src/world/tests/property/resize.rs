@@ -1252,6 +1252,31 @@ fn taken_tilted_with_the_stick_pushed_all_come_home() {
     }
 }
 
+/// 2026-12-05: lying down, a 5120x1440 as wide as it may be, the stick asking for more
+/// as the hand carries it 0.18 rad away and back in three frames each way: the others
+/// make room, and back where it was taken the stick asks for its own size, so the hand
+/// is a carry from where it last asked for another one. Told five frames later, the
+/// others went back where they were for it there, 0.1 m from home though it had come
+/// back. They stay as near home as they are.
+#[test]
+fn carried_back_where_it_was_taken_the_others_stay_home() {
+    let trip = Trip {
+        preset: Preset::Overhead,
+        ppd: None,
+        row: vec![(3440, 1440), UHD, TALL, (5120, 1440), FHD],
+        pcs: 1,
+        which: 3,
+        stick: true,
+        most: 1.411_081_7,
+        steps: 3,
+        turn: (0.150_601_01, 0.093_592_92),
+        arrived: Some(965_062_165),
+    };
+    let went = come_home(&trip).expect("resized");
+    let (one, off) = went.off;
+    assert!(off < 0.001, "{one} is {off} m off");
+}
+
 /// 2026-12-02, review: made three times as large with both hands and smaller again, on
 /// a desk with the PC's own displays shown after the monitors came: one step on the way
 /// down found no way (one of the PC's displays pushed both ways), the size it had no

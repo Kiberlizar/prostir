@@ -3576,9 +3576,28 @@ impl World {
         if let Some((_, back)) = self.sized_at[slot]
             && self.makes_room(s, id)
         {
+            // How far the others stand from their homes, all together.
+            let away = |w: &Self| -> f32 {
+                w.apart
+                    .all()
+                    .filter(|a| a.0 != id)
+                    .filter_map(|a| Some(w.placements.get(&a.0)?.position.distance(a.2.position)))
+                    .sum()
+            };
+            let (placed, far) = (self.placements.clone(), away(self));
+            let here = placed.get(&id).copied();
             self.look_round(s, Some(slot));
             self.apart.allow(STEP_WORK);
-            self.step(id, Some(slot), back, Rule::NoWorse);
+            // Nearer where they stood as it began as they were for it then, or as they
+            // are now (it may have been carried back towards where they were): the step
+            // again where it stands, so that what the resize keeps is as they are.
+            if !self.step(id, Some(slot), back, Rule::NoWorse) || away(self) >= far {
+                self.apart.allow(STEP_WORK);
+                let again = here.is_some_and(|at| self.step(id, Some(slot), at, Rule::NoWorse));
+                if !again {
+                    self.placements = placed;
+                }
+            }
         }
         (self.sized_at[slot], self.carried_for[slot]) = (None, 0);
         if let (Some(t), Some(at)) = (&mut self.taken[slot], self.placements.get(&id)) {
