@@ -58,9 +58,9 @@ fn a_portrait_between_two_stays_in_their_row_while_they_move() {
 /// any primary, any curve. `data/three_2560.txt` holds what the headset's own
 /// `arrange_curved` made (preset, primary, curve factor, laptop screen, monitor, then
 /// the position, rotation and width as `f32` bits). Four lines (the laptop screen's
-/// rotation, with the arc, no curve factor) changed by one bit in the last place when
-/// the sine and the cosine became libm's, the same on every system, and were written
-/// again: the rest are as they were made.
+/// mirror, with the arc: its rotation in all four, and its position z in two of them)
+/// changed by one bit in the last place when the sine and the cosine became libm's, the
+/// same on every C library, and were written again: the rest are as they were made.
 #[test]
 fn three_2560_stay_exactly_as_today() {
     let three = [(0u8, 2560u32, 1440u32), (1, 2560, 1440), (2, 2560, 1440)];

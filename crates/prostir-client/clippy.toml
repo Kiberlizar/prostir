@@ -40,12 +40,15 @@ disallowed-methods = [
     { path = "prostir::lang::Loader::load", reason = "reads the language files: called by the system thread, with an expect that says so" },
     { path = "prostir::lang::Loader::languages", reason = "reads the language folder: called at the start and by the system thread, with an expect that says so" },
     { path = "prostir::lang::Loader::languages_if_changed", reason = "reads the language folder: called at the start and by the system thread, with an expect that says so" },
-    # The layout's numbers are the same on every system, so the random desks of the tests
-    # and what the PC and the headset agree on do not depend on the C library: the sine,
-    # the arctangent and the rest come from `prostir_layout::m` (the pure Rust libm),
-    # never from f32 or f64's own, which call the system's. Exact in IEEE 754 and so
-    # allowed: sqrt, abs, floor, ceil, round, trunc, min, max, clamp, mul_add,
-    # to_degrees, to_radians.
+    # The layout's numbers are the same on every C library and operating system (for one
+    # CPU architecture), so the random desks of the tests and what the PC and the headset
+    # agree on do not depend on the C library: the sine, the arctangent and the rest come
+    # from `prostir_layout::m` (the pure Rust libm), never from f32 or f64's own, which
+    # call the system's. Not the same between x86 and ARM: glam's SSE2 and NEON backends
+    # differ in Quat::normalize, dot, length, lerp and slerp (scalar-math is not used).
+    # Exact in IEEE 754 and so allowed: sqrt, abs, floor, ceil, round, trunc, min, max,
+    # clamp, mul_add, to_degrees, to_radians. The sky's pixels (background.rs) are not
+    # layout and use the system's, with an `expect` that says so.
     { path = "f32::sin", reason = "the system's C library rounds it another way from one system to another: use prostir_layout::m (libm)" },
     { path = "f32::cos", reason = "the system's C library rounds it another way from one system to another: use prostir_layout::m (libm)" },
     { path = "f32::tan", reason = "the system's C library rounds it another way from one system to another: use prostir_layout::m (libm)" },

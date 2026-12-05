@@ -1,18 +1,25 @@
-//! Float functions that give the same bits on every platform. `f32::sin` and the like
-//! call the C library of the system the program runs on (glibc, Bionic, musl), and
-//! those differ in the last bits between versions: glibc 2.43 rounds `atan2f`, `asinf`
-//! and `acosf` correctly, 2.39 does not. One rounding of a number at a near tie goes
-//! another way, and the random desks of the tests, or the layout the PC and the
-//! headset must agree on, go another way from there. These call the pure Rust `libm`
-//! instead, the same code on every system, and `glam` is built with its `libm`
-//! feature for the same reason (`Quat::from_axis_angle`, `Mat4::perspective_rh`).
+//! Float functions that give the same bits on every C library and operating system, for
+//! one CPU architecture. `f32::sin` and the like call the C library of the system the
+//! program runs on (glibc, Bionic, musl), and those differ in the last bits between
+//! versions: glibc 2.43 rounds `atan2f`, `asinf` and `acosf` correctly, 2.39 does not.
+//! One rounding of a number at a near tie goes another way, and the random desks of
+//! the tests, or the layout the PC and the headset must agree on, go another way from
+//! there. These call the pure Rust `libm` instead, the same code everywhere, and
+//! `glam` is built with its `libm` feature for the same reason
+//! (`Quat::from_axis_angle`, `Mat4::perspective_rh`).
+//!
+//! What this does not make equal is one CPU architecture against another: `glam`'s
+//! SSE2 (x86) and NEON (ARM) backends still differ in `Quat::normalize`, `dot`,
+//! `length`, `lerp` and `slerp` (the SSE2 one has its own polynomial sine), so ARM
+//! (the headset, Windows on ARM) and x86 can differ in the last bits of those.
+//! `glam`'s `scalar-math` feature, which would make them one code, is not used.
 //!
 //! The functions are free functions, not methods: a method of a trait would lose to
 //! `f32::sin`, which a type always has, and clippy's `disallowed_methods` (the
 //! `clippy.toml` of the crates that take the layout's numbers) refuses those, so a
 //! call to the system's cannot come back by mistake. Each takes an `f32` or an `f64`.
 //!
-//! What stays as it is is exact in IEEE 754 on every platform: `+ - * /`, `sqrt`,
+//! What stays as it is is exact in IEEE 754 everywhere: `+ - * /`, `sqrt`,
 //! `abs`, `floor`, `ceil`, `round`, `trunc`, `min`, `max`, `clamp`, `mul_add`,
 //! `to_degrees`, `to_radians` (one multiplication). `powi` is here, not `f32::powi`:
 //! the system's precision is "unspecified", and a constant exponent can be worked out
@@ -242,37 +249,92 @@ mod tests {
         }
     }
 
-    /// The same either way a function is called, on both widths: through the module
-    /// and through `libm`'s own, the one `glam` calls.
+    /// FNV-1a over the bits of every result of a function on the sweep.
+    fn checksum(results: impl Iterator<Item = u64>) -> u64 {
+        results.fold(0xcbf2_9ce4_8422_2325, |h, bits| {
+            (h ^ bits).wrapping_mul(0x0100_0000_01b3)
+        })
+    }
+
+    /// Every function on the sweep, a checksum of all its results, for f32 and for f64.
+    /// The arguments of `asin` and `acos` are the fractions of the sweep (exact), the
+    /// others get the sweep as it is, or its absolute value where the function needs it.
+    fn sweeps() -> Vec<(&'static str, u64)> {
+        let xs = arguments();
+        let f32s =
+            |f: fn(f32) -> f32| checksum(xs.iter().map(|&x| u64::from(f(x as f32).to_bits())));
+        let f64s = |f: fn(f64) -> f64| checksum(xs.iter().map(|&x| f(x).to_bits()));
+        vec![
+            ("sin f32", f32s(sin)),
+            ("cos f32", f32s(cos)),
+            ("tan f32", f32s(tan)),
+            ("asin f32", f32s(|x| asin(x.fract()))),
+            ("acos f32", f32s(|x| acos(x.fract()))),
+            ("atan f32", f32s(atan)),
+            ("atan2 f32", f32s(|x| atan2(x, 0.3))),
+            ("atan2 f32, x negative", f32s(|x| atan2(1.7, x))),
+            ("exp f32", f32s(|x| exp(x.clamp(-30.0, 30.0)))),
+            ("ln f32", f32s(|x| ln(x.abs() + 1e-3))),
+            ("powf f32", f32s(|x| powf(x.abs(), 0.37))),
+            ("hypot f32", f32s(|x| hypot(x, 1.5))),
+            ("sin f64", f64s(sin)),
+            ("cos f64", f64s(cos)),
+            ("tan f64", f64s(tan)),
+            ("asin f64", f64s(|x| asin(x.fract()))),
+            ("acos f64", f64s(|x| acos(x.fract()))),
+            ("atan f64", f64s(atan)),
+            ("atan2 f64", f64s(|x| atan2(x, 0.3))),
+            ("atan2 f64, x negative", f64s(|x| atan2(1.7, x))),
+            ("exp f64", f64s(|x| exp(x.clamp(-30.0, 30.0)))),
+            ("ln f64", f64s(|x| ln(x.abs() + 1e-3))),
+            ("powf f64", f64s(|x| powf(x.abs(), 0.37))),
+            ("hypot f64", f64s(|x| hypot(x, 1.5))),
+        ]
+    }
+
+    /// The results of every function over a sweep of arguments, to the last bit: a
+    /// libm of another version, or a build that rounds another way, fails here on
+    /// whatever system the tests run. (The libm crate is pinned to the exact version
+    /// these were made with; another one is a change of its own that makes them again.)
     #[test]
-    fn the_functions_are_libms() {
-        for x in arguments() {
-            let f = x as f32;
-            assert_eq!(sin(f).to_bits(), libm::sinf(f).to_bits());
-            assert_eq!(cos(f).to_bits(), libm::cosf(f).to_bits());
-            assert_eq!(tan(f).to_bits(), libm::tanf(f).to_bits());
-            assert_eq!(atan(f).to_bits(), libm::atanf(f).to_bits());
-            assert_eq!(atan2(f, 0.3).to_bits(), libm::atan2f(f, 0.3).to_bits());
-            assert_eq!(
-                exp(f.min(80.0)).to_bits(),
-                libm::expf(f.min(80.0)).to_bits()
-            );
-            assert_eq!(hypot(f, 1.5).to_bits(), libm::hypotf(f, 1.5).to_bits());
-            assert_eq!(sin(x).to_bits(), libm::sin(x).to_bits());
-            assert_eq!(cos(x).to_bits(), libm::cos(x).to_bits());
-            assert_eq!(atan2(x, -0.3).to_bits(), libm::atan2(x, -0.3).to_bits());
-            assert_eq!(
-                powf(x.abs(), 0.37).to_bits(),
-                libm::pow(x.abs(), 0.37).to_bits()
-            );
-            let unit = sin(x).clamp(-1.0, 1.0);
-            assert_eq!(asin(unit).to_bits(), libm::asin(unit).to_bits());
-            assert_eq!(acos(unit).to_bits(), libm::acos(unit).to_bits());
-            assert_eq!(
-                ln(x.abs() + 1e-3).to_bits(),
-                libm::log(x.abs() + 1e-3).to_bits()
-            );
-        }
+    fn results_over_a_sweep_to_the_last_bit() {
+        const PINNED: &[(&str, u64)] = &[
+            ("sin f32", 0x6f83_c9d0_e52c_7a01),
+            ("cos f32", 0x362e_fa54_415d_42a4),
+            ("tan f32", 0xb59e_60f5_88a6_4ed8),
+            ("asin f32", 0x880d_8f3b_798a_0276),
+            ("acos f32", 0x44a0_76d2_952c_aeca),
+            ("atan f32", 0x8587_18b7_1e20_b07c),
+            ("atan2 f32", 0xe9ec_fb26_0e0c_7ce4),
+            ("atan2 f32, x negative", 0x3983_f22c_fe43_8a36),
+            ("exp f32", 0x89da_67e0_2a32_7dd8),
+            ("ln f32", 0x6a7c_32a2_e6c1_d206),
+            ("powf f32", 0x677f_99d0_642c_525b),
+            ("hypot f32", 0x25a5_eb44_5b14_672e),
+            ("sin f64", 0x4079_3dee_04a3_bb13),
+            ("cos f64", 0x742a_1f87_c600_64ac),
+            ("tan f64", 0x35dc_4750_f1c8_5695),
+            ("asin f64", 0xb6af_dc32_c8bd_dc41),
+            ("acos f64", 0x0dc3_70f3_02c9_9cb3),
+            ("atan f64", 0x2b4c_5cb9_cbee_349d),
+            ("atan2 f64", 0x5ee7_91b4_04dd_be0d),
+            ("atan2 f64, x negative", 0x2cbc_f94b_1911_fc7e),
+            ("exp f64", 0x8d8f_44d0_24a5_c216),
+            ("ln f64", 0xf6d5_a97e_d78c_5e50),
+            ("powf f64", 0x32a6_40bc_3e20_2713),
+            ("hypot f64", 0xc096_fe7e_1965_7f6c),
+        ];
+        let got = sweeps();
+        let wrong: Vec<String> = got
+            .iter()
+            .filter(|(name, sum)| PINNED.iter().all(|p| p != &(*name, *sum)))
+            .map(|(name, sum)| format!("(\"{name}\", 0x{sum:016x}),"))
+            .collect();
+        assert!(
+            wrong.is_empty() && got.len() == PINNED.len(),
+            "\n{}",
+            wrong.join("\n")
+        );
     }
 
     /// Results worked out once, to the last bit: a library or a build that rounds
