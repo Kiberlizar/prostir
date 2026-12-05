@@ -318,7 +318,7 @@ struct Contact {
 
 /// The arrangement as a resize began, and as its steps leave it. Takes no memory once
 /// large enough.
-#[derive(Debug)]
+#[derive(Debug, Clone)]
 pub struct Apart<K> {
     /// A resize is on: what is kept counts.
     on: bool,
@@ -345,7 +345,7 @@ pub struct Apart<K> {
 }
 
 /// How deep pairs cut into each other (see [`Apart::deep`]).
-#[derive(Debug, Default)]
+#[derive(Debug, Default, Clone)]
 struct Deep {
     first: HashMap<(usize, usize), f32>,
     now: HashMap<(usize, usize), f32>,

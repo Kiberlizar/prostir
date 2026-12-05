@@ -143,7 +143,8 @@ fn boxed(b: &Body) -> Boxed {
 
 /// Whether `a` and `b`, one of them curved, cut into each other (see [`super::cut`]).
 pub(super) fn cut(a: &Face, b: &Face) -> bool {
-    if folded(a, b) {
+    // Either way round: each edge is measured from the other's line.
+    if folded(a, b) || folded(b, a) {
         return true;
     }
     let (Some(x), Some(y)) = (

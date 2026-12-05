@@ -176,11 +176,19 @@ pub(super) fn depths(desk: &Trial) -> Vec<Deep> {
 /// The two seen deepest into each other past what they were (`before`), and how much;
 /// those of which one was in front of the other by how far past an edge.
 pub(super) fn deeper(desk: &Trial, before: &[Deep]) -> ((u32, u32), f64) {
+    deeper_of(desk, before, |_| true)
+}
+
+/// [`deeper`] of the pairs `of` says.
+fn deeper_of(desk: &Trial, before: &[Deep], of: impl Fn((u32, u32)) -> bool) -> ((u32, u32), f64) {
     let all = faces(desk);
     let mut most = ((0, 0), 0.0);
     for (i, (a, fa)) in all.iter().enumerate() {
         for (b, fb) in &all[i + 1..] {
             let pair = (*a, *b);
+            if !of(pair) {
+                continue;
+            }
             let was = before.iter().find(|d| d.0 == pair);
             // Seen as they were: no deeper.
             if was.is_some_and(|d| d.3 == [*fa, *fb]) {
@@ -219,6 +227,36 @@ pub(super) fn furthest(desk: &Trial, from: &[(u32, Placement, f32)], but: u32) -
 }
 
 impl Trial {
+    /// Monitor `m`, resized, just let go and stuck by the magnet to `by` alone: notes in
+    /// `resized` a display it is now seen deeper into than as it was let go (`before`)
+    /// by a corner, a share of neither's face hidden: but `by`, and those glued to `by`
+    /// or seen beside it (hung over the seam between them, it may reach over one: the
+    /// magnet's own rule, `stick::SEAM_HUNG`).
+    pub(super) fn corner_seen_into(&mut self, m: u32, by: u32, before: &[Deep]) {
+        let eye = self.sim.world.center.0;
+        let all = self.every_display();
+        let of = |n: u32| all.iter().find(|d| d.0 == n).map(|d| (&d.1, d.2));
+        let corner = |(a, b): (u32, u32)| {
+            let other = if a == m { b } else { a };
+            // One glued to `by`, or seen beside it within a hundredth of a radian: hung
+            // over the seam, `m` may reach over it.
+            let seam = of(by).zip(of(other)).is_some_and(|(n, o)| {
+                layout::seen_edge_to_edge(n, o, eye) || layout::seen_depth(n, o, eye) > -0.01
+            });
+            (a == m || b == m)
+                && other != by
+                && !seam
+                && of(a).zip(of(b)).is_some_and(|(a, b)| {
+                    hidden_by(eye, a, b) <= 0.001 && hidden_by(eye, b, a) <= 0.001
+                })
+        };
+        let (pair, deep) = deeper_of(self, before, corner);
+        if deep > SEEN_DEEPER {
+            let said = format!("let go, stuck to {by}: {pair:?} seen {deep:.2} deeper");
+            self.resized.push(said);
+        }
+    }
+
     /// Every display placed, streaming now or not.
     pub(super) fn every_display(&self) -> Vec<(u32, Placement, f32)> {
         self.list
@@ -336,12 +374,16 @@ fn stick(desk: &mut Trial, from: &Placement, id: u32, turn: (f32, f32), width: f
     };
     let sim = &mut desk.sim;
     sim.world.drag(&sim.s, Thing::Display(k(id)), p, eye);
+    // A frame of the app (the world settles in each).
+    sim.after(11);
 }
 
 /// Item 1. Made larger by the stick, the stick let into its dead zone now and then (a
-/// frame that changes no width), and made smaller again to its size: the others are back
-/// where they were. Also past the least and the most it may be, carried about meanwhile
-/// and back, and let go only then.
+/// frame that changes no width; the hand drifts meanwhile, as a hand does), and made
+/// smaller again to its size: the others are back where they were. Also past the least
+/// and the most it may be, carried about meanwhile and back, and let go only then.
+/// (2026-12-05, review: a pause with the hand drifting by a centimetre at the monitor
+/// was taken for a carry, the resize ended, and the others stayed up to 0.26 m away.)
 #[test]
 fn the_stick_lets_the_others_back_after_a_pause() {
     for (what, most, carried) in [
@@ -373,9 +415,15 @@ fn the_stick_lets_the_others_back_after_a_pause() {
                 };
                 stick(&mut desk, &from, id, turn, from.width * wide);
                 if i % 3 == 0 {
-                    // Neither way, as the dead zone leaves it.
+                    // Neither way, as the dead zone leaves it, for four frames, the
+                    // hand drifting meanwhile by up to a hundredth and a half of a
+                    // radian round the eye (no carry: the resize goes on).
                     let width = desk.sim.place(k(id)).width;
-                    stick(&mut desk, &from, id, turn, width);
+                    for j in 1..=4 {
+                        let drift = 0.004 * j as f32;
+                        let turn = (turn.0 + drift, turn.1 - drift / 2.0);
+                        stick(&mut desk, &from, id, turn, width);
+                    }
                 }
             }
             stick(&mut desk, &from, id, (0.0, 0.0), from.width);
@@ -385,6 +433,147 @@ fn the_stick_lets_the_others_back_after_a_pause() {
             }
         });
         none_wrong(what, desks, &wrong);
+    }
+}
+
+/// The owner, 2026-12-04: a monitor resized and then carried on in the same hold (the
+/// other hand let go, or the stick left alone) moves as any monitor does. Before, a
+/// resize went on until it was let go, and the row made room for it all the way, up to
+/// 0.87 m round the user and 1.5 m on a wall; one touch of the stick was enough. The
+/// middle one of three made 1.4 times as large, with both hands and by the stick, then
+/// carried 0.5 rad to the right, over the third: the others stay where they made room
+/// for it, and let go it cuts into nothing.
+#[test]
+fn carried_on_after_a_resize_it_moves_as_any() {
+    for preset in [Preset::Arc, Preset::Wall] {
+        for stick_only in [false, true] {
+            let mut desk = plain_desk(preset, None, &[QHD, QHD, QHD], 0);
+            let before = desk.every_display();
+            let thing = Thing::Display(k(2));
+            let from = desk.sim.world.hold(thing, &desk.sim.s).expect("taken");
+            let eye = desk.sim.head.0;
+            if !stick_only {
+                desk.sim.world.resize_start(k(2)).expect("resized");
+            }
+            for i in 1..=10 {
+                let width = from.width * (1.0 + 0.04 * i as f32);
+                if stick_only {
+                    stick(&mut desk, &from, 2, (0.0, 0.0), width);
+                } else {
+                    let sim = &mut desk.sim;
+                    sim.world.resize(&sim.s, width, eye);
+                }
+            }
+            if !stick_only {
+                desk.sim.world.resize_end();
+            }
+            let width = desk.sim.place(k(2)).width;
+            assert!(width > from.width * 1.3, "{preset:?} {stick_only}: {width}");
+            let made_room = desk.every_display();
+            for i in 1..=20 {
+                stick(&mut desk, &from, 2, (0.025 * i as f32, 0.0), width);
+                // Told from a drift past 0.04 rad for 55 ms running (a frame of 11 ms
+                // each, from the second); then the others are back where they made room
+                // for it.
+                if i >= 8 {
+                    let (one, went) = furthest(&desk, &made_room, 2);
+                    assert!(
+                        went < 1e-4,
+                        "{preset:?} stick only {stick_only}: frame {i}: {one} went {went} m"
+                    );
+                }
+            }
+            assert_eq!(desk.sim.place(k(2)).width, width);
+            // Frames of the app on (the world settles in each): the resize waits, the
+            // others' homes where they stood as it began.
+            desk.sim.after(200);
+            assert!(
+                desk.sim.world.in_resize(),
+                "{preset:?} {stick_only}: it waits"
+            );
+            for (id, p, _) in before.iter().filter(|d| d.0 != 2) {
+                let home = desk.sim.world.apart.home(k(*id));
+                assert_eq!(home, Some(*p), "{preset:?} {stick_only}: home of {id}");
+            }
+            let sim = &mut desk.sim;
+            sim.world.let_go(thing, &sim.s, sim.now);
+            sim.after(1000);
+            assert_eq!(desk.cutting(), [], "{preset:?} stick only {stick_only}");
+        }
+    }
+}
+
+/// 2026-12-04, resizes broken off on random desks: "Reset" of the size (the
+/// preview's), "Line up", another layout or cinema let go of what the hands hold, but
+/// the hand still carries it on. It went wherever the hand took it, through the others,
+/// and let go by a hand that no longer held it, nothing put it apart: 7 of 100 resizes
+/// broken off by "Reset" cut into another, two of them still after the let go. Now it
+/// stays where that put it. Here "Line up" as one is resized by the stick, then the hand
+/// carries it over its neighbour.
+#[test]
+fn a_monitor_let_go_of_by_line_up_stays_where_that_put_it() {
+    for preset in [Preset::Arc, Preset::Wall] {
+        let mut desk = plain_desk(preset, None, &[QHD, QHD, QHD], 0);
+        let thing = Thing::Display(k(2));
+        let from = desk.sim.world.hold(thing, &desk.sim.s).expect("taken");
+        for i in 1..=4 {
+            stick(
+                &mut desk,
+                &from,
+                2,
+                (0.0, 0.0),
+                from.width * (1.0 + 0.05 * i as f32),
+            );
+        }
+        let sim = &mut desk.sim;
+        sim.world.tidy_up(&sim.s, sim.now);
+        let lined = desk.sim.place(k(2));
+        for i in 1..=20 {
+            stick(&mut desk, &from, 2, (0.03 * i as f32, 0.0), lined.width);
+        }
+        assert_eq!(desk.sim.place(k(2)), lined, "{preset:?}");
+        let sim = &mut desk.sim;
+        sim.world.let_go(thing, &sim.s, sim.now);
+        sim.after(1000);
+        assert_eq!(desk.cutting(), [], "{preset:?}");
+    }
+}
+
+/// 2026-12-05, review: carried on after a resize, in the same hold, then made as small
+/// as it was again: the resize goes on, from where the others stood when it began, and
+/// they come home. Three 2560x1440, the middle one made 1.4 times as large by the stick,
+/// carried up out of the row (0.25 rad), made smaller again there.
+#[test]
+fn resized_again_after_a_carry_the_others_come_home() {
+    for preset in [Preset::Arc, Preset::Wall] {
+        let mut desk = plain_desk(preset, None, &[QHD, QHD, QHD], 0);
+        let before = desk.every_display();
+        let thing = Thing::Display(k(2));
+        let from = desk.sim.world.hold(thing, &desk.sim.s).expect("taken");
+        for i in 1..=10 {
+            stick(
+                &mut desk,
+                &from,
+                2,
+                (0.0, 0.0),
+                from.width * (1.0 + 0.04 * i as f32),
+            );
+        }
+        let width = desk.sim.place(k(2)).width;
+        let (_, made_room) = furthest(&desk, &before, 2);
+        assert!(
+            made_room > 0.05,
+            "{preset:?}: they made room, {made_room} m"
+        );
+        for i in 1..=20 {
+            stick(&mut desk, &from, 2, (0.0, 0.0125 * i as f32), width);
+        }
+        for i in 1..=10 {
+            let w = width + (from.width - width) * i as f32 / 10.0;
+            stick(&mut desk, &from, 2, (0.0, 0.25), w);
+        }
+        let (one, off) = furthest(&desk, &before, 2);
+        assert!(off < 0.001, "{preset:?}: {one} is {off} m off");
     }
 }
 
@@ -899,21 +1088,56 @@ fn trip_desk(trip: &Trip) -> Trial {
 struct Went {
     off: (u32, f32),
     jump: (u32, f32),
+    /// Two that cut into each other at the end that did not as it was taken.
+    cut: Vec<(u32, u32)>,
+}
+
+/// Display `id`, just taken at `from`, as the hand first moves it (see `layout::grab`):
+/// facing the eye, upright, as any move (the others make no room for it). One that hangs
+/// tilted (lying down, or one of the PC's own) turns so before it is resized; where it
+/// stands then.
+fn face_the_eye(desk: &mut Trial, id: u32, from: &Placement) -> Placement {
+    let eye = desk.sim.head.0;
+    let p = Placement {
+        rotation: layout::facing(from.position, eye),
+        ..*from
+    };
+    let sim = &mut desk.sim;
+    sim.world.drag(&sim.s, Thing::Display(k(id)), p, eye);
+    sim.place(k(id))
 }
 
 /// The displays but the one resized `trip` says: whether they are back where they stood
 /// once it is as large as it was again, and how far one jumps in a frame meanwhile.
 fn come_home(trip: &Trip) -> Option<Went> {
+    come_home_from(trip, true)
+}
+
+/// [`come_home`], the monitor turned upright first as the hand does (`upright`), or in
+/// the first frame of the resize (a controller's stick pushed as it is taken).
+fn come_home_from(trip: &Trip, upright: bool) -> Option<Went> {
     let mut desk = trip_desk(trip);
     let all = desk.every_display();
     let id = all[trip.which % all.len()].0;
     let thing = Thing::Display(k(id));
+    let cut_before = desk.cutting();
     let from = desk.sim.world.hold(thing, &desk.sim.s)?;
+    let from = if upright {
+        face_the_eye(&mut desk, id, &from)
+    } else {
+        from
+    };
     let eye = desk.sim.head.0;
     let steps = trip.steps;
     let up = (0..=steps).map(|i| i as f32 / steps as f32);
     // Held there a moment at the end (a fifth of a second).
-    let along: Vec<f32> = up.clone().chain(up.rev()).chain([0.0; 20]).collect();
+    // (At the top no frame with the same size: carried on with no other size, it would
+    // move as any monitor.)
+    let along: Vec<f32> = up
+        .clone()
+        .chain(up.rev().skip(1))
+        .chain([0.0; 20])
+        .collect();
     let wide = |t: f32| from.width * (1.0 + (trip.most - 1.0) * t);
     let turn = |t: f32| (trip.turn.0 * t, trip.turn.1 * t);
     if !trip.stick {
@@ -951,7 +1175,9 @@ fn come_home(trip: &Trip) -> Option<Went> {
     } else {
         furthest(&desk, &before, id)
     };
-    Some(Went { off, jump })
+    let mut cut = desk.cutting();
+    cut.retain(|c| !cut_before.contains(c));
+    Some(Went { off, jump, cut })
 }
 
 /// Random desks of two to six monitors over none to three of the PC's own displays,
@@ -1012,6 +1238,148 @@ fn come_home_on_random_desks() {
         eprintln!("{w}");
     }
     eprintln!("not home: {} of {cases}", wrong.len());
+}
+
+/// 2026-12-05, review: lying down, a 5120x1440 that hangs tilted taken with the stick
+/// already pushed: the first frame turns it upright (as a hand does as it first moves
+/// it) and makes it larger at once, which makes the others go a row away in that frame
+/// (1.49 m). Made larger and smaller again, turned back as it was taken: nothing cuts,
+/// and all are home. With both hands too.
+#[test]
+fn taken_tilted_with_the_stick_pushed_all_come_home() {
+    for stick in [true, false] {
+        let trip = Trip {
+            preset: Preset::Overhead,
+            ppd: None,
+            row: vec![UHD, QHD, (5120, 1440), (3440, 1440), (3440, 1440), QHD],
+            pcs: 2,
+            which: 2,
+            stick,
+            most: 2.178_860_4,
+            steps: 30,
+            turn: (-0.088_164_69, -0.075_518_23),
+            arrived: None,
+        };
+        let went = come_home_from(&trip, false).expect("resized");
+        let (one, off) = went.off;
+        assert!(off < 0.001, "stick {stick}: {one} is {off} m off");
+        assert_eq!(went.cut, [], "stick {stick}");
+    }
+}
+
+/// 2026-12-05: lying down, a 5120x1440 as wide as it may be, the stick asking for more
+/// as the hand carries it 0.18 rad away and back in three frames each way: the others
+/// make room, and back where it was taken the stick asks for its own size, so the hand
+/// is a carry from where it last asked for another one. Told five frames later, the
+/// others went back where they were for it there, 0.1 m from home though it had come
+/// back. They stay as near home as they are.
+#[test]
+fn carried_back_where_it_was_taken_the_others_stay_home() {
+    let trip = Trip {
+        preset: Preset::Overhead,
+        ppd: None,
+        row: vec![(3440, 1440), UHD, TALL, (5120, 1440), FHD],
+        pcs: 1,
+        which: 3,
+        stick: true,
+        most: 1.411_081_7,
+        steps: 3,
+        turn: (0.150_601_01, 0.093_592_92),
+        arrived: Some(965_062_165),
+    };
+    let went = come_home(&trip).expect("resized");
+    let (one, off) = went.off;
+    assert!(off < 0.001, "{one} is {off} m off");
+}
+
+/// 2026-12-05, re-review: on a wall the magnet kept a monitor off the PC's displays
+/// (which hang tilted under it) only as seen, and no spot by them was: a lone monitor
+/// let go next to two or three of them often did not stick, and let go a little into
+/// them it stayed so (up to 55 mrad seen into one). Now a spot is moved a little further
+/// from the neighbour until it is clear as seen (the neighbour too), and the next
+/// neighbours are tried. One monitor over one to three of them, let go beside the group,
+/// under it and over itself, a centimetre to ten off: it sticks every time, seen into
+/// none, and stays on the wall (stuck to one of them it took that one's depth, up to
+/// 15 cm off the wall towards the user).
+#[test]
+fn by_the_pcs_displays_on_a_wall_the_magnet_sticks_clear_of_them() {
+    let (mut runs, mut stuck, mut deepest, mut bad) = (0, 0, 0.0f64, 0);
+    let mut off_wall = 0;
+    for pcs in [1u32, 2, 3] {
+        for (place, dy) in [
+            (0, 0.0f32),
+            (0, -0.03),
+            (0, 0.03),
+            (1, 0.0),
+            (1, -0.03),
+            (1, 0.03),
+            (2, 0.0),
+            (2, -0.03),
+            (2, 0.03),
+            (3, 0.0),
+        ] {
+            for gap in [0.01f32, 0.03, 0.06, 0.1] {
+                let mut desk = plain_desk(Preset::Wall, None, &[QHD], pcs);
+                desk.sim.s.magnet = true;
+                desk.sim.s.drag = Drag::One;
+                let eye = desk.sim.head.0;
+                let first = desk.sim.place(k(101));
+                let last = desk.sim.place(k(100 + pcs));
+                let m = desk.sim.place(k(1));
+                let mh = m.width * 1440.0 / 2560.0;
+                let ph = first.width * 1080.0 / 1920.0;
+                let y = first.position.y;
+                let position = match place {
+                    0 => Vec3::new(
+                        first.position.x - first.width / 2.0 - m.width / 2.0 - gap,
+                        y + dy,
+                        m.position.z,
+                    ),
+                    1 => Vec3::new(
+                        last.position.x + last.width / 2.0 + m.width / 2.0 + gap,
+                        y + dy,
+                        m.position.z,
+                    ),
+                    2 => Vec3::new(dy * 3.0, y - ph / 2.0 - mh / 2.0 - gap, m.position.z),
+                    _ => Vec3::new(0.0, m.position.y + gap, m.position.z),
+                };
+                let to = Placement { position, ..m };
+                let thing = Thing::Display(k(1));
+                desk.sim.world.hold(thing, &desk.sim.s).unwrap();
+                let sim = &mut desk.sim;
+                sim.world.drag(&sim.s, thing, to, eye);
+                let s1 = sim.world.let_go(thing, &sim.s, sim.now);
+                runs += 1;
+                stuck += usize::from(s1);
+                let now = desk.sim.place(k(1));
+                let off = (now.position - m.position).dot(m.rotation * Vec3::Z);
+                if off.abs() > 0.001 {
+                    off_wall += 1;
+                    eprintln!("pcs {pcs} place {place} dy {dy} gap {gap}: {off:.3} m off the wall");
+                }
+                let mut worst = 0.0f64;
+                for p in 101..101 + pcs {
+                    let q = desk.sim.place(k(p));
+                    let d = layout::seen_depth((&now, mh), (&q, q.width * 1080.0 / 1920.0), eye);
+                    worst = worst.max(d);
+                }
+                deepest = deepest.max(worst);
+                if worst > 0.0005 || !s1 {
+                    bad += usize::from(worst > 0.0005);
+                    eprintln!(
+                        "pcs {pcs} place {place} dy {dy} gap {gap}: stuck {s1}, seen {:.1} mrad",
+                        worst * 1000.0
+                    );
+                }
+            }
+        }
+    }
+    eprintln!(
+        "runs {runs}, stuck {stuck}, seen into a PC display {bad}, deepest {:.1} mrad, off \
+         the wall {off_wall}",
+        deepest * 1000.0
+    );
+    assert_eq!((stuck, bad, off_wall), (runs, 0, 0));
 }
 
 /// 2026-12-02, review: made three times as large with both hands and smaller again, on
@@ -1115,4 +1483,46 @@ fn six_round_the_user_over_three_of_the_pcs_all_come_home() {
             assert!(off < 0.001, "{row:?} stick {stick}: {one} is {off} m off");
         }
     }
+}
+
+/// 2026-12-04, review of the resize: let go with the magnet on, a resized monitor was
+/// stuck where a corner of it is seen into another than the one it is stuck to by up to
+/// 3.7 thousandths of a radian (19 of 6400 random resizes, 10 of them so): the magnet
+/// took only the share of a face seen over another (0.1 %), and a corner over a corner
+/// is a small share however deep. On 200 desks of each, the standard size and 1:1:
+/// stuck alone, none is seen into another that way.
+#[test]
+fn the_magnet_sticks_a_resized_one_with_no_corner_seen_into_another() {
+    let mut wrong = Vec::new();
+    let mut stuck = 0;
+    for ppd in [None, Some(25.0)] {
+        let mut rng = Lcg(42);
+        for case in 0..200 {
+            let n = 2 + rng.below(3);
+            let first: Vec<(u32, u32)> = (0..n).map(|_| SIZES[rng.below(SIZES.len())]).collect();
+            let mut desk = Trial::of_on(&first, &SIZES, ppd);
+            if rng.f() < 0.4 {
+                desk.show_pc_displays(&mut rng);
+                desk.sim.after(1000);
+            }
+            for _ in 0..4 {
+                let Some(done) = desk.take(Step::Resize, &mut rng) else {
+                    continue;
+                };
+                stuck += usize::from(done.contains("stuck true"));
+                let said: Vec<_> = desk
+                    .resized
+                    .drain(..)
+                    .filter(|r| r.contains("stuck to"))
+                    .collect();
+                if !said.is_empty() {
+                    wrong.push(format!("{ppd:?} case {case} {first:?}: {done}: {said:?}"));
+                }
+                desk.resized.clear();
+                desk.sim.after(1000);
+            }
+        }
+    }
+    assert!(stuck > 100, "stuck {stuck}");
+    none_wrong("a corner seen into another", 800, &wrong);
 }

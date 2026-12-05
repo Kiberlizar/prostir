@@ -796,6 +796,8 @@ impl Trial {
             self.sim.world.resize_start(k(m))?;
         }
         let (mut at, mut width) = ((0.0, 0.0), from.width);
+        // Where the hand last put it.
+        let mut hand = from;
         let mut done = Vec::new();
         // Until it is first resized, the stick's hand only carries it, and where a hand
         // puts it is its own.
@@ -858,7 +860,10 @@ impl Trial {
                 if !both {
                     p.width = width;
                 }
+                hand = p;
                 sim.world.drag(&sim.s, thing, p, eye);
+                // A frame of the app between (the world settles in each).
+                sim.after(11);
                 let now = sim.world.place(thing)?.width;
                 // Also where there was no room for another size: the others made room.
                 begun |= sim.world.apart.on();
@@ -866,6 +871,8 @@ impl Trial {
                     // A moment in the stick's dead zone: no other size.
                     p.width = now;
                     sim.world.drag(&sim.s, thing, p, eye);
+                    // A frame of the app between (the world settles in each).
+                    sim.after(11);
                 }
                 if whole {
                     self.larger = was_larger * (now / from.width).max(1.0);
@@ -930,11 +937,66 @@ impl Trial {
         if !hidden.is_empty() && begun && !carried && !whole {
             self.resized.push(format!("hidden as it ended {hidden:?}"));
         }
+        // Now and then carried on in the hand that resized it, a quarter of a radian round
+        // the eye: told from a drift within a few frames, it then moves as any monitor,
+        // and the others stay where they are.
+        let carried_on = rng.f() < 0.3 && begun && !whole;
+        if carried_on {
+            let width = self.sim.place(k(m)).width;
+            let slot = self.sim.world.slot_of(k(m));
+            let (mut still, mut told): (Option<Vec<_>>, bool) = (None, false);
+            for f in 1..=12 {
+                let turn = Quat::from_rotation_y(-0.02 * f as f32);
+                let at = eye + turn * (hand.position - eye);
+                let p = Placement {
+                    position: at,
+                    rotation: layout::facing(at, eye),
+                    width,
+                };
+                let sim = &mut self.sim;
+                sim.world.drag(&sim.s, thing, p, eye);
+                // A frame of the app between (the world settles in each).
+                sim.after(11);
+                if let Some(still) = &still {
+                    let (one, went) = resize::furthest(self, still, m);
+                    if went > 1e-4 && !told {
+                        told = true;
+                        let said = format!("carried on, frame {f}: {one} went {went:.3} m");
+                        self.resized.push(said);
+                    }
+                } else if slot.is_some_and(|i| !self.sim.world.resizes_in(i)) {
+                    still = Some(self.every_display());
+                }
+                if f == 12 {
+                    hand = p;
+                }
+            }
+            if still.is_none() && slot.is_some() {
+                self.resized
+                    .push("carried on 0.24 rad, still a resize".into());
+            } else if !self.sim.world.in_resize() {
+                // The resize waits as it is carried, the others' homes kept.
+                self.resized.push("carried on, the resize ended".into());
+            }
+        }
         let sim = &mut self.sim;
-        let mut p = sim.world.place(thing)?;
+        // From where the hand was, at the size it is.
+        let mut p = Placement {
+            width: sim.world.place(thing)?.width,
+            ..hand
+        };
         p.position += Vec3::new(rng.f() - 0.5, rng.f() - 0.5, rng.f() - 0.5) * 0.01;
         p.rotation = layout::facing(p.position, eye);
         sim.world.drag(&sim.s, thing, p, eye);
+        // How deep each two are seen into each other as it is let go, and what the magnet
+        // will stick it to.
+        let seen_held = resize::depths(self);
+        let stuck_to = {
+            let sim = &mut self.sim;
+            let s = sim.s;
+            sim.world.stick_of(&s, k(m)).map(|st| st.neighbour.id.0)
+        };
+        let sim = &mut self.sim;
         // Now and then by the system menu opening over the app.
         let stuck = if rng.f() < 0.2 {
             sim.world.cancel_holds(&sim.s);
@@ -943,10 +1005,16 @@ impl Trial {
             sim.world.let_go(thing, &sim.s, sim.now)
         };
         self.new_cuts(&cut_before, "let go");
+        if stuck
+            && group.is_empty()
+            && let Some(by) = stuck_to
+        {
+            self.corner_seen_into(m, by, &seen_held);
+        }
         let sim = &self.sim;
         Some(format!(
-            "resize {m} (both {both}, group {group:?}, magnet {}, drag {:?}, stuck {stuck}): \
-             {done:?}",
+            "resize {m} (both {both}, group {group:?}, magnet {}, drag {:?}, stuck {stuck}, \
+             carried on {carried_on}): {done:?}",
             sim.s.magnet, sim.s.drag
         ))
     }
@@ -1484,6 +1552,20 @@ fn the_magnet_cuts_into_nothing_on_many_desks() {
         holds_through_on(ppd, &SIZES, &[Step::Drop], 1500);
         holds_through_on(ppd, &WIDE, &[Step::Drop], 600);
     }
+}
+
+/// The magnet on a wall, with the PC's own displays hanging tilted under the monitors
+/// (one monitor taken alone, or the row). Not yet: on one desk of 300 a monitor carried
+/// earlier half a metre in front of the wall and over one of the PC's displays (which a
+/// hand had moved, so it stays), let go with no neighbour near enough to stick to,
+/// hides 55 % of it.
+#[test]
+#[ignore = "known: a monitor let go well off the wall, over one of the PC's displays a hand put"]
+fn the_magnet_on_a_wall_with_the_pcs_displays_cuts_into_nothing() {
+    holds_through(
+        &[Step::Wall, Step::PcDisplays, Step::Drop, Step::DropOne],
+        300,
+    );
 }
 
 /// A monitor swapped or grown next to the PC's own displays: they move as one group,

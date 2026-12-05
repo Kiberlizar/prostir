@@ -843,3 +843,66 @@ fn nearly_tangent_cylinders_as_the_brute_force_test_says() {
         "{cutting} cut, {alongside_only} only alongside"
     );
 }
+
+/// 2026-12-04, 200 000 pairs as in [`nearly_tangent_cylinders_as_the_brute_force_test_says`]
+/// (axes off by 0.005 to 0.02 rad): on 14, `cut` was not the same both ways round. Two
+/// of them: the side edges within a centimetre of one line, the arcs going the same way
+/// from it, folded the one way round and not the other (the edge of the one that is
+/// measured from is the longer one): either way round a fold.
+#[test]
+fn a_fold_is_the_same_both_ways() {
+    let pairs = [
+        (
+            Placement {
+                position: Vec3::new(-0.180_978_27, -0.183_748_84, -1.148_374_8),
+                rotation: Quat::from_xyzw(
+                    -0.010_752_466,
+                    0.013_824_109,
+                    0.000_148_666_06,
+                    0.999_846_64,
+                ),
+                width: 3.253_811,
+            },
+            5.784_552_6,
+            1.935_784_2,
+            Placement {
+                position: Vec3::new(-1.286_002_6, -0.439_685_55, -1.314_265_7),
+                rotation: Quat::from_xyzw(-0.009_153_45, 0.196_019_84, -0.006_501_561, 0.980_535_7),
+                width: 1.115_784_5,
+            },
+            0.478_193_37,
+            0.892_343_4,
+        ),
+        (
+            Placement {
+                position: Vec3::new(-0.350_970_03, -0.146_593_93, -0.837_925_6),
+                rotation: Quat::from_xyzw(
+                    -0.011_192_348,
+                    0.134_407_67,
+                    0.001_518_211_1,
+                    0.990_861_8,
+                ),
+                width: 1.919_557_5,
+            },
+            0.822_667_5,
+            1.227_845,
+            Placement {
+                position: Vec3::new(-0.745_747_6, -1.455_349_6, -0.911_215_84),
+                rotation: Quat::from_xyzw(
+                    -0.009_341_515,
+                    0.293_522_8,
+                    0.000_712_520_1,
+                    0.955_906_15,
+                ),
+                width: 1.249_145_9,
+            },
+            2.220_703_8,
+            1.137_138_4,
+        ),
+    ];
+    for (pa, ha, ra, pb, hb, rb) in pairs {
+        let (a, b) = (Face::shown(pa, ha, Some(ra)), Face::shown(pb, hb, Some(rb)));
+        assert!(folded(&a, &b) || folded(&b, &a), "folded: {a:?} {b:?}");
+        assert!(cut(&a, &b) && cut(&b, &a), "{a:?} {b:?}");
+    }
+}

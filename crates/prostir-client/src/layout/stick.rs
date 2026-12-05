@@ -462,6 +462,16 @@ fn seam_turn<K: Key>(
     Some(frame.place(moved(target)))
 }
 
+/// Whether `a` and `b` (place, height) are seen over or behind each other from `eye`
+/// by no more than an edge they share: by the share of either's face, and by how deep
+/// (a corner over a corner is a small share however deep it is), as a resize keeps
+/// them ([`super::apart::SEEN_SLACK`]).
+fn seen_apart(a: (&Placement, f32), b: (&Placement, f32), eye: Vec3) -> bool {
+    seen_over(a.0, a.1, b.0, b.1, eye) <= SEEN_SLACK
+        && seen_over(b.0, b.1, a.0, a.1, eye) <= SEEN_SLACK
+        && super::apart::seen_depth(a, b, eye) <= super::apart::SEEN_SLACK
+}
+
 /// Whether `m` at `p` stands clear of every other of `all`: facing the eye, through
 /// none (as drawn, curved on the cylinder of `curve`), and seen over or behind none,
 /// but for `n` and what it reaches over beside it (`under`), which may hide `cap` of it
@@ -482,8 +492,7 @@ fn fits<K: Key>(
                     hidden_by(&o.1, o.2, p, m.2, eye) <= SEEN_SLACK
                         && hidden_by(p, m.2, &o.1, o.2, eye) <= cap
                 } else {
-                    seen_over(p, m.2, &o.1, o.2, eye) <= SEEN_SLACK
-                        && seen_over(&o.1, o.2, p, m.2, eye) <= SEEN_SLACK
+                    seen_apart((p, m.2), (&o.1, o.2), eye)
                 }
         })
 }
@@ -631,8 +640,7 @@ pub fn stick_group<K: Key>(
                     p.normal().dot(eye - p.position) > 0.0
                         && rest.iter().all(|o| {
                             !cut(&Face::shown(p, f.2, curve), &Face::shown(o.1, o.2, curve))
-                                && seen_over(&p, f.2, &o.1, o.2, eye) <= SEEN_SLACK
-                                && seen_over(&o.1, o.2, &p, f.2, eye) <= SEEN_SLACK
+                                && seen_apart((&p, f.2), (&o.1, o.2), eye)
                         })
                 })
         };
@@ -764,30 +772,75 @@ pub fn stick_group_on_wall<K: Key>(
     let size_from = size_from.filter(|_| followers.is_empty());
     let mut best: Option<(Stick<K>, f32)> = None;
     for &g in wall_moving.iter() {
-        let Some(w) = on_wall(g, wall_rest, size_from) else {
-            continue;
-        };
-        let by = w.at - g.1;
-        let clear = wall_moving.iter().filter(|f| f.0 != g.0).all(|f| {
-            wall_rest
-                .iter()
-                .all(|o| !on_top(f.1 + by, f.2, f.3, o.1, o.2, o.3))
-        });
-        if !clear || best.as_ref().is_some_and(|b| b.1 <= w.gap) {
-            continue;
+        // The nearest neighbour first; where no spot by it is clear, the next ones.
+        for nth in 0..3 {
+            let tilted = |k: K| {
+                placements
+                    .get(&k)
+                    .is_some_and(|q| q.rotation.angle_between(turn) >= 0.01)
+            };
+            let Some(mut w) = on_wall(g, wall_rest, size_from, nth, &tilted) else {
+                break;
+            };
+            let width = if g.0 == anchor.0 { w.width } else { anchor.2 };
+            // Each of what moves, with `g` at `at`: in the wall's plane on none of the
+            // others; and clear as seen (share and depth, as [`fits`] keeps the magnet
+            // round the eye) of those not in that plane, the PC's own displays hanging
+            // tilted, the neighbour too: edge to edge in the plane is not as seen.
+            let fits_at = |at: Vec3| {
+                let by = at - g.1;
+                wall_moving.iter().all(|f| {
+                    let (fw, fh) = if f.0 == g.0 {
+                        (width, width * f.3 / f.2.max(1e-6))
+                    } else {
+                        (f.2, f.3)
+                    };
+                    let p = Placement {
+                        position: center.0 + turn * (f.1 + by),
+                        rotation: turn,
+                        width: fw,
+                    };
+                    wall_rest.iter().all(|o| {
+                        let tilted = placements
+                            .get(&o.0)
+                            .filter(|q| q.rotation.angle_between(turn) >= 0.01);
+                        match tilted {
+                            Some(q) => seen_apart((&p, fh), (q, o.3), center.0),
+                            None => f.0 == g.0 || !on_top(f.1 + by, f.2, f.3, o.1, o.2, o.3),
+                        }
+                    })
+                })
+            };
+            // Out of the way of one hanging tilted: a little further from the neighbour
+            // (2 mm at a time, 40 cm at most), the way it sticks: the nearest spot clear.
+            let way = if w.across { Vec3::X } else { Vec3::Y } * w.side;
+            let mut fits = fits_at(w.at);
+            for _ in 0..200 {
+                if fits {
+                    break;
+                }
+                w.at += way * 0.002;
+                w.gap += 0.002;
+                fits = fits_at(w.at);
+            }
+            if !fits {
+                continue;
+            }
+            if best.as_ref().is_none_or(|b| w.gap < b.1) {
+                let stick = Stick {
+                    placement: Placement {
+                        position: center.0 + turn * (anchor.1 + w.at - g.1),
+                        rotation: turn,
+                        width,
+                    },
+                    neighbour: w.neighbour,
+                    across: w.across,
+                    side: w.side,
+                };
+                best = Some((stick, w.gap));
+            }
+            break;
         }
-        let width = if g.0 == anchor.0 { w.width } else { anchor.2 };
-        let stick = Stick {
-            placement: Placement {
-                position: center.0 + turn * (anchor.1 + by),
-                rotation: turn,
-                width,
-            },
-            neighbour: w.neighbour,
-            across: w.across,
-            side: w.side,
-        };
-        best = Some((stick, w.gap));
     }
     best.map(|b| b.0)
 }
@@ -824,17 +877,25 @@ fn on_wall<K: Key>(
     m: OnWall<K>,
     others: &[OnWall<K>],
     size_from: Option<&[K]>,
+    nth: usize,
+    tilted: &dyn Fn(K) -> bool,
 ) -> Option<OnWallStick<K>> {
     let (_, mut at, mut mw, mut mh) = m;
     let sep = |o: &OnWall<K>| {
         let (gx, gy) = wall_gaps(at, mw, mh, o.1, o.2, o.3);
         (gx.max(gy).max(0.0), at.distance(o.1))
     };
-    let n = *others.iter().min_by(|a, b| {
+    // The `nth` nearest (0: the nearest), without allocating.
+    let nearer = |a: &OnWall<K>, b: &OnWall<K>| {
         let (sa, da) = sep(a);
         let (sb, db) = sep(b);
-        sa.total_cmp(&sb).then(da.total_cmp(&db))
-    })?;
+        sa.total_cmp(&sb)
+            .then(da.total_cmp(&db))
+            .then(a.0.cmp(&b.0))
+    };
+    let n = *others
+        .iter()
+        .find(|o| others.iter().filter(|p| nearer(p, o).is_lt()).count() == nth)?;
     let depth = at.z / n.1.z.min(-0.1);
     let gap = sep(&n).0;
     if gap >= mw.min(n.2) / 3.0 || !(0.7..=1.45).contains(&depth) {
@@ -865,7 +926,11 @@ fn on_wall<K: Key>(
     } else {
         side(at.y, n.1.y)
     };
-    at.z = n.1.z;
+    // As far from the eye as the neighbour, on the wall; one not in the wall's plane
+    // (one of the PC's displays, hanging tilted off it) leaves it at the wall's depth.
+    if !tilted(n.0) {
+        at.z = n.1.z;
+    }
     if across {
         at.x = n.1.x + dir * (n.2 + mw) / 2.0;
         at.y = align(at.y, mh / 2.0, n.1.y, n.3 / 2.0);
