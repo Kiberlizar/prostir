@@ -1073,6 +1073,8 @@ fn trip_desk(trip: &Trip) -> Trial {
 struct Went {
     off: (u32, f32),
     jump: (u32, f32),
+    /// Two that cut into each other at the end that did not as it was taken.
+    cut: Vec<(u32, u32)>,
 }
 
 /// Display `id`, just taken at `from`, as the hand first moves it (see `layout::grab`):
@@ -1093,12 +1095,23 @@ fn face_the_eye(desk: &mut Trial, id: u32, from: &Placement) -> Placement {
 /// The displays but the one resized `trip` says: whether they are back where they stood
 /// once it is as large as it was again, and how far one jumps in a frame meanwhile.
 fn come_home(trip: &Trip) -> Option<Went> {
+    come_home_from(trip, true)
+}
+
+/// [`come_home`], the monitor turned upright first as the hand does (`upright`), or in
+/// the first frame of the resize (a controller's stick pushed as it is taken).
+fn come_home_from(trip: &Trip, upright: bool) -> Option<Went> {
     let mut desk = trip_desk(trip);
     let all = desk.every_display();
     let id = all[trip.which % all.len()].0;
     let thing = Thing::Display(k(id));
+    let cut_before = desk.cutting();
     let from = desk.sim.world.hold(thing, &desk.sim.s)?;
-    let from = face_the_eye(&mut desk, id, &from);
+    let from = if upright {
+        face_the_eye(&mut desk, id, &from)
+    } else {
+        from
+    };
     let eye = desk.sim.head.0;
     let steps = trip.steps;
     let up = (0..=steps).map(|i| i as f32 / steps as f32);
@@ -1147,7 +1160,9 @@ fn come_home(trip: &Trip) -> Option<Went> {
     } else {
         furthest(&desk, &before, id)
     };
-    Some(Went { off, jump })
+    let mut cut = desk.cutting();
+    cut.retain(|c| !cut_before.contains(c));
+    Some(Went { off, jump, cut })
 }
 
 /// Random desks of two to six monitors over none to three of the PC's own displays,
@@ -1208,6 +1223,33 @@ fn come_home_on_random_desks() {
         eprintln!("{w}");
     }
     eprintln!("not home: {} of {cases}", wrong.len());
+}
+
+/// 2026-12-05, review: lying down, a 5120x1440 that hangs tilted taken with the stick
+/// already pushed: the first frame turns it upright (as a hand does as it first moves
+/// it) and makes it larger at once, which makes the others go a row away in that frame
+/// (1.49 m). Made larger and smaller again, turned back as it was taken: nothing cuts,
+/// and all are home. With both hands too.
+#[test]
+fn taken_tilted_with_the_stick_pushed_all_come_home() {
+    for stick in [true, false] {
+        let trip = Trip {
+            preset: Preset::Overhead,
+            ppd: None,
+            row: vec![UHD, QHD, (5120, 1440), (3440, 1440), (3440, 1440), QHD],
+            pcs: 2,
+            which: 2,
+            stick,
+            most: 2.178_860_4,
+            steps: 30,
+            turn: (-0.088_164_69, -0.075_518_23),
+            arrived: None,
+        };
+        let went = come_home_from(&trip, false).expect("resized");
+        let (one, off) = went.off;
+        assert!(off < 0.001, "stick {stick}: {one} is {off} m off");
+        assert_eq!(went.cut, [], "stick {stick}");
+    }
 }
 
 /// 2026-12-02, review: made three times as large with both hands and smaller again, on
