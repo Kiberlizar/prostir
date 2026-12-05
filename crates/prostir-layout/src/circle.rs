@@ -21,6 +21,7 @@ use std::ops::Range;
 
 use glam::{Quat, Vec3};
 
+use crate::m;
 use crate::size::{Size, Sizes};
 use crate::space::{PixelSize, Placement, facing, in_view};
 
@@ -98,7 +99,7 @@ impl Default for Limits {
 /// `radius` around the eye. Needs `radius >= width / 2`. The same operations as the
 /// headset's `angular_width` where that one does not clamp.
 pub fn angular_width(width: f32, radius: f32) -> f32 {
-    2.0 * (width / 2.0 / radius).asin()
+    2.0 * m::asin(width / 2.0 / radius)
 }
 
 /// The angle a row of `widths` takes at `radius`, with `gap` between neighbours.
@@ -113,7 +114,7 @@ pub fn row_arc(widths: &[f32], radius: f32, gap: f32) -> f32 {
 
 /// The smallest radius at which the widest monitor takes no more than [`MAX_ONE`].
 pub fn least_radius(widest: f32) -> f32 {
-    let mut r = widest / (2.0 * (MAX_ONE / 2.0).sin());
+    let mut r = widest / (2.0 * m::sin(MAX_ONE / 2.0));
     while widest > 0.0 && angular_width(widest, r) > MAX_ONE {
         r = r.next_up();
     }
@@ -133,9 +134,10 @@ pub fn fit_radius(widths: &[f32], limits: &Limits) -> f32 {
     let over = |r: f64| {
         let monitors: f64 = widths
             .iter()
-            .map(|&w| 2.0 * (f64::from(w) / 2.0 / r).min(1.0).asin())
+            .map(|&w| 2.0 * m::asin((f64::from(w) / 2.0 / r).min(1.0)))
             .sum();
-        let gaps = (widths.len().saturating_sub(1)) as f64 * 2.0 * (gap / 2.0 / r).min(1.0).asin();
+        let gaps =
+            (widths.len().saturating_sub(1)) as f64 * 2.0 * m::asin((gap / 2.0 / r).min(1.0));
         monitors + gaps - arc
     };
     // x <= asin x <= πx/2: the answer lies between Σw / arc and π Σw / (2 arc).
@@ -363,7 +365,7 @@ fn cut_sets(n: usize, k: usize) -> Vec<Vec<usize>> {
 /// Whether a wall row `width` wide fits at `distance`: seen at most
 /// [`WALL_HALF_ANGLE`] to either side.
 fn wall_fits(width: f32, distance: f32) -> bool {
-    width <= 2.0 * distance * WALL_HALF_ANGLE.tan()
+    width <= 2.0 * distance * m::tan(WALL_HALF_ANGLE)
 }
 
 /// The radius [`arrange`] puts `monitors` on for `preset` (a wall's distance), which a
@@ -514,9 +516,9 @@ fn row_level(preset: Preset) -> f32 {
 /// cylinder, centred at azimuth `yaw` (0 straight ahead, positive right) and height
 /// `y`. The headset's `on_cylinder` with the radius as a parameter.
 pub fn on_cylinder(yaw: f32, y: f32, width: f32, radius: f32) -> Placement {
-    let half = (width / 2.0 / radius).asin();
-    let r = radius * half.cos();
-    let position = Vec3::new(r * yaw.sin(), y, -r * yaw.cos());
+    let half = m::asin(width / 2.0 / radius);
+    let r = radius * m::cos(half);
+    let position = Vec3::new(r * m::sin(yaw), y, -r * m::cos(yaw));
     Placement {
         position,
         rotation: facing(position, Vec3::new(0.0, y, 0.0)),
@@ -525,7 +527,7 @@ pub fn on_cylinder(yaw: f32, y: f32, width: f32, radius: f32) -> Placement {
 }
 
 fn yaw_of(p: &Placement) -> f32 {
-    p.position.x.atan2(-p.position.z)
+    m::atan2(p.position.x, -p.position.z)
 }
 
 /// A monitor to arrange: key, width and height in metres.
@@ -766,13 +768,13 @@ pub fn clear_of(upper: &[(Placement, f32)], lower: &[(Placement, f32)]) -> Optio
     // covers as seen).
     let plane = |p: &Placement| {
         let away = -p.normal();
-        let facing = away.x.atan2(-away.z);
+        let facing = m::atan2(away.x, -away.z);
         let flat = Vec3::new(away.x, 0.0, away.z).normalize_or(Vec3::NEG_Z);
         let distance = p.position.dot(flat).max(1e-4);
         let right = p.rotation * Vec3::X * (p.width / 2.0);
         let (l, r) = (p.position - right, p.position + right);
-        let a = (l.x.atan2(-l.z), r.x.atan2(-r.z));
-        let c = p.position.x.atan2(-p.position.z);
+        let a = (m::atan2(l.x, -l.z), m::atan2(r.x, -r.z));
+        let c = m::atan2(p.position.x, -p.position.z);
         let unwrap = |x: f32| {
             c + (x - c + std::f32::consts::PI).rem_euclid(std::f32::consts::TAU)
                 - std::f32::consts::PI
@@ -800,7 +802,7 @@ pub fn clear_of(upper: &[(Placement, f32)], lower: &[(Placement, f32)]) -> Optio
             let top = p.position.y + ph / 2.0;
             for i in 0..=32 {
                 let a = lo + (hi - lo) * i as f32 / 32.0;
-                let ratio = (du / (a - tu).cos()) / (dp / (a - tp + shift).cos());
+                let ratio = (du / m::cos(a - tu)) / (dp / m::cos(a - tp + shift));
                 let need = top * ratio;
                 best = Some(best.map_or(need, |b: f32| b.max(need)));
             }
@@ -865,7 +867,7 @@ fn split_wall(
     let n = widths.len();
     let total: f32 = widths.iter().sum();
     if n <= 1 || fits(total, limits.radius) {
-        let distance = limits.radius.max(total / (2.0 * WALL_HALF_ANGLE.tan()));
+        let distance = limits.radius.max(total / (2.0 * m::tan(WALL_HALF_ANGLE)));
         return (vec![0..n], if n <= 1 { distance } else { limits.radius });
     }
     let mut best = None;
@@ -914,7 +916,7 @@ fn wall_cut(widths: &[f32], k: usize) -> (Vec<Range<usize>>, f32) {
 /// How far away a wall whose widest row is `widest` stands: at `limits.radius`, or
 /// further, where that row is seen within [`WALL_HALF_ANGLE`] to either side.
 fn wall_distance(widest: f32, limits: &Limits) -> f32 {
-    limits.radius.max(widest / (2.0 * WALL_HALF_ANGLE.tan()))
+    limits.radius.max(widest / (2.0 * m::tan(WALL_HALF_ANGLE)))
 }
 
 /// The smallest scale [`largest_scale`] tries: below it the monitors would be smaller
@@ -1280,7 +1282,7 @@ mod tests {
             .values()
             .map(|p| {
                 let along = Vec3::new(p.position.x, 0.0, p.position.z).length();
-                p.position.y.atan2(along)
+                m::atan2(p.position.y, along)
             })
             .fold(f32::MIN, f32::max)
             .to_degrees()
@@ -1304,8 +1306,8 @@ mod tests {
             assert_eq!((rows.len(), radius), (1, RADIUS));
             for p in arrange(Preset::Arc, &desk, None, None, None, &limits).values() {
                 let d = Vec3::new(p.position.x, 0.0, p.position.z).length();
-                let wide = 2.0 * (p.width / 2.0 / d).atan().to_degrees();
-                let high = 2.0 * (p.height(desk[0].1) / 2.0 / d).atan().to_degrees();
+                let wide = 2.0 * m::atan(p.width / 2.0 / d).to_degrees();
+                let high = 2.0 * m::atan(p.height(desk[0].1) / 2.0 / d).to_degrees();
                 assert!(
                     (wide - 68.0).abs() < 1.0 && (high - 41.0).abs() < 1.0,
                     "{wide} {high}"
@@ -1452,7 +1454,7 @@ mod tests {
         let right = p.rotation * Vec3::X * (p.width / 2.0);
         let flat = |v: Vec3| Vec3::new(v.x, 0.0, v.z).normalize();
         let (l, r) = (flat(p.position - right), flat(p.position + right));
-        l.dot(r).clamp(-1.0, 1.0).acos().to_degrees()
+        m::acos(l.dot(r).clamp(-1.0, 1.0)).to_degrees()
     }
 
     /// Every desk of one to three monitors of common sizes, every primary, every preset,

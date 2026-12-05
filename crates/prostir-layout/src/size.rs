@@ -12,6 +12,7 @@
 //! per pixel, `m / d = s t`, so `m = s t R / sqrt(1 + (s t n / 2)²)`. A wider monitor
 //! comes nearer the eye, so it gets fewer metres per pixel for the same scale.
 
+use crate::m;
 use crate::space::{METRES_PER_PIXEL, PixelSize};
 
 /// How large a monitor is made for its pixels (see the module).
@@ -47,8 +48,8 @@ pub fn bounds(ppd: f32, width: u32, radius: f32) -> (f32, f32) {
     } else {
         1.0
     };
-    let widest = 2.0 * radius * (WIDEST / 2.0).sin();
-    let most = shown_scale(widest, n, radius * (WIDEST / 2.0).cos(), ppd);
+    let widest = 2.0 * radius * m::sin(WIDEST / 2.0);
+    let most = shown_scale(widest, n, radius * m::cos(WIDEST / 2.0), ppd);
     (least, most)
 }
 
@@ -162,7 +163,7 @@ mod tests {
         let (w, h) = seen(25.0, 1.0).metres(PixelSize::new(1920, 1080), RADIUS);
         let d = (RADIUS * RADIUS - w * w / 4.0).sqrt();
         assert!((d - 0.91).abs() < 0.01, "{d}");
-        let degrees = |x: f32| 2.0 * (x / 2.0 / d).atan().to_degrees();
+        let degrees = |x: f32| 2.0 * m::atan(x / 2.0 / d).to_degrees();
         assert!((degrees(w) - 68.0).abs() < 1.0, "{}", degrees(w));
         assert!((degrees(h) - 41.0).abs() < 1.0, "{}", degrees(h));
     }
@@ -228,7 +229,7 @@ mod tests {
         let within = |ppd, scale| Size::Bounded { ppd, scale };
         let wide = |size: Size, w: u32| {
             let m = size.metres_per_pixel(w, RADIUS) * w as f32;
-            2.0 * (m / 2.0 / RADIUS).asin().to_degrees()
+            2.0 * m::asin(m / 2.0 / RADIUS).to_degrees()
         };
         assert_eq!(
             within(25.0, 1.0).metres_per_pixel(1920, RADIUS),

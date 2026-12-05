@@ -15,6 +15,7 @@
 use glam::{DVec3, Vec3};
 
 use crate::circle::{EYE_DROP, Limits, MAX_ONE, RADIUS, clear_of, least_radius, on_cylinder};
+use crate::m;
 use crate::rows::rows_of;
 use crate::size::Size;
 use crate::space::{
@@ -184,7 +185,7 @@ fn choose<K: Copy + Ord>(
         .min_by(|a, b| {
             let d = |p: &Placement| -> f64 {
                 let dir = p.position.as_dvec3().normalize_or(DVec3::NEG_Z);
-                dir.dot(gaze_local).clamp(-1.0, 1.0).acos()
+                m::acos(dir.dot(gaze_local).clamp(-1.0, 1.0))
             };
             rank(a.1)
                 .cmp(&rank(b.1))
@@ -311,7 +312,7 @@ fn circle_for(width: f32, around: f32, one: f32) -> f32 {
     if one >= MAX_ONE {
         return least;
     }
-    least.max(width / (2.0 * (one / 2.0).sin()))
+    least.max(width / (2.0 * m::sin(one / 2.0)))
 }
 
 /// The width of a new monitor of `px` next to `k` (`width` wide): its pixels the size
@@ -335,7 +336,7 @@ fn on_a_cylinder(e: &Placement) -> bool {
     let n = e.normal();
     let to_axis = Vec3::new(-e.position.x, 0.0, -e.position.z).normalize_or_zero();
     let flat = Vec3::new(n.x, 0.0, n.z).normalize_or_zero();
-    flat.dot(to_axis) > 10f32.to_radians().cos()
+    flat.dot(to_axis) > m::cos(10f32.to_radians())
 }
 
 /// Beside `e` (`eh` high), on `side` (-1 left, 1 right), `width` wide, middles level,
@@ -353,7 +354,7 @@ fn beside(e: &Placement, eh: f32, width: f32, side: f32, one: f32) -> Option<Pla
         // seen where the end's is, further away.
         let radius = circle_for(width, Vec3::new(edge.x, 0.0, edge.z).length(), one);
         let edge_az = azimuth(edge.as_dvec3()) as f32;
-        let a = 2.0 * (width / 2.0 / radius).asin();
+        let a = 2.0 * m::asin(width / 2.0 / radius);
         let yaw = edge_az + side * a / 2.0;
         Some(on_cylinder(yaw, e.position.y, width, radius))
     } else {
@@ -427,12 +428,12 @@ fn fallback<K>(
     // On the cylinder the corners stand at `radius`: their elevation is atan(y / radius).
     let (y, step) = if top < limit - 0.2 {
         (
-            (radius as f64 * (top + 0.01).tan()) as f32 + height / 2.0,
+            (radius as f64 * m::tan(top + 0.01)) as f32 + height / 2.0,
             0.02,
         )
     } else if bottom > -limit + 0.2 {
         (
-            (radius as f64 * (bottom - 0.01).tan()) as f32 - height / 2.0,
+            (radius as f64 * m::tan(bottom - 0.01)) as f32 - height / 2.0,
             -0.02,
         )
     } else {

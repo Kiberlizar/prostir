@@ -424,6 +424,7 @@ mod tests {
 
     use super::*;
     use crate::desk::View;
+    use crate::m;
     use crate::space::{PixelSize, Placement, facing};
 
     /// Whichever of two is asked about first, they share a stretch of edge or they do
@@ -445,7 +446,11 @@ mod tests {
                 .map(|id| {
                     let (az, el) = ((f() - 0.5) * 7.0, (f() - 0.5) * 3.0);
                     let r = 0.4 + 1.6 * f();
-                    let at = Vec3::new(az.sin() * el.cos(), el.sin(), -az.cos() * el.cos()) * r;
+                    let at = Vec3::new(
+                        m::sin(az) * m::cos(el),
+                        m::sin(el),
+                        -m::cos(az) * m::cos(el),
+                    ) * r;
                     let turn = Quat::from_rotation_y((f() - 0.5) * 1.5)
                         * Quat::from_rotation_x((f() - 0.5) * 1.5);
                     let (w, h) = sizes[(f() * 4.0) as usize % 4];

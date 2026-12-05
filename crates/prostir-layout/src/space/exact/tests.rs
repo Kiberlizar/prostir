@@ -1,6 +1,7 @@
 //! The exact test against the brute-force one (`space::reference`) on random pairs,
 //! and against what is known on some that stand just so.
 
+use crate::m;
 use std::f32::consts::{FRAC_PI_2, PI};
 
 use glam::{Quat, Vec3};
@@ -68,7 +69,11 @@ fn monitor(rng: &mut Lcg, curved: bool, near: Option<Vec3>) -> Face {
         }
         None => {
             let (az, el) = (rng.within(-PI, PI), rng.within(-0.5, 0.5));
-            Vec3::new(az.sin() * el.cos(), el.sin(), -az.cos() * el.cos()) * rng.within(0.6, 2.0)
+            Vec3::new(
+                m::sin(az) * m::cos(el),
+                m::sin(el),
+                -m::cos(az) * m::cos(el),
+            ) * rng.within(0.6, 2.0)
         }
     };
     if curved && rng.f() < 0.3 {
@@ -165,7 +170,7 @@ fn many_pairs_as_the_brute_force_test_says() {
 fn on_circle(r: f32, az: f32, y: f32, width: f32, height: f32) -> Face {
     let half = width / 2.0;
     let d = (r * r - half * half).sqrt();
-    let position = Vec3::new(az.sin() * d, y, -az.cos() * d);
+    let position = Vec3::new(m::sin(az) * d, y, -m::cos(az) * d);
     let at = Placement {
         position,
         rotation: facing(Vec3::new(position.x, 0.0, position.z), Vec3::ZERO),
@@ -176,7 +181,7 @@ fn on_circle(r: f32, az: f32, y: f32, width: f32, height: f32) -> Face {
 
 /// The half angle a chord `width` wide spans on a circle of radius `r`.
 fn half_angle(r: f32, width: f32) -> f32 {
-    (width / 2.0 / r).asin()
+    m::asin(width / 2.0 / r)
 }
 
 /// Neighbours on one cylinder round the eye, from 3 mm over each other to 3 mm apart
@@ -320,7 +325,7 @@ fn ones_that_stand_just_so() {
     // As wide as the arc may span, and wider: drawn on a wider cylinder.
     for width in [1.9, 2.5, 4.0] {
         let f = Face::shown(Placement { width, ..a.at }, 0.5, Some(R));
-        let arc = 2.0 * (width / 2.0 / f.radius.unwrap_or(R)).asin();
+        let arc = 2.0 * m::asin(width / 2.0 / f.radius.unwrap_or(R));
         assert!(arc <= super::super::MOST_ARC + 1e-4, "{width}: {arc}");
     }
     assert!(
@@ -381,7 +386,7 @@ fn ones_that_stand_just_so() {
     let gentle = |az: f32| {
         let w = 1.25;
         let d = (R * R - w * w / 4.0).sqrt();
-        let position = Vec3::new(az.sin() * d, 0.0, -az.cos() * d);
+        let position = Vec3::new(m::sin(az) * d, 0.0, -m::cos(az) * d);
         Face::shown(
             Placement {
                 position,
@@ -567,7 +572,7 @@ fn closest(a: &Face, b: &Face, edge: f64) -> Option<(f64, bool)> {
     }
     let at = pa + x.y * ((lo + hi) / 2.0);
     let axis_b = pb + y.y * ((at - pb).dot(x.y) / cos);
-    let point = |t: f64| at + x.x * (ra * t.sin()) - x.z * (ra * t.cos());
+    let point = |t: f64| at + x.x * (ra * m::sin(t)) - x.z * (ra * m::cos(t));
     let far = |t: f64| point(t).distance(axis_b);
     // The nearest and the farthest: by steps of a thousandth, then narrowed.
     let extreme = |sign: f64| {
@@ -591,7 +596,7 @@ fn closest(a: &Face, b: &Face, edge: f64) -> Option<(f64, bool)> {
         .map(|t| {
             let p = point(t);
             let w = (p - axis_b).normalize();
-            let within = t.abs() < ha + edge && w.dot(y.x).atan2(-w.dot(y.z)).abs() < hb + edge;
+            let within = t.abs() < ha + edge && m::atan2(w.dot(y.x), -w.dot(y.z)).abs() < hb + edge;
             ((p.distance(axis_b) - rb).abs(), within)
         })
         .min_by(|p, q| p.0.total_cmp(&q.0))
@@ -643,7 +648,7 @@ fn touching(gap: f32, ta: f32, tb: f32, tilt: f32) -> (Face, Face) {
     let turn = facing(Vec3::new(0.3, 0.0, -2.0), Vec3::ZERO);
     let axis = Vec3::new(0.0, 0.0, -0.1);
     let wide = round(axis, turn, 3.84, 2.16, ra);
-    let way = turn * Vec3::new(ta.sin(), 0.0, -ta.cos());
+    let way = turn * Vec3::new(m::sin(ta), 0.0, -m::cos(ta));
     let other = round(
         axis + way * (ra - rb - gap),
         (Quat::from_axis_angle(way, tilt) * turn * Quat::from_rotation_y(tb - ta)).normalize(),
@@ -717,14 +722,14 @@ fn nearly_tangent_cylinders_cut() {
 /// with one side edge (its right one where `right`) at `at`, going into it the way
 /// `into` (level).
 fn from_edge(at: Vec3, into: Vec3, right: bool, width: f32, height: f32, r: f32) -> Face {
-    let half = (width / 2.0 / r).asin();
+    let half = m::asin(width / 2.0 / r);
     let e = if right { half } else { -half };
     // Out of it along the arc at that edge, in its own axes: (cos e, sin e) for the
     // right edge, the other way for the left.
     let out = if right { -into } else { into };
-    let turn = e - (-out.z).atan2(-out.x) + PI;
+    let turn = e - m::atan2(-out.z, -out.x) + PI;
     let rotation = Quat::from_rotation_y(turn);
-    let axis = at - rotation * Vec3::new(r * e.sin(), 0.0, -r * e.cos());
+    let axis = at - rotation * Vec3::new(r * m::sin(e), 0.0, -r * m::cos(e));
     let f = round(axis, rotation, width, height, r);
     let edge = f.at.position + f.at.rotation * Vec3::new(width / 2.0 * e.signum(), 0.0, 0.0);
     assert!(edge.distance(at) < 1e-5 && (f.at.position - at).dot(into) > 0.0);
@@ -740,7 +745,7 @@ fn kinks_the_same_both_ways() {
     let r = 1.91;
     let mut rng = Lcg(23);
     let a = round(Vec3::ZERO, Quat::IDENTITY, 1.2, 0.7, r);
-    let ea = (0.6f32 / r).asin();
+    let ea = m::asin(0.6f32 / r);
     let mut checked = 0;
     for case in 0..2000 {
         let t_junction = rng.f() < 0.5;
@@ -750,20 +755,20 @@ fn kinks_the_same_both_ways() {
             (ea, rng.within(60.0, 90.0).to_radians())
         };
         let over = rng.within(-0.0006, 0.0006);
-        let tangent = Vec3::new(t.cos(), 0.0, t.sin());
-        let inward = Vec3::new(-t.sin(), 0.0, t.cos());
+        let tangent = Vec3::new(m::cos(t), 0.0, m::sin(t));
+        let inward = Vec3::new(-m::sin(t), 0.0, m::cos(t));
         let side = if rng.f() < 0.5 { 1.0 } else { -1.0 };
         // At a T, into the other a little; glued, back along it.
         let (at, into) = if t_junction {
-            let into = tangent * angle.cos() + inward * side * angle.sin();
+            let into = tangent * m::cos(angle) + inward * side * m::sin(angle);
             (
-                Vec3::new(r * t.sin(), 0.0, -r * t.cos()) - into * over,
+                Vec3::new(r * m::sin(t), 0.0, -r * m::cos(t)) - into * over,
                 into,
             )
         } else {
             let t = t - over / r;
-            let into = tangent * angle.cos() + inward * side * angle.sin();
-            (Vec3::new(r * t.sin(), 0.0, -r * t.cos()), into)
+            let into = tangent * m::cos(angle) + inward * side * m::sin(angle);
+            (Vec3::new(r * m::sin(t), 0.0, -r * m::cos(t)), into)
         };
         let b = from_edge(at, into, rng.f() < 0.5, 1.2, 0.7, r);
         let (ab, ba) = (cut(&a, &b), cut(&b, &a));
@@ -797,15 +802,15 @@ fn nearly_tangent_cylinders_as_the_brute_force_test_says() {
             Vec3::ZERO,
         );
         let axis = Vec3::new(rng.within(-0.2, 0.2), rng.within(-0.2, 0.2), -0.1);
-        let (ea, eb) = ((wa / 2.0 / ra).asin(), (wb / 2.0 / rb).asin());
+        let (ea, eb) = (m::asin(wa / 2.0 / ra), m::asin(wb / 2.0 / rb));
         let (ta, tb) = (rng.within(-1.2, 1.2) * ea, rng.within(-1.2, 1.2) * eb);
-        let gap = rng.within(-1.0, 1.0).powi(3) * 0.003;
+        let gap = m::powi(rng.within(-1.0, 1.0), 3) * 0.003;
         let tilt = match rng.below(3) {
             0 => 0.0,
             1 => rng.within(0.0, 1e-7),
             _ => rng.within(0.002, 0.02),
         };
-        let way = turn * Vec3::new(ta.sin(), 0.0, -ta.cos());
+        let way = turn * Vec3::new(m::sin(ta), 0.0, -m::cos(ta));
         let a = round(axis, turn, wa, ha, ra);
         let b = round(
             axis + way * (ra - rb - gap) + turn * Vec3::Y * rng.within(-0.6, 0.6) * hb,
