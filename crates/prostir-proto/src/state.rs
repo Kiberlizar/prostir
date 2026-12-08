@@ -52,14 +52,9 @@ pub const MAX_PROFILES: usize = 255;
 /// puts into its state (window titles, error details, names), so a long text never
 /// makes a message impossible to send.
 pub fn clip(text: &str, max: usize) -> String {
-    if text.len() <= max {
-        return text.to_owned();
-    }
-    let mut end = max;
-    while !text.is_char_boundary(end) {
-        end -= 1;
-    }
-    text[..end].to_owned()
+    text.get(..text.floor_char_boundary(max))
+        .unwrap_or_default()
+        .to_owned()
 }
 
 /// A `u32`, `u16` or `u8` with a meaning, written as the number it wraps.
@@ -432,7 +427,7 @@ impl Displays {
     /// Each display once, each mode with a scale, the primary among them.
     pub fn check(&self) -> Result<(), WireError> {
         for (i, d) in self.displays.iter().enumerate() {
-            if self.displays[..i].iter().any(|o| o.id == d.id) {
+            if self.displays.iter().take(i).any(|o| o.id == d.id) {
                 return Err(WireError::Repeated(d.id.0));
             }
             d.mode.check()?;
@@ -766,13 +761,13 @@ impl HeadsetCaps {
 
     /// Its decoder for `codec`.
     pub fn decoder(&self, codec: Codec) -> Option<&Decoder> {
-        let n = crate::wire::encode(&codec).ok()?[0];
+        let n = *crate::wire::encode(&codec).ok()?.first()?;
         self.decoders.iter().find(|d| d.codec == n)
     }
 
     /// The pixel budget of its decoder for `codec`, if it said one.
     pub fn max_pixels(&self, codec: Codec) -> Option<u32> {
-        let n = crate::wire::encode(&codec).ok()?[0];
+        let n = *crate::wire::encode(&codec).ok()?.first()?;
         self.pixels
             .iter()
             .find(|b| b.codec == n)
@@ -1165,10 +1160,12 @@ impl Spot {
         if self.distance == 0 || self.width == 0 || self.height == 0 {
             return Err(WireError::Invalid("a monitor of no size or at no distance"));
         }
-        if self.yaw.abs() > MAX_YAW
-            || self.pitch.abs() > MAX_PITCH
-            || self.turn.abs() > MAX_TURN
-            || self.lean.abs() > MAX_TURN
+        // `unsigned_abs`: `i32::MIN.abs()` overflows (a panic in a debug build, and
+        // `i32::MIN` again, which passes, in a release one).
+        if self.yaw.unsigned_abs() > MAX_YAW.unsigned_abs()
+            || self.pitch.unsigned_abs() > MAX_PITCH.unsigned_abs()
+            || self.turn.unsigned_abs() > MAX_TURN.unsigned_abs()
+            || self.lean.unsigned_abs() > MAX_TURN.unsigned_abs()
         {
             return Err(WireError::Invalid("an angle of a monitor out of range"));
         }
@@ -1188,7 +1185,7 @@ impl Scene {
         if self.radius == 0 {
             return Err(WireError::Invalid("an arrangement at no distance"));
         }
-        if self.tilt.abs() > MAX_PITCH {
+        if self.tilt.unsigned_abs() > MAX_PITCH.unsigned_abs() {
             return Err(WireError::Invalid("a tilt out of range"));
         }
         if self.near == 0 || self.near >= self.far {
@@ -1199,12 +1196,12 @@ impl Scene {
         }
         for (i, s) in self.spots.iter().enumerate() {
             s.check()?;
-            if self.spots[..i].iter().any(|t| t.id == s.id) {
+            if self.spots.iter().take(i).any(|t| t.id == s.id) {
                 return Err(WireError::Repeated(s.id.0));
             }
         }
         for (i, p) in self.pcs.iter().enumerate() {
-            if p.pc == 0 || self.pcs[..i].iter().any(|q| q.pc == p.pc) {
+            if p.pc == 0 || self.pcs.iter().take(i).any(|q| q.pc == p.pc) {
                 return Err(WireError::Invalid("another PC numbered 0 or twice"));
             }
         }
@@ -1213,8 +1210,10 @@ impl Scene {
             if !self.pcs.iter().any(|p| p.pc == o.pc) {
                 return Err(WireError::Invalid("a monitor of a PC that is not named"));
             }
-            if self.others[..i]
+            if self
+                .others
                 .iter()
+                .take(i)
                 .any(|t| t.pc == o.pc && t.spot.id == o.spot.id)
             {
                 return Err(WireError::Repeated(o.spot.id.0));

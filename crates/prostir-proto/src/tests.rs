@@ -2466,7 +2466,7 @@ fn a_scene_is_checked() {
     two_pcs.others[1].spot.id = two_pcs.others[0].spot.id;
     assert_eq!(two_pcs.check(), Ok(()));
     let mut odd = Vec::new();
-    let changes: [fn(&mut Scene); 19] = [
+    let changes: [fn(&mut Scene); 25] = [
         |s| s.spots[0].width = 0,
         |s| s.spots[0].height = 0,
         |s| s.spots[0].distance = 0,
@@ -2486,6 +2486,13 @@ fn a_scene_is_checked() {
         |s| s.others[0].pc = 2,
         |s| s.pcs[0].pc = 0,
         |s| s.pcs[1].pc = s.pcs[0].pc,
+        // The most negative angle, whose `abs()` overflows: refused, never a panic.
+        |s| s.spots[0].yaw = i32::MIN,
+        |s| s.spots[0].pitch = i32::MIN,
+        |s| s.spots[0].turn = i32::MIN,
+        |s| s.spots[0].lean = i32::MIN,
+        |s| s.others[0].spot.yaw = i32::MIN,
+        |s| s.tilt = i32::MIN,
     ];
     for change in changes {
         let mut bad = good.clone();

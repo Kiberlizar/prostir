@@ -28,7 +28,10 @@ impl Histogram {
     pub fn add(&mut self, d: Duration) {
         let us = u64::try_from(d.as_micros()).unwrap_or(u64::MAX);
         let i = BOUNDS_US.partition_point(|&b| b < us);
-        self.buckets[i] = self.buckets[i].saturating_add(1);
+        // One more bucket than bounds: `i` is always one.
+        if let Some(bucket) = self.buckets.get_mut(i) {
+            *bucket = bucket.saturating_add(1);
+        }
         self.count = self.count.saturating_add(1);
         self.sum_us = self.sum_us.saturating_add(us);
         self.max_us = self.max_us.max(us);
@@ -180,7 +183,7 @@ impl Pings {
     /// Older pings are forgotten with it.
     pub fn pong(&mut self, seq: u32, now: Instant) -> Option<Duration> {
         let i = self.sent.iter().position(|(s, _)| *s == seq)?;
-        let (_, at) = self.sent[i];
+        let (_, at) = *self.sent.get(i)?;
         self.sent.drain(..=i);
         Some(now.saturating_duration_since(at))
     }
@@ -238,16 +241,18 @@ impl SoundGaps {
     /// Slice `seq`, whose first sample is `at`, of `samples` samples.
     pub fn slice(&mut self, seq: u32, at: u64, samples: u64) {
         if let Some((next_seq, next_at)) = self.next {
+            // The numbers come from the PC: counted up to where they stop, never past
+            // (a jump of `at` near 2^64, twice, must not overflow the count).
             if !not_behind(seq, next_seq) || at < next_at {
-                self.out_of_step += 1;
+                self.out_of_step = self.out_of_step.saturating_add(1);
             } else {
                 let lost = seq.wrapping_sub(next_seq);
-                self.lost += u64::from(lost);
+                self.lost = self.lost.saturating_add(u64::from(lost));
                 // What the lost slices held is not silence: the PC made a slice of the
                 // same length each time.
-                let missing = at - next_at;
+                let missing = at.saturating_sub(next_at);
                 let in_lost = u64::from(lost).saturating_mul(samples);
-                self.silence += missing.saturating_sub(in_lost);
+                self.silence = self.silence.saturating_add(missing.saturating_sub(in_lost));
             }
         }
         self.next = Some((seq.wrapping_add(1), at.saturating_add(samples)));
@@ -256,7 +261,10 @@ impl SoundGaps {
     /// What was counted since the last time, for the log: slices lost, milliseconds of
     /// silence, slices out of step. Counted from zero again after it.
     pub fn take(&mut self) -> (u64, u64, u32) {
-        let ms = self.silence * 1000 / u64::from(crate::AUDIO_RATE);
+        // Samples to milliseconds without `silence * 1000`, which overflows for a count
+        // the PC's numbers can make: 48 samples a millisecond.
+        const PER_MS: u64 = crate::AUDIO_RATE as u64 / 1000;
+        let ms = self.silence / PER_MS;
         let taken = (self.lost, ms, self.out_of_step);
         (self.lost, self.silence, self.out_of_step) = (0, 0, 0);
         taken
@@ -293,6 +301,26 @@ mod tests {
         assert_eq!(w.take(), (1, 0, 0));
         assert!(not_behind(0, u32::MAX) && !not_behind(u32::MAX, 0));
         assert!(not_behind(5, 5) && !not_behind(4, 5));
+    }
+
+    /// The PC's numbers count up to where a `u64` ends and no further: two jumps of
+    /// `at` near 2^64 (with the counting started over between them) and a report of
+    /// them never overflow.
+    #[test]
+    fn sound_gaps_of_any_numbers_never_overflow() {
+        let mut g = SoundGaps::default();
+        g.slice(0, 0, 480);
+        g.slice(1, u64::MAX - 1, 480);
+        g.slice(2, 0, 480);
+        g.slice(3, u64::MAX - 1, 480);
+        g.slice(4, u64::MAX, 480);
+        let (lost, silence_ms, out_of_step) = g.take();
+        assert_eq!((lost, out_of_step), (0, 1));
+        assert_eq!(silence_ms, u64::MAX / 48);
+        // Numbers far apart: slices lost, as many as there are.
+        g.slice(0, 0, u64::MAX);
+        g.slice(u32::MAX >> 1, u64::MAX, u64::MAX);
+        assert_eq!(g.take().0, u64::from(u32::MAX >> 1) - 1);
     }
 
     fn ms(v: u64) -> Duration {
