@@ -23,19 +23,22 @@ mod curved;
 mod resize;
 
 /// The same random numbers every run.
-struct Lcg(u64);
+use crate::test_rng::Rng as Lcg;
 
-impl Lcg {
+/// What these tests draw.
+trait Draw {
     /// 0 to 1.
-    fn f(&mut self) -> f32 {
-        self.0 = self
-            .0
-            .wrapping_mul(6_364_136_223_846_793_005)
-            .wrapping_add(1_442_695_040_888_963_407);
-        ((self.0 >> 40) as f32) / (1u64 << 24) as f32
-    }
+    fn f(&mut self) -> f32;
 
     /// 0 to `n - 1`.
+    fn below(&mut self, n: usize) -> usize;
+}
+
+impl Draw for Lcg {
+    fn f(&mut self) -> f32 {
+        self.unit()
+    }
+
     fn below(&mut self, n: usize) -> usize {
         ((self.f() * n as f32) as usize).min(n - 1)
     }
