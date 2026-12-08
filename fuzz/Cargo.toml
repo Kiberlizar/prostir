@@ -1,0 +1,115 @@
+# Fuzz targets for every reader of bytes a peer sends (`fuzz_targets/`, one comment
+# each says what it reads): a workspace of its own, not a member of the main one, so
+# normal builds, tests and CI never build it. With cargo-fuzz and a nightly Rust, from
+# the repository's root, overflow checks on (`-a`):
+#
+#     cargo +nightly fuzz run -a <target> fuzz/corpus/<target> fuzz/seeds/<target> \
+#         -- -max_total_time=300
+#
+# `fuzz/seeds/` (committed) is made of the samples of prostir-proto's tests; write it
+# again after a change of the messages with
+# `PROSTIR_FUZZ_SEEDS=$PWD/fuzz/seeds cargo test -p prostir-proto --lib seeds -- --ignored`.
+# `fuzz/corpus/` (what a run found, not committed) grows in the first directory given.
+[package]
+name = "prostir-fuzz"
+version = "0.0.0"
+edition = "2024"
+license = "GPL-3.0-or-later"
+publish = false
+
+[package.metadata]
+cargo-fuzz = true
+
+[workspace]
+members = ["."]
+
+[dependencies]
+libfuzzer-sys = "0.4"
+prostir-proto = { path = "../crates/prostir-proto" }
+
+[profile.release]
+debug = 1
+
+[[bin]]
+name = "discovery_query"
+path = "fuzz_targets/discovery_query.rs"
+test = false
+doc = false
+bench = false
+
+[[bin]]
+name = "discovery_answer"
+path = "fuzz_targets/discovery_answer.rs"
+test = false
+doc = false
+bench = false
+
+[[bin]]
+name = "handshake_pc"
+path = "fuzz_targets/handshake_pc.rs"
+test = false
+doc = false
+bench = false
+
+[[bin]]
+name = "handshake_headset"
+path = "fuzz_targets/handshake_headset.rs"
+test = false
+doc = false
+bench = false
+
+[[bin]]
+name = "first_pc"
+path = "fuzz_targets/first_pc.rs"
+test = false
+doc = false
+bench = false
+
+[[bin]]
+name = "first_headset"
+path = "fuzz_targets/first_headset.rs"
+test = false
+doc = false
+bench = false
+
+[[bin]]
+name = "session_pc"
+path = "fuzz_targets/session_pc.rs"
+test = false
+doc = false
+bench = false
+
+[[bin]]
+name = "session_headset"
+path = "fuzz_targets/session_headset.rs"
+test = false
+doc = false
+bench = false
+
+[[bin]]
+name = "client_msg"
+path = "fuzz_targets/client_msg.rs"
+test = false
+doc = false
+bench = false
+
+[[bin]]
+name = "host_msg"
+path = "fuzz_targets/host_msg.rs"
+test = false
+doc = false
+bench = false
+
+[[bin]]
+name = "pairing"
+path = "fuzz_targets/pairing.rs"
+test = false
+doc = false
+bench = false
+
+[[bin]]
+name = "kem"
+path = "fuzz_targets/kem.rs"
+test = false
+doc = false
+bench = false
