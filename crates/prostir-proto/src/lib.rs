@@ -113,7 +113,7 @@ pub fn compatible(version: u32, min: u32) -> bool {
 /// messages: the revision in their app versions ([`app_version`]) lets the PC turn a
 /// build of another revision away with a clear word instead of a session that fails to
 /// parse. `None` in released builds, where the protocol version alone decides.
-pub const PROTO_REVISION: Option<u32> = Some(10);
+pub const PROTO_REVISION: Option<u32> = Some(11);
 
 /// What a development build says after its revision when its keys change every 64
 /// records (feature `rekey-often`, for the end-to-end tests): `r64`, so that it and
@@ -550,10 +550,16 @@ wire_enum! {
         },
         /// Up stream `up` ended.
         154 => UpEnd { up: u8 },
-        /// How the displays stand around the user, for the desktop's arrangement: rows
-        /// from top to bottom (see [`state::Row`]); the PC lays its outputs out to match.
-        /// At most [`MAX_DISPLAYS`] displays in all rows together, each once.
+        /// Where the person wants the displays on the PC's desktop, from how they stand
+        /// around the user: rows from top to bottom (see [`state::Row`]) and where each
+        /// display would go. What the desktop became is the PC's to say
+        /// ([`state::Display::desk`]); [`state::Displays::arranged`] names the newest
+        /// `Arrange` it answers. At most [`MAX_DISPLAYS`] displays in all rows together,
+        /// each once.
         160 => Arrange {
+            /// This `Arrange`'s number in the session: 1 for the first, one more for
+            /// each after it.
+            seq: u32,
             #[wire(max = MAX_DISPLAYS)]
             rows: Vec<Row>,
         },
@@ -1186,7 +1192,7 @@ impl ClientMsg {
     fn check(&self) -> Result<(), WireError> {
         match self {
             // Each display once, so the order the PC makes from it fits in a message.
-            Self::Arrange { rows } => state::check_rows(rows),
+            Self::Arrange { rows, .. } => state::check_rows(rows),
             Self::HeadsetCaps { part } => part.check(),
             Self::DecoderPixels { part } => part.check(),
             Self::Volume { part } => part.check(),

@@ -1254,11 +1254,11 @@ impl Model {
         if self.world.take_rearranged() {
             self.leave_profile();
         }
-        while let Some((pc, rows)) = self.world.take_arrange() {
+        while let Some((pc, seq, rows)) = self.world.take_arrange() {
             self.rev += 1;
             // Only to a PC in a session: the world sends nothing otherwise.
             if self.session.connected(pc) {
-                self.send_to(pc, ClientMsg::Arrange { rows });
+                self.send_to(pc, ClientMsg::Arrange { seq, rows });
             }
         }
     }

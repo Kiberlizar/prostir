@@ -135,12 +135,20 @@ impl Session {
                 );
                 self.replies.push(HostMsg::Reply { req, outcome });
             }
-            // Only the main headset's arrangement is the desktop's.
-            ClientMsg::Arrange { rows } if self.standing.main => {
+            // Only the main headset's arrangement is the desktop's. Handed to the
+            // worker at once, so that the answer (`Displays.arranged`) waits for the
+            // layout made with it.
+            ClientMsg::Arrange { seq, rows } if self.standing.main => {
                 displays.set_layout(&rows);
                 keep_screens(store, displays, false);
+                displays.push();
+                self.arranged.asked(seq, displays.desk().mark());
             }
-            ClientMsg::Arrange { .. } => info!("a guest's arrangement leaves the desktop as it is"),
+            ClientMsg::Arrange { seq, .. } => {
+                info!("a guest's arrangement leaves the desktop as it is");
+                // Answered as the desktop stands once the worker did what it has.
+                self.arranged.asked(seq, displays.desk().mark());
+            }
             ClientMsg::MouseTo { .. }
             | ClientMsg::MouseButton { .. }
             | ClientMsg::MouseScroll { .. }

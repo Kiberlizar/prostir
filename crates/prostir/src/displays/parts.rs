@@ -256,7 +256,12 @@ impl Displays {
             .primary
             .map(ScreenId::wire)
             .filter(|p| displays.iter().any(|d| d.id == *p));
-        state::Displays { displays, primary }
+        state::Displays {
+            displays,
+            primary,
+            // Each session's own (see `publish`).
+            arranged: 0,
+        }
     }
 }
 

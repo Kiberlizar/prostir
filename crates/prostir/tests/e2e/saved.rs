@@ -41,6 +41,7 @@ fn two_rows(first: DisplayId, second: DisplayId) -> ClientMsg {
         middle: Some(middle),
     };
     ClientMsg::Arrange {
+        seq: 1,
         rows: vec![
             Row {
                 entries: vec![at(second, -400)],

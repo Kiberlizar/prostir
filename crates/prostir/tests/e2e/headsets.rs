@@ -229,6 +229,7 @@ fn a_guest_cannot_do_what_it_has_no_right_to() {
     );
     let ids = guest.view().order();
     let rows = |ids: &[_]| ClientMsg::Arrange {
+        seq: 1,
         rows: vec![Row {
             entries: ids
                 .iter()
@@ -243,6 +244,12 @@ fn a_guest_cannot_do_what_it_has_no_right_to() {
     };
     guest.send(&rows(&ids)).unwrap();
     pc.wait_log(SOON, "a guest's arrangement leaves the desktop as it is");
+    // Answered all the same: the desktop as it stands.
+    guest
+        .wait(SOON, "the answer", |v| {
+            v.pc.displays.as_ref().is_some_and(|d| d.arranged == 1)
+        })
+        .unwrap();
     guest
         .send(&ClientMsg::MouseTo {
             id: ids[0],

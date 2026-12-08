@@ -279,6 +279,7 @@ impl Sim {
         let part = Displays {
             displays: monitors.iter().map(|n| monitor(*n)).collect(),
             primary: monitors.first().map(|n| DisplayId(*n)),
+            arranged: 0,
         };
         self.net(NetEvent::Part(PC, HostMsg::Displays { part }));
     }
@@ -1083,6 +1084,7 @@ impl Sim {
         let part = Displays {
             displays,
             primary: Some(DisplayId(1)),
+            arranged: 0,
         };
         self.net(NetEvent::Part(PC, HostMsg::Displays { part }));
     }
@@ -1294,7 +1296,7 @@ fn a_failed_monitor_keeps_its_place_on_the_pcs_desktop() {
         .into_iter()
         .rev()
         .find_map(|m| match m {
-            ClientMsg::Arrange { rows } => Some(rows.clone()),
+            ClientMsg::Arrange { rows, .. } => Some(rows.clone()),
             _ => None,
         })
         .expect("the arrangement told");
@@ -2146,6 +2148,7 @@ fn a_paused_monitor_is_not_a_failed_picture() {
         let part = Displays {
             displays: vec![monitor(1), second],
             primary: Some(DisplayId(1)),
+            arranged: 0,
         };
         sim.net(NetEvent::Part(PC, HostMsg::Displays { part }));
     };
@@ -2302,6 +2305,7 @@ impl Sim {
         let part = Displays {
             displays: monitors.iter().map(|n| monitor(*n)).collect(),
             primary: monitors.first().map(|n| DisplayId(*n)),
+            arranged: 0,
         };
         self.net(NetEvent::Part(PC_B, HostMsg::Displays { part }));
         for n in monitors {
@@ -3432,6 +3436,7 @@ fn auto_asks_the_scale_a_monitor_wants() {
     let part = Displays {
         displays: vec![at_150(1), at_150(2)],
         primary: Some(DisplayId(1)),
+        arranged: 0,
     };
     sim.net(NetEvent::Part(PC, HostMsg::Displays { part }));
     sim.limits(4, true);
@@ -3500,6 +3505,7 @@ fn auto_asks_one_scale_for_a_glued_row() {
         let part = Displays {
             displays: vec![monitor(1), wide],
             primary: Some(DisplayId(1)),
+            arranged: 0,
         };
         sim.net(NetEvent::Part(PC, HostMsg::Displays { part }));
         sim.handle(Event::StreamStarted {
@@ -3831,4 +3837,36 @@ fn without_tracking_the_window_stays_where_it_was_put() {
     let after = sim.m.keyboard_window().expect("shown");
     assert_ne!(after, tracked);
     assert!(after.position.distance(keyboard_on_desk().position) > 0.1);
+}
+
+/// A guest made the main headset mid-session (the main one left) tells the PC its
+/// arrangement again: the PC took none of it before, and the desktop would otherwise
+/// keep the arrangement of the headset that left.
+#[test]
+fn a_guest_made_the_main_headset_tells_its_arrangement_again() {
+    let mut sim = Sim::new();
+    let access = |role| HostMsg::Access {
+        part: state::Access {
+            role,
+            perms: state::perms::ALL,
+        },
+    };
+    sim.connect(&[1, 2]);
+    sim.net(NetEvent::Part(PC, access(state::role::GUEST)));
+    sim.frames(Duration::from_secs(3));
+    let arranged = |fx: &[Effect]| {
+        sent(fx)
+            .iter()
+            .filter_map(|m| match m {
+                ClientMsg::Arrange { seq, .. } => Some(*seq),
+                _ => None,
+            })
+            .collect::<Vec<u32>>()
+    };
+    let before = arranged(&sim.take());
+    assert!(before.is_empty(), "nothing moved: {before:?}");
+    sim.net(NetEvent::Part(PC, access(state::role::MAIN)));
+    sim.frames(Duration::from_secs(3));
+    let after = arranged(&sim.take());
+    assert_eq!(after.len(), 1, "told again: {after:?}");
 }

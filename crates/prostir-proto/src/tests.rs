@@ -129,6 +129,7 @@ pub(crate) fn pc_state() -> PcState {
                 },
             ],
             primary: Some(DisplayId(3)),
+            arranged: 2,
         }),
         info: Some(PcInfo {
             name: "desk".into(),
@@ -487,6 +488,7 @@ pub(crate) fn client_samples() -> Vec<ClientMsg> {
         },
         ClientMsg::UpEnd { up: 0 },
         ClientMsg::Arrange {
+            seq: 7,
             rows: vec![
                 Row {
                     entries: vec![Placed {
@@ -1090,14 +1092,17 @@ fn bytes_inside_a_message_are_not_a_tail() {
         wire::Limited::put(&displays.displays, &mut payload, MAX_DISPLAYS).unwrap();
         payload.push(byte);
         displays.primary.put(&mut payload).unwrap();
+        displays.arranged.put(&mut payload).unwrap();
         read_host(&framed(20, &payload))
     };
     assert!(inserted(7).is_err());
-    // Worse: a 0 reads as no primary display, and the primary one becomes a tail. So
-    // nothing is ever put inside a message, only after its fields.
+    // Worse: a 0 reads as no primary display, the primary one (`1`, then 3 as a `u32`)
+    // as `arranged`, and the rest becomes a tail. So nothing is ever put inside a
+    // message, only after its fields.
     let misread = HostMsg::Displays {
         part: Displays {
             primary: None,
+            arranged: u32::from_le_bytes([1, 3, 0, 0]),
             ..displays.clone()
         },
     };
@@ -1128,13 +1133,14 @@ fn lists_cannot_hold_more_than_there_can_be() {
             .map(|i| display(i, DisplayKind::Virtual))
             .collect(),
         primary: None,
+        arranged: 0,
     };
     let mut payload = Vec::new();
     wire::Limited::put(&many.displays, &mut payload, usize::MAX).unwrap();
     payload.push(0);
     assert_wire(read_host(&framed(20, &payload)), too_long(max + 1, max));
-    // 100 empty rows: small on the wire, but not an arrangement.
-    let mut payload = vec![100, 0];
+    // 100 empty rows: small on the wire, but not an arrangement (after its `seq`).
+    let mut payload = vec![1, 0, 0, 0, 100, 0];
     payload.extend(std::iter::repeat_n(0, 200));
     assert_wire(read_client(&framed(160, &payload)), too_long(100, max));
     // Each row within its limit, but 34 displays in all.
@@ -1146,11 +1152,12 @@ fn lists_cannot_hold_more_than_there_can_be() {
     let row = |from: u32| Row {
         entries: (from..from + 17).map(entry).collect(),
     };
-    let mut payload = Vec::new();
+    let mut payload = vec![1, 0, 0, 0];
     wire::Limited::put(&vec![row(0), row(17)], &mut payload, max).unwrap();
     assert_wire(read_client(&framed(160, &payload)), too_long(34, max));
     // A display in two places.
     let twice = ClientMsg::Arrange {
+        seq: 1,
         rows: vec![
             Row {
                 entries: vec![entry(0), entry(1)],
@@ -1177,6 +1184,7 @@ fn a_message_over_its_limits_is_not_sent() {
                 .map(|i| display(i, DisplayKind::Virtual))
                 .collect(),
             primary: None,
+            arranged: 0,
         },
     };
     let mut out = Vec::new();
@@ -1761,6 +1769,7 @@ fn the_largest_snapshot_is_small() {
             })
             .collect(),
         primary: None,
+        arranged: u32::MAX,
     });
     state.focus = None;
     let bytes = host_bytes(&state.snapshot().unwrap());

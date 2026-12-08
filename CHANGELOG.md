@@ -146,7 +146,12 @@
   on the desktop; a step the hand leaves between neighbours in a row, up to a tenth of
   the monitor's height (7 cm on a 1440-pixel one), is lined up. Neighbours always
   share enough of an edge for the mouse to cross, and the desktop no longer spreads out
-  into a staircase. The map in the menu shows exactly the desktop the PC makes.
+  into a staircase. The map in the menu shows the desktop as the PC made it: the PC
+  alone lays it out and tells the headset where each monitor went, so the map is right
+  also where the PC lays it out otherwise (another scale on the desktop, say). Right
+  after you move a monitor the map shows the headset's own plan until the PC's answer
+  comes. A nudge by hand moves nothing on the desktop, which the PC alone decides, so a
+  PC and a headset of different versions still agree.
 - A monitor whose picture cannot start on the PC keeps its place and is tried again at
   the next connection; the headset says why. Before, it was dropped from the saved set.
 - A display larger than the headset can show (a 5120-pixel-wide monitor of the PC

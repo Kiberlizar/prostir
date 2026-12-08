@@ -714,6 +714,7 @@ fn pc_state(config: &PcConfig, picked: &[usize]) -> PcState {
         displays: Some(Displays {
             displays,
             primary: None,
+            arranged: 0,
         }),
         info: Some(PcInfo {
             name: config.name.clone(),

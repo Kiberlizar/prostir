@@ -172,6 +172,7 @@ fn the_list_of_displays_always_fits() {
     let part = state::Displays {
         displays: kept,
         primary: None,
+        arranged: 0,
     };
     assert!(prostir_proto::wire::encode(&part).is_ok());
     let many: Vec<Display> = (0..40).map(|n| display(n, DisplayState::Running)).collect();
