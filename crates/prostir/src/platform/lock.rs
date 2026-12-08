@@ -5,10 +5,11 @@
 //! A `flock` belongs to the open file, which a child started by another thread shares
 //! from its `fork` until its `exec` closes it (the file is close-on-exec): closing our
 //! descriptor alone would leave the lock held for that moment, which under load is
-//! long. So the lock is let go with `LOCK_UN`, which lets go of it for every copy.
+//! long. So the lock is let go with `File::unlock` (`LOCK_UN`), which lets go of it
+//! for every copy.
 
+use std::fs::TryLockError;
 use std::io::{Seek, Write};
-use std::os::fd::AsRawFd;
 use std::path::Path;
 
 use anyhow::{Context, Result, bail};
@@ -52,8 +53,8 @@ impl Drop for Lock {
 
 /// Lets go of the `flock` on `file`, whoever else shares the open file.
 fn unlock(file: &std::fs::File) {
-    // SAFETY: flock on a file descriptor the caller owns.
-    unsafe { libc::flock(file.as_raw_fd(), libc::LOCK_UN) };
+    // Nothing to do when it fails: the lock goes with the last copy of the file.
+    let _ = file.unlock();
 }
 
 /// Takes the lock at `path` for `role`.
@@ -65,10 +66,15 @@ pub fn take(path: &Path, role: &str) -> Result<Lock> {
         .write(true)
         .open(path)
         .with_context(|| format!("cannot open {}", path.display()))?;
-    // SAFETY: flock on a file descriptor this function owns.
-    if unsafe { libc::flock(file.as_raw_fd(), libc::LOCK_EX | libc::LOCK_NB) } != 0 {
-        let held = std::fs::read_to_string(path).unwrap_or_default();
-        bail!(Held(held.trim().to_owned()));
+    match file.try_lock() {
+        Ok(()) => {}
+        Err(TryLockError::WouldBlock) => {
+            let held = std::fs::read_to_string(path).unwrap_or_default();
+            bail!(Held(held.trim().to_owned()));
+        }
+        Err(TryLockError::Error(e)) => {
+            return Err(e).with_context(|| format!("cannot lock {}", path.display()));
+        }
     }
     let mut lock = Lock(file);
     lock.0.set_len(0)?;
@@ -80,10 +86,9 @@ pub fn take(path: &Path, role: &str) -> Result<Lock> {
 /// The process id of whoever holds the lock at `path` as `role`, if anyone does.
 pub fn holder(path: &Path, role: &str) -> Option<u32> {
     let file = std::fs::File::open(path).ok()?;
-    // SAFETY: flock on a file descriptor this function owns; taken only to see
-    // whether it can be, and let go at once (for a child that shares it too: else
-    // it would keep another program from taking the lock).
-    let free = unsafe { libc::flock(file.as_raw_fd(), libc::LOCK_SH | libc::LOCK_NB) } == 0;
+    // Taken only to see whether it can be, and let go at once (for a child that
+    // shares it too: else it would keep another program from taking the lock).
+    let free = file.try_lock_shared().is_ok();
     if free {
         unlock(&file);
         return None;
@@ -173,7 +178,7 @@ mod tests {
     #[test]
     fn let_go_while_a_starting_program_shares_it() {
         use std::io::Read;
-        use std::os::fd::FromRawFd;
+        use std::os::fd::{AsRawFd, FromRawFd};
         use std::os::unix::process::CommandExt;
         use std::process::Command;
         let dir = std::env::temp_dir().join(format!("prostir-lock-fork-{}", std::process::id()));
