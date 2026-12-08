@@ -59,8 +59,12 @@
 //! What the headset asks the PC to change goes in [`ClientMsg::Request`], answered by
 //! exactly one [`HostMsg::Reply`] ([`request`]); the parts it changed come before it.
 
-// Everything here parses data from the network: no unsafe code at all.
+// Everything here parses data from the network: no unsafe code at all, and no index
+// or slice that can panic (`get`, `split_at_checked` and the like instead), so no bytes
+// a peer sends can panic a reader (the fuzz targets in `fuzz/` look for any that
+// would). The tests index freely.
 #![forbid(unsafe_code)]
+#![cfg_attr(not(test), warn(clippy::indexing_slicing))]
 
 pub mod discovery;
 pub mod handshake;
@@ -140,7 +144,8 @@ pub fn app_version(base: &str) -> String {
 fn tag_of(app: &str) -> Option<(u32, &str)> {
     let tag = app.rsplit_once("+p")?.1;
     let digits = tag.find(|c: char| !c.is_ascii_digit()).unwrap_or(tag.len());
-    Some((tag[..digits].parse().ok()?, &tag[digits..]))
+    let (number, rest) = tag.split_at_checked(digits)?;
+    Some((number.parse().ok()?, rest))
 }
 
 /// The message revision a peer's app version carries (`0.2.0-dev+p5` gives 5); `None`
@@ -861,8 +866,10 @@ impl HostMsg {
             }
             HostMsg::Audio { seq, at, pcm } => {
                 let mut head = [0u8; AUDIO_HEAD];
-                head[..4].copy_from_slice(&seq.to_le_bytes());
-                head[4..].copy_from_slice(&at.to_le_bytes());
+                let fields = seq.to_le_bytes().into_iter().chain(at.to_le_bytes());
+                for (h, b) in head.iter_mut().zip(fields) {
+                    *h = b;
+                }
                 Encoded::new(tag::AUDIO, &head, pcm)
             }
             other => {
@@ -1071,9 +1078,12 @@ impl ClientMsg {
         match self {
             ClientMsg::Up { up, seq, at, data } => {
                 let mut head = [0u8; UP_HEAD];
-                head[0] = up;
-                head[1..5].copy_from_slice(&seq.to_le_bytes());
-                head[5..].copy_from_slice(&at.to_le_bytes());
+                let fields = std::iter::once(up)
+                    .chain(seq.to_le_bytes())
+                    .chain(at.to_le_bytes());
+                for (h, b) in head.iter_mut().zip(fields) {
+                    *h = b;
+                }
                 Encoded::new(tag::UP, &head, data)
             }
             other => {

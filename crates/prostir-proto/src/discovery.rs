@@ -99,17 +99,16 @@ fn tag(label: &[u8], secret: &FindSecret, nonce: &[u8; NONCE]) -> [u8; TAG] {
     h.update(nonce);
     let digest = h.finalize();
     let mut out = [0; TAG];
-    out.copy_from_slice(&digest[..TAG]);
+    for (o, d) in out.iter_mut().zip(digest) {
+        *o = d;
+    }
     out
 }
 
 /// `text` cut to at most `max` bytes, at a character's edge.
 fn cut(text: &str, max: usize) -> &str {
-    let mut end = text.len().min(max);
-    while !text.is_char_boundary(end) {
-        end -= 1;
-    }
-    &text[..end]
+    text.get(..text.floor_char_boundary(max))
+        .unwrap_or_default()
 }
 
 /// A headset asking which PCs are there.
@@ -163,9 +162,15 @@ impl Query {
         // Fisher-Yates, so where the real tags are tells nothing.
         let mut random = [0u8; MAX_TAGS * 4];
         getrandom::fill(&mut random).expect("system randomness");
-        for i in (1..self.tags.len()).rev() {
-            let r = u32::from_le_bytes(random[i * 4..i * 4 + 4].try_into().unwrap());
-            self.tags.swap(i, r as usize % (i + 1));
+        let (random, _) = random.as_chunks::<4>();
+        for (i, r) in random
+            .iter()
+            .enumerate()
+            .take(self.tags.len())
+            .skip(1)
+            .rev()
+        {
+            self.tags.swap(i, u32::from_le_bytes(*r) as usize % (i + 1));
         }
         self.name.clear();
         self.name.push_str(cut(name, MAX_HEADSET_NAME));
@@ -186,7 +191,7 @@ impl Query {
 
     /// The datagram in `out`, which is cleared first.
     pub fn encode_into(&self, out: &mut Vec<u8>) {
-        let tags = &self.tags[..self.tags.len().min(MAX_TAGS)];
+        let tags = self.tags.iter().take(MAX_TAGS);
         let name = cut(&self.name, MAX_HEADSET_NAME);
         out.clear();
         out.extend_from_slice(QUERY_MAGIC);
@@ -238,18 +243,20 @@ impl<'a> QueryRef<'a> {
         if version < 1 {
             return None;
         }
-        let nonce: [u8; NONCE] = rest.get(..NONCE)?.try_into().ok()?;
-        let (&count, rest) = rest[NONCE..].split_first()?;
+        let (nonce, rest) = rest.split_first_chunk::<NONCE>()?;
+        let (&count, rest) = rest.split_first()?;
         let count = usize::from(count);
         if count > MAX_TAGS {
             return None;
         }
-        let (tags, _) = rest.get(..count * TAG)?.as_chunks::<TAG>();
-        let (&len, rest) = rest[count * TAG..].split_first()?;
+        let (tags, rest) = rest.split_at_checked(count * TAG)?;
+        let (tags, _) = tags.as_chunks::<TAG>();
+        let (&len, rest) = rest.split_first()?;
         if usize::from(len) > MAX_HEADSET_NAME {
             return None;
         }
         let name = std::str::from_utf8(rest.get(..len.into())?).ok()?;
+        let nonce = *nonce;
         Some(Self { nonce, tags, name })
     }
 
@@ -366,19 +373,20 @@ impl<'a> AnswerRef<'a> {
         if version < 1 {
             return None;
         }
-        let nonce = rest.get(..NONCE)?.try_into().ok()?;
-        let tag = rest.get(NONCE..NONCE + TAG)?.try_into().ok()?;
-        let rest = &rest[NONCE + TAG..];
-        let port = u16::from_le_bytes(rest.get(..2)?.try_into().ok()?);
-        let flags = *rest.get(2)?;
-        let len = usize::from(*rest.get(3)?);
+        let (nonce, rest) = rest.split_first_chunk::<NONCE>()?;
+        let (tag, rest) = rest.split_first_chunk::<TAG>()?;
+        let (port, rest) = rest.split_first_chunk::<2>()?;
+        let port = u16::from_le_bytes(*port);
+        let (&flags, rest) = rest.split_first()?;
+        let (&len, rest) = rest.split_first()?;
+        let len = usize::from(len);
         if len > MAX_PC_NAME {
             return None;
         }
-        let name = std::str::from_utf8(rest.get(4..4 + len)?).ok()?;
+        let name = std::str::from_utf8(rest.get(..len)?).ok()?;
         Some(Self {
-            nonce,
-            tag,
+            nonce: *nonce,
+            tag: *tag,
             port,
             flags,
             name,
