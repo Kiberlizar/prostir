@@ -96,7 +96,13 @@ pub(super) enum Sub {
     },
     /// The same over the Model Context Protocol on stdin and stdout, for an agent
     /// (`claude mcp add prostir -- prostir mcp`).
-    Mcp,
+    Mcp {
+        /// Let the agent open the pairing window (the tool `pair_new_headset`). It never
+        /// sees the pairing code either way, and the person types the code a headset
+        /// shows.
+        #[arg(long)]
+        allow_pairing: bool,
+    },
 }
 
 #[derive(clap::Args, Debug)]

@@ -592,7 +592,9 @@ The methods, signals, errors and the JSON of the state are in
 `prostir mcp` gives an AI agent the same over the Model Context Protocol, so it can add
 monitors, arrange them, wait for them to run and look at a picture of one. For Claude
 Code: `claude mcp add prostir -- prostir mcp`. The tools are in
-[LOCAL-API.md](LOCAL-API.md#mcp-prostir-mcp).
+[LOCAL-API.md](LOCAL-API.md#mcp-prostir-mcp). Pairing stays with you: the agent never
+sees the pairing code, and can open the pairing window only if you start the server with
+`prostir mcp --allow-pairing`.
 
 Without `--monitor`, Prostir brings back the monitors from the last session, each with
 its number, so the headset finds it where it was. They are stored in

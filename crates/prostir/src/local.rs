@@ -172,37 +172,98 @@ fn addresses() -> Vec<String> {
 
 /// Screenshots asked for on the local API, waiting for the desktop's worker: each by
 /// the worker's generation and its job (job numbers start again with each worker), with
-/// its reply and until when it waits.
+/// its reply, until when it waits, and whether it must stay clear of a pairing code.
 #[derive(Default)]
-pub struct Shots(Vec<(u64, JobId, Reply, Instant)>);
+pub struct Shots(Vec<Waiting>);
+
+struct Waiting {
+    generation: u64,
+    job: JobId,
+    reply: Reply,
+    until: Instant,
+    no_pairing_code: bool,
+}
 
 impl Shots {
-    pub fn push(&mut self, generation: u64, job: JobId, reply: Reply, until: Instant) {
-        self.0.push((generation, job, reply, until));
+    pub fn push(
+        &mut self,
+        generation: u64,
+        job: JobId,
+        reply: Reply,
+        until: Instant,
+        no_pairing_code: bool,
+    ) {
+        self.0.push(Waiting {
+            generation,
+            job,
+            reply,
+            until,
+            no_pairing_code,
+        });
     }
 
-    /// The reply waiting for job `job` of worker `generation`, taken.
-    pub fn take(&mut self, generation: u64, job: JobId) -> Option<Reply> {
+    /// The reply waiting for job `job` of worker `generation`, taken, and whether the
+    /// picture must stay clear of a pairing code.
+    pub fn take(&mut self, generation: u64, job: JobId) -> Option<(Reply, bool)> {
         let i = self
             .0
             .iter()
-            .position(|(g, j, ..)| *g == generation && *j == job)?;
-        Some(self.0.remove(i).2)
+            .position(|w| w.generation == generation && w.job == job)?;
+        let waiting = self.0.remove(i);
+        Some((waiting.reply, waiting.no_pairing_code))
     }
 
     /// When the first one has waited long enough.
     pub fn due(&self) -> Option<Instant> {
-        self.0.iter().map(|(.., until)| *until).min()
+        self.0.iter().map(|w| w.until).min()
     }
 
     /// Those that waited until `now` (all of them with `all`), taken.
     pub fn over(&mut self, now: Instant, all: bool) -> Vec<(u64, JobId, Reply)> {
         let (over, still): (Vec<_>, Vec<_>) = std::mem::take(&mut self.0)
             .into_iter()
-            .partition(|(.., until)| all || *until <= now);
+            .partition(|w| all || w.until <= now);
         self.0 = still;
-        over.into_iter().map(|(g, j, r, _)| (g, j, r)).collect()
+        over.into_iter()
+            .map(|w| (w.generation, w.job, w.reply))
+            .collect()
     }
+}
+
+/// What a screenshot of the local API is answered once the desktop's worker took it:
+/// where it was saved. When it must stay clear of a pairing code and one is good now
+/// (`code_alive`, which may have come while the desktop took the picture), the picture
+/// may show it: it is deleted and the answer is the refusal.
+fn shot_result(
+    result: &anyhow::Result<DisplayId>,
+    answer: &crate::displays::JobAnswer,
+    no_pairing_code: bool,
+    code_alive: bool,
+) -> CtlReply {
+    match (result, answer) {
+        (Err(e), _) => failed(e),
+        (Ok(_), crate::displays::JobAnswer::Saved { path, .. })
+            if no_pairing_code && code_alive =>
+        {
+            if let Err(e) = std::fs::remove_file(path) {
+                warn!("cannot remove the screenshot {}: {e}", path.display());
+            }
+            code_in_the_way()
+        }
+        (Ok(_), crate::displays::JobAnswer::Saved { path, whole }) => CtlReply::Saved {
+            path: path.to_string_lossy().into_owned(),
+            whole: *whole,
+        },
+        (Ok(_), _) => done(),
+    }
+}
+
+/// What a screenshot that must stay clear of a pairing code is told while one is good.
+fn code_in_the_way() -> CtlReply {
+    CtlReply::failed(
+        ApiError::NotAllowed,
+        t("pc-local-no-picture-while-a-pairing-code-is-good"),
+    )
 }
 
 /// How the local API numbers the scenes of the main headset. A headset numbers its
@@ -276,8 +337,12 @@ impl Brain {
         if let Request::PairingCode { code } = request {
             return self.code_typed(&code, reply);
         }
-        if let Request::Screenshot { id } = request {
-            return self.screenshot(id, reply);
+        if let Request::Screenshot {
+            id,
+            no_pairing_code,
+        } = request
+        {
+            return self.screenshot(id, no_pairing_code, reply);
         }
         let result = self.carry_out(request);
         if let Some(d) = self.displays.as_mut() {
@@ -424,7 +489,12 @@ impl Brain {
 
     /// A picture of monitor `n`, as the headset's screenshot: the desktop's worker
     /// takes it, and the answer comes once it did (see [`Brain::shot_taken`]).
-    fn screenshot(&mut self, n: u32, reply: Reply) {
+    /// `no_pairing_code`: not while a pairing code is good, and not after one came
+    /// meanwhile either (a picture of the desktop may show it).
+    fn screenshot(&mut self, n: u32, no_pairing_code: bool, reply: Reply) {
+        if no_pairing_code && pairing::code_alive() {
+            return self.answer(reply, code_in_the_way());
+        }
         let Some(displays) = self.displays.as_mut() else {
             let text = t("pc-local-a-screenshot-is-taken-while-the");
             return self.answer(reply, unsupported(text));
@@ -436,7 +506,9 @@ impl Brain {
         match displays.screenshot(ScreenId::from_wire(DisplayId(n))) {
             Ok(job) => {
                 let until = Instant::now() + crate::worker::answer_within();
-                self.shots.push(displays.generation(), job, reply, until);
+                let generation = displays.generation();
+                self.shots
+                    .push(generation, job, reply, until, no_pairing_code);
             }
             Err(e) => self.answer(reply, failed(&e)),
         }
@@ -451,17 +523,10 @@ impl Brain {
         result: &anyhow::Result<DisplayId>,
         answer: &crate::displays::JobAnswer,
     ) -> bool {
-        let Some(reply) = self.shots.take(generation, job) else {
+        let Some((reply, no_pairing_code)) = self.shots.take(generation, job) else {
             return false;
         };
-        let result = match (result, answer) {
-            (Err(e), _) => failed(e),
-            (Ok(_), crate::displays::JobAnswer::Saved { path, whole }) => CtlReply::Saved {
-                path: path.to_string_lossy().into_owned(),
-                whole: *whole,
-            },
-            (Ok(_), _) => done(),
-        };
+        let result = shot_result(result, answer, no_pairing_code, pairing::code_alive());
         self.answer(reply, result);
         true
     }
@@ -1554,15 +1619,17 @@ mod tests {
         let now = Instant::now();
         let later = now + std::time::Duration::from_secs(20);
         let mut shots = Shots::default();
-        shots.push(1, JobId(5), reply(1), later);
-        shots.push(2, JobId(6), reply(2), now);
-        shots.push(2, JobId(7), reply(3), later);
+        shots.push(1, JobId(5), reply(1), later, false);
+        shots.push(2, JobId(6), reply(2), now, false);
+        shots.push(2, JobId(7), reply(3), later, true);
         assert_eq!(shots.due(), Some(now));
         assert!(
             shots.take(2, JobId(5)).is_none(),
             "worker 2 has no job 5 here"
         );
-        shots.take(1, JobId(5)).unwrap().send(CtlReply::Done);
+        let (waiting, clear) = shots.take(1, JobId(5)).unwrap();
+        assert!(!clear);
+        waiting.send(CtlReply::Done);
         assert_eq!(rx.try_recv(), Ok(1));
         assert!(shots.take(1, JobId(5)).is_none(), "answered once");
         let over = shots.over(now, false);
@@ -1572,8 +1639,77 @@ mod tests {
         );
         drop(over);
         assert_eq!(rx.try_recv(), Ok(2), "a reply dropped still answers");
-        assert_eq!(shots.over(now, true).len(), 1);
+        let (_, clear) = shots.take(2, JobId(7)).unwrap();
+        assert!(clear, "asked to stay clear of a pairing code");
+        assert_eq!(shots.over(now, true).len(), 0);
         assert_eq!(shots.due(), None);
+    }
+
+    /// A picture taken while a pairing code is good, or once one came meanwhile, is not
+    /// given to a request that asked to stay clear of it: the file is deleted and the
+    /// answer is `NotAllowed`. Any other picture is kept and told, a failure stays one.
+    #[test]
+    fn a_picture_taken_with_a_pairing_code_good_is_deleted() {
+        let dir = std::env::temp_dir().join(format!("prostir-shot-{}", std::process::id()));
+        std::fs::create_dir_all(&dir).unwrap();
+        let picture = |name: &str| {
+            let path = dir.join(name);
+            std::fs::write(&path, b"\x89PNG\r\n\x1a\n").unwrap();
+            path
+        };
+        let saved = |path: &std::path::Path| crate::displays::JobAnswer::Saved {
+            path: path.to_owned(),
+            whole: true,
+        };
+        let ok: anyhow::Result<DisplayId> = Ok(DisplayId(103));
+        let told = |path: &std::path::Path| CtlReply::Saved {
+            path: path.to_string_lossy().into_owned(),
+            whole: true,
+        };
+
+        // The request's flag goes with its shot, from the push to the answer.
+        let (tx, _rx) = std::sync::mpsc::channel();
+        let mut shots = Shots::default();
+        let until = Instant::now() + std::time::Duration::from_secs(20);
+        shots.push(
+            1,
+            JobId(1),
+            Reply::new(move |_| tx.send(()).unwrap()),
+            until,
+            true,
+        );
+        let (_, no_pairing_code) = shots.take(1, JobId(1)).unwrap();
+        assert!(no_pairing_code);
+
+        // A code that came while the desktop took it.
+        let late = picture("late.png");
+        let reply = shot_result(&ok, &saved(&late), no_pairing_code, true);
+        let CtlReply::Failed(f) = reply else {
+            panic!("the picture was given: {reply:?}");
+        };
+        assert_eq!(f.error, ApiError::NotAllowed);
+        assert!(!late.exists(), "deleted");
+
+        // No code good: kept, and told.
+        let kept = picture("kept.png");
+        assert_eq!(
+            shot_result(&ok, &saved(&kept), no_pairing_code, false),
+            told(&kept)
+        );
+        assert!(kept.exists());
+        // Not asked to stay clear (`ctl`): kept even while a code is good.
+        let mine = picture("mine.png");
+        assert_eq!(shot_result(&ok, &saved(&mine), false, true), told(&mine));
+        assert!(mine.exists());
+        // A failure of the desktop stays one, and nothing is deleted for it.
+        let failure: anyhow::Result<DisplayId> = Err(anyhow::anyhow!("no picture"));
+        let other = picture("other.png");
+        assert!(matches!(
+            shot_result(&failure, &saved(&other), no_pairing_code, true),
+            CtlReply::Failed(f) if f.error != ApiError::NotAllowed
+        ));
+        assert!(other.exists());
+        let _ = std::fs::remove_dir_all(&dir);
     }
 
     /// A request's lengths and angles in the units of the protocol: rounded, never 0

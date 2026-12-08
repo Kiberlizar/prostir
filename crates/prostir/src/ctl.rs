@@ -223,7 +223,10 @@ pub fn parse(args: &[String]) -> Result<(Ctl, bool), String> {
         "screenshot" => {
             takes = 1;
             let id = number(rest.first(), "display")?;
-            ask(Request::Screenshot { id })
+            ask(Request::Screenshot {
+                id,
+                no_pairing_code: false,
+            })
         }
         "quality" => {
             takes = 1;

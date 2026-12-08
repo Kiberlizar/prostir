@@ -300,6 +300,7 @@ pc-local-commands-from-the-pc-go-to = Команди з ПК виконує ли
 pc-local-the-code-six-digits = Код: шість цифр
 pc-local-no-headset-is-waiting-for-a = Жоден шолом не чекає на код
 pc-local-a-screenshot-is-taken-while-the = Знімок можна зробити, поки монітори є на стільниці
+pc-local-no-picture-while-a-pairing-code-is-good = Знімка не буде, поки чинний код сполучення: на ньому міг би бути код. Спробуйте, коли його використають, або за 5 хвилин
 pc-local-the-monitors-left-the-desktop-before = Монітори зникли зі стільниці раніше, ніж знімок
 pc-local-quality-5-to-100-mbit-s = Якість: від 5 до 100 Мбіт/с
 pc-local-starting-with-the-session-is-not = Тут Prostir не вмикає автозапуск сам

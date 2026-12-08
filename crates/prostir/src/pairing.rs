@@ -176,6 +176,19 @@ pub fn code_shown() -> Option<String> {
         .map(|(_, code)| code.clone())
 }
 
+/// Whether a pairing code of the PC is good: shown now, or made less than
+/// [`CODE_LIFETIME`] ago and not used yet. After the connection that showed it ended,
+/// a notification with it may still be on the screen, and the headset can still be
+/// given it.
+pub fn code_alive() -> bool {
+    code_shown().is_some()
+        || PC_CODE
+            .lock()
+            .unwrap()
+            .as_ref()
+            .is_some_and(|(_, made)| made.elapsed() < CODE_LIFETIME)
+}
+
 fn code_changed() {
     if let Some(events) = ON_CODE.get() {
         events.send(crate::events::Event::Pairing);

@@ -580,7 +580,9 @@ busctl --user --timeout=35 call io.github.prostir_app.Prostir \
 `prostir mcp` дає те саме агентові ШІ через Model Context Protocol: він може додавати
 монітори, розставляти їх, чекати, поки вони запрацюють, і дивитися знімок монітора.
 Для Claude Code: `claude mcp add prostir -- prostir mcp`. Інструменти описано в
-[LOCAL-API.md](LOCAL-API.md#mcp-prostir-mcp).
+[LOCAL-API.md](LOCAL-API.md#mcp-prostir-mcp). Сполучення лишається за вами: агент ніколи
+не бачить коду сполучення й може відкрити вікно сполучення, лише якщо ви запустили
+сервер з `prostir mcp --allow-pairing`.
 
 Без `--monitor` Prostir повертає монітори з минулого сеансу, кожен зі своїм номером,
 тож шолом знаходить його там, де він був. Вони записані в

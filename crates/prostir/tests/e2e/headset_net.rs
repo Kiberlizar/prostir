@@ -377,6 +377,102 @@ fn the_other_way_round_while_the_pc_dialog_is_up() {
     pc.quit();
 }
 
+/// A picture of the desktop may show a pairing code of the PC, so one that asks to stay
+/// clear of it (`prostir mcp` always does) is refused while a code is good: while the
+/// PC shows it, and as long after the headset it was shown to hung up (a notification of
+/// it may still be on the screen). Before there is a code, and for a picture that does
+/// not ask, there is no such refusal.
+#[test]
+fn a_picture_stays_clear_of_a_pairing_code_that_is_good() {
+    use prostir_api::{BUS_NAME, INTERFACE, OBJECT_PATH};
+
+    let dir = TestDir::new("headset-net-picture-code");
+    dir.save_monitors(TWO_MONITORS);
+    let (mut net, rx, _) = headset(&dir.path().join("headset"));
+    let pc = Pc::start(&dir, &Options::default());
+    let Some(bus) = &pc.bus else {
+        return;
+    };
+    let api = bus.connect();
+    // What a screenshot of monitor 103 answers: the name of its error, or "Saved".
+    let shot = |no_pairing_code: bool| -> String {
+        let request = format!(
+            r#"{{"request": "screenshot", "id": 103, "no_pairing_code": {no_pairing_code}}}"#
+        );
+        match api.call_method(
+            Some(BUS_NAME),
+            OBJECT_PATH,
+            Some(INTERFACE),
+            "Call",
+            &(request,),
+        ) {
+            Ok(_) => "Saved".to_owned(),
+            Err(zbus::Error::MethodError(name, ..)) => {
+                name.as_str().rsplit('.').next().unwrap().to_owned()
+            }
+            Err(e) => panic!("{e}"),
+        }
+    };
+    assert_eq!(
+        shot(true),
+        "Unsupported",
+        "no code yet: no monitors, that is all"
+    );
+
+    dial(&net, 1, &pc);
+    let key = wait(&rx, START, |e| match e {
+        NetEvent::PairOffer { key, .. } => Some(key),
+        _ => None,
+    });
+    wait(&rx, START, |e| {
+        matches!(
+            e,
+            NetEvent::Ended {
+                step: StepId(1),
+                ..
+            }
+        )
+        .then_some(())
+    });
+    dial_to_pair(&net, 2, &pc, key, true);
+    // The headset asks for the PC's code, which the PC makes and shows.
+    let asked = wait(&rx, START, |e| match e {
+        NetEvent::Pairing {
+            step: StepId(2),
+            code,
+            ..
+        } => Some(code),
+        _ => None,
+    });
+    assert_eq!(asked, None);
+    assert_eq!(
+        pc_code(&pc).replace(' ', "").len(),
+        6,
+        "the PC shows its code"
+    );
+    assert_eq!(shot(true), "NotAllowed", "the code is shown");
+    assert_eq!(shot(false), "Unsupported", "a picture that does not ask");
+
+    // The headset hangs up: nothing shows the code any more, but it is good until used
+    // or for its 5 minutes.
+    net.send(NetCmd::Hangup);
+    let until = Instant::now() + SOON;
+    loop {
+        let status = pc
+            .ctl(&["status", "--json"])
+            .expect("a bus for prostir ctl");
+        if status.json()["pairing"]["pc_code"].is_null() {
+            break;
+        }
+        assert!(Instant::now() < until, "the PC still shows its code");
+        std::thread::sleep(Duration::from_millis(100));
+    }
+    assert_eq!(shot(true), "NotAllowed", "the code is not shown, but good");
+    assert_eq!(shot(false), "Unsupported");
+    let _ = net.stop(Duration::from_secs(2));
+    pc.quit();
+}
+
 /// A new PC: offered, then paired as the user agreed, the headset showing the code
 /// (the person at the PC types it); both sides trust each other, and the session opens.
 #[test]

@@ -1,0 +1,76 @@
+# cargo-deny: what the dependencies may be. `cargo deny check` runs in CI
+# (.github/workflows/deny.yml) and locally (`cargo install --locked cargo-deny`).
+# https://embarkstudios.github.io/cargo-deny/
+#
+# The licenses' texts that a release must carry are checked by
+# scripts/third-party-licenses.py (.github/workflows/licenses.yml); this file says
+# which licenses are allowed at all, so that a copyleft crate is not pulled in by
+# accident (the program is GPL-3.0-or-later, and what it links must be compatible).
+
+[graph]
+# Every feature of every crate, on every target: a dependency that only some build
+# (Windows, the headset, the fake desktop) pulls in is checked as well.
+all-features = true
+
+[advisories]
+# Unmaintained crates anywhere in the graph, not only the ones the workspace names
+# itself, and a yanked version fails: say so here, with a reason, to allow one.
+unmaintained = "all"
+yanked = "deny"
+ignore = [
+    # Fixed in 5.1.0, which spake2 0.4 (the pairing code's exchange) does not take: it asks
+    # for ^4, and so does prostir-proto's own dev-dependency.
+    { id = "RUSTSEC-2026-0620", reason = "curve25519-dalek 4.1.3 turns its AVX-512 backend on in any build by a nightly rustc (x86_64 only, picked at run time by the CPU); every build of ours is by the pinned stable Rust (rust-toolchain.toml, release.yml); goes away with the move off spake2 0.4 (modernity audit 3.3)" },
+    # Unmaintained: no vulnerability, only nobody to fix one.
+    { id = "RUSTSEC-2026-0370", reason = "zvariant 5 unmaintained, merged into zbus 6; comes with zbus 5 (also ksni and accesskit_unix); goes with the move to zbus 6 (modernity audit 3.2)" },
+    { id = "RUSTSEC-2026-0371", reason = "zbus_names 4 unmaintained, merged into zbus 6; comes with zbus 5; goes with the move to zbus 6" },
+    { id = "RUSTSEC-2026-0372", reason = "zvariant_derive 5 unmaintained, merged into zbus 6; comes with zbus 5; goes with the move to zbus 6" },
+    { id = "RUSTSEC-2026-0192", reason = "ttf-parser 0.25 unmaintained, comes with fontdue (the headset's text); its fonts are built in, so no outside font reaches it; goes with fontdue's replacement (modernity audit 3.4)" },
+    { id = "RUSTSEC-2026-0173", reason = "proc-macro-error2 unmaintained, a build-time macro crate under hax-lib 0.3 of libcrux; goes when libcrux moves to a newer hax-lib" },
+]
+
+[licenses]
+# What the dependencies are under today (`cargo deny list`); one that is not here is
+# a decision to take, not a thing to add to make the check pass. For "A OR B", one
+# allowed license is enough.
+allow = [
+    "MIT",
+    "Apache-2.0",
+    "Apache-2.0 WITH LLVM-exception",
+    "BSD-1-Clause",
+    "BSD-2-Clause",
+    "BSD-3-Clause",
+    "BSL-1.0",
+    "ISC",
+    "Unicode-3.0",
+    "Unlicense",
+    "Zlib",
+    "0BSD",
+]
+# Copyleft is not in the list, on purpose: GPL, LGPL, AGPL, MPL, EPL and the like.
+# A few crates offer one as an option next to MIT or Apache-2.0 (r-efi, self_cell),
+# and we take the permissive one. Prostir's own crates are the only GPL here.
+exceptions = [
+    { allow = ["GPL-3.0-or-later"], crate = "prostir" },
+    { allow = ["GPL-3.0-or-later"], crate = "prostir-api" },
+    { allow = ["GPL-3.0-or-later"], crate = "prostir-client" },
+    { allow = ["GPL-3.0-or-later"], crate = "prostir-lang" },
+    { allow = ["GPL-3.0-or-later"], crate = "prostir-layout" },
+    { allow = ["GPL-3.0-or-later"], crate = "prostir-mac-probe" },
+    { allow = ["GPL-3.0-or-later"], crate = "prostir-proto" },
+    { allow = ["GPL-3.0-or-later"], crate = "prostir-testkit" },
+    { allow = ["GPL-3.0-or-later"], crate = "prostir-window" },
+]
+
+[bans]
+# Two versions of one crate are a cost (build time, size) and sometimes a hazard (two
+# copies of an encryption crate), but the graph has many for now: shown, not failed.
+multiple-versions = "warn"
+highlight = "all"
+
+[sources]
+# crates.io only: no other registry, no crate straight from a git repository.
+unknown-registry = "deny"
+unknown-git = "deny"
+allow-registry = ["https://github.com/rust-lang/crates.io-index"]
+allow-git = []

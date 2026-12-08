@@ -748,6 +748,34 @@ fn only_a_failed_attempt_warns_of_the_pause() {
     assert!(!l.failed(), "once");
 }
 
+/// A code of the PC is good while it is shown, and for its lifetime after it was made
+/// (a notification with it may stay on the screen after the connection that showed it
+/// ended), until it is used.
+#[test]
+fn a_code_of_the_pc_is_good_for_a_while() {
+    let _tray = TRAY_TESTS
+        .lock()
+        .unwrap_or_else(std::sync::PoisonError::into_inner);
+    let (code, shown) = (
+        PC_CODE.lock().unwrap().take(),
+        CODE_SHOWN_BY.lock().unwrap().take(),
+    );
+    assert!(!code_alive(), "no code");
+    *PC_CODE.lock().unwrap() = Some(("482913".to_owned(), Instant::now()));
+    assert!(code_alive(), "just made, nothing shows it");
+    if let Some(old) = Instant::now().checked_sub(CODE_LIFETIME + Duration::from_secs(1)) {
+        *PC_CODE.lock().unwrap() = Some(("482913".to_owned(), old));
+        assert!(!code_alive(), "its time is over");
+        *CODE_SHOWN_BY.lock().unwrap() = Some((1, "482 913".to_owned()));
+        assert!(code_alive(), "the tray still shows it");
+        *CODE_SHOWN_BY.lock().unwrap() = None;
+    }
+    *PC_CODE.lock().unwrap() = None;
+    assert!(!code_alive(), "used");
+    *PC_CODE.lock().unwrap() = code;
+    *CODE_SHOWN_BY.lock().unwrap() = shown;
+}
+
 /// "Code on the PC": the headset asks first, the PC makes and shows its code, the
 /// user types it in the headset, and the headset is trusted afterwards.
 #[test]
