@@ -95,6 +95,8 @@ fn encoder_list() -> Result<Vec<EncoderInfo>, String> {
     // SAFETY: a "Copy" function: the array is ours to release. It holds dictionaries
     // of each encoder's properties.
     let list = unsafe { CFRetained::from_raw(list) };
+    // SAFETY: the encoders' list is an array of dictionaries from strings to values; the
+    // cast only names the types.
     let list: &CFArray<CFDictionary<CFString, CFType>> = unsafe { list.cast_unchecked() };
     // SAFETY: statics of VideoToolbox.
     let (codec_key, name_key, hardware_key) = unsafe {
