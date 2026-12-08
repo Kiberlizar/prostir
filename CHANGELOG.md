@@ -450,9 +450,10 @@
   to show a change. `prostir ctl screenshot ID` saves a picture of a monitor. Pairing
   stays with the person: the state an agent reads never has the pairing code the PC
   shows (`pairing.pc_code` is `null`, `pairing.pc_code_shown` says whether there is
-  one), it cannot type the code a headset shows, it takes no screenshot while the PC
-  shows a code, and it can open the pairing window only if the person started the
-  server with `prostir mcp --allow-pairing`.
+  one), it cannot type the code a headset shows, it takes no screenshot while a pairing
+  code is good (for 5 minutes after the PC made it, though nothing may show it now),
+  and it can open the pairing window only if the person started the server with
+  `prostir mcp --allow-pairing`.
 - One program, `prostir`, with one menu entry: `prostir` opens the settings window and
   starts Prostir in the background if it is not running; the tray has "Settings…" too.
   `prostir serve` runs it in the background, as autostart and systemd start it: on

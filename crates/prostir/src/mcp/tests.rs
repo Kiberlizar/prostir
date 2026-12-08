@@ -717,7 +717,13 @@ fn a_screenshot_is_an_image() {
         assert_eq!(content[1]["data"], base64(png));
         assert_eq!(path.exists(), keep);
     }
-    assert_eq!(fake.asked.borrow()[0], Request::Screenshot { id: 103 });
+    assert_eq!(
+        fake.asked.borrow()[0],
+        Request::Screenshot {
+            id: 103,
+            no_pairing_code: true
+        }
+    );
     let (failed, content) = tool(&mut s, "screenshot_monitor", &json!({"id": 103}));
     assert!(failed, "no file any more");
     assert_eq!(said(&content)["error"], "Capture");
@@ -784,7 +790,7 @@ fn pairing_state(code: &str) -> String {
 /// The pairing code the PC shows is the person's: an agent that could read it, or a
 /// model that read what the agent got, could give a headset of its own the code. It is
 /// in no state the tools give, whole or in parts, not in what `wait_for_state` compares
-/// and answers, and no picture of the desktop is taken while it is on the screen.
+/// and answers.
 #[test]
 fn the_pairing_code_stays_with_the_person() {
     let shown = |text: &str| text.contains("482") || text.contains("913");
@@ -824,21 +830,41 @@ fn the_pairing_code_stays_with_the_person() {
         &json!({"pointer": "/pairing/pc_code", "equals": "482 913", "timeout": 0.05}),
     );
     assert!(failed, "the code is not there to be equal to");
+}
 
-    // No picture while it is on the screen (a whole desktop may show it).
-    let (failed, content) = tool(&mut s, "screenshot_monitor", &json!({"id": 103}));
-    assert!(failed);
-    assert_eq!(said(&content)["error"], "NotAllowed");
-    assert!(
-        fake.asked.borrow().is_empty(),
-        "nothing was asked of Prostir"
+/// A picture of the desktop may show the pairing code, also once the connection that
+/// showed it ended (it is good for 5 minutes, and a notification with it may still be on
+/// the screen), which only the service knows: the agent's screenshot asks it to refuse
+/// while one is good (`NotAllowed`), by the tool and by `call`, whatever `call` says.
+#[test]
+fn a_screenshot_stays_clear_of_the_pairing_code() {
+    let mut fake = Fake::new();
+    fake.answer = Err(ClientError::Refused(crate::api::Failure::new(
+        ApiError::NotAllowed,
+        "a pairing code is good",
+    )));
+    let mut s = server(&fake);
+    let shot = json!({"request": "screenshot", "id": 103});
+    let lied = json!({"request": "screenshot", "id": 103, "no_pairing_code": false});
+    for asked in [
+        tool(&mut s, "screenshot_monitor", &json!({"id": 103})),
+        tool(&mut s, "call", &json!({"request": shot})),
+        tool(&mut s, "call", &json!({"request": lied})),
+    ] {
+        let (failed, content) = asked;
+        assert!(failed);
+        let got = said(&content);
+        assert_eq!(got["error"], "NotAllowed", "what the service says is told");
+        assert_eq!(got["text"], "a pairing code is good");
+    }
+    let clear = Request::Screenshot {
+        id: 103,
+        no_pairing_code: true,
+    };
+    assert_eq!(
+        fake.asked.borrow_mut().drain(..).collect::<Vec<_>>(),
+        [clear.clone(), clear.clone(), clear]
     );
-
-    // Without a code the picture is taken as before (the other tests look at it).
-    *fake.states.borrow_mut() = VecDeque::from([(6, state("running"))]);
-    let (_, content) = tool(&mut s, "screenshot_monitor", &json!({"id": 103}));
-    assert_ne!(said(&content)["error"], "NotAllowed");
-    assert_eq!(fake.asked.borrow()[0], Request::Screenshot { id: 103 });
 }
 
 /// Pairing is finished by the person, at the PC and in the headset: an agent does not

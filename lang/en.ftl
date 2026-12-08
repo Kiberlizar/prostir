@@ -309,6 +309,7 @@ pc-local-commands-from-the-pc-go-to = Commands from the PC go to the main headse
 pc-local-the-code-six-digits = The code: six digits
 pc-local-no-headset-is-waiting-for-a = No headset is waiting for a code
 pc-local-a-screenshot-is-taken-while-the = A screenshot is taken while the monitors are on the desktop
+pc-local-no-picture-while-a-pairing-code-is-good = No picture while a pairing code is good, as it could show the code: try again when it is used or after 5 minutes
 pc-local-the-monitors-left-the-desktop-before = The monitors left the desktop before the screenshot
 pc-local-quality-5-to-100-mbit-s = Quality: 5 to 100 Mbit/s
 pc-local-starting-with-the-session-is-not = Starting with the session is not set from here on this PC

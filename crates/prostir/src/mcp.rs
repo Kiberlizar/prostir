@@ -456,8 +456,19 @@ impl Server {
         }
     }
 
+    /// Asks Prostir `request`, every one of the agent's by here. A picture of the desktop
+    /// may show a pairing code (the one on the PC's screen, or a notification of it that
+    /// is still there), which only Prostir knows is good, so it is asked to refuse one
+    /// while it is, also when `call` says otherwise.
     fn ask(&mut self, request: &Request) -> Result<Answer, Value> {
-        let asked = ctl::ask(self.connected()?, request);
+        let mut request = request.clone();
+        if let Request::Screenshot {
+            no_pairing_code, ..
+        } = &mut request
+        {
+            *no_pairing_code = true;
+        }
+        let asked = ctl::ask(self.connected()?, &request);
         asked.map_err(|e| self.failed(&e, request.for_headset()))
     }
 
@@ -514,14 +525,10 @@ impl Server {
             Some(Value::Bool(keep)) => *keep,
             Some(_) => return Err(bad("keep: true or false")),
         };
-        // The picture may be of the whole desktop, and so show the code on the PC's screen.
-        if self.state()?.1.pointer("/pairing/pc_code_shown") == Some(&Value::Bool(true)) {
-            return Err(not_allowed(
-                "screenshot_monitor: the PC shows a pairing code, which an agent must not \
-                 see; try again once it is gone",
-            ));
-        }
-        let answer = self.ask(&Request::Screenshot { id })?;
+        let answer = self.ask(&Request::Screenshot {
+            id,
+            no_pairing_code: true,
+        })?;
         let Some(path) = answer.path.clone() else {
             return Err(
                 json!({"error": ApiError::Other.name(), "text": "the answer names no file"}),
@@ -1361,7 +1368,8 @@ static TOOLS: &[Tool] = &[
                       the whole desktop: every screen and every window on it, and whole says \
                       so. The file Prostir saves to the Pictures folder is removed afterwards \
                       unless keep; a picture over 5 MB is not sent, its file is kept and its path \
-                      given. Not taken (NotAllowed) while the PC shows a pairing code.",
+                      given. Not taken (NotAllowed) while a pairing code is good, for 5 minutes \
+                      after the PC made it.",
         args: &[
             ID,
             Arg::of("keep", "boolean", "keep the file (its path is given)").optional(),

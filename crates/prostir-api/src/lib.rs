@@ -199,8 +199,14 @@ pub enum Request {
     /// A picture of a virtual monitor or a window panel, saved as a PNG in the
     /// Pictures folder as the headset's screenshots are: answers its `path` (and
     /// `whole` where the desktop could only take all of it), once the desktop took it.
+    /// `no_pairing_code`: `NotAllowed` while a pairing code made on the PC is still good
+    /// (shown, or made less than 5 minutes ago), also if one came while the desktop took
+    /// the picture, which is then deleted: a picture of the desktop may show the code.
+    /// `prostir mcp` always asks so; `ctl` does not.
     Screenshot {
         id: u32,
+        #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+        no_pairing_code: bool,
     },
     /// Mbit/s for each monitor, 5 to 100.
     SetQuality {
@@ -1340,7 +1346,10 @@ mod tests {
                 x: -1920,
                 y: 0,
             },
-            Request::Screenshot { id: 103 },
+            Request::Screenshot {
+                id: 103,
+                no_pairing_code: false,
+            },
             Request::SetQuality { mbit: 30 },
             Request::SetSharp { on: true },
             Request::SetCodec {
@@ -1421,6 +1430,28 @@ mod tests {
         assert_eq!(
             Request::Distance { distance_m: 1.6 }.to_json(),
             r#"{"request":"distance","distance_m":1.6}"#
+        );
+        // A screenshot is as it was unless it asks to stay clear of a pairing code.
+        let shot = |no_pairing_code| Request::Screenshot {
+            id: 103,
+            no_pairing_code,
+        };
+        assert_eq!(
+            shot(false).to_json(),
+            r#"{"request":"screenshot","id":103}"#
+        );
+        assert_eq!(
+            shot(true).to_json(),
+            r#"{"request":"screenshot","id":103,"no_pairing_code":true}"#
+        );
+        assert_eq!(
+            Request::from_json(r#"{"request":"screenshot","id":103}"#).unwrap(),
+            shot(false)
+        );
+        assert_eq!(
+            Request::from_json(r#"{"request":"screenshot","id":103,"no_pairing_code":true}"#)
+                .unwrap(),
+            shot(true)
         );
     }
 
