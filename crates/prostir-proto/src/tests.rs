@@ -2901,3 +2901,5 @@ fn a_curve_rounded_to_millimetres_is_taken() {
     }
     assert!(short > 0, "no width rounded short: the case is not tested");
 }
+
+mod total;
