@@ -1,5 +1,3 @@
-// Every unsafe block says why it is sound.
-#![deny(clippy::undocumented_unsafe_blocks)]
 // The Windows platform is a skeleton (`platform/windows`): its desktop, sound, local
 // API and sockets' watcher do nothing yet, so much of the core that only they reach
 // is unused there. Each part that lands on Windows makes more of it used; once all

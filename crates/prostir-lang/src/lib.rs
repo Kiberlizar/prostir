@@ -14,6 +14,9 @@
 //! English, which is built in and complete; an id English lacks too shows as itself.
 //! The file names its language in a message of its own, `language-name`.
 
+// Reads text files: no unsafe code at all.
+#![forbid(unsafe_code)]
+
 use std::borrow::Cow;
 use std::collections::{BTreeMap, BTreeSet};
 use std::path::{Path, PathBuf};

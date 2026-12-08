@@ -8,9 +8,6 @@
 //! The core (the model and its rules, what the menu shows) builds and is tested on any
 //! system; the shell (`main_loop`, `platform`, the decoders) is Android's.
 
-// Every unsafe block says why it is sound.
-#![deny(clippy::undocumented_unsafe_blocks)]
-
 pub mod app;
 pub mod autoscale;
 pub mod background;

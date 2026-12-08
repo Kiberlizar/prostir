@@ -122,6 +122,10 @@ stable_sort_primitive = "warn"
 large_types_passed_by_value = "warn"
 # A lock held longer than it looks (through a whole `if let` or `for`).
 significant_drop_in_scrutinee = "warn"
+# Every unsafe block says why it is sound (a `// SAFETY:` comment above it); not a
+# warning that CI turns into an error but an error, as the two crates with `unsafe`
+# (`prostir`, `prostir-client`) had it.
+undocumented_unsafe_blocks = "deny"
 # Raw pointers made the explicit way in unsafe code (the headset's FFI).
 borrow_as_ptr = "warn"
 ref_as_ptr = "warn"

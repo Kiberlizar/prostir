@@ -20,6 +20,9 @@
 //! Texts are Fluent files in `lang/` at the root of the repository (the window's messages
 //! start with `window-`), loaded by `prostir-lang`.
 
+// egui draws it and other crates talk to the system: no unsafe code of its own.
+#![forbid(unsafe_code)]
+
 pub mod api;
 pub mod app;
 #[cfg(unix)]
