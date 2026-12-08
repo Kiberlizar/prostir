@@ -53,7 +53,8 @@ list_monitors, wait_for_state and screenshot_monitor. Prostir runs only while \
 something needs it (a headset, monitors waiting for one, its settings window). While \
 it is not running, the tools answer NotRunning; only the start tool starts it. \
 Commands for the headset need a connected headset (NotConnected otherwise) and wait up \
-to 30 s for it.";
+to 30 s for it. Pairing stays with the person: the state never has the pairing code, and \
+the agent does not type the code a headset shows.";
 
 /// Where the protocol's messages go (stdout): whole lines, from any thread.
 pub struct Out(Mutex<Box<dyn Write + Send>>);
@@ -177,6 +178,9 @@ pub struct Server {
     out: Option<Arc<Out>>,
     /// The folder Prostir saves screenshots to: only a picture there is read.
     shots: PathBuf,
+    /// The agent may open the pairing window: the person's choice, made where the agent's
+    /// program starts this server (`prostir mcp --allow-pairing`).
+    pairing: bool,
 }
 
 impl Server {
@@ -195,7 +199,17 @@ impl Server {
             poll,
             out: None,
             shots,
+            pairing: false,
         }
+    }
+
+    /// Lets the agent open the pairing window (`pair_new_headset`). Never the rest of
+    /// pairing: the code stays out of what the agent reads, and the person types the
+    /// one a headset shows.
+    #[must_use]
+    pub fn allow_pairing(mut self, allowed: bool) -> Self {
+        self.pairing = allowed;
+        self
     }
 
     /// Reads messages from `input` until it ends, answering each to `out`.
@@ -402,7 +416,7 @@ impl Server {
                 fields.insert("request".into(), request.into());
                 let request = Request::from_json(&Value::Object(fields).to_string())
                     .map_err(|f| json!({"error": f.error.name(), "text": f.text}))?;
-                the_persons_own(&request)?;
+                self.the_persons_own(&request)?;
                 let answer = self.ask(&request)?;
                 Ok(vec![text(&answer.to_json())])
             }
@@ -412,7 +426,7 @@ impl Server {
                 };
                 let request = Request::from_json(&request.to_string())
                     .map_err(|f| json!({"error": f.error.name(), "text": f.text}))?;
-                the_persons_own(&request)?;
+                self.the_persons_own(&request)?;
                 let answer = self.ask(&request)?;
                 Ok(vec![text(&answer.to_json())])
             }
@@ -447,14 +461,44 @@ impl Server {
         asked.map_err(|e| self.failed(&e, request.for_headset()))
     }
 
-    /// The state now: its revision and its JSON.
+    /// The state now, as an agent sees it ([`for_agent`]): its revision and its JSON.
     fn state(&mut self) -> Result<(u32, Value), Value> {
         let got = self.connected()?.state();
         let (revision, text) = got.map_err(|e| self.failed(&e, false))?;
         let state = serde_json::from_str(&text).map_err(|e| {
             json!({"error": ApiError::Other.name(), "text": format!("the state does not read: {e}")})
         })?;
-        Ok((revision, state))
+        Ok((revision, for_agent(state)))
+    }
+
+    /// Refuses what is the person's own choice, by the tool or by `call`: counting this
+    /// PC and the mouse and keyboard from a headset (an agent can only say no), and
+    /// pairing (the code a headset shows is typed by the person, and the window that
+    /// lets a new headset pair opens only when the person started this server so).
+    fn the_persons_own(&self, request: &Request) -> Result<(), Value> {
+        match request {
+            Request::SetCounting {
+                counting: crate::api::Counting::Yes,
+            } => Err(bad(
+                "set_counting: yes is the person's own answer, given in the settings window, \
+                 the tray or `prostir ctl count yes`; an agent can set no or unasked",
+            )),
+            Request::SetInput { on: true, .. } => Err(bad(
+                "set_input: allowing the mouse and keyboard is the person's own choice, made in \
+                 the settings window, the tray, the notification or `prostir ctl input on`; an \
+                 agent can turn them off",
+            )),
+            Request::PairNewHeadset if !self.pairing => Err(not_allowed(
+                "pair_new_headset: letting a new headset pair is the person's own choice, made \
+                 in the settings window, the tray or `prostir ctl pair`, or by starting this \
+                 server with `prostir mcp --allow-pairing`",
+            )),
+            Request::PairingCode { .. } => Err(not_allowed(
+                "pairing_code: the code a headset shows is typed by the person, in the settings \
+                 window; an agent never types it",
+            )),
+            _ => Ok(()),
+        }
     }
 
     /// `screenshot_monitor`: the picture, read from the file Prostir saved it to
@@ -470,6 +514,13 @@ impl Server {
             Some(Value::Bool(keep)) => *keep,
             Some(_) => return Err(bad("keep: true or false")),
         };
+        // The picture may be of the whole desktop, and so show the code on the PC's screen.
+        if self.state()?.1.pointer("/pairing/pc_code_shown") == Some(&Value::Bool(true)) {
+            return Err(not_allowed(
+                "screenshot_monitor: the PC shows a pairing code, which an agent must not \
+                 see; try again once it is gone",
+            ));
+        }
         let answer = self.ask(&Request::Screenshot { id })?;
         let Some(path) = answer.path.clone() else {
             return Err(
@@ -540,7 +591,7 @@ impl Server {
             let seen = self.changes.as_ref().map(|c| c.count());
             match client.state() {
                 Ok((revision, json)) => {
-                    let state: Value = serde_json::from_str(&json).unwrap_or_default();
+                    let state = for_agent(serde_json::from_str(&json).unwrap_or_default());
                     let value = state.pointer(&condition.pointer).cloned();
                     let first = *first.get_or_insert(revision);
                     if condition.holds(value.as_ref(), was_away || revision != first) {
@@ -705,28 +756,27 @@ fn text(text: &str) -> Value {
     json!({"type": "text", "text": text})
 }
 
-/// Arguments that do not read.
-/// Counting this PC, and the mouse and keyboard from a headset, need the person's
-/// own yes: an agent never gives it, by the tool or by `call`.
-fn the_persons_own(request: &Request) -> Result<(), Value> {
-    match request {
-        Request::SetCounting {
-            counting: crate::api::Counting::Yes,
-        } => Err(bad(
-            "set_counting: yes is the person's own answer, given in the settings window, \
-             the tray or `prostir ctl count yes`; an agent can set no or unasked",
-        )),
-        Request::SetInput { on: true, .. } => Err(bad(
-            "set_input: allowing the mouse and keyboard is the person's own choice, made in \
-             the settings window, the tray, the notification or `prostir ctl input on`; an \
-             agent can turn them off",
-        )),
-        _ => Ok(()),
+/// The state as an agent sees it: without the code the PC shows to be typed in a
+/// headset (`pairing.pc_code` is `null`, and `pairing.pc_code_shown` says whether
+/// there is one). What an agent reads, its model reads too, and whoever has the code
+/// can pair a headset: the person reads it on the PC and types it in the headset.
+fn for_agent(mut state: Value) -> Value {
+    if let Some(pairing) = state.get_mut("pairing").and_then(Value::as_object_mut) {
+        let shown = pairing.get("pc_code").is_some_and(|code| !code.is_null());
+        pairing.insert("pc_code".into(), Value::Null);
+        pairing.insert("pc_code_shown".into(), shown.into());
     }
+    state
 }
 
+/// Arguments that do not read.
 fn bad(text: &str) -> Value {
     json!({"error": ApiError::BadArgument.name(), "text": text})
+}
+
+/// What the agent may not do, whatever its arguments.
+fn not_allowed(text: &str) -> Value {
+    json!({"error": ApiError::NotAllowed.name(), "text": text})
 }
 
 /// The error of a tool as `ctl --json` says it: `{"error": NAME, "text": ...}`.
@@ -990,8 +1040,9 @@ static TOOLS: &[Tool] = &[
                       connected headsets, displays (virtual monitors, the PC's own displays, window \
                       panels) with their state and place on the desktop, limits, encoding, sound, \
                       pairing, problems, and how the monitors stand around the user in the \
-                      headset (scene). LOCAL-API.md describes every field. It includes the \
-                      pairing code while one is shown.",
+                      headset (scene). LOCAL-API.md describes every field. It never has the \
+                      pairing code: pairing.pc_code is null, and pairing.pc_code_shown says \
+                      whether the PC shows one, for the person to type in the headset.",
         args: &[],
         does: Does::State,
         touch: Touch::Reads,
@@ -1241,8 +1292,9 @@ static TOOLS: &[Tool] = &[
     ),
     asks(
         "pair_new_headset",
-        "Opens the pairing window for 3 minutes; answers seconds_left. The state shows the pairing \
-         code while one is shown.",
+        "Opens the pairing window for 3 minutes; answers seconds_left. Only where the person \
+         started this server with --allow-pairing (else NotAllowed). The code stays out of the \
+         state: the person reads it on the PC and types it in the headset.",
         &[],
     ),
     asks("stop_pairing", "Closes the pairing window.", &[]),
@@ -1309,7 +1361,7 @@ static TOOLS: &[Tool] = &[
                       the whole desktop: every screen and every window on it, and whole says \
                       so. The file Prostir saves to the Pictures folder is removed afterwards \
                       unless keep; a picture over 5 MB is not sent, its file is kept and its path \
-                      given.",
+                      given. Not taken (NotAllowed) while the PC shows a pairing code.",
         args: &[
             ID,
             Arg::of("keep", "boolean", "keep the file (its path is given)").optional(),
@@ -1354,7 +1406,7 @@ static TOOLS: &[Tool] = &[
 ];
 
 /// `prostir mcp`: serves stdin and stdout until stdin ends; its exit code.
-pub fn run() -> i32 {
+pub fn run(allow_pairing: bool) -> i32 {
     use crate::platform::local_api::Client;
     let connect: Connect =
         Box::new(|| Client::connect(ctl::WAIT).map(|c| -> Box<dyn CtlClient> { Box::new(c) }));
@@ -1413,7 +1465,7 @@ pub fn run() -> i32 {
         }
     });
     let shots = crate::platform::screenshot_dir();
-    let mut server = Server::new(connect, start, Some(follow), shots);
+    let mut server = Server::new(connect, start, Some(follow), shots).allow_pairing(allow_pairing);
     let out = Arc::new(Out::new(std::io::stdout()));
     let input = Box::new(std::io::BufReader::new(std::io::stdin()));
     match server.serve(input, &out) {

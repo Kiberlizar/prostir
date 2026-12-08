@@ -764,9 +764,9 @@ fn main() -> Result<()> {
             };
             ctl::run(&args, client.map_err(Clone::clone), &mut io)
         }
-        Some(Sub::Mcp) => {
+        Some(Sub::Mcp { allow_pairing }) => {
             quiet();
-            mcp::run()
+            mcp::run(allow_pairing)
         }
     };
     std::process::exit(code);

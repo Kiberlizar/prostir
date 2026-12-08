@@ -767,6 +767,127 @@ fn a_screenshot_is_an_image() {
     let _ = std::fs::remove_dir_all(elsewhere.parent().unwrap());
 }
 
+/// The state while the PC shows the code a headset is to be given.
+fn pairing_state(code: &str) -> String {
+    crate::api::State {
+        pairing: Some(crate::api::Pairing {
+            seconds_left: 120,
+            seconds_total: 180,
+            pc_code: Some(code.into()),
+            ..crate::api::Pairing::default()
+        }),
+        ..crate::api::State::default()
+    }
+    .to_json()
+}
+
+/// The pairing code the PC shows is the person's: an agent that could read it, or a
+/// model that read what the agent got, could give a headset of its own the code. It is
+/// in no state the tools give, whole or in parts, not in what `wait_for_state` compares
+/// and answers, and no picture of the desktop is taken while it is on the screen.
+#[test]
+fn the_pairing_code_stays_with_the_person() {
+    let shown = |text: &str| text.contains("482") || text.contains("913");
+    let fake = Fake::new();
+    *fake.states.borrow_mut() = VecDeque::from([(5, pairing_state("482 913"))]);
+    let mut s = server(&fake);
+    for name in ["get_state", "list_monitors"] {
+        let (failed, content) = tool(&mut s, name, &json!({}));
+        assert!(!failed, "{name}");
+        let text = content[0]["text"].as_str().unwrap();
+        assert!(!shown(text), "{name}: {text}");
+    }
+    // What is there instead: no code, and that there is one.
+    let got = said(&tool(&mut s, "get_state", &json!({})).1);
+    assert_eq!(got["state"]["pairing"]["pc_code"], Value::Null, "{got}");
+    assert_eq!(got["state"]["pairing"]["pc_code_shown"], true, "{got}");
+    assert_eq!(got["state"]["pairing"]["seconds_left"], 120);
+    // A wait answers the state it looked at: the whole of it, the code's own place, and a
+    // timed-out one the last value it saw. Comparing the code gives no answer either.
+    for condition in [
+        json!({"pointer": "", "exists": true}),
+        json!({"pointer": "/pairing", "exists": true}),
+        json!({"pointer": "/pairing/pc_code", "exists": true}),
+        json!({"pointer": "/pairing/pc_code", "equals": "482 913"}),
+        json!({"pointer": "/pairing/pc_code", "contains": "482"}),
+        json!({"pointer": "/pairing", "contains": {"pc_code": "482 913"}}),
+    ] {
+        let mut args = condition.clone();
+        args["timeout"] = json!(0.05);
+        let (_, content) = tool(&mut s, "wait_for_state", &args);
+        let text = content[0]["text"].as_str().unwrap();
+        assert!(!shown(text), "{condition}: {text}");
+    }
+    let (failed, _) = tool(
+        &mut s,
+        "wait_for_state",
+        &json!({"pointer": "/pairing/pc_code", "equals": "482 913", "timeout": 0.05}),
+    );
+    assert!(failed, "the code is not there to be equal to");
+
+    // No picture while it is on the screen (a whole desktop may show it).
+    let (failed, content) = tool(&mut s, "screenshot_monitor", &json!({"id": 103}));
+    assert!(failed);
+    assert_eq!(said(&content)["error"], "NotAllowed");
+    assert!(
+        fake.asked.borrow().is_empty(),
+        "nothing was asked of Prostir"
+    );
+
+    // Without a code the picture is taken as before (the other tests look at it).
+    *fake.states.borrow_mut() = VecDeque::from([(6, state("running"))]);
+    let (_, content) = tool(&mut s, "screenshot_monitor", &json!({"id": 103}));
+    assert_ne!(said(&content)["error"], "NotAllowed");
+    assert_eq!(fake.asked.borrow()[0], Request::Screenshot { id: 103 });
+}
+
+/// Pairing is finished by the person, at the PC and in the headset: an agent does not
+/// type the code a headset shows, and opens the window that lets a new headset pair only
+/// where the person started the server so (`prostir mcp --allow-pairing`). Closing it
+/// is always allowed.
+#[test]
+fn pairing_is_the_persons_own() {
+    let fake = Fake::new();
+    let mut s = server(&fake);
+    let typing = json!({"request": {"request": "pairing_code", "code": "123456"}});
+    let opening = json!({"request": {"request": "pair_new_headset"}});
+    for asked in [
+        tool(&mut s, "pair_new_headset", &json!({})),
+        tool(&mut s, "call", &opening),
+        tool(&mut s, "call", &typing),
+    ] {
+        let (failed, content) = asked;
+        assert!(failed);
+        let got = said(&content);
+        assert_eq!(got["error"], "NotAllowed");
+        assert!(got["text"].as_str().unwrap().contains("person"), "{got}");
+    }
+    assert!(fake.asked.borrow().is_empty());
+    let (failed, _) = tool(&mut s, "stop_pairing", &json!({}));
+    assert!(!failed);
+    assert_eq!(
+        fake.asked.borrow_mut().drain(..).collect::<Vec<_>>(),
+        [Request::StopPairing]
+    );
+
+    // Where the person allowed it the window opens, by the tool or by `call`; the code a
+    // headset shows is still not the agent's to type.
+    let mut s = server(&fake).allow_pairing(true);
+    for asked in [
+        tool(&mut s, "pair_new_headset", &json!({})),
+        tool(&mut s, "call", &opening),
+    ] {
+        assert!(!asked.0, "{:?}", asked.1);
+    }
+    let (failed, content) = tool(&mut s, "call", &typing);
+    assert!(failed);
+    assert_eq!(said(&content)["error"], "NotAllowed");
+    assert_eq!(
+        fake.asked.borrow_mut().drain(..).collect::<Vec<_>>(),
+        [Request::PairNewHeadset, Request::PairNewHeadset]
+    );
+}
+
 #[test]
 fn base64_as_the_rfc_has_it() {
     for (bytes, encoded) in [
