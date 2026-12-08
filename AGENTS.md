@@ -163,6 +163,40 @@ every job of every workflow has passed, not the first one.
 17. **Each working copy has its own `target/`.** Do not share `CARGO_TARGET_DIR` between
     worktrees. Builds are heavy: do not run several full builds at once.
 
+## How to work
+
+The way of working that keeps this project reliable. Follow it even for small changes.
+
+1. **Design before code.** For a new feature or a larger change, first write a short
+   design note: what is done and why, what is left out on purpose, who owns which state,
+   how data flows, what happens on failure (a lost connection, a restart, a hung external
+   tool) and how that is tested. The person approves it, then code is written. Copy exact
+   names (types, messages, settings, numbers) from the note and the code, never from memory.
+2. **A prototype is for learning.** When something has to be felt first (a gesture, a look,
+   a layout), build a throwaway prototype, show it, and then build the real thing properly.
+   A prototype never becomes the product.
+3. **Small, separate branches.** One topic per branch. Branches worked on in parallel do not
+   touch the same files.
+4. **Every fix has a test that fails without it.** Check it: revert the fix, see the test
+   fail, put the fix back. A test that passes on the old code proves nothing.
+5. **Do not weaken a check to make it pass.** If a randomized or property test fails, find
+   the cause. Loosening a threshold needs a stated reason in the pull request.
+6. **Test what you touch while working; run everything once at the end.** Before handing
+   over: `cargo fmt --check`, every clippy invocation from CI, all tests of the touched crates
+   and `cargo e2e` when the PC side changed.
+7. **Independent review.** Each branch gets one review by someone (or an agent) who did not
+   write it, reading the diff, not the author's summary. Fix what it finds; review again only
+   after serious fixes.
+8. **CI is green only when every job is green.** Linux, Windows x64, Windows ARM64 and the
+   headset build. Do not call a change done after the first job passes.
+9. **Platform results can differ.** Layout maths goes through `prostir_layout::m` (libm) so
+   results are bit-identical across C libraries; float results may still differ between x86
+   and ARM in a few `glam` operations. Do not make tests depend on bits that are not pinned.
+10. **Clean up after yourself.** Remove temporary worktrees, branches and build directories
+    once a branch is merged. Never stop or modify a running Prostir that you did not start.
+11. **Report plainly.** Say what was done, what was checked and how, what failed and what
+    you are unsure about. Do not present a guess as a fact.
+
 ## Stop and ask
 
 Stop and ask the person instead of guessing when:
