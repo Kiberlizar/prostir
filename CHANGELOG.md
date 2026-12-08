@@ -461,8 +461,9 @@
   change the line. `install.sh` changes the entry too and points out such lines.
 - The log tells where a thread broke: a panic in the PC app or the headset app is written
   to the log as an error, with the thread's name, the place in the code and the first
-  frames of its backtrace, before it is printed as before. On the headset it was lost
-  (`adb logcat -s prostir` now has it); on the PC it was outside the log's format.
+  frames of its backtrace (for the first few panics; `RUST_BACKTRACE=0` turns it off),
+  besides being printed as before. On the headset it was lost (`adb logcat -s prostir`
+  now has it); on the PC it was outside the log's format.
 - When the system starts the PC app (the headset connecting, a Quest plugged in), each
   line of its log in the journal has its own priority, so `journalctl -p warning` shows
   the warnings and errors and nothing else.

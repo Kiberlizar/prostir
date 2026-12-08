@@ -1,25 +1,36 @@
-//! A panic in the log: at error level, with its thread and place, before the usual hook
-//! runs and the thread ends as it always did.
+//! A panic in the log: at error level, with its thread and place, after the usual hook
+//! has printed it and before the thread ends as it always did.
 //!
 //! The usual hook prints to stderr, and on the headset stderr goes nowhere, so a panic
 //! of the network writer, the decoder or the link left no trace but its consequence.
 //! The PC app does the same (`prostir/src/panic_log.rs`, the same text); here the log is
-//! Android's (`android_main` starts it, then [`log_panics`]).
+//! Android's (`android_main` starts it, then [`log_panics`]; a panic before that reaches
+//! stderr only).
 
 use std::backtrace::Backtrace;
+use std::ffi::OsString;
 use std::panic::{self, PanicHookInfo};
 use std::sync::Once;
+use std::sync::atomic::{AtomicUsize, Ordering};
 
 /// How many frames of its backtrace the log has for a panic.
 const FRAMES: usize = 12;
 
+/// How many panics of a process have a backtrace in the log. Taking one and naming its
+/// frames costs milliseconds (more the first time), and a thread that panics again and
+/// again under `catch_unwind` would pay that each time: the first few say where it comes
+/// from, the rest are one line.
+const BACKTRACES: usize = 8;
+
+/// The turns left for [`BACKTRACES`].
+static LEFT: AtomicUsize = AtomicUsize::new(BACKTRACES);
+
 /// A panic hook, as `std::panic` takes it.
 type Hook = Box<dyn Fn(&PanicHookInfo<'_>) + Sync + Send + 'static>;
 
-/// From now on a panic is written to the log at error level, and then the hook that was
-/// there (the usual one, which prints it to stderr) runs. Nothing is swallowed: the
-/// thread still unwinds and ends, and `catch_unwind` still catches it. Once only. A panic
-/// before the log starts reaches stderr only, as before.
+/// From now on a panic goes to the usual hook (which prints it to stderr) and then to the
+/// log at error level. Nothing is swallowed: the thread still unwinds and ends, and
+/// `catch_unwind` still catches it. Once only.
 pub fn log_panics() {
     static ONCE: Once = Once::new();
     ONCE.call_once(|| {
@@ -28,16 +39,41 @@ pub fn log_panics() {
     });
 }
 
-/// The hook that gives `write` the text of a panic and then runs `usual`.
+/// The hook that runs `usual` and then gives `write` the text of the panic. The usual
+/// hook goes first: whatever goes wrong while the log's line is made, its message is out.
 fn hook(write: impl Fn(&str) + Sync + Send + 'static, usual: Hook) -> Hook {
     Box::new(move |info| {
-        write(&describe(info, &Backtrace::force_capture().to_string()));
         usual(info);
+        let backtrace = backtrace_wanted(&LEFT).then(|| Backtrace::force_capture().to_string());
+        write(&describe(info, backtrace.as_deref().unwrap_or_default()));
     })
 }
 
+/// Whether this panic has a backtrace in the log: not when the person turned them off
+/// (`RUST_BACKTRACE=0`), and not after [`BACKTRACES`] panics.
+fn backtrace_wanted(left: &AtomicUsize) -> bool {
+    let off = backtraces_off(
+        std::env::var_os("RUST_LIB_BACKTRACE"),
+        std::env::var_os("RUST_BACKTRACE"),
+    );
+    !off && takes_a_turn(left)
+}
+
+/// Whether `RUST_LIB_BACKTRACE`, or without it `RUST_BACKTRACE`, says `0`: the order
+/// `std::backtrace::Backtrace::capture` reads them in.
+fn backtraces_off(lib: Option<OsString>, any: Option<OsString>) -> bool {
+    lib.or(any).is_some_and(|value| value == "0")
+}
+
+/// Takes one of the turns in `left`, if there is one.
+fn takes_a_turn(left: &AtomicUsize) -> bool {
+    left.try_update(Ordering::Relaxed, Ordering::Relaxed, |n| n.checked_sub(1))
+        .is_ok()
+}
+
 /// What the log says of a panic: `thread 'link-pc' panicked at src/session/link.rs:40:9:
-/// message`, and the first frames of its backtrace under it.
+/// message`, and the first frames of its backtrace (`backtrace`, as `Backtrace` prints
+/// it; empty for none) under it.
 fn describe(info: &PanicHookInfo<'_>, backtrace: &str) -> String {
     let thread = std::thread::current();
     let name = thread.name().unwrap_or("<unnamed>");
@@ -58,9 +94,11 @@ fn describe(info: &PanicHookInfo<'_>, backtrace: &str) -> String {
 /// A backtrace as `Backtrace` prints it (a numbered line for each frame, and `at
 /// file:line` under it where the program has that), cut to the thread's own calls: after
 /// the panic's machinery (the frame of `__rust_end_short_backtrace`, which std puts
-/// there) and before the thread's start (`__rust_begin_short_backtrace`). At most `most`
-/// of those frames, then a line with how many were left out. Without these two marks (no
-/// symbols), the first `most` frames of all.
+/// there, and the `rust_begin_unwind` and `core::panicking` frames that follow it). At
+/// most `most` of those frames, then a line with how many were left out, and the frame
+/// of `__rust_begin_short_backtrace` where the thread starts: in a release build it
+/// names the thread's closure. Without these marks (no symbols), the first `most` frames
+/// of all.
 fn frames_of_thread(backtrace: &str, most: usize) -> String {
     let mut frames: Vec<Vec<&str>> = Vec::new();
     for line in backtrace.lines() {
@@ -71,15 +109,20 @@ fn frames_of_thread(backtrace: &str, most: usize) -> String {
         }
     }
     let named = |frame: &[&str], name: &str| frame[0].contains(name);
-    let from = frames
+    let after_mark = frames
         .iter()
         .position(|f| named(f, "__rust_end_short_backtrace"))
         .map_or(0, |i| i + 1);
-    let to = frames[from..]
+    let from = after_mark
+        + frames[after_mark..]
+            .iter()
+            .take_while(|f| named(f, "rust_begin_unwind") || named(f, "core::panicking::"))
+            .count();
+    let start = frames[from..]
         .iter()
         .position(|f| named(f, "__rust_begin_short_backtrace"))
-        .map_or(frames.len(), |i| from + i);
-    let own = &frames[from..to];
+        .map(|i| from + i);
+    let own = &frames[from..start.unwrap_or(frames.len())];
     let mut lines: Vec<String> = own
         .iter()
         .take(most)
@@ -88,7 +131,10 @@ fn frames_of_thread(backtrace: &str, most: usize) -> String {
         .map(str::to_owned)
         .collect();
     if own.len() > most {
-        lines.push(format!("   ... {} more frames", own.len() - most));
+        lines.push(format!("   ... {} more", own.len() - most));
+    }
+    if let Some(start) = start {
+        lines.extend(frames[start].iter().copied().map(str::to_owned));
     }
     lines.join("\n")
 }
@@ -120,14 +166,15 @@ mod tests {
 
     #[test]
     fn a_backtrace_is_cut_to_the_threads_own_calls() {
+        let start = "   7: std::sys::backtrace::__rust_begin_short_backtrace::<prostir::session::start::{closure#0}, ()>";
         assert_eq!(
             frames_of_thread(BACKTRACE, 12),
-            "   3: rust_begin_unwind\n   4: core::panicking::panic_fmt\n   \
-             5: prostir::outbox::write\n   6: prostir::session::link"
+            format!("   5: prostir::outbox::write\n   6: prostir::session::link\n{start}")
         );
+        // The thread's start stays, whatever was left out before it.
         assert_eq!(
-            frames_of_thread(BACKTRACE, 2),
-            "   3: rust_begin_unwind\n   4: core::panicking::panic_fmt\n   ... 2 more frames"
+            frames_of_thread(BACKTRACE, 1),
+            format!("   5: prostir::outbox::write\n   ... 1 more\n{start}")
         );
     }
 
@@ -136,7 +183,7 @@ mod tests {
         let bare = "   0: a\n   1: b\n             at src/b.rs:2:3\n   2: c\n   3: d";
         assert_eq!(
             frames_of_thread(bare, 2),
-            "   0: a\n   1: b\n             at src/b.rs:2:3\n   ... 2 more frames"
+            "   0: a\n   1: b\n             at src/b.rs:2:3\n   ... 2 more"
         );
         assert_eq!(frames_of_thread(bare, 9), bare);
         // What `Backtrace` says where it has none.
@@ -144,26 +191,56 @@ mod tests {
         assert_eq!(frames_of_thread("", 12), "");
     }
 
-    /// A panic reaches the log with its thread, its place and its message, and then the
-    /// usual hook still runs; the thread still ends in the panic.
     #[test]
-    fn a_panic_is_logged_before_the_usual_hook_runs() {
-        let seen: Arc<Mutex<Vec<String>>> = Arc::default();
-        // What was there stays there: other tests may panic while this one has the hook.
+    fn a_backtrace_is_kept_unless_the_person_turned_it_off_and_for_a_few_panics() {
+        let var = |v: &str| Some(OsString::from(v));
+        assert!(!backtraces_off(None, None));
+        assert!(!backtraces_off(None, var("1")));
+        assert!(!backtraces_off(None, var("full")));
+        assert!(backtraces_off(None, var("0")));
+        // `RUST_LIB_BACKTRACE` comes first, as it does for `Backtrace::capture`.
+        assert!(!backtraces_off(var("1"), var("0")));
+        assert!(backtraces_off(var("0"), var("1")));
+
+        let left = AtomicUsize::new(2);
+        assert!(takes_a_turn(&left) && takes_a_turn(&left));
+        assert!(!takes_a_turn(&left) && !takes_a_turn(&left));
+        assert_eq!(left.load(Ordering::Relaxed), 0, "it stops at none");
+    }
+
+    /// What the hook of one thread did: its name, and what (`usual`, or `log` with the
+    /// text).
+    type Seen = Arc<Mutex<Vec<(String, &'static str, String)>>>;
+
+    fn thread_name() -> String {
+        std::thread::current().name().unwrap_or_default().to_owned()
+    }
+
+    /// A panic goes to the usual hook, then to the log with its thread, its place and its
+    /// message; the thread still ends in the panic.
+    #[test]
+    fn a_panic_reaches_the_usual_hook_and_the_log() {
+        let seen: Seen = Arc::default();
+        // What was there stays there: other tests may panic while this one has the hook,
+        // and what they do is none of this one's business (only this thread's entries
+        // are looked at).
         let before: Arc<Hook> = Arc::new(panic::take_hook());
         let usual = {
             let (seen, before) = (seen.clone(), before.clone());
             Box::new(move |info: &PanicHookInfo<'_>| {
-                let thread = std::thread::current();
                 seen.lock()
                     .unwrap()
-                    .push(format!("usual {}", thread.name().unwrap_or_default()));
+                    .push((thread_name(), "usual", String::new()));
                 before(info);
             })
         };
         let write = {
             let seen = seen.clone();
-            move |text: &str| seen.lock().unwrap().push(format!("log {text}"))
+            move |text: &str| {
+                seen.lock()
+                    .unwrap()
+                    .push((thread_name(), "log", text.to_owned()));
+            }
         };
         panic::set_hook(hook(write, usual));
         let ended = std::thread::Builder::new()
@@ -175,15 +252,16 @@ mod tests {
 
         assert!(ended.is_err(), "the panic still ends the thread");
         let seen = seen.lock().unwrap();
-        let log = seen
-            .iter()
-            .position(|s| s.starts_with("log thread 'hook-test' panicked at "))
-            .unwrap_or_else(|| panic!("{seen:?}"));
+        let mine: Vec<_> = seen.iter().filter(|(t, ..)| t == "hook-test").collect();
+        assert_eq!(mine.len(), 2, "{seen:?}");
+        assert_eq!(mine[0].1, "usual", "the usual hook first: {mine:?}");
+        assert_eq!(mine[1].1, "log", "{mine:?}");
+        let text = &mine[1].2;
         assert!(
-            seen[log].contains("panic_log.rs:") && seen[log].contains(": the writer broke"),
-            "{}",
-            seen[log]
+            text.starts_with("thread 'hook-test' panicked at ")
+                && text.contains("panic_log.rs:")
+                && text.contains(": the writer broke"),
+            "{text}"
         );
-        assert_eq!(seen[log + 1], "usual hook-test", "{seen:?}");
     }
 }
