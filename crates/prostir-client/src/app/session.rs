@@ -313,9 +313,21 @@ impl Model {
             }
             _ => {}
         }
+        let main = |s: &Self| {
+            s.session
+                .pc(pc)
+                .and_then(|p| p.state.access)
+                .map(|a| a.is_main())
+        };
+        let was_guest = main(self) == Some(false);
         // Checked by the network thread already: a part of the PC's state.
         if let Err(e) = self.session.part(pc, part) {
             warn!("a part of the PC's state: {e}");
+        }
+        // Made the main headset (the one before it left): the desktop follows this
+        // arrangement from now on, so it is told again.
+        if was_guest && main(self) == Some(true) {
+            self.world.arrange_again(pc);
         }
         if listed {
             self.displays_changed(pc);

@@ -3838,3 +3838,35 @@ fn without_tracking_the_window_stays_where_it_was_put() {
     assert_ne!(after, tracked);
     assert!(after.position.distance(keyboard_on_desk().position) > 0.1);
 }
+
+/// A guest made the main headset mid-session (the main one left) tells the PC its
+/// arrangement again: the PC took none of it before, and the desktop would otherwise
+/// keep the arrangement of the headset that left.
+#[test]
+fn a_guest_made_the_main_headset_tells_its_arrangement_again() {
+    let mut sim = Sim::new();
+    let access = |role| HostMsg::Access {
+        part: state::Access {
+            role,
+            perms: state::perms::ALL,
+        },
+    };
+    sim.connect(&[1, 2]);
+    sim.net(NetEvent::Part(PC, access(state::role::GUEST)));
+    sim.frames(Duration::from_secs(3));
+    let arranged = |fx: &[Effect]| {
+        sent(fx)
+            .iter()
+            .filter_map(|m| match m {
+                ClientMsg::Arrange { seq, .. } => Some(*seq),
+                _ => None,
+            })
+            .collect::<Vec<u32>>()
+    };
+    let before = arranged(&sim.take());
+    assert!(before.is_empty(), "nothing moved: {before:?}");
+    sim.net(NetEvent::Part(PC, access(state::role::MAIN)));
+    sim.frames(Duration::from_secs(3));
+    let after = arranged(&sim.take());
+    assert_eq!(after.len(), 1, "told again: {after:?}");
+}

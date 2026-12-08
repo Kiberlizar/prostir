@@ -1305,7 +1305,8 @@ impl World {
             saves.mark(File::Desk);
         }
         view.sent_layout = Some(desktop);
-        view.arranged_sent += 1;
+        // From 1, and after the largest 1 again (0 is none).
+        view.arranged_sent = view.arranged_sent.wrapping_add(1).max(1);
         view.arrange = Some((view.arranged_sent, rows));
         true
     }
@@ -1357,33 +1358,48 @@ impl World {
     }
 
     /// The monitors on the map (look one up with `DeskMap::spot`): the main PC's
-    /// desktop as it says, once that answers the newest `Arrange` sent to it and no
-    /// changed arrangement waits to be sent; else, and while the PC has none of them on
-    /// its desktop, the headset's own plan as a preview (see `layout::Desktop`). While
-    /// a monitor is in a hand or resized the PC is not told anything new, and the map
-    /// shows what it showed until the hand lets go (nothing is worked out, nor
-    /// allocated, in the frames of a drag).
+    /// desktop as it says, once that answers the newest `Arrange` sent to it and the
+    /// arrangement is the one sent (in cinema mode, which leaves the desktop as it is,
+    /// whatever is shown); else, and while the PC has none of them on its desktop, the
+    /// headset's own plan of the arrangement as it stands, a preview (see
+    /// `layout::Desktop`): also while it waits to be sent (not held long enough, a
+    /// monitor not placed yet, a profile being switched to). While a monitor is in a
+    /// hand or resized the map shows what it showed until the hand lets go (nothing is
+    /// worked out, nor allocated, in the frames of a drag).
     pub fn map_spots(&self) -> Option<DeskMap<'_, DisplayKey>> {
         let view = self.main()?;
-        if view.arranged_answered >= view.arranged_sent
-            && view.pending_layout.is_none()
-            && !view.on_desk.is_empty()
-        {
+        let answered = view.arranged_answered == view.arranged_sent && !view.on_desk.is_empty();
+        if answered && self.cinema {
             return Some(DeskMap::Pc(&view.on_desk));
         }
-        if self.carried()
-            && let Some(last) = view.desktop_memo.last()
-        {
-            return Some(DeskMap::Preview(last));
+        // Not borrowed while it may be made anew.
+        let kept = self.carried().then(|| view.desktop_memo.last()).flatten();
+        let plan = match kept {
+            Some(last) => last,
+            None => view.desktop_memo.get_ref(
+                &self.placements,
+                &view.sizes,
+                self.center,
+                self.tilt,
+                view.primary,
+                Desktop::rows_of(view.sent_layout.as_ref()),
+            ),
+        };
+        if answered && view.sent_layout.as_ref() == Some(&*plan) {
+            return Some(DeskMap::Pc(&view.on_desk));
         }
-        Some(DeskMap::Preview(view.desktop_memo.get_ref(
-            &self.placements,
-            &view.sizes,
-            self.center,
-            self.tilt,
-            view.primary,
-            Desktop::rows_of(view.sent_layout.as_ref()),
-        )))
+        Some(DeskMap::Preview(plan))
+    }
+
+    /// This headset became the main one of PC `pc` (its `Access`): until now its
+    /// arrangement was not the desktop's, so it is told again once it stands, by the
+    /// same rows.
+    pub fn arrange_again(&mut self, pc: PcId) {
+        if let Some(view) = self.pcs.get_mut(&pc) {
+            let rows = view.sent_layout.take().map(|d| d.rows).unwrap_or_default();
+            view.sent_layout = Desktop::history(rows);
+            view.pending_layout = None;
+        }
     }
 
     /// A monitor is in a hand, or resized with both.

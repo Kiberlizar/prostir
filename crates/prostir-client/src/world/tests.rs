@@ -3985,3 +3985,26 @@ fn a_nudge_is_sent_as_the_plan_made_afresh() {
     let after = middle(&sim.arranged[2]);
     assert!(after < before, "higher: {after} against {before}");
 }
+
+/// While a changed arrangement is held back (a monitor the PC listed has no place
+/// yet), the map shows it as the user moved it, not the PC's desktop of the one before.
+#[test]
+fn the_map_shows_an_arrangement_held_back() {
+    let mut sim = Sim::at_desk();
+    sim.list_answering(three_on_desk(), 1);
+    let pc = [853.5, -480.0, 853.5, 480.0];
+    assert_eq!(on_the_map(&sim, 3), Some(pc));
+    // A fourth monitor listed, not streaming yet: nothing is sent until it has a place.
+    let mut four = three_on_desk();
+    four.push(monitor(4, QHD));
+    sim.list_answering(four, 1);
+    sim.s.magnet = false;
+    lifted_by_hand(&mut sim, k(3), 0.25);
+    assert_eq!(sim.seqs, [1], "held back");
+    let shown = on_the_map(&sim, 3).expect("on the map");
+    assert_ne!(shown, pc, "the PC's desktop of the arrangement before");
+    assert!(
+        shown[1] > on_the_map(&sim, 1).expect("on the map")[1],
+        "raised: {shown:?}"
+    );
+}

@@ -786,6 +786,11 @@ revision is the one to update. Released builds carry no revision, and a released
 turns away a `Hello` whose app version carries one (`+pN`) the same way: a development
 build may read other messages than the release of the same version.
 
+Revision 11 makes the host the one that lays the desktop out (see
+[Layout](#7-layout)): `Arrange` carries its `seq`, and `Displays` says with `arranged`
+which `Arrange` its `desk`s answer. Builds of revision 10 and 11 turn each other away at
+`Hello`.
+
 Within revision 6, `Decoder.max_w` and `max_h` changed their meaning (0.2.0 B6): they
 were one box, every picture within it decoding in time; now they are the widest and the
 tallest picture apart, and how many pixels a picture may have is the budget in
@@ -809,11 +814,6 @@ Revision 10 changes the Noise suite to the hybrid one with ML-KEM-768 (see
 [Noise handshake](#noise-handshake)). A build of revision 9 or earlier speaks the
 classic suite, and a host of revision 10 only tells it to update. A client of
 revision 10 tells its user to update a host of an earlier revision.
-
-Revision 11 makes the host the one that lays the desktop out (see
-[Layout](#7-layout)): `Arrange` carries its `seq`, and `Displays` says with `arranged`
-which `Arrange` its `desk`s answer. Builds of revision 10 and 11 turn each other away at
-`Hello`.
 
 Revision 9 moves every number into its area (see [Numbers](#numbers)) and adds
 `DisplayState::Paused`. Within it came the editor's messages (the part `Scene`, the
@@ -1911,7 +1911,9 @@ rows. An `Arrange` holds at most 32 displays in all its rows together and lists 
 once; a reader rejects any other as invalid, and the connection ends.
 
 - `seq`: the number of this `Arrange` in the session: 1 for the first, one more for
-  each after it.
+  each after it, and 1 again after 4294967295 (0 is never sent: it means none). The
+  host does nothing with it but send the newest it received back (`arranged`, see
+  [The answer](#the-answer)); to it the number is opaque.
 - `id`: a virtual monitor, or a display of the PC itself if the headset placed it.
   Window panels are not part of the layout.
 - `center`: across, where the user wants the centre of the display's place on the PC
@@ -1953,15 +1955,22 @@ that session's `Displays`: `arranged` is the `seq` of the newest `Arrange` whose
 answer it is, and the `desk` of every display in that `Displays` is where the desktop
 put it after that `Arrange` was taken. The desktop may have been laid out anew with
 it, or left as it was (a guest's `Arrange`, one that changed nothing or was within a
-hand's tremor, one the desktop refused, which the host also says with `Problem`). The
-host may answer several `Arrange`s at once with the newest of them; `arranged` never
-names one that is not answered. `0`: none answered yet in this session (the
-`Snapshot`'s).
+hand's tremor, one the desktop refused; the host says `Problem` on the first of a run
+of refusals only). The host may answer several `Arrange`s at once with the newest of
+them; `arranged` never names one that is not answered. `0`: none answered yet in this
+session (the `Snapshot`'s).
+
+The answer is where the desktop stands then, not for good: later `Displays` with the
+same `arranged` keep following the desktop. Outputs the desktop did not list yet are
+placed once it lists them, a layout it refused is tried again, ever less often down
+to once every 30 s, and may then go through, a display of the PC plugged in or out moves
+things; each comes as a new `Displays`, `desk` as the desktop has it.
 
 The current client shows the host's `desk`s on its map of the desktop once
-`arranged` is the `seq` of the last `Arrange` it sent and no changed arrangement waits
-to be sent; until then, and while the host has none of the map's displays on its
-desktop, it shows its own plan as a preview.
+`arranged` is the `seq` of the last `Arrange` it sent and the arrangement is still the
+one it sent; until then (also while one waits to be sent, held back until it stands),
+and while the host has none of the map's displays on its desktop, it shows its own
+plan of the arrangement as a preview.
 
 ### What the host does with it
 
