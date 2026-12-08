@@ -90,6 +90,8 @@ struct Sim {
     head: (Vec3, Vec3),
     pc: PcId,
     arranged: Vec<Vec<Row>>,
+    /// The `seq` of each of `arranged`.
+    seqs: Vec<u32>,
     /// Every PC told its rows, in order.
     told: Vec<PcId>,
 }
@@ -117,6 +119,7 @@ impl Sim {
             head: (Vec3::ZERO, -Vec3::Z),
             pc: PC,
             arranged: Vec::new(),
+            seqs: Vec::new(),
             told: Vec::new(),
         }
     }
@@ -129,9 +132,15 @@ impl Sim {
 
     /// The PC lists `displays`; those gone.
     fn list(&mut self, displays: Vec<Display>) -> Vec<DisplayKey> {
+        self.list_answering(displays, 0)
+    }
+
+    /// The PC lists `displays`, their `desk` answering its `Arrange` `arranged`.
+    fn list_answering(&mut self, displays: Vec<Display>, arranged: u32) -> Vec<DisplayKey> {
         let displays = Displays {
             displays,
             primary: None,
+            arranged,
         };
         self.world
             .listed(self.pc, &displays, &self.s, self.head, self.now)
@@ -162,10 +171,11 @@ impl Sim {
         self.world.place_button(&self.s);
         self.world.animate(&self.s, dt);
         self.world.settle(&self.s, self.now);
-        while let Some((pc, rows)) = self.world.take_arrange() {
+        while let Some((pc, seq, rows)) = self.world.take_arrange() {
             self.told.push(pc);
             if pc == self.pc {
                 self.arranged.push(rows);
+                self.seqs.push(seq);
             }
         }
         self.world.order_drawing(self.head.0, |_| false);
@@ -950,7 +960,7 @@ fn the_desktop_is_told_without_frames() {
             break;
         }
     }
-    let (pc, rows) = told.expect("told without a frame");
+    let (pc, _, rows) = told.expect("told without a frame");
     assert_eq!(pc, PC);
     assert_eq!(rows.iter().map(|r| r.entries.len()).sum::<usize>(), 3);
 }
@@ -2266,6 +2276,7 @@ fn the_preset_never_makes_a_monitor_smaller_than_the_standard_size() {
         let displays = Displays {
             displays,
             primary: Some(DisplayId(1)),
+            arranged: 0,
         };
         sim.world
             .listed(sim.pc, &displays, &sim.s, sim.head, sim.now);
@@ -2844,6 +2855,7 @@ fn desk_with_the_first_as_primary() -> Sim {
     let displays = Displays {
         displays: three(),
         primary: Some(DisplayId(1)),
+        arranged: 0,
     };
     sim.world
         .listed(sim.pc, &displays, &sim.s, sim.head, sim.now);
@@ -3181,6 +3193,7 @@ fn a_row_let_go_into_another_cuts_into_nothing() {
         let displays = Displays {
             displays: (1..=4).map(|n| monitor(n, QHD)).collect(),
             primary: Some(DisplayId(1)),
+            arranged: 0,
         };
         sim.world
             .listed(sim.pc, &displays, &sim.s, sim.head, sim.now);
@@ -3864,4 +3877,111 @@ fn a_group_put_by_hand_stays_after_a_restart() {
             "{n} where the hand put it"
         );
     }
+}
+
+/// Display `d` at `x, y` on the PC's desktop, its own size there.
+fn on_desk(d: Display, x: i32, y: i32, (w, h): (u32, u32)) -> Display {
+    Display {
+        desk: Some(prostir_proto::state::DeskRect { x, y, w, h }),
+        ..d
+    }
+}
+
+/// The three of [`at_desk`](Sim::at_desk) as a PC that laid them out its own way says
+/// they are: 3 left of 1 and 2, at 150 % (1707x960 logical pixels each).
+fn three_on_desk() -> Vec<Display> {
+    let size = (1707, 960);
+    vec![
+        on_desk(monitor(1, QHD), 1707, 0, size),
+        on_desk(monitor(2, QHD), 3414, 0, size),
+        on_desk(monitor(3, QHD), 0, 0, size),
+    ]
+}
+
+/// Where monitor `n` is on the map in the menu.
+fn on_the_map(sim: &Sim, n: u32) -> Option<[f32; 4]> {
+    sim.world.map_spots().and_then(|m| m.spot(k(n)))
+}
+
+/// The PC alone says where the monitors are on its desktop: the map in the menu shows
+/// its `desk`s once they answer the newest `Arrange` sent to it, also where the PC laid
+/// them out otherwise than the headset's plan (it once showed the headset's own plan
+/// always, which the PC was only trusted to make the same). The headset's plan shows
+/// only as a preview: before the answer, and while a changed arrangement waits to be
+/// sent.
+#[test]
+fn the_map_shows_the_pcs_desktop_once_it_answers() {
+    let mut sim = Sim::at_desk();
+    assert_eq!(sim.seqs, [1], "the arrangement told once");
+    let preview = on_the_map(&sim, 3).expect("on the map");
+    // The PC's desktop, answering an older `Arrange`: the preview stays.
+    sim.list_answering(three_on_desk(), 0);
+    assert_eq!(on_the_map(&sim, 3), Some(preview));
+    // Answering this one: the PC's desktop, in its own pixels, up positive.
+    sim.list_answering(three_on_desk(), 1);
+    assert_eq!(on_the_map(&sim, 3), Some([853.5, -480.0, 853.5, 480.0]));
+    assert_eq!(on_the_map(&sim, 1), Some([2560.5, -480.0, 853.5, 480.0]));
+    // Monitor 3 raised on purpose: its plan shows as soon as it stands, before it is
+    // sent...
+    sim.s.magnet = false;
+    let thing = Thing::Display(k(3));
+    let mut p = sim.world.hold(thing, &sim.s).expect("taken");
+    p.position.y += 0.25;
+    sim.world.drag(&sim.s, thing, p, sim.head.0);
+    sim.world.let_go(thing, &sim.s, sim.now);
+    sim.after(100);
+    assert!(sim.seqs.len() == 1, "not told yet");
+    let raised = on_the_map(&sim, 3).expect("on the map");
+    let above = |sim: &Sim| {
+        on_the_map(sim, 3).expect("on the map")[1] - on_the_map(sim, 1).expect("on the map")[1]
+    };
+    assert!(above(&sim) > 400.0, "raised: {}", above(&sim));
+    // ...and once sent, until the PC answers it.
+    sim.after(2000);
+    assert_eq!(sim.seqs, [1, 2]);
+    assert_eq!(on_the_map(&sim, 3), Some(raised));
+    sim.list_answering(three_on_desk(), 2);
+    assert_eq!(on_the_map(&sim, 3), Some([853.5, -480.0, 853.5, 480.0]));
+    // An answer with none of them on the desktop (a PC whose desktop has not laid them
+    // out): the preview.
+    sim.list_answering(three(), 2);
+    assert_eq!(on_the_map(&sim, 3), Some(raised));
+    // A new session counts its `Arrange`s from 1 again.
+    sim.world.disconnected(PC);
+    sim.connect(PC);
+    sim.list(three());
+    for n in 1..=3 {
+        sim.stream(n, QHD);
+    }
+    sim.settled();
+    assert_eq!(sim.seqs.last(), Some(&1));
+}
+
+/// The headset sends its plan as made from what is seen, every time it changes: a
+/// hand's tremor is the PC's to ignore, where the desktop is laid out (it once kept its
+/// own last plan through a nudge and sent nothing, so the two sides each decided).
+#[test]
+fn a_nudge_is_sent_as_the_plan_made_afresh() {
+    let mut sim = Sim::at_desk();
+    sim.s.magnet = false;
+    // Monitor 3 a quarter of a metre higher than its neighbours, on purpose.
+    lifted_by_hand(&mut sim, k(3), 0.25);
+    assert_eq!(sim.seqs, [1, 2]);
+    // How far 3 stands under 1, as sent.
+    let middle = |rows: &[Row]| {
+        let of = |n| {
+            rows.iter()
+                .flat_map(|r| &r.entries)
+                .find(|e| e.id == DisplayId(n))
+                .and_then(|e| e.middle)
+                .expect("placed")
+        };
+        of(3) - of(1)
+    };
+    let before = middle(&sim.arranged[1]);
+    // A centimetre more.
+    lifted_by_hand(&mut sim, k(3), 0.01);
+    assert_eq!(sim.seqs, [1, 2, 3], "the nudge is told");
+    let after = middle(&sim.arranged[2]);
+    assert!(after < before, "higher: {after} against {before}");
 }

@@ -411,14 +411,7 @@ fn desktop_of(
     preset: Preset,
     primary: Option<u32>,
 ) -> Desktop<u32> {
-    Desktop::of(
-        placements,
-        m,
-        (Vec3::ZERO, 0.0),
-        tilt(preset),
-        primary,
-        None,
-    )
+    Desktop::of(placements, m, (Vec3::ZERO, 0.0), tilt(preset), primary, &[])
 }
 
 #[test]
@@ -694,7 +687,7 @@ fn a_wall_lines_up_in_its_plane() {
     assert!(gap.abs() < 1e-3, "gap {gap}");
 }
 
-/// What the PC makes of `desktop` as `SetLayout` brings it (as
+/// What the PC makes of `desktop` as `Arrange` brings it (as
 /// `crates/prostir/src/displays/` does): boxes from the wire, planned again.
 fn on_the_pc(
     desktop: &Desktop<u32>,
@@ -730,7 +723,8 @@ fn on_the_pc(
     plan
 }
 
-/// The PC's desktop is the map's, to the pixel.
+/// The PC, planning the headset's plan as it would, makes that plan: the preview on the
+/// map is the desktop (nothing relies on it, but the preview should not jump).
 fn same_on_the_pc(desktop: &Desktop<u32>, m: &[(u32, u32, u32)], primary: Option<u32>) {
     let mut mine = desktop.plan.clone();
     mine.sort_by_key(|s| s.id);
@@ -857,7 +851,7 @@ fn two_rows_survive_everything() {
     assert_eq!(desktop.rows.len(), 2, "{:?}", desktop.rows);
     same_on_the_pc(&desktop, four, Some(0));
     let same = |q: &HashMap<u32, Placement>, what: &str| {
-        let again = Desktop::of(q, four, center, tilt(Preset::Arc), Some(0), Some(&desktop));
+        let again = Desktop::of(q, four, center, tilt(Preset::Arc), Some(0), &desktop.rows);
         assert_eq!(again, desktop, "{what}");
     };
     // A monitor added: the others stay, and so do their rows.
@@ -867,14 +861,7 @@ fn two_rows_survive_everything() {
         assert_eq!(with[id], *place, "{id} moved");
     }
     assert!(!covered(&with, &m), "the new one covers nothing");
-    let five = Desktop::of(
-        &with,
-        &m,
-        center,
-        tilt(Preset::Arc),
-        Some(0),
-        Some(&desktop),
-    );
+    let five = Desktop::of(&with, &m, center, tilt(Preset::Arc), Some(0), &desktop.rows);
     let kept: Vec<Vec<u32>> = five
         .rows
         .iter()
@@ -1100,7 +1087,7 @@ fn a_portrait_between_two_stays_in_their_row_while_they_move() {
                 center,
                 tilt(Preset::Arc),
                 Some(1),
-                sent.as_ref(),
+                Desktop::rows_of(sent.as_ref()),
             );
             assert_eq!(desktop.rows, vec![vec![0, 1, 2]], "drag {drag} frame {f}");
             if sent.as_ref().is_some_and(|s| s.rows != desktop.rows) {
@@ -1212,7 +1199,7 @@ fn line_up_keeps_a_row_tilted_back() {
                     "{back}°: seam {a}-{b}"
                 );
             }
-            let desktop = Desktop::of(&out, &m, center, tilt(Preset::Arc), Some(1), None);
+            let desktop = Desktop::of(&out, &m, center, tilt(Preset::Arc), Some(1), &[]);
             assert_eq!(desktop.rows, vec![vec![0, 1, 2]], "{back}°");
             rows_on_a_line(&desktop);
             same_on_the_pc(&desktop, &m, Some(1));
@@ -1307,10 +1294,10 @@ fn the_desktop_memo_follows_the_arrangement() {
     let memo = DesktopMemo::default();
     let mut p = arrange(Preset::Arc, &three, Some(1), None, None);
     let of = |p: &HashMap<u32, Placement>| {
-        Desktop::of(p, &three, center, tilt(Preset::Arc), Some(1), None)
+        Desktop::of(p, &three, center, tilt(Preset::Arc), Some(1), &[])
     };
     let get =
-        |p: &HashMap<u32, Placement>| memo.get(p, &three, center, tilt(Preset::Arc), Some(1), None);
+        |p: &HashMap<u32, Placement>| memo.get(p, &three, center, tilt(Preset::Arc), Some(1), &[]);
     assert_eq!(get(&p), of(&p));
     assert_eq!(get(&p), of(&p));
     p.get_mut(&2).unwrap().position += Vec3::new(0.0, 0.3, 0.0);
@@ -1688,7 +1675,7 @@ fn two_pcs_with_a_display_of_one_number() {
         (Vec3::ZERO, 0.0),
         tilt(Preset::Arc),
         Some(a3),
-        None,
+        &[],
     );
     assert_eq!(desktop.rows, vec![vec![a3, b3]]);
     let to = |pc: PcId| move |k: DisplayKey| (k.pc == pc).then_some(k.id);
@@ -1903,8 +1890,8 @@ fn same_desktop(
     what: &str,
 ) -> Desktop<u32> {
     let (da, db) = (
-        Desktop::of(a, m, ca, tilt(Preset::Arc), primary, None),
-        Desktop::of(b, m, cb, tilt(Preset::Arc), primary, None),
+        Desktop::of(a, m, ca, tilt(Preset::Arc), primary, &[]),
+        Desktop::of(b, m, cb, tilt(Preset::Arc), primary, &[]),
     );
     assert_eq!(da.rows, db.rows, "{what}: rows");
     for s in &da.plan {
@@ -2079,18 +2066,34 @@ fn a_profile_switched_to_lines_up_and_turns_as_it_did_before() {
             );
             check(&back, now, "switched to");
             // Then "Line up".
-            let rows = Desktop::of(&back, m, now, tilt(Preset::Arc), primary, sent.as_ref()).rows;
+            let rows = Desktop::of(
+                &back,
+                m,
+                now,
+                tilt(Preset::Arc),
+                primary,
+                Desktop::rows_of(sent.as_ref()),
+            )
+            .rows;
             let lined = line_up(&back, m, now, tilt(Preset::Arc), primary, &rows, None);
             check(&lined, now, "switched to, lined up");
             // Then "In front", and "Line up" after it.
             let (front, at) = in_front(&back, m, primary, now, head(now));
             check(&front, at, "switched to, in front");
-            let rows = Desktop::of(&front, m, at, tilt(Preset::Arc), primary, sent.as_ref()).rows;
+            let rows = Desktop::of(
+                &front,
+                m,
+                at,
+                tilt(Preset::Arc),
+                primary,
+                Desktop::rows_of(sent.as_ref()),
+            )
+            .rows;
             let lined = line_up(&front, m, at, tilt(Preset::Arc), primary, &rows, None);
             check(&lined, at, "switched to, in front, lined up");
             // The other order: "In front" and "Line up" first, saved, and back.
             let (front, at) = in_front(&kept, m, primary, saved_at, head(now));
-            let rows = Desktop::of(&front, m, at, tilt(Preset::Arc), primary, None).rows;
+            let rows = Desktop::of(&front, m, at, tilt(Preset::Arc), primary, &[]).rows;
             let lined = line_up(&front, m, at, tilt(Preset::Arc), primary, &rows, None);
             let again = saved_profile(m, primary, &lined, at, &rows);
             let (back, _) = switched_to(&again, m, later);
@@ -2170,7 +2173,7 @@ fn a_profile_laid_out_lying_down_is_seen_lying_down() {
         saved_at,
     );
     kept.get_mut(&2).unwrap().position += Vec3::new(0.05, 0.08, 0.0);
-    let then = Desktop::of(&kept, &m, saved_at, lying, Some(1), None);
+    let then = Desktop::of(&kept, &m, saved_at, lying, Some(1), &[]);
     let lined_then = line_up(&kept, &m, saved_at, lying, Some(1), &then.rows, None);
     let live = Arrangement {
         placements: kept.clone(),
@@ -2186,7 +2189,14 @@ fn a_profile_laid_out_lying_down_is_seen_lying_down() {
     assert_eq!(saved.tilt, lying);
     // Switched to elsewhere: the tilt the scene takes is the profile's.
     let (back, sent) = switched_to(&profile, &m, later);
-    let now = Desktop::of(&back, &m, later, saved.tilt, Some(1), sent.as_ref());
+    let now = Desktop::of(
+        &back,
+        &m,
+        later,
+        saved.tilt,
+        Some(1),
+        Desktop::rows_of(sent.as_ref()),
+    );
     assert_eq!(now.rows, then.rows);
     for s in &then.plan {
         let t = now.plan.iter().find(|t| t.id == s.id).unwrap();
@@ -2204,7 +2214,7 @@ fn a_profile_laid_out_lying_down_is_seen_lying_down() {
     }
     // Seen upright (the preset's frame), the same arrangement makes another desktop:
     // the tilt is what keeps it.
-    let upright = Desktop::of(&back, &m, later, 0.0, Some(1), None);
+    let upright = Desktop::of(&back, &m, later, 0.0, Some(1), &[]);
     assert_ne!(upright.plan, now.plan);
 }
 
@@ -2246,7 +2256,7 @@ fn a_profile_switched_to_keeps_its_own_rows() {
             width: w,
         },
     );
-    let fresh = Desktop::of(&p, &owner, center, tilt(Preset::Arc), Some(1), None);
+    let fresh = Desktop::of(&p, &owner, center, tilt(Preset::Arc), Some(1), &[]);
     assert_eq!(fresh.rows, vec![vec![6], vec![2, 1, 3, 4]]);
     // The rows sent for the profile before, where 6 was the portrait's neighbour.
     let before = Desktop::history(vec![vec![2, 1, 3, 6, 4]]);
@@ -2256,7 +2266,7 @@ fn a_profile_switched_to_keeps_its_own_rows() {
         center,
         tilt(Preset::Arc),
         Some(1),
-        before.as_ref(),
+        Desktop::rows_of(before.as_ref()),
     );
     assert_ne!(stale.rows, fresh.rows, "the history of another arrangement");
     // Saved with its rows, switched to: its rows.
@@ -2268,7 +2278,7 @@ fn a_profile_switched_to_keeps_its_own_rows() {
         center,
         tilt(Preset::Arc),
         Some(1),
-        sent.as_ref(),
+        Desktop::rows_of(sent.as_ref()),
     );
     assert_eq!(own.rows, fresh.rows);
     assert_eq!(own.plan, fresh.plan, "the plan made afresh");
@@ -2278,7 +2288,7 @@ fn a_profile_switched_to_keeps_its_own_rows() {
     let (back, sent) = switched_to(&without, &owner, center);
     assert!(sent.is_none());
     assert_eq!(
-        Desktop::of(&back, &owner, center, tilt(Preset::Arc), Some(1), None).rows,
+        Desktop::of(&back, &owner, center, tilt(Preset::Arc), Some(1), &[]).rows,
         fresh.rows
     );
 }
@@ -2343,7 +2353,7 @@ fn line_up_keeps_a_monitor_glued_over_two_glued() {
     assert!(!s.across);
     glued_upright.insert(6, s.placement);
     let lined = |p: &Placements| {
-        let rows = Desktop::of(p, &owner, center, tilt(Preset::Arc), Some(1), None).rows;
+        let rows = Desktop::of(p, &owner, center, tilt(Preset::Arc), Some(1), &[]).rows;
         assert_eq!(rows, vec![vec![6], vec![2, 1, 3, 4]]);
         line_up(p, &owner, center, tilt(Preset::Arc), Some(1), &rows, None)
     };
@@ -2517,7 +2527,7 @@ fn the_draw_order_holds_for_monitors_at_one_distance() {
 fn a_long_follow_leaves_a_glued_seam_glued() {
     let origin = (Vec3::ZERO, 0.0);
     let (owner, by_hand) = owners_stack();
-    let rows = Desktop::of(&by_hand, &owner, origin, tilt(Preset::Arc), Some(1), None).rows;
+    let rows = Desktop::of(&by_hand, &owner, origin, tilt(Preset::Arc), Some(1), &[]).rows;
     let kept = line_up(
         &by_hand,
         &owner,

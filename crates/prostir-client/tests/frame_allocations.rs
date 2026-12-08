@@ -520,6 +520,7 @@ fn connected_with(layers_max: u8, change: impl FnOnce(&mut Start)) -> Loop {
     let part = Displays {
         displays: vec![monitor(1), monitor(2)],
         primary: Some(DisplayId(1)),
+        arranged: 0,
     };
     l.handle(Event::Net(NetEvent::Part(PC, HostMsg::Displays { part })));
     // The PC takes the gaze: every frame works out which monitor is looked at.
@@ -842,6 +843,7 @@ fn a_drag_over_a_seam_takes_no_memory() {
     let part = Displays {
         displays: vec![monitor(1), monitor(2), monitor(3)],
         primary: Some(DisplayId(1)),
+        arranged: 0,
     };
     l.handle(Event::Net(NetEvent::Part(PC, HostMsg::Displays { part })));
     l.handle(Event::StreamStarted {

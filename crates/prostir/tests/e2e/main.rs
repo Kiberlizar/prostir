@@ -5,6 +5,7 @@
 //! with x264enc (plugins-ugly), h264parse (plugins-bad) and the base plugins.
 
 mod api;
+mod arrange;
 mod asleep;
 mod control;
 mod cursor;
@@ -247,6 +248,7 @@ fn a_layout_with_a_repeated_monitor_is_refused() {
     };
     headset
         .send(&ClientMsg::Arrange {
+            seq: 1,
             rows: vec![Row {
                 entries: vec![entry; 16],
             }],

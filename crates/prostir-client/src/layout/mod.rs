@@ -40,7 +40,7 @@ pub use cinema::{cinema, cinema_choice};
 pub use clear::{
     Allowed, CLEAR_WORK, Clear, Cleared, Face, Limits, Turn, clear_group, eyes, seen_depths, turned,
 };
-pub use desktop::{Desktop, DesktopMemo};
+pub use desktop::{DeskMap, Desktop, DesktopMemo};
 pub use draw::{DRAW_HOLD, draw_order};
 pub use grab::Grab;
 pub use hit::{

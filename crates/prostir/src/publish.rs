@@ -53,6 +53,8 @@ pub struct Sources<'a> {
     pub mic: bool,
     /// "No limits" of the main headset, which the PC's limits follow.
     pub no_limits: bool,
+    /// This headset's newest `Arrange` the layout of the desktop answers.
+    pub arranged: u32,
 }
 
 /// One session's view of the PC's state: the headset's own state, and what it was
@@ -104,7 +106,10 @@ impl Publisher {
     pub fn state(&self, src: &Sources<'_>) -> PcState {
         let headset = self.caps();
         let prefs = self.prefs();
-        let displays = src.displays.displays_part(headset);
+        let displays = state::Displays {
+            arranged: src.arranged,
+            ..src.displays.displays_part(headset)
+        };
         let listed = |id: Option<ScreenId>| {
             id.map(ScreenId::wire)
                 .filter(|id| displays.get(*id).is_some())

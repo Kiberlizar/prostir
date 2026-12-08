@@ -12,8 +12,10 @@
 //!    rows joins one; a hand's tremor moves nothing between rows).
 //! 3. [`desk::plan`]: the desktop from the rows and a [`desk::View`] of how monitors
 //!    stand along the edges they share: the headset passes the room
-//!    ([`view::Room`]), the PC the headset's plan as boxes ([`desk::Boxes`]). Planning
-//!    a plan again gives the same plan, so both sides agree to the pixel.
+//!    ([`view::Room`]) for its preview and what it sends, the PC the headset's plan as
+//!    boxes ([`desk::Boxes`]) and lays the desktop out, the one result that counts.
+//!    Planning a plan again gives the same plan, so the preview is usually the
+//!    desktop; nothing between the two relies on it.
 //!
 //! And the arrangement in the room, on request only (the headset):
 //!
@@ -32,7 +34,9 @@
 //! Rust `libm`, not the C library of the system (which differs in the last bits), and
 //! the tests of the random desks rely on it. Not the same between x86 and ARM: `glam`'s
 //! SSE2 and NEON backends differ in `Quat::normalize`, `dot`, `length`, `lerp` and
-//! `slerp`, and its `scalar-math` is not used.
+//! `slerp`, and its `scalar-math` is not used. Nothing between the PC and the headset
+//! depends on these bits: the PC alone computes the desktop and sends where each
+//! monitor went.
 //!
 //! Every function is generic over the key that names a monitor (`K: Copy + Ord`), so
 //! the numbers each side uses can change without changing the rules.

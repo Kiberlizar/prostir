@@ -1,6 +1,6 @@
 use super::super::WantedScreen;
 use super::encoders::kept_note;
-use super::place::{follow_rescaled, is_the_headsets, origin_at};
+use super::place::{follow_rescaled, origin_at};
 use super::*;
 use crate::encoder::Input;
 use crate::platform::{
@@ -353,36 +353,6 @@ fn a_plan_moves_with_a_primary_at_the_origin() {
     assert_eq!(origin_at(&positions, None), (0, 0));
 }
 
-/// The headset's plan read back from `SetLayout` is recognised as its plan,
-/// shifted as a whole too; a plan that moved one monitor is not.
-#[test]
-fn the_headsets_plan_is_recognised() {
-    let spot = |id, x, y| desk::Spot {
-        id,
-        x,
-        y,
-        w: 640,
-        h: 360,
-    };
-    let headset = [spot(0u8, 0, 360), spot(1, 640, 300)];
-    let boxes = desk::Boxes::new(
-        headset
-            .iter()
-            .map(|s| {
-                let (c, m) = s.wire();
-                let size = desk::Size { w: s.w, h: s.h };
-                (s.id, desk::SeenBox::from_wire(c, m, size), size)
-            })
-            .collect(),
-    );
-    assert!(is_the_headsets(&headset, &boxes));
-    let shifted = [spot(0, 0, 60), spot(1, 640, 0)];
-    assert!(is_the_headsets(&shifted, &boxes));
-    let moved = [spot(0, 0, 360), spot(1, 640, 0)];
-    assert!(!is_the_headsets(&moved, &boxes));
-    assert!(!is_the_headsets(&moved, &desk::Boxes::new(Vec::new())));
-}
-
 /// A monitor made anew (its size did not come back) that cannot be made again leaves
 /// no stream behind: the headsets that had it hear that it ended.
 #[test]
@@ -488,6 +458,8 @@ struct Harness {
     pauses: Mutex<Vec<(ScreenId, bool)>>,
     /// The screens whose encoder it said started, in order.
     started: Mutex<Vec<ScreenId>>,
+    /// Where it said the outputs went, each time it laid the desktop out.
+    placed: Mutex<Vec<BTreeMap<OutputKey, state::DeskRect>>>,
     inbox: Arc<Inbox<Wanted, Job>>,
     received: std::sync::mpsc::Receiver<Event>,
     thread: std::thread::JoinHandle<()>,
@@ -551,6 +523,7 @@ impl Harness {
             router,
             pauses: Mutex::default(),
             started: Mutex::default(),
+            placed: Mutex::default(),
             inbox,
             received,
             thread,
@@ -580,6 +553,9 @@ impl Harness {
                     self.pauses.lock().unwrap().push((id, pause.is_some()));
                 }
                 Event::Desk(_, Done::Started { id, .. }) => self.started.lock().unwrap().push(id),
+                Event::Desk(_, Done::Placed { on_desk, .. }) => {
+                    self.placed.lock().unwrap().push(on_desk);
+                }
                 Event::Desk(_, Done::Settled(n)) if n >= upto => return jobs,
                 _ => {}
             }
@@ -591,6 +567,43 @@ impl Harness {
         self.thread.join().unwrap();
         self.calls.lock().unwrap().clone()
     }
+}
+
+/// The desktop is laid out on the PC alone: the headset's plan, nudged by a hand's
+/// tremor in the same rows, leaves the layout as it was (the PC once took any plan of
+/// the headset as it came, trusting it to keep its own); one moved on purpose moves
+/// it.
+#[test]
+fn a_nudge_in_the_headset_moves_nothing_on_the_desktop() {
+    let harness = Harness::start();
+    // Two 640x360 monitors side by side, the right one `step` lower as seen, sent as
+    // the headset plans them (their centres in the pixels of the streams).
+    let seen = |step: i32| {
+        let mut w = wanted(&[(1, 1, 640), (2, 2, 640)]);
+        let at = |id, center, middle| desk::Entry {
+            id: ScreenId::saved(id),
+            center: Some(center),
+            middle: Some(middle),
+        };
+        w.layout.rows = vec![vec![at(1, 320, 180), at(2, 960, 180 + step)]];
+        w
+    };
+    let right = || {
+        let placed = harness.placed.lock().unwrap();
+        let last = placed.last().expect("laid out");
+        let rect = last[&OutputKey::new("Prostir-2")];
+        (rect.x, rect.y)
+    };
+    // A step of 100 px is more than a hand leaves (36 px here): kept.
+    harness.settle(seen(100));
+    assert_eq!(right(), (640, 100));
+    // 10 px more: a hand's tremor.
+    harness.settle(seen(110));
+    assert_eq!(right(), (640, 100), "a nudge moved the desktop");
+    // Lined up on purpose.
+    harness.settle(seen(0));
+    assert_eq!(right(), (640, 0));
+    harness.end();
 }
 
 /// A scale given in the desktop's settings before the worker first looked is still

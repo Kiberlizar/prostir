@@ -786,6 +786,7 @@ fn placed_session(
     let entries = vec![at(order[0], 320, 180), at(order[1], 880, 136)];
     headset
         .send(&ClientMsg::Arrange {
+            seq: 1,
             rows: vec![Row {
                 entries: entries.clone(),
             }],
@@ -867,6 +868,7 @@ fn a_monitor_added_from_the_pc_shows_where_the_headset_puts_it() {
     entries.insert(0, at(DisplayId(new), 320, -180));
     headset
         .send(&ClientMsg::Arrange {
+            seq: 2,
             rows: vec![
                 Row {
                     entries: vec![entries[0]],

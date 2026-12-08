@@ -35,6 +35,7 @@ use crate::screen::ScreenId;
 use crate::store::Store;
 use crate::{i18n, keep_screens, outbox, pacing, pairing, platform, publish, requests};
 
+mod arranged;
 mod handle;
 mod link;
 mod scene;
@@ -177,6 +178,8 @@ pub struct Session {
     wants_input: bool,
     /// The log said it has no right to the mouse.
     no_input_said: bool,
+    /// Its newest `Arrange`, and the newest the desktop's layout answers.
+    arranged: arranged::Arranged<crate::worker::Mark>,
 }
 
 /// A session that said goodbye: the headset has a moment to read it and close the
@@ -271,6 +274,7 @@ impl Session {
             volume: shares_volume,
             mic: standing.mic,
             no_limits: standing.no_limits,
+            arranged: 0,
         })?;
         outbox.control(snapshot);
         packets.set_limits(ClientMsg::limits(true));
@@ -336,6 +340,7 @@ impl Session {
             ups,
             wants_input: false,
             no_input_said: false,
+            arranged: arranged::Arranged::default(),
         };
         // One volume for the PC's slider and the headset's buttons, where both can.
         if session.publisher.caps().has(caps::headset::VOLUME) {
@@ -739,6 +744,7 @@ impl Session {
 
     /// Tells the headset what changed, then the replies.
     pub fn publish(&mut self, displays: &mut Displays, store: &Store, focus: Option<ScreenId>) {
+        let arranged = self.arranged.answered(|mark| displays.desk().did(mark));
         let sources = publish::Sources {
             displays,
             wanted: &store.wanted(),
@@ -747,6 +753,7 @@ impl Session {
             volume: self.shares_volume,
             mic: self.standing.mic,
             no_limits: self.standing.no_limits,
+            arranged,
         };
         for msg in self.publisher.changed(&sources) {
             self.outbox.control(msg);

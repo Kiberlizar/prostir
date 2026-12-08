@@ -407,6 +407,11 @@ wire_struct! {
         pub displays: Vec<Display>,
         /// The desktop's primary display (where the panel lives), if one of these.
         pub primary: Option<DisplayId>,
+        /// The `seq` of this headset's newest `Arrange` the `desk` of these displays
+        /// answers: the desktop did everything asked of it up to that `Arrange` (laid
+        /// out after it, or left as it was: a guest's, one that changed nothing, one the
+        /// desktop refused). 0: none yet in this session.
+        pub arranged: u32,
     }
 }
 
@@ -1585,6 +1590,7 @@ mod tests {
         let mut d = Displays {
             displays: vec![display(1), display(100)],
             primary: Some(DisplayId(1)),
+            arranged: 0,
         };
         assert_eq!(d.check(), Ok(()));
         d.primary = Some(DisplayId(7));
@@ -1613,6 +1619,7 @@ mod tests {
                 })
                 .collect(),
             primary: Some(DisplayId(0)),
+            arranged: u32::MAX,
         };
         let bytes = encode(&all).unwrap();
         assert!(bytes.len() < MAX_GROWING, "{} bytes", bytes.len());

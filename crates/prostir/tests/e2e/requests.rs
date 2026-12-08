@@ -230,6 +230,7 @@ fn a_profile_gets_its_numbers_in_order() {
     };
     headset
         .send(&ClientMsg::Arrange {
+            seq: 1,
             rows: vec![
                 Row {
                     entries: vec![at(laptop, -600)],

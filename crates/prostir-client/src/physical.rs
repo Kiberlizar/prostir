@@ -138,6 +138,7 @@ mod tests {
                 physical(118, "DP-2", false, true, true),
             ],
             primary: Some(DisplayId(1)),
+            arranged: 0,
         };
         let all = entries(PC, &list, &[], &uk);
         let seen: Vec<(u32, &str, Option<&str>, bool, bool)> = all

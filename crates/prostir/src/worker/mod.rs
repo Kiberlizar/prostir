@@ -387,6 +387,16 @@ pub struct Desk {
     generation: u64,
     /// How many things were handed over.
     posted: u64,
+    /// How many of them the worker did (its newest [`Done::Settled`]).
+    done: u64,
+}
+
+/// A moment in what the control loop handed a worker over: [`Desk::did`] says once the
+/// worker did everything handed over by then.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct Mark {
+    generation: u64,
+    posted: u64,
 }
 
 impl Desk {
@@ -424,6 +434,7 @@ impl Desk {
             last_job: 0,
             generation,
             posted: 0,
+            done: 0,
         }
     }
 
@@ -457,9 +468,25 @@ impl Desk {
     /// The worker did all it was given up to `upto`: once that is all, it waits for
     /// nothing.
     pub fn settled(&mut self, upto: u64) {
+        self.done = self.done.max(upto);
         if upto >= self.posted {
             self.dog.settled();
         }
+    }
+
+    /// Now, in what was handed over.
+    pub fn mark(&self) -> Mark {
+        Mark {
+            generation: self.generation,
+            posted: self.posted,
+        }
+    }
+
+    /// Whether the worker did everything handed over by `mark`: the layout and the
+    /// outputs it asked for are what the desktop has now (or what it refused). A mark
+    /// of a worker let go since counts as done: this one starts from what there is.
+    pub fn did(&self, mark: Mark) -> bool {
+        mark.generation != self.generation || self.done >= mark.posted
     }
 
     /// A number for a job whose answer someone waits for.

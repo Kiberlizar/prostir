@@ -27,6 +27,7 @@ use std::time::{Duration, Instant};
 
 use glam::{Quat, Vec2, Vec3};
 use log::info;
+use prostir_layout::desk::Spot;
 use prostir_layout::m;
 use prostir_layout::space::{self, Face};
 use prostir_proto::state::{
@@ -36,7 +37,7 @@ use prostir_proto::state::{
 use crate::clarity::{self, Dev, Quality};
 use crate::ids::{DisplayKey, PcId, Target, Thing};
 use crate::layout::{
-    self, Begin, Desk, Desktop, DesktopMemo, Hit, PixelSize, Placement, Ray, Role, Rule,
+    self, Begin, Desk, DeskMap, Desktop, DesktopMemo, Hit, PixelSize, Placement, Ray, Role, Rule,
 };
 use crate::pending::{Made, ProfileSwitch};
 use crate::persist::{Dirty, File};
@@ -182,12 +183,20 @@ struct PcView {
     sizes: Vec<(DisplayKey, u32, u32)>,
     /// The desktop last sent to it.
     sent_layout: Option<Desktop<DisplayKey>>,
+    /// The `seq` of the last `Arrange` sent to it in this session (0: none yet).
+    arranged_sent: u32,
+    /// The newest of them its desktop's layout answers, as it says
+    /// (`Displays.arranged`).
+    arranged_answered: u32,
+    /// Where the monitors and its own displays shown are on its desktop, as it says (in
+    /// its logical pixels).
+    on_desk: Vec<Spot<DisplayKey>>,
     /// A changed desktop waiting to settle before it is sent.
     pending_layout: Option<(Desktop<DisplayKey>, Instant)>,
     /// The desktop for the arrangement now, kept while nothing moves.
     desktop_memo: DesktopMemo<DisplayKey>,
-    /// The rows it is to be told, until the app sends them.
-    arrange: Option<Vec<Row>>,
+    /// The rows it is to be told, until the app sends them, with their `seq`.
+    arrange: Option<(u32, Vec<Row>)>,
 }
 
 /// A monitor being added: where it will appear (shown at once as a placeholder), its
@@ -799,6 +808,9 @@ impl World {
             .map_or_else(|| kept.to_vec(), |d| d.rows);
         view.sent_layout = Desktop::history(rows);
         view.pending_layout = None;
+        view.arranged_sent = 0;
+        view.arranged_answered = 0;
+        view.on_desk.clear();
         self.last = Some(pc);
     }
 
@@ -813,6 +825,7 @@ impl World {
             view.physical.clear();
             view.pending_layout = None;
             view.arrange = None;
+            view.on_desk.clear();
         }
         self.listed.retain(|k, _| k.pc != pc);
         // Its streams went with the connection (the app drops their decoders).
@@ -891,6 +904,24 @@ impl World {
                 .iter()
                 .filter(|d| d.is_virtual())
                 .map(|d| key(d.id)),
+        );
+        view.arranged_answered = displays.arranged;
+        view.on_desk.clear();
+        view.on_desk.extend(
+            displays
+                .displays
+                .iter()
+                .filter(|d| d.is_virtual() || d.is_shown_physical())
+                .filter_map(|d| {
+                    let [x, y, w, h] = physical::desk_rect(d.desk?);
+                    Some(Spot {
+                        id: key(d.id),
+                        x,
+                        y,
+                        w,
+                        h,
+                    })
+                }),
         );
         if self.desk.forget(&self.gone) {
             self.saves.mark(File::Desk);
@@ -1106,10 +1137,10 @@ impl World {
 
     /// The rows a PC is to be told now (see [`World::settle`]), once: which PC, and
     /// the rows of its own displays.
-    pub fn take_arrange(&mut self) -> Option<(PcId, Vec<Row>)> {
+    pub fn take_arrange(&mut self) -> Option<(PcId, u32, Vec<Row>)> {
         self.pcs
             .iter_mut()
-            .find_map(|(pc, v)| v.arrange.take().map(|rows| (*pc, rows)))
+            .find_map(|(pc, v)| v.arrange.take().map(|(seq, rows)| (*pc, seq, rows)))
     }
 
     /// The monitors in the order they are drawn this frame, far to near, as
@@ -1229,7 +1260,7 @@ impl World {
                 *center,
                 *tilt,
                 view.primary,
-                view.sent_layout.as_ref(),
+                Desktop::rows_of(view.sent_layout.as_ref()),
             );
             if desktop.rows.is_empty() || view.sent_layout.as_ref() == Some(&*desktop) {
                 view.pending_layout = None;
@@ -1274,7 +1305,8 @@ impl World {
             saves.mark(File::Desk);
         }
         view.sent_layout = Some(desktop);
-        view.arrange = Some(rows);
+        view.arranged_sent += 1;
+        view.arrange = Some((view.arranged_sent, rows));
         true
     }
 
@@ -1324,25 +1356,34 @@ impl World {
         }
     }
 
-    /// The monitors on the map: the desktop the main PC gets (see `layout::Desktop`;
-    /// look one up with `Desktop::spot`). While a monitor is in a hand or resized the
-    /// PC is not told anything new, and the map shows the desktop as it was until the
-    /// hand lets go (nothing is worked out, nor allocated, in the frames of a drag).
-    pub fn map_spots(&self) -> Option<std::cell::Ref<'_, Desktop<DisplayKey>>> {
+    /// The monitors on the map (look one up with `DeskMap::spot`): the main PC's
+    /// desktop as it says, once that answers the newest `Arrange` sent to it and no
+    /// changed arrangement waits to be sent; else, and while the PC has none of them on
+    /// its desktop, the headset's own plan as a preview (see `layout::Desktop`). While
+    /// a monitor is in a hand or resized the PC is not told anything new, and the map
+    /// shows what it showed until the hand lets go (nothing is worked out, nor
+    /// allocated, in the frames of a drag).
+    pub fn map_spots(&self) -> Option<DeskMap<'_, DisplayKey>> {
         let view = self.main()?;
+        if view.arranged_answered >= view.arranged_sent
+            && view.pending_layout.is_none()
+            && !view.on_desk.is_empty()
+        {
+            return Some(DeskMap::Pc(&view.on_desk));
+        }
         if self.carried()
             && let Some(last) = view.desktop_memo.last()
         {
-            return Some(last);
+            return Some(DeskMap::Preview(last));
         }
-        Some(view.desktop_memo.get_ref(
+        Some(DeskMap::Preview(view.desktop_memo.get_ref(
             &self.placements,
             &view.sizes,
             self.center,
             self.tilt,
             view.primary,
-            view.sent_layout.as_ref(),
-        ))
+            Desktop::rows_of(view.sent_layout.as_ref()),
+        )))
     }
 
     /// A monitor is in a hand, or resized with both.

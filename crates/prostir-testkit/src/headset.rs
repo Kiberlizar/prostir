@@ -1871,6 +1871,7 @@ mod tests {
             part: Displays {
                 displays,
                 primary: None,
+                arranged: 0,
             },
         }
     }

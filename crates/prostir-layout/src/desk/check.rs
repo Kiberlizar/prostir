@@ -37,12 +37,13 @@ pub fn fit<K: Copy + Ord, V: View<K>>(plan: &[Spot<K>], view: &V) -> (usize, i64
     (kept, misfit)
 }
 
-/// The headset's hysteresis: `previous` while it is as good a plan of what `view` sees as
+/// The desktop's hysteresis, on the PC, which alone lays the desktop out: `previous`
+/// (the layout the desktop has) while it is as good a plan of what `view` sees as
 /// `fresh`, give or take a hand's tremor: the same outputs at the same sizes, nothing
 /// overlapping, as many pairs seen touching kept, and its misfit (see [`fit`]) no more
 /// than [`DEADBAND`] of the shorter edge per pair kept above `fresh`'s. Else `fresh`. So
-/// a nudge sends nothing to the PC and the PC's desktop does not move; a change the
-/// user makes on purpose (a monitor moved to another place, another contact) does.
+/// a nudge in the headset does not move the desktop; a change the user makes on
+/// purpose (a monitor moved to another place, another contact) does.
 pub fn settled<K: Copy + Ord, V: View<K>>(
     previous: &[Spot<K>],
     fresh: &[Spot<K>],

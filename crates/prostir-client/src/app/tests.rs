@@ -279,6 +279,7 @@ impl Sim {
         let part = Displays {
             displays: monitors.iter().map(|n| monitor(*n)).collect(),
             primary: monitors.first().map(|n| DisplayId(*n)),
+            arranged: 0,
         };
         self.net(NetEvent::Part(PC, HostMsg::Displays { part }));
     }
@@ -1083,6 +1084,7 @@ impl Sim {
         let part = Displays {
             displays,
             primary: Some(DisplayId(1)),
+            arranged: 0,
         };
         self.net(NetEvent::Part(PC, HostMsg::Displays { part }));
     }
@@ -1294,7 +1296,7 @@ fn a_failed_monitor_keeps_its_place_on_the_pcs_desktop() {
         .into_iter()
         .rev()
         .find_map(|m| match m {
-            ClientMsg::Arrange { rows } => Some(rows.clone()),
+            ClientMsg::Arrange { rows, .. } => Some(rows.clone()),
             _ => None,
         })
         .expect("the arrangement told");
@@ -2146,6 +2148,7 @@ fn a_paused_monitor_is_not_a_failed_picture() {
         let part = Displays {
             displays: vec![monitor(1), second],
             primary: Some(DisplayId(1)),
+            arranged: 0,
         };
         sim.net(NetEvent::Part(PC, HostMsg::Displays { part }));
     };
@@ -2302,6 +2305,7 @@ impl Sim {
         let part = Displays {
             displays: monitors.iter().map(|n| monitor(*n)).collect(),
             primary: monitors.first().map(|n| DisplayId(*n)),
+            arranged: 0,
         };
         self.net(NetEvent::Part(PC_B, HostMsg::Displays { part }));
         for n in monitors {
@@ -3432,6 +3436,7 @@ fn auto_asks_the_scale_a_monitor_wants() {
     let part = Displays {
         displays: vec![at_150(1), at_150(2)],
         primary: Some(DisplayId(1)),
+        arranged: 0,
     };
     sim.net(NetEvent::Part(PC, HostMsg::Displays { part }));
     sim.limits(4, true);
@@ -3500,6 +3505,7 @@ fn auto_asks_one_scale_for_a_glued_row() {
         let part = Displays {
             displays: vec![monitor(1), wide],
             primary: Some(DisplayId(1)),
+            arranged: 0,
         };
         sim.net(NetEvent::Part(PC, HostMsg::Displays { part }));
         sim.handle(Event::StreamStarted {

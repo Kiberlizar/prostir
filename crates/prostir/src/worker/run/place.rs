@@ -314,7 +314,7 @@ impl Worker {
             .map(|r| r.iter().map(|e| Out::Screen(e.id)).collect())
             .collect();
         // Where the headset has each monitor: the boxes of its own plan, in the pixels
-        // of the streams (`SetLayout`, see `PROTOCOL.md`).
+        // of the streams (`Arrange`, see `PROTOCOL.md`).
         let boxes = desk::Boxes::new(
             rows.iter()
                 .flatten()
@@ -348,14 +348,16 @@ impl Worker {
             size,
             &boxes,
         );
-        // The headset's own plan comes back as it is (planning a plan gives the plan)
-        // and is taken, so the desktop is what its map shows. Anything worked out here
-        // (outputs scaled, monitors the headset has not placed) replaces the layout the
-        // desktop has, in the same rows, only when better by more than a hand's tremor.
-        let plan = if is_the_headsets(&fresh, &boxes) || self.applied.0 != row_ids {
-            fresh
-        } else {
+        // The desktop is laid out here and nowhere else: the headset only shows what
+        // comes of it (`desk` in `Displays`). Its plan, sent as boxes, usually comes
+        // back as it is (planning a plan gives the plan), but nothing relies on that.
+        // In the same rows, a new plan replaces the layout the desktop has only when
+        // better by more than a hand's tremor, so a nudge in the headset moves nothing
+        // here.
+        let plan = if self.applied.0 == row_ids {
             desk::settled(&self.applied.1, &fresh, &boxes)
+        } else {
+            fresh
         };
         // Every applied change makes KWin reconfigure its outputs, which also cuts the
         // laptop mirror's stream: `place` only sends what actually differs.
@@ -509,28 +511,4 @@ pub(super) fn follow_rescaled(rescaled: &mut BTreeMap<ScreenId, (u16, u16)>, wan
             _ => false,
         }
     });
-}
-
-/// Whether `plan` is the headset's plan as `boxes` hold it: every output with a box
-/// where the box is, give or take one shift of the whole.
-pub(super) fn is_the_headsets<K: Copy + Ord>(
-    plan: &[desk::Spot<K>],
-    boxes: &desk::Boxes<K>,
-) -> bool {
-    use desk::View;
-    let mut shift = None;
-    let mut any = false;
-    for s in plan {
-        if !boxes.boxes.iter().any(|b| b.0 == s.id) {
-            continue;
-        }
-        let Some((x, y)) = boxes.exact(s.id, desk::Size { w: s.w, h: s.h }) else {
-            return false;
-        };
-        if *shift.get_or_insert((s.x - x, s.y - y)) != (s.x - x, s.y - y) {
-            return false;
-        }
-        any = true;
-    }
-    any
 }

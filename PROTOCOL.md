@@ -810,6 +810,11 @@ Revision 10 changes the Noise suite to the hybrid one with ML-KEM-768 (see
 classic suite, and a host of revision 10 only tells it to update. A client of
 revision 10 tells its user to update a host of an earlier revision.
 
+Revision 11 makes the host the one that lays the desktop out (see
+[Layout](#7-layout)): `Arrange` carries its `seq`, and `Displays` says with `arranged`
+which `Arrange` its `desk`s answer. Builds of revision 10 and 11 turn each other away at
+`Hello`.
+
 Revision 9 moves every number into its area (see [Numbers](#numbers)) and adds
 `DisplayState::Paused`. Within it came the editor's messages (the part `Scene`, the
 commands `Place`, `Curve` and `Radius`, the codes `BUSY` and `STALE`, headset feature
@@ -1153,7 +1158,8 @@ what it can say, and the host does not need it. No right is needed.
 Right after `Snapshot` every stream starts with `StreamStart` and a keyframe (see
 [Streams](#6-streams-sound-and-microphone)). The host sends a part again whenever it
 changes: `Focus` whenever the display under the mouse changes (checked every 150 ms),
-`Displays` when a display comes, goes, moves on the desktop or changes its state.
+`Displays` when a display comes, goes, moves on the desktop or changes its state, and
+when the desktop's layout answers an `Arrange` (see [Layout](#7-layout)).
 
 The current client sends `Arrange` once the displays are placed and the arrangement
 has held still for 800 ms, and a part of its state whenever it changes. Everything
@@ -1306,7 +1312,7 @@ are marked as such (their bytes never change). "Part" marks a part of the state 
 | 15 | `HostCaps` | `features:list<u16>(max 65535)` | Part, in `Snapshot`, and again when a right given or taken changes it. What the host can do (see [Capabilities](#capabilities)). |
 | 16 | `Access` | `role:u8, perms:u32` | Part. This headset's role (`0` main, `1` guest, anything else a guest) and rights (see [Rights](#rights)). |
 | 17 | `Incompatible` | `protocol:u32, app:str*` | Frozen. The versions do not fit; the host closes after it. |
-| 20 | `Displays` | `displays:list<Display>(max 32), primary:opt<DisplayId>` | Part. Every display there is (see [Displays](#displays)). |
+| 20 | `Displays` | `displays:list<Display>(max 32), primary:opt<DisplayId>, arranged:u32` | Part. Every display there is (see [Displays](#displays)); `arranged`: this headset's newest `Arrange` the `desk` of these displays answers (see [Layout](#7-layout)). |
 | 21 | `Limits` | `virtual_max:u8, windows_max:u8, physical_max:u8, streams_max:u8, min:(u32, u32), max:(u32, u32), sizes:list<Mode>(max 64), scales:list<u16>(max 32)` | Part. What the host allows this headset: how many displays of each kind, how many streams, the smallest and largest monitor, the sizes and scales it offers. |
 | 22 | `Encoding` | `wanted:Wanted, using:opt<(Codec, bool)>, choices:list<(Codec, bool)>(max 64)` | Part. How the host encodes: what is wanted, what it encodes with now (`bool`: on the graphics card), what it could encode with. |
 | 23 | `ScaleAuto` | `auto:list<DisplayId>(max 32)` | Part, from a host with feature 22 (an older headset skips it). The virtual monitors in "Auto": their scale is the main headset's choice (see [Scale in place and Auto](#scale-in-place-and-auto)). Never a display of the PC or a window panel. |
@@ -1355,7 +1361,7 @@ are marked as such (their bytes never change). "Part" marks a part of the state 
 | 152 | `UpStart` | `up:u8, kind:UpKind, format:UpFormat` | Up stream `up` starts. Lane 1. |
 | 153 | `Up` | `up:u8, seq:u32, at:u64, data:bytes*` | A piece of up stream `up`, its number and its first frame's (see [Up streams](#up-streams-the-microphone)). Lane 1. |
 | 154 | `UpEnd` | `up:u8` | Up stream `up` ended. Lane 1. |
-| 160 | `Arrange` | `rows:list<Row>(max 32)` | How the displays stand around the user (see [Layout](#7-layout)). |
+| 160 | `Arrange` | `seq:u32, rows:list<Row>(max 32)` | Where the user wants the displays on the PC's desktop, from how they stand around the user (see [Layout](#7-layout)). |
 | 161 | `Profiles` | `list:list<ProfileName>(max 255), active:opt<u8>` | Part (from 0.2.0 step 7.10; an older host skips it). The profiles saved in the headset, in the order its menu lists them, each `ProfileName` a `name:str(64)`, empty for one the menu calls by its number ("Profile 2"); `active`: the one in use (switched to or saved last, until something is changed by hand), by its place in `list`. Commands name a profile by its name or by its number from 1 in this order. |
 | 162 | `Scene` | `seq:u32, ask:u32, mode:u8, curve:u8, flags:u8, radius:u32, tilt:i32, near:u32, far:u32, width_min:u32, width_max:u32, spots:list<sized Spot>(max 32), pcs:list<sized ScenePc>(max 16), others:list<OtherSpot>(max 128)` | Part, from a headset with feature 80 (an older host skips it). How the monitors stand around the user and the arrangement's settings, for the PC's editor (see [The arrangement from the PC](#the-arrangement-from-the-pc)). |
 
@@ -1884,10 +1890,18 @@ there (the compositor's own part, about one display period, is not in it).
 be arranged the same way and the mouse crosses from display to display where the eyes
 expect it. Only the main headset's `Arrange` moves the desktop.
 
+**Who computes what.** `Arrange` is what the user wants; the desktop the host lays out
+is the result, and only the host computes it (it alone knows the outputs' sizes on the
+desktop, their scales, its own displays and what the desktop refused). Where each
+display ended up is `desk` in `Displays`, and `Displays.arranged` says which `Arrange`
+that answers. The protocol never relies on both sides running the same algorithm, nor
+on the same floating-point results on two machines: a host may lay the desktop out
+otherwise than the headset planned, by a pixel or entirely, and nothing breaks.
+
 ### Encoding
 
 ```
-Arrange: rows:list<Row>(max 32)
+Arrange: seq:u32, rows:list<Row>(max 32)
 Row:     entries:list<Placed>(max 32)
 Placed:  id:DisplayId, center:opt<i32>, middle:opt<i32>
 ```
@@ -1896,23 +1910,28 @@ Rows go from top to bottom, entries in a row from left to right. An empty list m
 rows. An `Arrange` holds at most 32 displays in all its rows together and lists each
 once; a reader rejects any other as invalid, and the connection ends.
 
+- `seq`: the number of this `Arrange` in the session: 1 for the first, one more for
+  each after it.
 - `id`: a virtual monitor, or a display of the PC itself if the headset placed it.
   Window panels are not part of the layout.
-- `center`: across, where the centre of the display's place on the PC desktop is in
-  the client's plan of it (see Units); none: not known.
+- `center`: across, where the user wants the centre of the display's place on the PC
+  desktop (see Units); none: not known.
 - `middle`: the same **downwards**; none: not known.
 
 ### Units
 
 `center` and `middle` are in pixels of the displays' own streams. Only differences
-between values matter; the origin is arbitrary.
+between values matter; the origin is arbitrary. What the host relies on is that the
+values are rectangles' centres in one pixel space, comparable between displays and to
+the displays' own pixel sizes.
 
 The current client plans the PC desktop itself, from how it shows the displays (the
-same code the host runs, `crates/prostir-layout/src/desk/`), and sends that plan: each display's
-place on it, a rectangle of its stream's size, as its top-left corner plus half its
-size, rounded down (`x + w / 2`, `y + h / 2` in whole pixels). So a host that plans
-from these rectangles gets the client's plan back to the pixel, and the client's map
-shows what the PC desktop will be. The rows and the plan follow what the eyes see:
+code the host lays its desktop out with too, `crates/prostir-layout/src/desk/`), and
+sends that plan: each display's place on it, a rectangle of its stream's size, as its
+top-left corner plus half its size, rounded down (`x + w / 2`, `y + h / 2` in whole
+pixels). A host that plans from these rectangles at the same sizes usually gets that
+plan back, which keeps the client's preview (below) close to the result; nothing
+depends on it. The rows and the plan follow what the eyes see:
 
 - A row is a chain of displays side by side as seen; a display joins its neighbour
   when their facing edges share at least half of the shorter one, and stays while they
@@ -1923,17 +1942,31 @@ shows what the PC desktop will be. The rows and the plan follow what the eyes se
   is a hand's and is lined up (across, between rows, within 3 %); a larger one is kept,
   cut back only so that neighbours share at least 200 px.
 - A changed arrangement is sent only when it has held for 0.8 s and nothing is being
-  moved; a plan that fits what is seen as well as a new one, give or take a hand's
-  tremor, is kept.
+  moved, and every time the plan changes: a hand's tremor is for the host to ignore.
 
-This method is implementation-defined; what the host relies on is that the values are
-rectangles' centres in one pixel space, comparable between displays and to the
-displays' own pixel sizes.
+This method is implementation-defined.
+
+### The answer
+
+The host answers every `Arrange` of a session, the main headset's and a guest's, in
+that session's `Displays`: `arranged` is the `seq` of the newest `Arrange` whose
+answer it is, and the `desk` of every display in that `Displays` is where the desktop
+put it after that `Arrange` was taken. The desktop may have been laid out anew with
+it, or left as it was (a guest's `Arrange`, one that changed nothing or was within a
+hand's tremor, one the desktop refused, which the host also says with `Problem`). The
+host may answer several `Arrange`s at once with the newest of them; `arranged` never
+names one that is not answered. `0`: none answered yet in this session (the
+`Snapshot`'s).
+
+The current client shows the host's `desk`s on its map of the desktop once
+`arranged` is the `seq` of the last `Arrange` it sent and no changed arrangement waits
+to be sent; until then, and while the host has none of the map's displays on its
+desktop, it shows its own plan as a preview.
 
 ### What the host does with it
 
-(Implementation-defined; `crates/prostir/src/displays/` and `crates/prostir-layout/src/desk/`, a crate
-the client uses too to plan the desktop it sends and shows on its map.)
+(Implementation-defined; `crates/prostir/src/displays/`, `crates/prostir/src/worker/run/place.rs`
+and `crates/prostir-layout/src/desk/`.)
 
 1. Clamps every known `center` and `middle` to ±100000.
 2. Keeps the rows, drops ids that are neither a current monitor nor a display of the
@@ -1945,16 +1978,19 @@ the client uses too to plan the desktop it sends and shows on its map.)
    once however many changes came in at once, and only with outputs the desktop lists
    already. Each display with both values is a rectangle of its stream's size centred
    there; the plan is made of the rows and those rectangles:
-   - When the rectangles already are a plan (the client's: every display of the rows
-     placed, in whole pixels, each the size of its output on the desktop, nothing
-     overlapping, rows in order and side by side, every display in reach of the mouse),
-     it is taken as it is.
+   - When the rectangles already are a plan (every display of the rows placed, in
+     whole pixels, each the size of its output on the desktop, nothing overlapping,
+     rows in order and side by side, every display in reach of the mouse), it is that
+     plan.
    - Otherwise the row with the primary display goes side by side from `0,0`, each
      display offset from its left neighbour as its rectangle is (within 10 % lined up,
      sharing at least 200 px); every other row, outwards from it, is cut where another
      row's display stands between two of its displays, and each piece rests on what is
-     placed where its rectangles meet it. A plan worked out this way replaces the one
-     the desktop has only when it is better by more than a hand's tremor.
+     placed where its rectangles meet it.
+   - In the same rows as the layout the desktop has, the new plan replaces it only
+     when it fits the rectangles better by more than a hand's tremor (5 % of the
+     shortest edge for each pair of displays that meet), so a nudge in the headset
+     moves nothing on the desktop.
    - A display of the PC goes under the primary monitor unless the headset placed it;
      window panels go in a column right of everything.
    Nothing overlaps, every output can be reached by the mouse, and the top-left corner

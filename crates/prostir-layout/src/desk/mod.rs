@@ -66,17 +66,17 @@ pub const STEP: f64 = 0.10;
 /// this fraction of the first one's size across it (5 %: 6 cm between two monitors 1.25
 /// m wide), or they overlap.
 pub const TOUCH_GAP: f64 = 0.05;
-/// The headset keeps its previous plan while no output of the new one is further than
-/// this fraction of its size (across, and up and down) from where it was (see
+/// The PC keeps the layout the desktop has while no output of a new plan is further
+/// than this fraction of its size (across, and up and down) from where it was (see
 /// [`settled`]): noise and a centimetre or so more.
 pub const DEADBAND: f64 = 0.05;
 
 /// Positions further out than this on the wire are nonsense (and would overflow).
 pub const FAR: i32 = 100_000;
 
-/// A monitor in a row of `SetLayout`, and where the centre of its box is in the
-/// headset's plan, in the pixels of the streams (see [`Spot::wire`] and `PROTOCOL.md`,
-/// "Layout"): what the PC keeps of what the headset sent. `None`: not known.
+/// A monitor in a row of `Arrange`, and where the user wants the centre of its box, in
+/// the pixels of the streams (see [`Spot::wire`] and `PROTOCOL.md`, "Layout"): what
+/// the PC keeps of what the headset sent. `None`: not known.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct Entry<K> {
     pub id: K,
@@ -349,8 +349,10 @@ impl Dir {
 /// left out (an output the compositor does not list yet).
 ///
 /// The headset plans from the room ([`crate::view::Room`]) and sends the plan as boxes
-/// ([`as_boxes`]); the PC plans from those boxes and gets the same plan back (planning
-/// a plan again gives the same plan).
+/// ([`as_boxes`]) as what the user wants; the PC plans from those boxes and lays the
+/// desktop out, the one place that does. Planning a plan again gives the same plan, so
+/// the headset's plan, its preview of the desktop, is usually what the PC makes too;
+/// nothing relies on that (`PROTOCOL.md`, "Who computes what").
 pub fn plan<K: Copy + Ord, V: View<K>>(
     desk: &Desk<K>,
     size: impl Fn(K) -> Option<Size>,
@@ -550,8 +552,8 @@ pub fn plan<K: Copy + Ord, V: View<K>>(
 mod tests {
     use super::*;
 
-    /// A spot sent as `SetLayout` (centre and middle in whole pixels) comes back as its
-    /// own box, odd sizes too, so the PC plans the headset's plan to the pixel.
+    /// A spot sent in `Arrange` (centre and middle in whole pixels) comes back as its
+    /// own box, odd sizes too, so the PC that plans from it gets the headset's plan.
     #[test]
     fn a_spot_survives_the_wire() {
         for (w, h) in [(2560, 1440), (1366, 768), (1365, 767), (1, 1)] {
