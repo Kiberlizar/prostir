@@ -1,5 +1,5 @@
 //! How protocol values become bytes: the [`Wire`] trait for the types, and
-//! [`wire_struct!`] and [`wire_enum!`] for structs and enums made of them.
+//! `wire_struct!` and `wire_enum!` for structs and enums made of them.
 //!
 //! * Integers are little-endian; `i32` is two's complement.
 //! * A `bool` is one byte, 0 or 1.
@@ -135,7 +135,7 @@ pub trait Wire: Sized {
 }
 
 /// A string or a list: a `u16` count, then the items. Each field of such a type states
-/// the most it may hold (`#[wire(max = N)]` in [`wire_struct!`] and [`wire_enum!`]), so
+/// the most it may hold (`#[wire(max = N)]` in `wire_struct!` and `wire_enum!`), so
 /// a field without a limit does not compile.
 pub trait Limited: Sized {
     /// Fails with [`WireError::TooLong`] for more than `max` (or a `u16`) holds.

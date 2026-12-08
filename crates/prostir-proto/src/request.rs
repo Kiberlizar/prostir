@@ -1,9 +1,9 @@
 //! Requests from the headset, commands from the PC, and the one reply each gets.
 //!
-//! A request or command is an envelope: the asking side's [`ReqId`], a `u8` kind, then
-//! the kind's fields. A kind the reader does not know reads as [`Asked::Unknown`] with
-//! its fields skipped, and is answered with [`ErrorCode::UNSUPPORTED`], so "exactly
-//! one reply" holds between any two versions.
+//! A request or command is an envelope: the asking side's [`ReqId`](crate::state::ReqId),
+//! a `u8` kind, then the kind's fields. A kind the reader does not know reads as
+//! [`Asked::Unknown`] with its fields skipped, and is answered with
+//! [`ErrorCode::UNSUPPORTED`], so "exactly one reply" holds between any two versions.
 //!
 //! The envelope runs to the end of its message, so the bytes after a known kind's
 //! fields are the message's tail (see the crate root): a later version may add a field
