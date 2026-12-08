@@ -12,6 +12,7 @@ on:
       - "Cargo.toml"
       - "crates/*/Cargo.toml"
       - "deny.toml"
+      - "rust-toolchain.toml"
       - ".github/workflows/deny.yml"
   pull_request:
     paths:
@@ -19,6 +20,7 @@ on:
       - "Cargo.toml"
       - "crates/*/Cargo.toml"
       - "deny.toml"
+      - "rust-toolchain.toml"
       - ".github/workflows/deny.yml"
   schedule:
     - cron: "23 5 * * 1"

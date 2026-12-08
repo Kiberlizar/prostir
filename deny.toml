@@ -20,7 +20,7 @@ yanked = "deny"
 ignore = [
     # Fixed in 5.1.0, which spake2 0.4 (the pairing code's exchange) does not take: it asks
     # for ^4, and so does prostir-proto's own dev-dependency.
-    { id = "RUSTSEC-2026-0620", reason = "curve25519-dalek 4.1.3, AVX-512 backend: in 4.x it exists only on nightly with an unstable cfg, never in our stable builds; goes away with the move off spake2 0.4 (modernity audit 3.3)" },
+    { id = "RUSTSEC-2026-0620", reason = "curve25519-dalek 4.1.3 turns its AVX-512 backend on in any build by a nightly rustc (x86_64 only, picked at run time by the CPU); every build of ours is by the pinned stable Rust (rust-toolchain.toml, release.yml); goes away with the move off spake2 0.4 (modernity audit 3.3)" },
     # Unmaintained: no vulnerability, only nobody to fix one.
     { id = "RUSTSEC-2026-0370", reason = "zvariant 5 unmaintained, merged into zbus 6; comes with zbus 5 (also ksni and accesskit_unix); goes with the move to zbus 6 (modernity audit 3.2)" },
     { id = "RUSTSEC-2026-0371", reason = "zbus_names 4 unmaintained, merged into zbus 6; comes with zbus 5; goes with the move to zbus 6" },
