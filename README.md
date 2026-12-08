@@ -772,7 +772,9 @@ To report a security problem privately, use
 ## Troubleshooting and FAQ
 
 **Logs.** Headset: `adb logcat -s prostir`. PC: run `prostir` in a terminal;
-`RUST_LOG=debug prostir` adds the GStreamer pipeline and encoder timings.
+`RUST_LOG=debug prostir` adds the GStreamer pipeline and encoder timings. When the system
+starts Prostir (a headset connecting, a Quest plugged in), its log is in the journal:
+`journalctl --user -u prostir`, and `-p warning` shows only the warnings and errors.
 
 **The headset lists my PC, but connecting does nothing.** A firewall on the PC blocks
 TCP port 47830. Allow it, see [Firewall](#firewall).

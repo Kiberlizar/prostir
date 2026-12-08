@@ -25,6 +25,7 @@ mod events;
 mod find;
 mod i18n;
 mod input;
+mod journal;
 mod layout;
 mod listen;
 mod local;
@@ -683,12 +684,17 @@ fn log_filter(level: &str) -> String {
 
 /// Starts the log with Prostir's own lines from `level` on (see [`log_filter`]), each
 /// with its time to the millisecond: a session starts within a second, and its steps
-/// are only told apart so.
+/// are only told apart so. Where stderr is systemd's journal, each line also starts
+/// with its priority, so `journalctl -p warning` finds the warnings (see [`journal`]).
 fn init_log(level: &str) {
     let env = env_logger::Env::default().default_filter_or(log_filter(level));
-    env_logger::Builder::from_env(env)
-        .format_timestamp_millis()
-        .init();
+    let mut log = env_logger::Builder::from_env(env);
+    if journal::stderr_is_journal() {
+        log.format(journal::journal_format);
+    } else {
+        log.format_timestamp_millis();
+    }
+    log.init();
 }
 
 /// `Prostir 0.2.0` (with its message revision in a development build), as `--version`

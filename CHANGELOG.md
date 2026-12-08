@@ -463,6 +463,9 @@
   to the log as an error, with the thread's name, the place in the code and the first
   frames of its backtrace, before it is printed as before. On the headset it was lost
   (`adb logcat -s prostir` now has it); on the PC it was outside the log's format.
+- When the system starts the PC app (the headset connecting, a Quest plugged in), each
+  line of its log in the journal has its own priority, so `journalctl -p warning` shows
+  the warnings and errors and nothing else.
 
 ### Sound
 
