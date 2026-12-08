@@ -1,0 +1,31 @@
+# Weekly pull requests for newer dependencies and newer actions (their commit hashes
+# in .github/workflows). The minor and patch updates of each kind come as one pull
+# request; a major one stands alone.
+version: 2
+updates:
+  - package-ecosystem: cargo
+    directory: /
+    schedule:
+      interval: weekly
+    commit-message:
+      prefix: deps
+    groups:
+      minor-and-patch:
+        patterns: ["*"]
+        update-types: [minor, patch]
+    ignore:
+      # Exactly this one on purpose: the layout's pinned results are made with it
+      # (see Cargo.toml), so a new libm is a commit of its own.
+      - dependency-name: libm
+  - package-ecosystem: github-actions
+    directories:
+      - /
+      - /.github/actions/*
+    schedule:
+      interval: weekly
+    commit-message:
+      prefix: ci
+    groups:
+      minor-and-patch:
+        patterns: ["*"]
+        update-types: [minor, patch]
