@@ -108,6 +108,8 @@ pub fn android_main(app: AndroidApp) {
             })
             .with_tag("prostir"),
     );
+    // A panic of any thread goes to the Android log too: stderr goes nowhere here.
+    crate::panic_log::log_panics();
     crate::alloc_count::set_main_thread();
     let start = selftest::count_run();
     let mut test = Selftest::requested(&app, start);

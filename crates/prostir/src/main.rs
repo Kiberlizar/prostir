@@ -33,6 +33,7 @@ mod mcp;
 mod outbox;
 mod pacing;
 mod pairing;
+mod panic_log;
 mod platform;
 mod publish;
 mod requests;
@@ -707,6 +708,8 @@ fn asks_version(cli: &Cli) -> bool {
 }
 
 fn main() -> Result<()> {
+    // A panic in any thread goes to the log too, once there is one (`init_log`).
+    panic_log::log_panics();
     // How it was started, before anything changes the environment.
     let signs = login::Signs::take();
     // This program's file, found now: a package update may replace it while it runs.

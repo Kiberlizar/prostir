@@ -32,6 +32,7 @@ pub mod net;
 pub mod note;
 pub mod outbox;
 pub mod palette;
+pub mod panic_log;
 pub mod pending;
 pub mod persist;
 pub mod physical;

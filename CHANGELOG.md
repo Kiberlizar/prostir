@@ -459,6 +459,10 @@
   `exec-once` right after login) also runs in the background, not the window; the
   autostart entry is changed to `prostir serve`, and on Hyprland a notification says to
   change the line. `install.sh` changes the entry too and points out such lines.
+- The log tells where a thread broke: a panic in the PC app or the headset app is written
+  to the log as an error, with the thread's name, the place in the code and the first
+  frames of its backtrace, before it is printed as before. On the headset it was lost
+  (`adb logcat -s prostir` now has it); on the PC it was outside the log's format.
 
 ### Sound
 
