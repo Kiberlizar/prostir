@@ -280,6 +280,21 @@ pc-autostart-for-prostir-to-wait-for-the = Щоб Prostir чекав на шол
 pc-autostart-starting-with-sway = Запуск разом зі Sway
 pc-autostart-add-to-the-sway-config = Щоб Prostir чекав на шолом після входу, додайте в конфіг Sway рядок: exec prostir serve
 
+## src/platform/windows/audio.rs
+
+pc-windows-no-sound-to-the-headset-yet = У Windows звук ПК ще не йде на шолом
+pc-windows-no-microphone-yet = Мікрофон шолома ще не доходить до Windows
+
+## src/platform/windows/system.rs
+
+pc-windows-does-not-run-yet = Prostir ще не працює у Windows
+pc-windows-no-screenshots-yet = У Windows Prostir ще не робить знімків моніторів
+
+## src/platform/windows/watcher.rs
+
+pc-windows-no-system-holds-the-sockets = У Windows немає системної служби, яка тримала б сокети Prostir
+pc-windows-the-watcher-does-not-run-yet = У Windows спостерігач за сокетами Prostir ще не працює
+
 ## src/platform/local_api.rs
 
 pc-local-api-prostir-is-quitting = Prostir завершує роботу

@@ -400,3 +400,55 @@ fn the_scan_finds_a_text_and_only_a_text() {
     // A string that goes on over lines is one text.
     assert_eq!(find("notify(\"Some \\\n    words\", b)"), ["Some words"]);
 }
+
+/// The errors the Windows part gives while it is not there yet reach a person
+/// (`prostir serve` ends with one, the headset hears why its sound did not start): an
+/// error made with `bail!`, `anyhow!` or `ensure!` there is a message of `lang/*.ftl`
+/// too.
+#[test]
+fn the_windows_part_says_its_errors_in_every_language() {
+    const ERRORS: &[&str] = &["bail!", "anyhow!", "ensure!"];
+    let root = Path::new(env!("CARGO_MANIFEST_DIR"));
+    let mut files = Vec::new();
+    rust_files(&root.join("src/platform/windows"), &mut files);
+    files.sort();
+    assert!(
+        files.len() >= 5,
+        "{} files of the Windows part",
+        files.len()
+    );
+    let mut found = Vec::new();
+    for path in files {
+        let rel = path
+            .strip_prefix(root)
+            .expect("below the crate")
+            .to_string_lossy()
+            .replace('\\', "/");
+        let source = std::fs::read_to_string(&path).expect("a file of the crate");
+        let source = without_tests(&source);
+        let tokens = tokens(source);
+        for (i, (_, token)) in tokens.iter().enumerate() {
+            let Token::Other(word) = token else {
+                continue;
+            };
+            let error = ERRORS
+                .iter()
+                .any(|e| word == e || word.ends_with(&format!("::{e}")));
+            if !error || !matches!(tokens.get(i + 1), Some((_, Token::Open))) {
+                continue;
+            }
+            for (at, text) in given(&tokens, i + 1)
+                .into_iter()
+                .filter(|(_, t)| is_text(t))
+            {
+                let line = source[..at].matches('\n').count() + 1;
+                found.push(format!("{rel}:{line}: {text:?}"));
+            }
+        }
+    }
+    assert!(
+        found.is_empty(),
+        "text written in the code (a message of lang/*.ftl):\n{}",
+        found.join("\n")
+    );
+}
