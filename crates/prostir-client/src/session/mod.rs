@@ -620,7 +620,10 @@ impl Session {
     /// "Change PC": the PC in use is left, and nothing connects on its own over the
     /// network until the user picks one. The search starts anew (its hint for a new PC
     /// too), with USB first as at the start, though not back to a PC just left there.
+    /// A PC of another version is left too: the page of what to update gives way to
+    /// the PCs found, until a PC of another version answers again.
     pub fn change_pc(&mut self) {
+        self.search.update = None;
         self.search.left_usb = self
             .links
             .iter()

@@ -370,3 +370,48 @@ fn the_error_line_is_on_every_page() {
         assert!(says(&st, "Not confirmed"), "not on the {page} page");
     }
 }
+
+/// A PC of another version: the page says which side to update, and the person can
+/// still pick another PC (one of those found, or another by its address) or leave this
+/// one, though no session is open.
+#[test]
+fn another_version_still_offers_another_pc() {
+    let mut st = sample_state();
+    st.host = None;
+    st.update = Some((true, "0.12.3".into()));
+    st.found = vec![
+        ("old-pc".into(), "192.168.1.10".into()),
+        ("workstation".into(), "192.168.1.11".into()),
+    ];
+    let actions: Vec<Action> = Panel::new()
+        .build(&st)
+        .into_iter()
+        .filter_map(|i| match i {
+            Item::Button {
+                action: Some(a), ..
+            } => Some(a),
+            _ => None,
+        })
+        .collect();
+    assert!(actions.contains(&Action::ChangeHost), "{actions:?}");
+    assert!(actions.contains(&Action::ConnectTo(1)), "{actions:?}");
+    assert!(actions.contains(&Action::ShowKeypad), "{actions:?}");
+    // Under the page's texts there is room for three.
+    st.found = (0..5)
+        .map(|i| (format!("pc-{i}"), format!("192.168.1.{i}")))
+        .collect();
+    let listed = Panel::new()
+        .build(&st)
+        .into_iter()
+        .filter(|i| {
+            matches!(
+                i,
+                Item::Button {
+                    action: Some(Action::ConnectTo(_)),
+                    ..
+                }
+            )
+        })
+        .count();
+    assert_eq!(listed, 3);
+}

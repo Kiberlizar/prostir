@@ -65,7 +65,10 @@ impl Panel {
             None => (l.t("headset-status-searching").to_owned(), WAIT),
         };
         let sw = self.text_width(&status, 21.0, false);
-        let change_w = if s.host.is_some() { 190.0 } else { 0.0 };
+        // With a PC of another version there is no session, but its PC is still the
+        // one the search goes back to: it can be left too.
+        let change = s.host.is_some() || s.update.is_some();
+        let change_w = if change { 190.0 } else { 0.0 };
         let sx = w - 120.0 - change_w - sw;
         items.push(Item::Dot {
             x: sx - 16.0,
@@ -74,7 +77,7 @@ impl Panel {
             color: light,
         });
         items.push(text(sx, 66.0, 21.0, false, MUTED, &status));
-        if s.host.is_some() {
+        if change {
             items.push(button(
                 rect(w - 98.0 - 170.0, 32.0, 170.0, 48.0),
                 l.t("headset-change-pc"),
@@ -106,9 +109,15 @@ impl Panel {
             in_column(&mut items[at..], lx, whole);
             return;
         }
+        // Another version: which side to update, and under it the PCs found so far,
+        // as with no PC yet (another one can be picked meanwhile).
         if let Some((pc_newer, pc_app)) = &s.update {
-            build_update(l, items, lx, whole, *pc_newer, pc_app, s.update_from);
+            let y = build_update(l, items, lx, whole, *pc_newer, pc_app, s.update_from);
             in_column(&mut items[at..], lx, whole);
+            let below = items.len();
+            // As many PCs as fit under the page's texts, with a blocked one's lines.
+            self.build_connection(s, items, (lx, lw), y, 3);
+            in_column(&mut items[below..], lx, lw);
             return;
         }
         if s.intro && s.host.is_some() {
@@ -121,7 +130,7 @@ impl Panel {
             build_welcome(l, items, lx, lw, 150.0);
             in_column(&mut items[at..], lx, lw);
             let right = items.len();
-            self.build_connection(s, items, rx, rw, 150.0);
+            self.build_connection(s, items, (rx, rw), 150.0, 5);
             in_column(&mut items[right..], rx, rw);
             return;
         }

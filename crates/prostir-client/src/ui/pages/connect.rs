@@ -119,14 +119,14 @@ impl Panel {
         y + 62.0
     }
 
-    /// PCs found on the network and a keypad for typing an address.
+    /// PCs found on the network (`most` of them) and a keypad for typing an address.
     pub(super) fn build_connection(
         &self,
         s: &UiState,
         items: &mut Vec<Item>,
-        lx: f32,
-        lw: f32,
+        (lx, lw): (f32, f32),
         mut y: f32,
+        most: usize,
     ) -> f32 {
         let l = &s.texts;
         y += 18.0;
@@ -229,7 +229,7 @@ impl Panel {
                 l.t("headset-connect-found"),
             ));
             y += 30.0;
-            for (i, (name, addr)) in s.found.iter().enumerate().take(5) {
+            for (i, (name, addr)) in s.found.iter().enumerate().take(most) {
                 let label = format!("{name}   {addr}");
                 items.push(button(
                     rect(lx, y, lw, 52.0),
@@ -334,7 +334,7 @@ pub(super) fn build_pair_offer(
 }
 
 /// The headset and the PC cannot talk: which one to update, and where (`headset`:
-/// where this build of the headset app is updated).
+/// where this build of the headset app is updated). Where the page goes on.
 pub(super) fn build_update(
     l: &Texts,
     items: &mut Vec<Item>,
@@ -343,7 +343,7 @@ pub(super) fn build_update(
     pc_newer: bool,
     pc_app: &str,
     headset: UpdateHint,
-) {
+) -> f32 {
     let ours = prostir_proto::app_version(env!("CARGO_PKG_VERSION"));
     let mut y = 180.0;
     let title = if pc_newer {
@@ -385,6 +385,7 @@ pub(super) fn build_update(
         MUTED,
         l.t("headset-update-connects-by-itself"),
     ));
+    y + 10.0
 }
 
 /// Prostir's site: the PC part, and which desktops it runs on (kept there, so a new
