@@ -70,7 +70,10 @@ pub fn get(element: &Element, attribute: &str) -> Result<CFRetained<CFType>, i32
     // is ours to release.
     let err = unsafe { AXUIElementCopyAttributeValue(element, &name, &raw mut value) };
     match NonNull::new(value) {
-        Some(v) if err == 0 => Ok(unsafe { CFRetained::from_raw(v) }),
+        Some(v) if err == 0 => {
+            // SAFETY: not null, from a "Copy" function that succeeded: ours to release.
+            Ok(unsafe { CFRetained::from_raw(v) })
+        }
         _ => Err(if err == 0 { -25212 } else { err }),
     }
 }
@@ -86,12 +89,14 @@ pub fn set(element: &Element, attribute: &str, value: &CFType) -> Result<(), i32
 pub fn point_value(p: CGPoint) -> Option<CFRetained<CFType>> {
     // SAFETY: a CGPoint for the point type; a "Create" function.
     let raw = unsafe { AXValueCreate(VALUE_POINT, ptr::from_ref(&p).cast()) };
+    // SAFETY: not null, from a "Create" function: ours to release.
     NonNull::new(raw).map(|p| unsafe { CFRetained::from_raw(p) })
 }
 
 pub fn size_value(s: CGSize) -> Option<CFRetained<CFType>> {
     // SAFETY: a CGSize for the size type; a "Create" function.
     let raw = unsafe { AXValueCreate(VALUE_SIZE, ptr::from_ref(&s).cast()) };
+    // SAFETY: not null, from a "Create" function: ours to release.
     NonNull::new(raw).map(|p| unsafe { CFRetained::from_raw(p) })
 }
 

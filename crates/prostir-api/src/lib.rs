@@ -14,6 +14,9 @@
 //! request it cannot read is refused (`Unsupported` for a kind it does not know,
 //! `BadArgument` otherwise) rather than guessed at.
 
+// Types and their (de)serialisation: no unsafe code at all.
+#![forbid(unsafe_code)]
+
 use serde::{Deserialize, Serialize};
 
 /// Reads an enum of names leniently: a name this build does not know, or a value

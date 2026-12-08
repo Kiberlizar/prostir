@@ -49,6 +49,7 @@ fn pick(apps: &NSArray<SCRunningApplication>) -> Option<(Retained<SCRunningAppli
         // SAFETY: a plain getter.
         if let Some(app) = others
             .iter()
+            // SAFETY: a plain getter.
             .find(|a| unsafe { a.bundleIdentifier() }.to_string() == *id)
         {
             return Some((app.clone(), true));

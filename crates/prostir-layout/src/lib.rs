@@ -37,6 +37,9 @@
 //! Every function is generic over the key that names a monitor (`K: Copy + Ord`), so
 //! the numbers each side uses can change without changing the rules.
 
+// Pure maths on vectors: no unsafe code at all.
+#![forbid(unsafe_code)]
+
 pub mod circle;
 pub mod desk;
 pub mod m;
