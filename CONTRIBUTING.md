@@ -6,7 +6,8 @@ Plasma and Hyprland today; GNOME, Sway and Windows are being added on the `dev/0
 branch), encodes each one as its own video stream and sends the streams over an
 encrypted connection to an app on the headset, which shows each stream as a layer of
 the headset's compositor. The [README](README.md) says what it does for users. This
-file is for people who change the code.
+file is for people who change the code; [ARCHITECTURE.md](ARCHITECTURE.md) says how the
+code is built and how to add to it the right way.
 
 ## The one rule: understand your change
 
@@ -248,6 +249,50 @@ the rules under [Texts](#texts-and-translations), and `neutrality.rs` and
 
 ## Code rules
 
+The owner insists on the first five rules below for every line that is written or
+changed. Existing code does not meet them everywhere yet; [where it stands](#where-the-code-is-now)
+is at the end of this section.
+
+- **Correct architecture first.** Read [ARCHITECTURE.md](ARCHITECTURE.md) and fit the
+  change into it: one owner for each piece of state, events to that owner rather than
+  state shared and changed from several threads, pure rules that take the time as a
+  parameter, input and output at the edges, capabilities as data, failures as explicit
+  states that the person is told about. A change that does not fit is a question for
+  the design note, not something to work around.
+- **No `unwrap()` or `expect()` outside tests.** Handle the error or return it: `?`,
+  `anyhow::Context`, an `errors::UserError` when the person must hear of it, a failure
+  state. The one exception is an invariant the code itself proves, written as an
+  `expect` with its lint silenced and the invariant as the reason:
+  ```rust
+  #[expect(clippy::expect_used, reason = "the list was checked non-empty just above")]
+  let first = list.first().expect("checked non-empty just above");
+  ```
+  `unwrap()` is never the answer, not even for an invariant. Tests may unwrap and expect.
+- **A poisoned mutex is recovered, not passed on.** No `lock().unwrap()`. The headset
+  app already does what the whole project should: one small helper per crate (see
+  `net/mod.rs`, `persist/disk.rs`, `platform/video/decoder.rs` in `prostir-client`),
+  ```rust
+  fn lock<T>(m: &Mutex<T>) -> MutexGuard<'_, T> {
+      m.lock().unwrap_or_else(PoisonError::into_inner)
+  }
+  ```
+  with every locked section short and written so that a panic inside it leaves the
+  data valid (whole values assigned, no invariant half updated). A panic is then the
+  failure of the thread that panicked, which its owner handles (the PC's `input` thread
+  catches a panicking pass, lets go of every key and goes on), instead of a panic in
+  every thread that shares the lock. Where a panic could leave the data inconsistent,
+  the section is restructured.
+- **Clones.** Zero `clone()` on hot paths: per frame, per packet, per input event, per
+  encoded frame. Outside hot paths a clone is acceptable when it is cheap or rare (a
+  setting read at startup, something done once in a while), but the default is still
+  to borrow or move, and each clone of data that is not trivial is obviously justified
+  (with a comment when it is not obvious). A clone of a reference-counted pointer is
+  written `Arc::clone(&x)` or `Rc::clone(&x)`, so that it reads as a count and not as a
+  copy of the data.
+- **No allocation in per-frame paths, on either side.** The headset's rule and its test
+  are below ("A frame of the headset allocates nothing"). On the PC, code that runs for
+  every frame, packet, sound slice or input event makes no new `Vec`, `String` or `Box`
+  and calls no `format!`: see "Hot paths reuse buffers" below.
 - **fmt and clippy.** `cargo fmt` with its defaults, and clippy with `-D warnings`. The
   lints are chosen in the workspace `Cargo.toml` (each crate takes them with
   `[lints] workspace = true`), with a comment on what is left out and why. Read it before
@@ -298,6 +343,34 @@ the rules under [Texts](#texts-and-translations), and `neutrality.rs` and
   worktrees can silently run code that did not change. The build is heavy (GStreamer,
   the window's graphics libraries, the encryption): do not start several full builds at
   once on a small machine.
+
+### Where the code is now
+
+Measured on 2026-12-08 with clippy over the workspace's code without its tests (library
+and program targets, built for Linux on x86-64, so the headset's Android-only modules
+are not counted):
+
+| Crate | `unwrap_used` | `expect_used` | `clone_on_ref_ptr` | `redundant_clone` |
+|---|---:|---:|---:|---:|
+| `prostir` | 299 | 21 | 120 | 0 |
+| `prostir-window` | 40 | 5 | 7 | 0 |
+| `prostir-testkit` | 36 | 7 | 8 | 0 |
+| `prostir-client` | 16 | 10 | 21 | 0 |
+| `prostir-proto` | 7 | 7 | 5 | 0 |
+| `prostir-layout` | 0 | 7 | 0 | 0 |
+| `prostir-api` | 0 | 3 | 0 | 0 |
+| `prostir-lang`, `prostir-mac-probe` | 0 | 0 | 0 | 0 |
+
+Most of the `unwrap_used` findings (about 350 of 398) are `lock().unwrap()`. The code is
+being cleaned up crate by crate, each crate in a branch of its own that changes no
+behaviour. Once a crate is clean, its root gets `#![warn(clippy::unwrap_used,
+clippy::expect_used, clippy::clone_on_ref_ptr)]` (`clippy::redundant_clone` is already
+on for the whole workspace), with `allow-unwrap-in-tests = true` and
+`allow-expect-in-tests = true` in a new `clippy.toml` at the root and in
+`crates/prostir-client/clippy.toml` (clippy reads only the nearest one), and CI's
+`-D warnings` holds it there. When every crate is clean, the lints move to
+`[workspace.lints.clippy]` in `Cargo.toml`. Until then, add no new findings in the code
+you touch, and keep a cleanup out of an unrelated pull request.
 
 ## Texts and translations
 
