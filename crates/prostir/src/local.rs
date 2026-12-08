@@ -230,6 +230,34 @@ impl Shots {
     }
 }
 
+/// What a screenshot of the local API is answered once the desktop's worker took it:
+/// where it was saved. When it must stay clear of a pairing code and one is good now
+/// (`code_alive`, which may have come while the desktop took the picture), the picture
+/// may show it: it is deleted and the answer is the refusal.
+fn shot_result(
+    result: &anyhow::Result<DisplayId>,
+    answer: &crate::displays::JobAnswer,
+    no_pairing_code: bool,
+    code_alive: bool,
+) -> CtlReply {
+    match (result, answer) {
+        (Err(e), _) => failed(e),
+        (Ok(_), crate::displays::JobAnswer::Saved { path, .. })
+            if no_pairing_code && code_alive =>
+        {
+            if let Err(e) = std::fs::remove_file(path) {
+                warn!("cannot remove the screenshot {}: {e}", path.display());
+            }
+            code_in_the_way()
+        }
+        (Ok(_), crate::displays::JobAnswer::Saved { path, whole }) => CtlReply::Saved {
+            path: path.to_string_lossy().into_owned(),
+            whole: *whole,
+        },
+        (Ok(_), _) => done(),
+    }
+}
+
 /// What a screenshot that must stay clear of a pairing code is told while one is good.
 fn code_in_the_way() -> CtlReply {
     CtlReply::failed(
@@ -498,23 +526,7 @@ impl Brain {
         let Some((reply, no_pairing_code)) = self.shots.take(generation, job) else {
             return false;
         };
-        let result = match (result, answer) {
-            (Err(e), _) => failed(e),
-            // A code came while the desktop took the picture, which may show it.
-            (Ok(_), crate::displays::JobAnswer::Saved { path, .. })
-                if no_pairing_code && pairing::code_alive() =>
-            {
-                if let Err(e) = std::fs::remove_file(path) {
-                    warn!("cannot remove the screenshot {}: {e}", path.display());
-                }
-                code_in_the_way()
-            }
-            (Ok(_), crate::displays::JobAnswer::Saved { path, whole }) => CtlReply::Saved {
-                path: path.to_string_lossy().into_owned(),
-                whole: *whole,
-            },
-            (Ok(_), _) => done(),
-        };
+        let result = shot_result(result, answer, no_pairing_code, pairing::code_alive());
         self.answer(reply, result);
         true
     }
@@ -1631,6 +1643,73 @@ mod tests {
         assert!(clear, "asked to stay clear of a pairing code");
         assert_eq!(shots.over(now, true).len(), 0);
         assert_eq!(shots.due(), None);
+    }
+
+    /// A picture taken while a pairing code is good, or once one came meanwhile, is not
+    /// given to a request that asked to stay clear of it: the file is deleted and the
+    /// answer is `NotAllowed`. Any other picture is kept and told, a failure stays one.
+    #[test]
+    fn a_picture_taken_with_a_pairing_code_good_is_deleted() {
+        let dir = std::env::temp_dir().join(format!("prostir-shot-{}", std::process::id()));
+        std::fs::create_dir_all(&dir).unwrap();
+        let picture = |name: &str| {
+            let path = dir.join(name);
+            std::fs::write(&path, b"\x89PNG\r\n\x1a\n").unwrap();
+            path
+        };
+        let saved = |path: &std::path::Path| crate::displays::JobAnswer::Saved {
+            path: path.to_owned(),
+            whole: true,
+        };
+        let ok: anyhow::Result<DisplayId> = Ok(DisplayId(103));
+        let told = |path: &std::path::Path| CtlReply::Saved {
+            path: path.to_string_lossy().into_owned(),
+            whole: true,
+        };
+
+        // The request's flag goes with its shot, from the push to the answer.
+        let (tx, _rx) = std::sync::mpsc::channel();
+        let mut shots = Shots::default();
+        let until = Instant::now() + std::time::Duration::from_secs(20);
+        shots.push(
+            1,
+            JobId(1),
+            Reply::new(move |_| tx.send(()).unwrap()),
+            until,
+            true,
+        );
+        let (_, no_pairing_code) = shots.take(1, JobId(1)).unwrap();
+        assert!(no_pairing_code);
+
+        // A code that came while the desktop took it.
+        let late = picture("late.png");
+        let reply = shot_result(&ok, &saved(&late), no_pairing_code, true);
+        let CtlReply::Failed(f) = reply else {
+            panic!("the picture was given: {reply:?}");
+        };
+        assert_eq!(f.error, ApiError::NotAllowed);
+        assert!(!late.exists(), "deleted");
+
+        // No code good: kept, and told.
+        let kept = picture("kept.png");
+        assert_eq!(
+            shot_result(&ok, &saved(&kept), no_pairing_code, false),
+            told(&kept)
+        );
+        assert!(kept.exists());
+        // Not asked to stay clear (`ctl`): kept even while a code is good.
+        let mine = picture("mine.png");
+        assert_eq!(shot_result(&ok, &saved(&mine), false, true), told(&mine));
+        assert!(mine.exists());
+        // A failure of the desktop stays one, and nothing is deleted for it.
+        let failure: anyhow::Result<DisplayId> = Err(anyhow::anyhow!("no picture"));
+        let other = picture("other.png");
+        assert!(matches!(
+            shot_result(&failure, &saved(&other), no_pairing_code, true),
+            CtlReply::Failed(f) if f.error != ApiError::NotAllowed
+        ));
+        assert!(other.exists());
+        let _ = std::fs::remove_dir_all(&dir);
     }
 
     /// A request's lengths and angles in the units of the protocol: rounded, never 0
