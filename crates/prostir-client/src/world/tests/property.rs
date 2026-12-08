@@ -1578,10 +1578,7 @@ fn the_pcs_displays_move_as_one_group() {
 
 /// Everything that changes the arrangement, in any order. No cuts any more on these
 /// desks (step 8.5: "Line up" on the cone, and no seam closed through the row before).
-/// Not yet: on two of the 300, a monitor added next to the PC's own displays is seen
-/// behind one of them (14 % and 34 %), apart from it in the room.
 #[test]
-#[ignore = "known: a monitor added next to the PC's displays is seen behind one of them"]
 fn no_arrangement_step_cuts_one_display_into_another() {
     holds_through(
         &[
