@@ -8,6 +8,7 @@
 - SideQuest не використовується.
 - Steam не використовується: шоломи до ПК і Steam Frame отримують програму з сайту.
 - Google Play поки ні: APK з GitHub і сайту. Play стане потрібним разом із програмою для телефона.
+- Apple App Store і Microsoft Store не використовуються (App Store через умови щодо GPL, Microsoft Store не в 0.2.0), тож їхнє завантаження з CI не звіряється, доки до них не дійде.
 - Відкрите тестування Android-шоломів: GitHub Releases з інструкцією встановлення на кожен шолом, звіти в Discussions з шаблоном (шолом, система, що працює); у 0.2.0 інші Android-шоломи «експериментально».
 - Android XR закладено в маніфест одразу (`android.software.xr.api.openxr`, режим кімнати через `xrEnumerateEnvironmentBlendModes`).
 
@@ -49,7 +50,5 @@
 - Режим кімнати на будь-якому шоломі: `xrEnumerateEnvironmentBlendModes` → ADDITIVE (оптичне скло, фон чорний) → `ALPHA_BLEND` (альфа 0, на Android XR чекати камеру) → `XR_FB_passthrough` (OPAQUE, шар під проєкцією) → `XR_HTC_passthrough` → нейтральний фон.
 
 ## Відкрито
-- Звірити на офіційних сторінках: завантаження з CI для Apple і Microsoft Store; режими змішування на Pico і Galaxy XR.
-- Чи працює Pico Lab; умови угоди Pico щодо GPL; чинність гайду VIVEPORT.
-- Вплив перевірки розробників Google на sideload на XR і Pico OS 6.
-- Steam Frame: рантайм OpenXR і його розширення, як ставити програми не зі Steam, декодер на Linux ARM; перевірити Quest-APK через Lepton.
+- Pico Lab, умови угоди Pico щодо GPL, гайд VIVEPORT, режими змішування на Pico і Galaxy XR, вплив перевірки розробників Google на sideload на XR і Pico OS 6. Відкрито, потрібне залізо: #298.
+- Steam Frame: рантайм OpenXR і його розширення, програми не зі Steam, декодер на Linux ARM, Quest-APK через Lepton. Відкрито, потрібне залізо: #303.

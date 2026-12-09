@@ -1,6 +1,6 @@
 # Стільниці Linux
 
-Стан: KDE Plasma, Hyprland, Sway і GNOME працюють у `dev/0.2.0`; Wayfire і labwc у 0.2.0, задум ще не написано; niri, X11, mangowm після 0.2.0; river і dwl не підтримуються.
+Стан: KDE Plasma, Hyprland, Sway і GNOME працюють у `dev/0.2.0`; Wayfire і labwc у 0.2.0, одна коротка нотатка задуму на обидва ще не написана (#197, #198); niri, X11, mangowm після 0.2.0; river і dwl не підтримуються.
 
 ## Рішено
 
@@ -11,6 +11,7 @@
 - Вибір стільниці (`linux/desktop.rs`): Hyprland (якщо сокет відповідає), Sway (`SWAYSOCK` і відповідь `GET_VERSION`), GNOME (на шині сеансу зайняті імена `org.gnome.Mutter.ScreenCast` і `.DisplayConfig`), KDE останнім (деякі сеанси Sway ставлять `XDG_CURRENT_DESKTOP=KDE`). `XDG_CURRENT_DESKTOP` лише для журналу.
 - Непідтримувана стільниця отримує чесне повідомлення, а не спробу як KDE (`packaging.md`, «Перевірка середовища на старті»).
 - Сторінка документації «Робочі столи»: що підтримано, що ні й чому, чого бракує в стільниці.
+- Екран ПК без EDID (вкладений Sway `WL-1`, проектори) стоїть у шоломі неправильно; виправляється в `size-world`: екран, що не торкається інших, стає окремо за своїм розміром (#70).
 
 ### Таблиця підтримки
 | Стільниця | Стан | Створення монітора | Розстановка | Захоплення | Курсор шаром | Введення | Вікна й фокус | Мінімум |
@@ -21,10 +22,10 @@
 | GNOME | працює | D-Bus Mutter `ScreenCast.RecordVirtual` | `DisplayConfig.ApplyMonitorsConfig` (метод 1) | PipeWire (той самий споживач, що KDE) | так (`RecordMonitor`, `cursor-mode` 2) | libei через `RemoteDesktop.ConnectToEIS`, без діалогу | ні (потрібне розширення Shell) | Mutter 46+ (Ubuntu 24.04), лише Wayland |
 | Wayfire | у 0.2.0 | IPC `wayfire/create-headless-output` (0.9.0+) | `wlr-output-management` | `ext-image-copy-capture` (0.11.0+) чи `wlr-screencopy` | як Sway | wlroots | не досліджено | 0.9.0 |
 | labwc | у 0.2.0 | дія `VirtualOutputAdd/Remove` (0.7.0+) через прив'язку клавіші | `wlr-output-management` | `ext-image-copy-capture` (0.9.0+) чи `wlr-screencopy` | як Sway | wlroots | не досліджено | 0.7.0 |
-| niri | після злиття niri-wm/niri#3800 | IPC з PR #3800 | IPC з PR | `ext-image-copy-capture` | | | | звичайний niri: чесне повідомлення з посиланням |
+| niri | після злиття niri-wm/niri#3800 і після Wayfire та labwc (#295) | IPC з PR #3800 | IPC з PR | `ext-image-copy-capture` | | | | звичайний niri: чесне повідомлення з посиланням |
 | X11 (i3, bspwm, XFCE, Cinnamon…) | після 0.2.0, одним модулем | xrandr; де драйвер не вміє, модуль ядра evdi | xrandr | через процесор | | | | |
 | mangowm | кандидат | `mmsg -d create_virtual_output` | | | | | | |
-| river, dwl, COSMIC, driftwm | не вміють створювати виходи | `../research/upstream.md` | | | | | | |
+| river, dwl, COSMIC, driftwm | не вміють створювати виходи | | | | | | | |
 
 ### KDE Plasma
 - KWin до 6.7 включно дає `zkde_screencast_unstable_v1` лише програмі, чий ярлик `.desktop` у кеші ksycoca має перший токен `Exec`, рівний шляху процесу (`/proc/<pid>/exe`), і рядок `X-KDE-Wayland-Interfaces=zkde_screencast_unstable_v1`. З 6.8 цієї перевірки нема, обмежено лише Flatpak, Snap і security-context.
@@ -61,11 +62,13 @@
 - Вікон, фокуса, активного монітора, положення миші без розширення GNOME Shell нема (`Introspect` і `Screenshot` відкриті лише порталу). Знімок береться з власного потоку монітора.
 - Mutter 46 закриває кожну сесію `RecordMonitor` на кожен `ApplyMonitorsConfig`: Prostir записує фізичний екран знову.
 - Портал ScreenCast для моніторів не використовується (питає людину, розміру VIRTUAL не задає).
+- GNOME 46: нерухомий екран без першого кадру (кадр без буфера Mutter відкидається без повтору) описано в README у «Відомих проблемах», на сайті разом із рештою документації (#89).
+- Розширення GNOME Shell (вікна, фокус, положення миші) після 0.2.0; режим `modes` Mutter 50 і `PipeWireStreamAddedV2` лишаються точками розширення (#284).
 
 ### Wayfire і labwc
 - Спільний бекенд wlroots (`wlr-output-management`, захоплення, віртуальні миша й клавіатура, `wlroots/heads.rs`); своє лише створення монітора. Змін у самих проєктах не потрібно.
 - Wayfire: запит `{"method": "wayfire/create-headless-output", "data": {"width", "height"}}` у сокет `$WAYFIRE_SOCKET`, відповідь з іменем `HEADLESS-N`; частоти в запиті нема, далі режим `WxH@Hz` через `wlr-output-management`. Плагіни `ipc` і `ipc-rules` не типові: підказка, як увімкнути.
-- labwc: IPC нема й не буде. Prostir пропонує прив'язку в `rc.xml` на рідкісну клавішу (`XF86Launch5` для `VirtualOutputAdd output_name="Prostir-1"` тощо) і натискає її віртуальною клавіатурою; прив'язки шукаються за символом, не кодом. Шлях крихкий. Важливо для Raspberry Pi OS, де labwc типова стільниця.
+- labwc: IPC нема й не буде. Prostir пропонує прив'язку в `rc.xml` на рідкісну клавішу (`XF86Launch5` для `VirtualOutputAdd output_name="Prostir-1"` тощо) і натискає її віртуальною клавіатурою; прив'язки шукаються за символом, не кодом. Шлях крихкий, тож labwc має позначку «експериментально» і спершу перевіряється руками на двох версіях (0.20.3 і 0.9.x). Важливо для Raspberry Pi OS, де labwc типова стільниця.
 
 ### Як перевіряється
 - Контейнери podman (`tests/env-matrix/`, безголовий композитор, `prostir-probe`, x264): KWin 6.7.6 (Fedora 43) і 6.8.3 (Arch); Sway 1.10.1 (Debian 13), 1.11 (Fedora 43), 1.12 (Arch); Mutter 46, 48, 49.8, 51. KWin 6 потребує вузла DRM (`ENVMATRIX_RENDER_NODE=1`), програмного GL досить.
@@ -74,11 +77,8 @@
 - Найстаріша система для збірки: Ubuntu 24.04 (GStreamer 1.24); Debian 12 не збирається (GStreamer 1.22).
 
 ## Відкрито
-- Wayfire і labwc: нотатка задуму; labwc спершу перевірити руками на 0.20.3 і 0.9.x.
-- niri: IPC у PR #3800 ще може змінитися.
-- GNOME: чи падає Mutter 50 і 51, коли людина вимикає монітор Prostir у Налаштуваннях (49.8 падає); DMA-BUF і NVIDIA на справжній відеокарті; чи значок у панелі один на всі сеанси; фізичний режим розстановки на Mutter до 50 без дробового масштабу; формат картинки курсора Mutter.
-- GNOME 46: нерухомий екран без першого кадру (кадр без буфера Mutter відкидається без повтору); описати в README чи на сайті.
-- Розширення GNOME Shell (вікна, фокус, положення миші) після 0.2.0; режим `modes` Mutter 50 і `PipeWireStreamAddedV2` як точки розширення.
-- Sway: версія в Ubuntu 24.04; чи є `SWAYSOCK` у `50-systemd-user.conf`; kanshi із зайвим виходом; чи забирає новий вихід фокус клавіатури; «де миша» із сесій курсора.
-- Екран ПК без EDID (вкладений Sway `WL-1`, проектори) стоїть у шоломі неправильно (`../bugs.md`).
-- KDE Plasma 5.27 і 6.0-6.4 на живій сесії не перевірені; мінімальна версія Plasma в README.
+- KDE Plasma 5.27 і 6.0-6.4 на живій сесії; мінімальна версія Plasma в README. Відкрито, вирішить замір: #200.
+- GNOME: чи падає Mutter 50 і 51, коли людина вимикає монітор Prostir у Налаштуваннях (49.8 падає); чи значок у панелі один на всі сеанси. Відкрито, вирішить замір: #201.
+- GNOME: DMA-BUF на NVIDIA. Відкрито, потрібне залізо: #201.
+- GNOME: фізичний режим розстановки на Mutter до 50 без дробового масштабу; формат картинки курсора Mutter. Відкрито, вирішить замір: #282.
+- Sway: версія в Ubuntu 24.04, `SWAYSOCK` у `50-systemd-user.conf`, kanshi із зайвим виходом, фокус клавіатури на новому виході, «де миша» із сесій курсора. Відкрито, вирішить замір: #202.
