@@ -208,13 +208,15 @@ fn only_the_current_attempt_ends() {
     assert_eq!(said(&third), "none yet", "the turn is still taken");
 }
 
-/// A ticket dropped without its end (an error, a panic on the connection's thread)
-/// ends its attempt as failed: counted, and the turn is free.
+/// A ticket its connection holds, dropped without its end (an error, a panic on the
+/// connection's thread), ends its attempt as failed: counted, and the turn is free.
 #[test]
 fn a_dropped_ticket_ends_its_attempt_as_failed() {
     let (mut desk, ends) = desk();
     let now = Instant::now();
-    drop(ticket(&ask(&mut desk, asking(false), now)));
+    let mut held = ticket(&ask(&mut desk, asking(false), now));
+    held.hold();
+    drop(held);
     let Ok(Event::PairEnded {
         ticket,
         outcome: Outcome::Failed,
@@ -228,20 +230,40 @@ fn a_dropped_ticket_ends_its_attempt_as_failed() {
     assert_eq!(said(&ask(&mut desk, asking(false), now)), "go");
 }
 
-/// A connection that stopped waiting for its answer holds nothing: the answer is not
-/// waited for (the desk never blocks the loop), and the ticket in it ends its attempt.
+/// A connection that stopped waiting for its answer (the control loop answered too
+/// late) holds nothing and is not counted against its headset: the answer is not
+/// waited for (the desk never blocks the loop), the turn is free at once, and the code
+/// made for it, never announced, is announced by the next attempt.
 #[test]
-fn a_turn_nobody_waits_for_is_let_go() {
+fn a_turn_nobody_waits_for_is_no_attempt() {
     let (mut desk, ends) = desk();
     let now = Instant::now();
-    // It stopped before the answer came, or after.
+    // It stopped before the answer came.
     let (reply, answer) = mpsc::sync_channel(1);
     drop(answer);
     desk.ask(asking(false), reply, now);
-    let _ = take_end(&mut desk, &ends, now);
+    assert!(ends.try_recv().is_err(), "ended at once, nothing to send");
+    assert!(!desk.busy());
+    assert_eq!(desk.limiter.failures, 0, "not counted");
+    assert_eq!(desk.code_shown(), None);
+    let next = ticket(&ask(&mut desk, asking(false), now));
+    assert!(
+        matches!(next.code(), Code::Shown { new: true, .. }),
+        "announced"
+    );
+    end(&mut desk, &ends, next, Outcome::WrongCode, now);
+    // It stopped as the answer came: the ticket, never held, is dropped with it.
     drop(ask(&mut desk, asking(false), now));
-    let _ = take_end(&mut desk, &ends, now);
-    assert_eq!(said(&ask(&mut desk, asking(false), now)), "go");
+    let Ok(Event::PairEnded {
+        ticket,
+        outcome: Outcome::NotAttempted,
+    }) = ends.try_recv()
+    else {
+        panic!("no end, or one counted")
+    };
+    let _ = desk.ended(ticket, &Outcome::NotAttempted, now);
+    assert_eq!(desk.limiter.failures, 1, "only the wrong code counts");
+    assert!(!desk.busy());
 }
 
 /// The settings window on the bus: a code a headset shows is typed there. It goes to

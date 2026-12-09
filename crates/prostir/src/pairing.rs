@@ -246,7 +246,10 @@ fn accept_within(
                     typed_to,
                 };
                 let ticket = match ask_the_loop(events, |reply| Event::PairTurn { ask, reply }) {
-                    Some(Turn::Go(ticket)) => ticket,
+                    Some(Turn::Go(mut ticket)) => {
+                        ticket.hold();
+                        ticket
+                    }
                     Some(Turn::Paused(wait)) => {
                         let minutes = wait.as_secs().div_ceil(60);
                         refuse(

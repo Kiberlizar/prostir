@@ -13,7 +13,7 @@
 //! either: every answer goes out with `try_send` to a channel with room for it.
 
 use std::collections::VecDeque;
-use std::sync::mpsc::{Sender, SyncSender};
+use std::sync::mpsc::{Sender, SyncSender, TrySendError};
 use std::time::{Duration, Instant};
 
 use prostir_proto::secure;
@@ -92,15 +92,24 @@ pub enum Outcome {
 }
 
 /// A connection's turn to pair. It ends the attempt with [`Ticket::end`]; dropped
-/// without that, it ends it as [`Outcome::Failed`].
+/// without that, it ends it as [`Outcome::Failed`] once its connection holds it
+/// ([`Ticket::hold`]), and as [`Outcome::NotAttempted`] before: a turn that never
+/// reached its connection (it stopped waiting for the control loop) is no attempt.
 pub struct Ticket {
     number: u64,
     code: Code,
     events: EventSink,
     ended: bool,
+    held: bool,
 }
 
 impl Ticket {
+    /// The connection holds its turn now: dropped from here on, the ticket ends the
+    /// attempt as failed.
+    pub fn hold(&mut self) {
+        self.held = true;
+    }
+
     /// Where this attempt's code comes from.
     pub fn code(&self) -> &Code {
         &self.code
@@ -120,9 +129,14 @@ impl Ticket {
 impl Drop for Ticket {
     fn drop(&mut self) {
         if !self.ended {
+            let outcome = if self.held {
+                Outcome::Failed
+            } else {
+                Outcome::NotAttempted
+            };
             self.events.send(Event::PairEnded {
                 ticket: self.number,
-                outcome: Outcome::Failed,
+                outcome,
             });
         }
     }
@@ -135,6 +149,9 @@ struct Attempt {
     shows: Option<String>,
     /// The headset that waits for its code to be typed in the settings window.
     window: Option<WindowCode>,
+    /// Its connection is to announce the PC's code in a notification (the first
+    /// attempt to show it).
+    announces: bool,
 }
 
 /// A headset waiting for its code to be typed in the settings window.
@@ -143,6 +160,15 @@ struct WindowCode {
     name: String,
     /// Where the code goes; none once one went.
     to: Option<TypedTo>,
+}
+
+/// The code the PC made.
+struct PcCode {
+    code: String,
+    /// When it was made.
+    at: Instant,
+    /// Whether a connection announced it in a notification.
+    announced: bool,
 }
 
 /// A connection waiting for its turn while another attempt has it.
@@ -159,8 +185,8 @@ pub struct PairingDesk {
     current: Option<Attempt>,
     /// In the order they asked.
     queue: VecDeque<Waiting>,
-    /// The code the PC made, and when: one for every attempt within its lifetime.
-    pc_code: Option<(String, Instant)>,
+    /// The code the PC made: one for every attempt within its lifetime.
+    pc_code: Option<PcCode>,
     /// Whether the settings window is on the bus: a code a headset shows is typed
     /// there, not in a dialog.
     window: bool,
@@ -212,9 +238,17 @@ impl PairingDesk {
             return;
         }
         let turn = Turn::Go(self.go(ask, now));
-        // A connection that stopped waiting drops the ticket here, which ends its
-        // attempt (counted, as every attempt that began).
-        let _ = reply.try_send(turn);
+        // A connection that stopped waiting (the loop answered too late) never had
+        // its turn: no attempt, nothing counted against its headset, and the code is
+        // announced to the next.
+        if let Err(
+            TrySendError::Full(Turn::Go(mut ticket))
+            | TrySendError::Disconnected(Turn::Go(mut ticket)),
+        ) = reply.try_send(turn)
+        {
+            ticket.ended = true;
+            let _ = self.ended(ticket.number, &Outcome::NotAttempted, now);
+        }
     }
 
     /// The attempt of `ask` begins at `now`: counted as a wrong code until it succeeds.
@@ -225,20 +259,25 @@ impl PairingDesk {
             ticket: self.tickets,
             shows: None,
             window: None,
+            announces: false,
         };
         let code = if !ask.headset_shows {
-            let (code, new) = match &self.pc_code {
-                Some((code, made)) if now.saturating_duration_since(*made) < CODE_LIFETIME => {
-                    (code.clone(), false)
-                }
-                _ => {
-                    let code = secure::pairing_code();
-                    self.pc_code = Some((code.clone(), now));
-                    (code, true)
-                }
+            let code = match &mut self.pc_code {
+                Some(made) if now.saturating_duration_since(made.at) < CODE_LIFETIME => made,
+                pc_code => pc_code.insert(PcCode {
+                    code: secure::pairing_code(),
+                    at: now,
+                    announced: false,
+                }),
             };
-            attempt.shows = Some(spaced(&code));
-            Code::Shown { code, new }
+            let new = !code.announced;
+            code.announced = true;
+            attempt.announces = new;
+            attempt.shows = Some(spaced(&code.code));
+            Code::Shown {
+                code: code.code.clone(),
+                new,
+            }
         } else if let Some(to) = ask.typed_to.filter(|_| self.window) {
             let name = if ask.name.is_empty() {
                 crate::i18n::t("pc-pairing-headset").to_owned()
@@ -256,6 +295,7 @@ impl PairingDesk {
             code,
             events: self.events.clone(),
             ended: false,
+            held: false,
         }
     }
 
@@ -265,10 +305,9 @@ impl PairingDesk {
     /// one changes nothing.
     #[must_use]
     pub fn ended(&mut self, ticket: u64, outcome: &Outcome, now: Instant) -> bool {
-        if self.current.as_ref().is_none_or(|a| a.ticket != ticket) {
+        let Some(attempt) = self.current.take_if(|a| a.ticket == ticket) else {
             return false;
-        }
-        self.current = None;
+        };
         let tell = match outcome {
             Outcome::Paired { .. } => {
                 self.limiter.succeeded();
@@ -280,6 +319,12 @@ impl PairingDesk {
             Outcome::WrongCode | Outcome::Failed => self.limiter.failed(now),
             Outcome::NotAttempted => {
                 self.limiter.not_attempted();
+                // Its code was not shown to anyone: the next attempt announces it.
+                if attempt.announces
+                    && let Some(code) = &mut self.pc_code
+                {
+                    code.announced = false;
+                }
                 false
             }
         };
@@ -379,7 +424,7 @@ impl PairingDesk {
             || self
                 .pc_code
                 .as_ref()
-                .is_some_and(|(_, made)| now.saturating_duration_since(*made) < CODE_LIFETIME)
+                .is_some_and(|made| now.saturating_duration_since(made.at) < CODE_LIFETIME)
     }
 
     /// A headset of version `app` was turned away at `now`: whether the person at the
