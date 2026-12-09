@@ -267,6 +267,15 @@ impl Drop for TestDir {
     fn drop(&mut self) {
         if std::thread::panicking() {
             eprintln!("kept {} for a look", self.0.display());
+            // CI keeps nothing of it: the end of the PC app's log goes with the failure.
+            if let Ok(log) = std::fs::read_to_string(self.0.join("pc.log")) {
+                let lines: Vec<&str> = log.lines().collect();
+                let from = lines.len().saturating_sub(120);
+                eprintln!("the end of pc.log:");
+                for line in lines.get(from..).unwrap_or_default() {
+                    eprintln!("    {line}");
+                }
+            }
         } else {
             let _ = std::fs::remove_dir_all(&self.0);
         }
