@@ -1383,7 +1383,8 @@ impl PcState {
     }
 
     /// Keeps the part `msg`, checked (see [`PcState::check`]); a message that is not
-    /// one is dropped.
+    /// one is dropped. Every message is named here, so a new one, part or not, cannot
+    /// be left out by mistake.
     fn keep(&mut self, msg: crate::HostMsg) {
         use crate::HostMsg as M;
         match msg {
@@ -1400,7 +1401,28 @@ impl PcState {
             }
             M::Focus { part } => self.focus = Some(part),
             M::SoundFrom { part } => self.sound_from = Some(part),
-            _ => {}
+            M::Welcome { .. }
+            | M::Snapshot { .. }
+            | M::VolumeAsk { .. }
+            | M::Reply { .. }
+            | M::Command { .. }
+            | M::Problem { .. }
+            | M::StreamStart { .. }
+            | M::Frame { .. }
+            | M::StreamEnd { .. }
+            | M::Error { .. }
+            | M::Audio { .. }
+            | M::Incompatible { .. }
+            | M::Notice { .. }
+            | M::FindSecret { .. }
+            | M::PairingRequired
+            | M::PairMsg { .. }
+            | M::Ping { .. }
+            | M::Pong { .. }
+            | M::Goodbye { .. }
+            | M::CursorShape { .. }
+            | M::CursorAt { .. }
+            | M::PairResult { .. } => {}
         }
     }
 
