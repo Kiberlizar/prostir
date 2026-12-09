@@ -1,7 +1,10 @@
 //! A session's threads on the connection: the writer (the outbox to the network,
-//! paced) and the reader (the headset's messages to the control loop).
+//! paced) and the reader (the headset's input to the input thread, the rest to the
+//! control loop, at most [`crate::events::IN_FLIGHT`] waiting there at once).
 
 use super::*;
+use crate::events::Quota;
+use crate::input::route::{Carried, Route};
 
 /// Ends the session once the writer thread stops, however it stops: the outbox takes
 /// nothing more and the connection closes, so the reader and the headset notice at once.
@@ -112,6 +115,10 @@ pub(super) struct Shared {
     pub ups: Arc<ups::Ups>,
     /// The PC's end of the headset microphone.
     pub mic: Arc<crate::displays::MicTap>,
+    /// Where the headset's input goes, as the control loop allows it.
+    pub route: Arc<Route>,
+    /// The session's places in the control loop's queue.
+    pub quota: Arc<Quota>,
 }
 
 /// Tells the control loop that the session's connection ended once the reader thread
@@ -139,8 +146,12 @@ impl Drop for ReportEnd {
 
 /// The reader thread: what is instant is answered here, not in the control loop
 /// (which may wait on a desktop tool for a while), so the round trip is the
-/// network's, and the microphone goes to the PC as it comes; the rest goes to the
-/// control loop as events of session `id`.
+/// network's, the microphone goes to the PC as it comes, and the input to the input
+/// thread through the session's route (see `input::route`); the rest goes to the
+/// control loop as events of session `id`. While the control loop has
+/// [`crate::events::IN_FLIGHT`] of them waiting, the reader waits before it reads more,
+/// so the headset's sending waits on TCP; once the session ended, what it still reads
+/// is dropped.
 pub(super) fn spawn_reader(
     id: SessionId,
     mut receiver: Box<dyn prostir_proto::link::RecordReceiver>,
@@ -154,6 +165,8 @@ pub(super) fn spawn_reader(
         router,
         ups,
         mic,
+        route,
+        quota,
     } = shared;
     std::thread::Builder::new()
         .name("net-reader".into())
@@ -203,7 +216,17 @@ pub(super) fn spawn_reader(
                     ClientMsg::Up { up, seq, at, data } => {
                         ups.piece(up, (seq, at), &data, &mic, &mut mono);
                     }
+                    msg @ (ClientMsg::MouseTo { .. }
+                    | ClientMsg::MouseButton { .. }
+                    | ClientMsg::MouseScroll { .. }
+                    | ClientMsg::Touch { .. }) => {
+                        let carried = route.carry(id, &msg, Instant::now());
+                        if carried == Carried::Wish && !end.events.send(Event::InputWish(id)) {
+                            return;
+                        }
+                    }
                     msg => {
+                        let came = Instant::now();
                         // Which up streams there are counts at once; the control loop
                         // then looks at which session has the microphone.
                         match &msg {
@@ -213,7 +236,12 @@ pub(super) fn spawn_reader(
                             ClientMsg::UpEnd { up } => ups.end(*up),
                             _ => {}
                         }
-                        if !end.events.send(Event::Headset(id, Instant::now(), msg)) {
+                        // Waits while the control loop has too many of the session's
+                        // events; after its end, what comes is read and dropped.
+                        let Some(place) = quota.take() else {
+                            continue;
+                        };
+                        if !end.events.send(Event::Headset(id, came, msg, place)) {
                             return;
                         }
                     }
@@ -228,9 +256,16 @@ mod tests {
     use std::io;
     use std::sync::mpsc::RecvTimeoutError;
 
-    use prostir_proto::link::RecordReceiver;
+    use std::sync::atomic::{AtomicUsize, Ordering};
+
+    use prostir_proto::link::{Class, RecordReceiver, RecordSender};
+    use prostir_proto::packet;
+    use prostir_proto::request::{Asked, Request};
+    use prostir_proto::state::{DisplayId, ReqId};
 
     use super::*;
+    use crate::events::IN_FLIGHT;
+    use crate::input::route::tests::{one_display, route_of, to};
 
     /// A connection whose reading has a bug.
     struct Panics;
@@ -255,15 +290,271 @@ mod tests {
     }
 
     fn read(receiver: Box<dyn RecordReceiver>) -> std::sync::mpsc::Receiver<Event> {
+        reader(receiver, true).events
+    }
+
+    /// A reader of session 7 at work, and what it hands on.
+    struct Reading {
+        /// The control loop's end of the event channel.
+        events: std::sync::mpsc::Receiver<Event>,
+        /// What reached the input thread.
+        input: crate::input::Watched,
+        route: Arc<Route>,
+        quota: Arc<Quota>,
+    }
+
+    /// A reader of `receiver`, its input route with display 1, the headset worn and
+    /// with the input right as `input` says.
+    fn reader(receiver: Box<dyn RecordReceiver>, input: bool) -> Reading {
         let (events, rx) = crate::events::channel();
+        let (to, watched) = crate::input::InputSender::watched();
+        let route = Arc::new(Route::new(to));
+        route.publish(route_of(&one_display(), input, true));
+        let quota = Quota::new();
         let shared = Shared {
             outbox: Arc::new(outbox::Outbox::default()),
             router: Arc::new(Router::new()),
             ups: Arc::new(ups::Ups::new(false, false)),
             mic: Arc::new(crate::displays::MicTap::default()),
+            route: Arc::clone(&route),
+            quota: Arc::clone(&quota),
         };
         spawn_reader(7, receiver, ClientMsg::assembler(), shared, events).unwrap();
-        rx
+        Reading {
+            events: rx,
+            input: watched,
+            route,
+            quota,
+        }
+    }
+
+    /// A connection on which the headset sends what `next` gives, one message a
+    /// record, and then closes it; `read` counts the messages read off it.
+    struct Script {
+        next: Box<dyn FnMut() -> Option<ClientMsg> + Send>,
+        record: Vec<u8>,
+        read: Arc<AtomicUsize>,
+    }
+
+    impl Script {
+        fn new(
+            next: impl FnMut() -> Option<ClientMsg> + Send + 'static,
+        ) -> (Self, Arc<AtomicUsize>) {
+            let read = Arc::new(AtomicUsize::new(0));
+            let script = Self {
+                next: Box::new(next),
+                record: Vec::new(),
+                read: Arc::clone(&read),
+            };
+            (script, read)
+        }
+    }
+
+    impl RecordReceiver for Script {
+        fn recv(&mut self) -> io::Result<&[u8]> {
+            let Some(msg) = (self.next)() else {
+                return Err(io::ErrorKind::UnexpectedEof.into());
+            };
+            self.read.fetch_add(1, Ordering::SeqCst);
+            self.record.clear();
+            let mut into = Into(&mut self.record);
+            packet::send_whole(&mut into, 0, Class::Reliable, msg.encode()?, usize::MAX)?;
+            Ok(&self.record)
+        }
+
+        fn set_idle_limit(&mut self, _: Option<Duration>) {}
+    }
+
+    /// Where `Script` writes a message's one record.
+    struct Into<'a>(&'a mut Vec<u8>);
+
+    impl RecordSender for Into<'_> {
+        fn send(&mut self, _: u8, _: Class, parts: &[&[u8]]) -> io::Result<()> {
+            for p in parts {
+                self.0.extend_from_slice(p);
+            }
+            Ok(())
+        }
+
+        fn finish(&mut self) -> io::Result<()> {
+            Ok(())
+        }
+
+        fn set_pace(&mut self, _: u64) {}
+
+        fn link_info(&mut self) -> Option<prostir_proto::link::LinkInfo> {
+            None
+        }
+    }
+
+    /// A connection on which the test sends the headset's messages as it goes.
+    fn fed() -> (Script, std::sync::mpsc::Sender<ClientMsg>) {
+        let (tx, rx) = std::sync::mpsc::channel();
+        (Script::new(move || rx.recv().ok()).0, tx)
+    }
+
+    /// Request `n` of the headset, which the control loop answers.
+    fn request(n: u32) -> ClientMsg {
+        ClientMsg::Request {
+            req: ReqId(n),
+            asked: Asked::Known(Request::SetPrimary { id: DisplayId(1) }),
+        }
+    }
+
+    const WAIT: Duration = Duration::from_secs(10);
+
+    /// Waits until `read` stays at `n` (the reader waits), at most `WAIT`.
+    fn stays_at(read: &AtomicUsize, n: usize) {
+        let until = Instant::now() + WAIT;
+        while read.load(Ordering::SeqCst) < n && Instant::now() < until {
+            std::thread::sleep(Duration::from_millis(5));
+        }
+        std::thread::sleep(Duration::from_millis(200));
+        assert_eq!(read.load(Ordering::SeqCst), n, "the reader waits there");
+    }
+
+    /// The control loop holds back what it has (it is busy): a move after the
+    /// headset's requests still reaches the input thread at once, past them.
+    #[test]
+    fn a_move_reaches_the_input_thread_while_the_loop_is_busy() {
+        let (script, headset) = fed();
+        let reading = reader(Box::new(script), true);
+        for n in 1..=3 {
+            headset.send(request(n)).unwrap();
+        }
+        headset.send(to(1)).unwrap();
+        assert!(
+            matches!(
+                reading.input.within(WAIT),
+                Some(crate::input::Ev::To { from: 7, .. })
+            ),
+            "the move reached the input thread"
+        );
+        // Only the requests wait for the loop.
+        let waiting: Vec<Event> = reading.events.try_iter().collect();
+        assert_eq!(waiting.len(), 3);
+        assert!(
+            waiting
+                .iter()
+                .all(|e| matches!(e, Event::Headset(7, _, ClientMsg::Request { .. }, _)))
+        );
+    }
+
+    /// Without the right a move goes nowhere, and the control loop hears of it once;
+    /// given, the next move goes; taken away while the headset moves, the very next
+    /// move goes nowhere again.
+    #[test]
+    fn the_input_right_holds_from_the_next_move() {
+        let (script, headset) = fed();
+        let reading = reader(Box::new(script), false);
+        let places = one_display();
+        // A request after the moves: once the loop has it, the moves were read.
+        let read_up_to = |n: u32| {
+            headset.send(request(n)).unwrap();
+            loop {
+                match reading.events.recv_timeout(WAIT) {
+                    Ok(Event::Headset(7, _, ClientMsg::Request { req, .. }, _)) if req.0 == n => {
+                        return;
+                    }
+                    Ok(Event::InputWish(7)) => panic!("a wish not expected here"),
+                    Ok(_) => {}
+                    Err(e) => panic!("{e}"),
+                }
+            }
+        };
+
+        headset.send(to(1)).unwrap();
+        headset.send(to(1)).unwrap();
+        assert!(matches!(
+            reading.events.recv_timeout(WAIT),
+            Ok(Event::InputWish(7))
+        ));
+        read_up_to(1);
+        assert_eq!(reading.input.next(), None, "no move without the right");
+
+        reading.route.publish(route_of(&places, true, true));
+        headset.send(to(1)).unwrap();
+        assert!(matches!(
+            reading.input.within(WAIT),
+            Some(crate::input::Ev::To { .. })
+        ));
+
+        reading.route.publish(route_of(&places, false, true));
+        headset.send(to(1)).unwrap();
+        assert!(matches!(
+            reading.events.recv_timeout(WAIT),
+            Ok(Event::InputWish(7))
+        ));
+        read_up_to(2);
+        assert_eq!(reading.input.next(), None, "the next move went nowhere");
+    }
+
+    /// A headset that sends 100 000 requests the control loop does not answer yet:
+    /// the loop's queue never holds more than the quota of them, the reader waits
+    /// (and with it TCP and the headset), and every one still comes as the loop takes
+    /// them.
+    #[test]
+    fn a_flood_of_requests_stays_within_the_quota() {
+        const MANY: u32 = 100_000;
+        let mut n = 0;
+        let (script, read) = Script::new(move || {
+            n += 1;
+            (n <= MANY).then(|| request(n))
+        });
+        let reading = reader(Box::new(script), true);
+        // The quota's worth waits for the loop, and the reader holds one more.
+        stays_at(&read, IN_FLIGHT + 1);
+        assert_eq!(reading.quota.taken(), IN_FLIGHT);
+
+        let mut taken = 0;
+        loop {
+            match reading.events.recv_timeout(WAIT) {
+                Ok(Event::Headset(7, _, ClientMsg::Request { req, .. }, place)) => {
+                    taken += 1;
+                    assert_eq!(req.0, taken);
+                    let behind = read.load(Ordering::SeqCst) - taken as usize;
+                    assert!(behind <= IN_FLIGHT, "{behind} more read than the loop took");
+                    drop(place);
+                }
+                Ok(Event::SessionEnded(7, e)) => {
+                    assert_eq!(e.kind(), io::ErrorKind::UnexpectedEof);
+                    break;
+                }
+                Ok(_) => panic!("not one of the requests"),
+                Err(e) => panic!("after {taken}: {e}"),
+            }
+        }
+        assert_eq!(taken, MANY);
+    }
+
+    /// The loop takes nothing more of a session that ended, and the session's reader
+    /// waiting at the quota stops waiting: it reads the rest, drops it, and ends.
+    #[test]
+    fn a_session_that_ends_does_not_stay_at_the_quota() {
+        const SENT: u32 = 1000;
+        let mut n = 0;
+        let (script, read) = Script::new(move || {
+            n += 1;
+            (n <= SENT).then(|| request(n))
+        });
+        let reading = reader(Box::new(script), true);
+        stays_at(&read, IN_FLIGHT + 1);
+        reading.quota.close();
+        // What waits is kept, as a busy loop would: only the end frees the reader.
+        let mut kept = Vec::new();
+        loop {
+            match reading.events.recv_timeout(WAIT) {
+                Ok(Event::SessionEnded(7, _)) => break,
+                Ok(event) => kept.push(event),
+                Err(e) => panic!("the reader did not end: {e}"),
+            }
+        }
+        assert_eq!(
+            read.load(Ordering::SeqCst),
+            SENT as usize,
+            "read to the end"
+        );
+        assert_eq!(kept.len(), IN_FLIGHT, "dropped after the end");
     }
 
     #[test]

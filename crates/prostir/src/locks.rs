@@ -9,6 +9,12 @@
 //!    moment: where a screenshot waits for a keyframe (`Router::snapshot`) and where
 //!    the router sends its events (`Router::events`).
 //! 3. [`Level::Outbox`]: one session's queues (`Outbox::state`).
+//! 4. [`Level::Route`]: one session's input route (`input::route::Route`), taken alone
+//!    by the session's reader, which hands an event to the input thread's channel while
+//!    it holds it, and by the control loop to replace the snapshot.
+//! 5. [`Level::Quota`]: one session's places in the control loop's queue
+//!    (`events::Quota`), taken alone by its reader as it waits for a place and by
+//!    whoever drops one of its events (the control loop).
 //!
 //! A thread that holds a lock takes only locks of a lower level (a larger number), and
 //! never two of one level: never two outboxes at once, never the router while it holds
@@ -51,6 +57,10 @@ pub enum Level {
     RouterNote = 2,
     /// A session's outbox.
     Outbox = 3,
+    /// A session's input route.
+    Route = 4,
+    /// A session's places in the control loop's queue.
+    Quota = 5,
 }
 
 /// A mutex taken at its [`Level`] of the order.

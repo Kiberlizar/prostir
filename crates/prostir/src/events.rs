@@ -4,17 +4,24 @@
 //! them. It waits for the next event or its next deadline, whichever comes first, and
 //! without a session it has no deadline: it sleeps until something happens.
 //!
-//! The channel has no bound: events are small, and what is big (frames, sound, the
-//! microphone's slices inside `Headset`) is few per event.
+//! The channel itself has no bound: the PC's own threads send few events, and what is
+//! big (frames, sound, the microphone's slices) never comes here. What a headset sends
+//! does, and a headset could send it as fast as the network carries it, so each
+//! session's reader has a [`Quota`] of events waiting for the control loop: over it,
+//! the reader waits before it reads more, TCP holds the rest back, and the headset
+//! sees the congestion itself. The PC's memory for a session's waiting messages stays
+//! within [`IN_FLIGHT`] of them, however fast the headset sends.
 
 use std::net::SocketAddr;
 use std::sync::mpsc::{self, Receiver, Sender};
-use std::time::Instant;
+use std::sync::{Arc, Condvar};
+use std::time::{Duration, Instant};
 
 use prostir_proto::ClientMsg;
 use prostir_proto::state::Part;
 
 use crate::api::{Reply, Request};
+use crate::locks::{Level, Ordered};
 use crate::pairing;
 use crate::platform::TrayCommand;
 use crate::platform::sound::SoundEvent;
@@ -27,9 +34,14 @@ pub type SessionId = u64;
 pub enum Event {
     /// A connection is set up and trusted, and its headset asked to open a session.
     Accepted(Box<Accepted>),
-    /// A message from the headset of a session, with when it came (`Ping`, `Pong` and
-    /// `FrameShown` are answered in the session's reader and never come here).
-    Headset(SessionId, Instant, ClientMsg),
+    /// A message from the headset of a session, with when it came, holding one of the
+    /// session's places in the queue until it is taken (`Ping`, `Pong`, `FrameShown`,
+    /// the microphone and the input are taken in the session's reader and never come
+    /// here).
+    Headset(SessionId, Instant, ClientMsg, InFlight),
+    /// The headset of a session tried to use the mouse without the input right (said
+    /// once for each snapshot of its input route, see `input::route`).
+    InputWish(SessionId),
     /// The sound system changed: the headset's device moved, or a program began or
     /// stopped recording from the headset microphone.
     Sound(SoundEvent),
@@ -89,29 +101,26 @@ impl Event {
     /// Decided by the kind alone, here: a kind that is not named is taken to change
     /// something, so a new event never goes unpublished by accident. Only these do not:
     ///
-    /// - `MouseTo`, which the headset sends up to once a frame: it moves the pointer
-    ///   through the input thread and changes nothing the pass looks at (where the
-    ///   pointer is, is read from the desktop on the control loop's own clock).
-    /// - `FrameShown`, the headset's note of a frame it showed: the session's reader
-    ///   takes it for the router and it never reaches the loop, so it only costs a pass
-    ///   if a future path sends it here.
+    /// - `MouseTo`, which the headset sends up to once a frame, and `FrameShown`, the
+    ///   headset's note of a frame it showed: the session's reader takes them (for the
+    ///   input thread, see `input::route`, and for the router) and they never reach the
+    ///   loop, so they only cost a pass if a future path sends them here. Where the
+    ///   pointer is, is read from the desktop on the control loop's own clock.
+    /// - `InputWish`: it changes what is published only when the person at the PC is
+    ///   asked now, the first time, which the loop sees from `Brain::ask_input` (see
+    ///   `Brain::handle`).
     ///
-    /// Everything else keeps its pass, also a button, the wheel and a touch: they are
-    /// the rare, deliberate input (a click can focus another window, and a headset
-    /// without the input right asks the person at the PC when it presses), and only
-    /// the stream of pointer positions is the cost worth saving.
-    ///
-    /// A `MouseTo` from a headset without the input right asks the person at the PC
-    /// too, which the tray and the settings window show; the loop sees that from the
-    /// session's answer (see `Brain::handle`).
+    /// Everything else keeps its pass, also a button, the wheel and a touch should one
+    /// come here.
     pub fn may_change_published_state(&self) -> bool {
         !matches!(
             self,
             Event::Headset(
                 _,
                 _,
-                ClientMsg::MouseTo { .. } | ClientMsg::FrameShown { .. }
-            )
+                ClientMsg::MouseTo { .. } | ClientMsg::FrameShown { .. },
+                _
+            ) | Event::InputWish(_)
         )
     }
 }
@@ -140,6 +149,97 @@ impl EventSink {
     }
 }
 
+/// Events of one session's reader that may wait for the control loop at once. Each
+/// message is at most 1 MiB (`ClientMsg::limits`), almost every one a few bytes; the
+/// loop takes what waits every pass, so a headset that is not flooding the PC never
+/// gets near it.
+pub const IN_FLIGHT: usize = 32;
+
+/// How long a reader waiting for a place sleeps before it looks again by itself (a
+/// place freed or the session closing wakes it at once).
+const LOOK_AGAIN: Duration = Duration::from_secs(1);
+
+/// One session's places in the control loop's queue: its reader takes one for each
+/// event it sends ([`Quota::take`], waiting while all [`IN_FLIGHT`] are taken), and the
+/// event gives it back when it is dropped, whoever drops it: the control loop as it
+/// takes it, or the channel as it goes. So the reader never waits for anything but the
+/// control loop taking events, which it does whatever the reader does.
+pub struct Quota {
+    places: Ordered<Places>,
+    /// Rung when a place is freed or the quota closes.
+    ring: Condvar,
+}
+
+/// The places taken, and whether the session ended.
+struct Places {
+    taken: usize,
+    closed: bool,
+}
+
+/// A place in the control loop's queue, taken by one event: given back when dropped.
+pub struct InFlight(Arc<Quota>);
+
+impl Quota {
+    pub fn new() -> Arc<Self> {
+        Arc::new(Self {
+            places: Ordered::new(
+                Level::Quota,
+                Places {
+                    taken: 0,
+                    closed: false,
+                },
+            ),
+            ring: Condvar::new(),
+        })
+    }
+
+    /// A place for one more event, waiting while every place is taken; none once the
+    /// session ended ([`Quota::close`]): its reader then drops what it reads.
+    pub fn take(self: &Arc<Self>) -> Option<InFlight> {
+        let mut places = self.places.lock();
+        loop {
+            if places.closed {
+                return None;
+            }
+            if places.taken < IN_FLIGHT {
+                places.taken += 1;
+                return Some(InFlight(Arc::clone(self)));
+            }
+            places = places.wait_timeout(&self.ring, LOOK_AGAIN);
+        }
+    }
+
+    /// The session ended: a reader waiting for a place stops waiting, and none waits
+    /// again.
+    pub fn close(&self) {
+        self.places.lock().closed = true;
+        self.ring.notify_all();
+    }
+
+    /// The places taken now.
+    #[cfg(test)]
+    pub fn taken(&self) -> usize {
+        self.places.lock().taken
+    }
+}
+
+impl Drop for InFlight {
+    fn drop(&mut self) {
+        let mut places = self.0.places.lock();
+        places.taken = places.taken.saturating_sub(1);
+        drop(places);
+        self.0.ring.notify_all();
+    }
+}
+
+#[cfg(test)]
+impl InFlight {
+    /// A place of a quota of its own, for an event a test makes.
+    pub fn untracked() -> Self {
+        Quota::new().take().expect("a new quota has room")
+    }
+}
+
 /// The channel: the sinks for the threads, and the control loop's end.
 pub fn channel() -> (EventSink, Receiver<Event>) {
     let (tx, rx) = mpsc::channel();
@@ -154,7 +254,7 @@ mod tests {
     use super::*;
 
     fn of_headset(msg: ClientMsg) -> Event {
-        Event::Headset(1, Instant::now(), msg)
+        Event::Headset(1, Instant::now(), msg, InFlight::untracked())
     }
 
     /// The pass is skipped for the pointer's positions and the notes of shown frames
@@ -205,6 +305,7 @@ mod tests {
             let name = format!("{msg:?}");
             assert!(of_headset(msg).may_change_published_state(), "{name}");
         }
+        assert!(!Event::InputWish(1).may_change_published_state());
         for event in [
             Event::Window(true),
             Event::Pairing,
@@ -214,5 +315,39 @@ mod tests {
         ] {
             assert!(event.may_change_published_state());
         }
+    }
+
+    /// The reader takes up to `IN_FLIGHT` places and then waits; an event dropped
+    /// gives its place back and wakes it; closed, it waits no more and takes none.
+    #[test]
+    fn the_quota_holds_and_lets_go() {
+        let quota = Quota::new();
+        let mut taken: Vec<InFlight> = (0..IN_FLIGHT).map(|_| quota.take().unwrap()).collect();
+        assert_eq!(quota.taken(), IN_FLIGHT);
+
+        let waiter = {
+            let quota = Arc::clone(&quota);
+            std::thread::spawn(move || quota.take().map(drop).is_some())
+        };
+        std::thread::sleep(Duration::from_millis(100));
+        assert!(!waiter.is_finished(), "it waits while every place is taken");
+        drop(taken.pop());
+        assert!(waiter.join().unwrap(), "a place given back is taken");
+        assert_eq!(quota.taken(), IN_FLIGHT - 1);
+
+        let _one_more = quota.take().unwrap();
+        let waiter = {
+            let quota = Arc::clone(&quota);
+            std::thread::spawn(move || quota.take().is_none())
+        };
+        std::thread::sleep(Duration::from_millis(100));
+        assert!(!waiter.is_finished());
+        quota.close();
+        assert!(
+            waiter.join().unwrap(),
+            "closed: no place, and no more waiting"
+        );
+        drop(taken);
+        assert!(quota.take().is_none(), "closed for good");
     }
 }

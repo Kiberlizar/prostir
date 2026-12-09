@@ -23,7 +23,7 @@ use crate::events::EventSink;
 use crate::platform::audio::{self, MicIn};
 use crate::platform::sound::{MicAvailability, OutputDevice, Route, SoundStatus};
 use crate::platform::{
-    DesktopCaps, MonitorSpec, OutputKey, PhysicalDisplay, Scales, Sides, Spot, WindowList,
+    DesktopCaps, MonitorSpec, OutputKey, PhysicalDisplay, Scales, Sides, WindowList,
 };
 use crate::router::Router;
 use crate::screen::{Screen, ScreenId, ScreenKind, ScreenState};
@@ -236,6 +236,9 @@ pub struct Displays {
     /// The input from the headsets (see `crate::input`): before the worker, so its
     /// devices go first.
     input: crate::input::Input,
+    /// Where the displays shown to the headsets are on the desktop, as the sessions'
+    /// input routes last had it (see [`Displays::input_places`]).
+    input_places: Arc<crate::input::route::Places>,
     /// The desktop's worker: dropped, it puts everything back (window panels first).
     desk: Desk,
 }
@@ -376,6 +379,7 @@ impl Displays {
             facts: None,
             sound,
             input,
+            input_places: Arc::default(),
             desk,
         };
         // In the order of the rows, then any the rows leave out.

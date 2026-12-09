@@ -2,6 +2,7 @@
 //! brought back, a screenshot, the mouse.
 
 use super::*;
+use crate::input::route::{Place, Places};
 
 impl Displays {
     /// Why there is no window to take: none active, or none on this desktop at all
@@ -33,36 +34,61 @@ impl Displays {
         job
     }
 
-    /// The point `u`, `v` across the image of screen `id` (0..=65535 from the top
-    /// left) on the desktop, while it is there: the middle of its first pixel to the
-    /// middle of its last, as `CursorAt` says it back (see `cursor.rs`).
-    pub fn spot(&self, id: ScreenId, u: u16, v: u16) -> Option<Spot> {
-        // Only a display the headsets are shown.
-        if !matches!(self.screens.get(&id)?.state, ScreenState::Running) {
-            return None;
+    /// Where each display the headsets are shown is on the desktop, for the sessions'
+    /// input routes (see `input::route`): the same `Arc` as last time while nothing
+    /// changed, so a session compares it by its address.
+    pub fn input_places(&mut self) -> Arc<Places> {
+        let places = self.places_now();
+        if *self.input_places != places {
+            self.input_places = Arc::new(places);
         }
-        let rect = self.desk_rect(id)?;
-        let output = OutputKey::new(self.output_of(id)?);
-        let at = crate::cursor::point_of;
-        let desk = self.on_desk.values().fold(rect, |all, r| {
-            let (x, y) = (all.x.min(r.x), all.y.min(r.y));
-            let right = (all.x + all.w as i32).max(r.x + r.w as i32);
-            let bottom = (all.y + all.h as i32).max(r.y + r.h as i32);
-            state::DeskRect {
-                x,
-                y,
-                w: (right - x) as u32,
-                h: (bottom - y) as u32,
+        Arc::clone(&self.input_places)
+    }
+
+    /// Where each display the headsets are shown is on the desktop now.
+    fn places_now(&self) -> Places {
+        let mut places = Places::new();
+        for (id, screen) in &self.screens {
+            // Only a display the headsets are shown.
+            if !matches!(screen.state, ScreenState::Running) {
+                continue;
             }
-        });
-        Some(Spot {
-            x: at(rect.x, rect.w, u),
-            y: at(rect.y, rect.h, v),
-            output,
-            rect,
-            desk,
-            open: Sides::open(rect, self.on_desk.values().copied()),
-        })
+            let Some(rect) = self.desk_rect(*id) else {
+                continue;
+            };
+            let name = match &screen.kind {
+                ScreenKind::Physical { key, .. } => Some(key.connector.as_str()),
+                _ => screen.output_key().map(OutputKey::as_str),
+            };
+            // The key the desktop's places are kept under: shared, not copied.
+            let Some((output, _)) = name.and_then(|n| self.on_desk.get_key_value(n)) else {
+                continue;
+            };
+            let desk = self.on_desk.values().fold(rect, |all, r| {
+                let (x, y) = (all.x.min(r.x), all.y.min(r.y));
+                let right = (all.x + all.w as i32).max(r.x + r.w as i32);
+                let bottom = (all.y + all.h as i32).max(r.y + r.h as i32);
+                state::DeskRect {
+                    x,
+                    y,
+                    w: (right - x) as u32,
+                    h: (bottom - y) as u32,
+                }
+            });
+            let place = Place {
+                output: output.clone(),
+                rect,
+                desk,
+                open: Sides::open(rect, self.on_desk.values().copied()),
+            };
+            places.insert(*id, place);
+        }
+        places
+    }
+
+    /// Where a session's reader hands the headset's input (see `input::route`).
+    pub fn input_sender(&self) -> crate::input::InputSender {
+        self.input.sender()
     }
 
     /// Hands `ev` to the input thread, never waiting (see `crate::input`).
