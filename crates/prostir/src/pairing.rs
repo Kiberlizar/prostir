@@ -41,16 +41,12 @@ mod limiter;
 use limiter::FREE_FAILURES;
 use limiter::Limiter;
 
-static LIMITER: Mutex<Limiter> = Mutex::new(Limiter {
-    failures: 0,
-    not_before: None,
-    warned: false,
-});
+static LIMITER: Mutex<Limiter> = Mutex::new(Limiter::new());
 
 /// An attempt that did not succeed: counted as failed, and the person at the PC told
 /// once that new attempts wait now.
 fn attempt_failed() {
-    let tell = LIMITER.lock().unwrap().failed();
+    let tell = LIMITER.lock().unwrap().failed(Instant::now());
     if tell {
         notify(
             t("pc-pairing-wrong-pairing-codes"),
@@ -253,7 +249,7 @@ enum NoTurn {
 /// pairing do not slip past a pause the attempt before them set.
 fn take_turn() -> Result<std::sync::MutexGuard<'static, ()>, NoTurn> {
     let turn = take_pairing().ok_or(NoTurn::Busy)?;
-    let wait = LIMITER.lock().unwrap().wait();
+    let wait = LIMITER.lock().unwrap().wait(Instant::now());
     match wait {
         Some(wait) => Err(NoTurn::Paused(wait)),
         None => Ok(turn),
@@ -517,7 +513,7 @@ fn accept_within(
                         continue;
                     }
                 };
-                LIMITER.lock().unwrap().begin();
+                LIMITER.lock().unwrap().begin(Instant::now());
                 // The user needs time to read and type the code.
                 conn.set_idle_limit(PAIRING_TIME);
                 deadline.extend(PAIRING_TIME);

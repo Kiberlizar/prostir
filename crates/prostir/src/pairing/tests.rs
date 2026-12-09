@@ -496,36 +496,6 @@ fn a_peer_version_is_short_and_plain() {
     assert_eq!(peer_version(&"9".repeat(60_000)).len(), 24);
 }
 
-/// Three wrong codes are free; after that every attempt waits longer, up to 15 min.
-#[test]
-fn wrong_codes_slow_pairing_down() {
-    let mut l = Limiter {
-        failures: 0,
-        not_before: None,
-        warned: true, // no notification from tests
-    };
-    for _ in 0..FREE_FAILURES {
-        l.begin();
-        let _ = l.failed();
-        assert!(l.wait().is_none());
-    }
-    // Counted from its start: the pause holds while it runs.
-    l.begin();
-    let first = l.wait().expect("a pause after the free ones");
-    assert!(first > Duration::from_secs(25) && first <= Duration::from_secs(30));
-    // Its end does not count it again.
-    let _ = l.failed();
-    assert!(l.wait().unwrap() <= Duration::from_secs(30));
-    l.begin();
-    assert!(l.wait().unwrap() > first);
-    for _ in 0..20 {
-        l.begin();
-    }
-    assert!(l.wait().unwrap() <= Duration::from_secs(900));
-    l.succeeded();
-    assert!(l.wait().is_none());
-}
-
 /// A peer that trickles its Noise handshake (a long length, then a byte now and
 /// then, each within the read timeout) is cut off at the setup deadline: it cannot
 /// hold the PC, which accepts one connection at a time.
@@ -651,14 +621,14 @@ fn headsets_queued_for_the_pairing_wait_out_the_pause() {
     };
     *LIMITER.lock().unwrap() = fresh(FREE_FAILURES - 1);
     let first = take_turn().ok().expect("the first headset's turn");
-    LIMITER.lock().unwrap().begin();
+    LIMITER.lock().unwrap().begin(Instant::now());
     let queued: Vec<_> = (0..2)
         .map(|_| {
             std::thread::spawn(|| match take_turn() {
                 Ok(turn) => {
-                    LIMITER.lock().unwrap().begin();
+                    LIMITER.lock().unwrap().begin(Instant::now());
                     std::thread::sleep(Duration::from_millis(100));
-                    let _ = LIMITER.lock().unwrap().failed();
+                    let _ = LIMITER.lock().unwrap().failed(Instant::now());
                     drop(turn);
                     "paired"
                 }
@@ -668,31 +638,12 @@ fn headsets_queued_for_the_pairing_wait_out_the_pause() {
         })
         .collect();
     std::thread::sleep(Duration::from_millis(200));
-    let _ = LIMITER.lock().unwrap().failed();
+    let _ = LIMITER.lock().unwrap().failed(Instant::now());
     drop(first);
     let mut got: Vec<&str> = queued.into_iter().map(|t| t.join().unwrap()).collect();
     got.sort_unstable();
     *LIMITER.lock().unwrap() = fresh(0);
     assert_eq!(got, ["paired", "paused"]);
-}
-
-/// An attempt that showed nothing (no dialog on the PC) after the free ones warns
-/// nobody; the first attempt that fails after them does, once.
-#[test]
-fn only_a_failed_attempt_warns_of_the_pause() {
-    let mut l = Limiter {
-        failures: FREE_FAILURES,
-        not_before: None,
-        warned: false,
-    };
-    l.begin();
-    l.not_attempted();
-    assert!(!l.warned, "nothing was shown");
-    assert!(l.wait().is_none());
-    l.begin();
-    assert!(l.failed(), "the first pause is told");
-    l.begin();
-    assert!(!l.failed(), "once");
 }
 
 /// A code of the PC is good while it is shown, and for its lifetime after it was made
