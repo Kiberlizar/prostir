@@ -4,7 +4,9 @@
 //! unknown PC offered to the user, a PC that no longer trusts the headset, nothing at
 //! an address; finding the PC by asking once its session gave the find secret, by its
 //! last address before, and neither once it is forgotten; the last address of earlier
-//! builds kept as its PC's.
+//! builds kept as its PC's; a code typed in the headset that pairs it, and hanging up
+//! a pairing; the sound played only from the PC it is with; what a stranger's session
+//! says kept nowhere; stopping or letting go of the network thread.
 
 #![expect(
     clippy::disallowed_methods,
@@ -1205,5 +1207,317 @@ fn a_pc_of_the_classic_handshake_is_to_be_updated() {
         b"",
         "nothing after the PC's answer"
     );
+    let _ = std::fs::remove_dir_all(&dir);
+}
+
+/// A PC that pairs with code `code` shown on its side: it answers the headset's
+/// pairing message with its own made from `code`, and confirms when the headset's tag
+/// proves the same code. Its address and key, and what it asked of the headset's tag
+/// (`true`: the codes matched), once the headset is gone.
+fn pairing_pc(dir: &Path, code: &'static str) -> (SocketAddr, [u8; 32], JoinHandle<Vec<bool>>) {
+    use prostir_proto::handshake;
+    use prostir_proto::link::tcp::{Accepted, NoiseTcp, Plain};
+    use prostir_proto::packet::{self, lane};
+    use prostir_proto::secure::{Pairing, confirmation, tags_match};
+    let identity = Identity::load_or_create(&dir.join("pc-identity")).unwrap();
+    let key = identity.public;
+    let listener = TcpListener::bind((Ipv4Addr::LOCALHOST, 0)).unwrap();
+    let addr = listener.local_addr().unwrap();
+    let pc = std::thread::spawn(move || {
+        let (stream, _) = listener.accept().unwrap();
+        stream
+            .set_read_timeout(Some(Duration::from_secs(10)))
+            .unwrap();
+        let Accepted::Link(mut link) =
+            NoiseTcp::accept(stream, &identity, Arc::new(Plain)).unwrap()
+        else {
+            panic!("the classic suite");
+        };
+        handshake::read_first(&mut *link.receiver).unwrap();
+        handshake::send_from_pc(
+            &mut *link.sender,
+            &HostMsg::Welcome {
+                version: prostir_proto::PROTOCOL_VERSION,
+                language: "en".into(),
+            },
+        )
+        .unwrap();
+        let mut send = |msg: HostMsg| {
+            msg.encode()
+                .and_then(|m| packet::send_whole(&mut *link.sender, lane::CONTROL, m, 1200))
+                .is_ok()
+        };
+        let mut packets = ClientMsg::assembler();
+        let mut secret = None;
+        let mut matched = Vec::new();
+        while let Ok(msg) = ClientMsg::recv(&mut *link.receiver, &mut packets) {
+            match msg {
+                ClientMsg::PairMsg { msg } => {
+                    let (pairing, ours) = Pairing::start(code);
+                    secret = pairing.finish(&msg).ok();
+                    if !send(HostMsg::PairMsg { msg: ours }) {
+                        break;
+                    }
+                }
+                ClientMsg::PairConfirm { tag } => {
+                    let Some(secret) = &secret else { break };
+                    let ok = tags_match(
+                        &tag,
+                        &confirmation(secret, "headset", &link.peer, &identity.public),
+                    );
+                    matched.push(ok);
+                    let tag = ok.then(|| confirmation(secret, "pc", &link.peer, &identity.public));
+                    if !send(HostMsg::PairResult { tag }) {
+                        break;
+                    }
+                }
+                _ => {}
+            }
+        }
+        matched
+    });
+    (addr, key, pc)
+}
+
+/// The PC shows the code and the user types it in the headset, while the session of
+/// another PC is open: the code goes to the connection that waits for it, and is the
+/// one the pairing uses, so the PC is paired with and kept.
+#[test]
+fn the_code_typed_in_the_headset_pairs_it_with_the_pc() {
+    let dir = temp_dir("typed-code");
+    let (open, mut net, rx, _) = start(&dir, false, false);
+    dial(&net, 1, open.addr());
+    wait(&rx, |e| match e {
+        NetEvent::Connected { pc, .. } => Some(pc),
+        _ => None,
+    });
+    let other = dir.join("other");
+    std::fs::create_dir_all(&other).unwrap();
+    let (addr, key, pc) = pairing_pc(&other, "482913");
+    net.send(NetCmd::Dial {
+        step: StepId(2),
+        to: Dest::Addr(addr),
+        pair: Some(key),
+        pc_shows_code: true,
+        takes: Takes::Any,
+    });
+    let shown = wait(&rx, |e| match e {
+        NetEvent::Pairing { code, .. } => Some(code),
+        _ => None,
+    });
+    assert_eq!(shown, None, "the PC shows it, the headset does not");
+    // The Pairing event comes just before the headset starts waiting, and a code
+    // typed before that is forgotten: typed again until the pairing goes on.
+    let id = PcId::of(&key);
+    let until = Instant::now() + Duration::from_secs(10);
+    let list = loop {
+        assert!(Instant::now() < until, "not paired");
+        net.send(NetCmd::SubmitCode("482913".into()));
+        match rx.recv_timeout(Duration::from_millis(200)) {
+            Ok(NetEvent::Paired(list)) if list.iter().any(|p| p.pc == id) => break list,
+            Ok(NetEvent::PairingFailed) => panic!("the codes did not match"),
+            _ => {}
+        }
+    };
+    assert_eq!(list.len(), 2);
+    assert!(net.stop(Duration::from_secs(2)));
+    assert_eq!(pc.join().unwrap(), [true]);
+    open.stop();
+    let _ = std::fs::remove_dir_all(&dir);
+}
+
+/// Hanging up (the user went back from pairing) ends the connections whose session
+/// has not opened, and leaves the open session of another PC as it is.
+#[test]
+fn hanging_up_ends_only_the_pairing() {
+    let dir = temp_dir("hang-up");
+    let (open, mut net, rx, _) = start(&dir, false, false);
+    dial(&net, 1, open.addr());
+    wait(&rx, |e| match e {
+        NetEvent::Connected { pc, .. } => Some(pc),
+        _ => None,
+    });
+    let other = dir.join("other");
+    std::fs::create_dir_all(&other).unwrap();
+    let (addr, key, pc) = pairing_pc(&other, "482913");
+    net.send(NetCmd::Dial {
+        step: StepId(2),
+        to: Dest::Addr(addr),
+        pair: Some(key),
+        pc_shows_code: true,
+        takes: Takes::Any,
+    });
+    wait(&rx, |e| match e {
+        NetEvent::Pairing { .. } => Some(()),
+        _ => None,
+    });
+    net.send(NetCmd::Hangup);
+    let ended = wait(&rx, |e| match e {
+        NetEvent::Ended { step, .. } => Some(step),
+        _ => None,
+    });
+    assert_eq!(ended, StepId(2), "the pairing ends, not the open session");
+    assert!(pc.join().unwrap().is_empty(), "no code was tried");
+    // The open session is still there: a goodbye now is its first.
+    net.send(NetCmd::Leave(
+        PcId::of(&open.key()),
+        HeadsetGoodbye::OtherPc,
+    ));
+    wait_pc(&open, |h| {
+        *h == Happened::Goodbye {
+            reason: HeadsetGoodbye::OtherPc.code(),
+        }
+    });
+    assert!(net.stop(Duration::from_secs(2)));
+    open.stop();
+    let _ = std::fs::remove_dir_all(&dir);
+}
+
+/// Sound plays only in the session of the PC the sound is with: none from a PC it is
+/// not with, and none once it is with no PC.
+#[test]
+fn only_the_pc_the_sound_is_with_is_played() {
+    let dir = temp_dir("sound-with");
+    let (pc, mut net, rx, played) = start(&dir, false, false);
+    let id = PcId::of(&pc.key());
+    dial(&net, 1, pc.addr());
+    wait(&rx, |e| match e {
+        NetEvent::Connected { pc, .. } => Some(pc),
+        _ => None,
+    });
+    // The fake PC takes commands once its side of the session is open too.
+    wait_pc(&pc, |h| matches!(h, Happened::Opened { .. }));
+    let slice = |seq: u32| HostMsg::Audio {
+        seq,
+        at: u64::from(seq) * 480,
+        pcm: vec![0; 480 * 4],
+    };
+    // A notice after each slice: the session reads both in order, so once the notice
+    // is told the slice was taken.
+    let sent_and_read = |seq: u32| {
+        assert!(pc.send_with_tail(slice(seq), Vec::new()));
+        let text = format!("after {seq}");
+        assert!(pc.send_with_tail(HostMsg::Notice { text: text.clone() }, Vec::new()));
+        wait(&rx, |e| {
+            matches!(e, NetEvent::Notice(_, t) if t == text).then_some(())
+        });
+    };
+    net.send(NetCmd::MediaTo(Some(PcId::of(&[42; 32]))));
+    sent_and_read(0);
+    assert_eq!(played.slices.load(Ordering::Relaxed), 0, "another PC's");
+    net.send(NetCmd::MediaTo(None));
+    sent_and_read(1);
+    assert_eq!(played.slices.load(Ordering::Relaxed), 0, "with no PC");
+    net.send(NetCmd::MediaTo(Some(id)));
+    let until = Instant::now() + Duration::from_secs(10);
+    let mut seq = 2;
+    while played.slices.load(Ordering::Relaxed) == 0 {
+        assert!(Instant::now() < until, "the sound of its PC is not played");
+        sent_and_read(seq);
+        seq += 1;
+    }
+    assert!(net.stop(Duration::from_secs(2)));
+    pc.stop();
+    let _ = std::fs::remove_dir_all(&dir);
+}
+
+/// The network thread runs until it is stopped, and stopping it ends its sessions with
+/// a goodbye and returns as soon as it ended (not after all the time it is given); so
+/// does letting go of it.
+#[test]
+fn stopping_or_dropping_the_network_ends_its_sessions_at_once() {
+    for drop_it in [false, true] {
+        let dir = temp_dir(&format!("stop-{drop_it}"));
+        let (pc, mut net, rx, _) = start(&dir, false, false);
+        dial(&net, 1, pc.addr());
+        wait(&rx, |e| match e {
+            NetEvent::Connected { pc, .. } => Some(pc),
+            _ => None,
+        });
+        assert!(!net.is_finished(), "it runs");
+        let began = Instant::now();
+        if drop_it {
+            drop(net);
+        } else {
+            assert!(net.stop(Duration::from_secs(20)));
+        }
+        assert!(
+            began.elapsed() < Duration::from_secs(10),
+            "{:?}",
+            began.elapsed()
+        );
+        wait_pc(&pc, |h| {
+            *h == Happened::Goodbye {
+                reason: HeadsetGoodbye::Quit.code(),
+            }
+        });
+        pc.stop();
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+}
+
+/// What a session says of its PC (its own name, its find secret, where it is) is kept
+/// for a PC the headset trusts, and never for one it does not: a stranger's session
+/// leaves nothing in the files.
+#[test]
+fn only_a_trusted_pcs_news_is_kept() {
+    let dir = temp_dir("news-kept");
+    let (pc, mut net, rx, _) = start(&dir, false, false);
+    let headset = dir.join("headset");
+    wait(&rx, |e| match e {
+        NetEvent::Paired(list) => Some(list),
+        _ => None,
+    });
+    let stranger = [42; 32];
+    let stranger_hex = secure::to_hex(&stranger);
+    let (here, there): (SocketAddr, SocketAddr) = (
+        "127.0.0.1:41001".parse().unwrap(),
+        "127.0.0.1:41002".parse().unwrap(),
+    );
+    // The stranger's first, then the trusted PC's: once the trusted PC's are in the
+    // files, the stranger's would have been too.
+    net.shared.note(Inbox::Named {
+        key: stranger,
+        name: "Stranger".into(),
+    });
+    net.shared.note(Inbox::Secret {
+        key: stranger,
+        secret: [9; 32],
+    });
+    net.shared.note(Inbox::Seen {
+        key: stranger,
+        addr: there,
+    });
+    net.shared.note(Inbox::Named {
+        key: pc.key(),
+        name: "Renamed".into(),
+    });
+    net.shared.note(Inbox::Secret {
+        key: pc.key(),
+        secret: [8; 32],
+    });
+    net.shared.note(Inbox::Seen {
+        key: pc.key(),
+        addr: here,
+    });
+    let list = wait(&rx, |e| match e {
+        NetEvent::Paired(list) => Some(list),
+        _ => None,
+    });
+    assert_eq!(
+        list,
+        [PairedPc {
+            pc: PcId::of(&pc.key()),
+            name: "Renamed".into()
+        }]
+    );
+    let secrets = wait_file(&headset, "find_secrets", &secure::to_hex(&[8; 32]));
+    assert!(!secrets.contains(&stranger_hex), "{secrets:?}");
+    let last = wait_file(&headset, "last_hosts", &here.to_string());
+    assert!(!last.contains(&stranger_hex), "{last:?}");
+    let kept = std::fs::read_to_string(headset.join("paired_hosts")).unwrap();
+    assert!(!kept.contains(&stranger_hex), "{kept:?}");
+    assert!(net.stop(Duration::from_secs(2)));
+    pc.stop();
     let _ = std::fs::remove_dir_all(&dir);
 }
