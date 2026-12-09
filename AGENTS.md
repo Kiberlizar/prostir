@@ -41,6 +41,9 @@ Read these in the repository before changing the related code. Do not guess from
   the threads, the platform contract, the protocol rules, failure behaviour, performance
   rules, tests, and checklists for adding a setting, a message, a desktop or a page.
   Read it before writing code.
+- `design/`: the agreed design of each part (size and clarity, layout, controls, Windows,
+  protocol and more), each open question a line pointing to its issue; read the one for
+  the topic of a larger issue first.
 - `README.md`: what it does, requirements, "How it works", "Translations", "Security".
 - `PROTOCOL.md`: the wire protocol, versions, revisions, records, every message.
 - `LOCAL-API.md`: `prostir ctl`, the D-Bus interface, MCP tools.
