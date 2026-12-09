@@ -2,8 +2,8 @@
 //! start with the session, quit.
 
 use crate::i18n::t;
-use std::ffi::OsStr;
 use std::path::PathBuf;
+use std::sync::LazyLock;
 
 use ksni::blocking::TrayMethods;
 use ksni::menu::{CheckmarkItem, RadioGroup, RadioItem, StandardItem, SubMenu};
@@ -12,6 +12,7 @@ use log::warn;
 
 use crate::events::EventSink;
 use crate::platform::linux::autostart;
+use crate::platform::linux::system::DataDirs;
 use crate::platform::{TrayCommand as Command, TrayStatus as Status};
 use prostir_proto::request::{Asked, Command as HeadsetCommand};
 
@@ -53,6 +54,9 @@ pub struct Tray {
     counting: bool,
     /// The headset's battery: percent, charging.
     battery: Option<(u8, bool)>,
+    /// The `icons` directory the app's icon was found under when the tray started
+    /// (see [`icons_dir`]).
+    icons: Option<PathBuf>,
     commands: EventSink,
 }
 
@@ -70,6 +74,7 @@ pub fn spawn(commands: EventSink) -> Option<Handle> {
         sharp: false,
         counting: false,
         battery: None,
+        icons: icons_dir(&DataDirs::here()),
         commands,
     };
     tray.spawn()
@@ -129,45 +134,13 @@ fn pairing_code_line(code: &str) -> String {
     crate::i18n::f("pc-tray-pairing-code", &[("code", code.into())])
 }
 
-/// The app icon's name when it is installed (see `scripts/install.sh`); otherwise
-/// none, and the panel shows the picture sent with it ([`icon_pixmap`]).
-fn icon() -> String {
-    let installed = icon_installed(
-        std::env::var_os("HOME").as_deref(),
-        std::env::var_os("XDG_DATA_HOME").as_deref(),
-        std::env::var_os("XDG_DATA_DIRS").as_deref(),
-    );
-    if installed {
-        "prostir".into()
-    } else {
-        String::new()
-    }
-}
-
-/// Whether the app's icon is installed, given `HOME`, `XDG_DATA_HOME` and
-/// `XDG_DATA_DIRS`: under the user's data directory or any of the system's, as the
-/// XDG base directories say (the Nix package puts it under its own `share`, which
-/// only `XDG_DATA_DIRS` names). A relative path in them is not taken.
-fn icon_installed(
-    home: Option<&OsStr>,
-    data_home: Option<&OsStr>,
-    data_dirs: Option<&OsStr>,
-) -> bool {
-    let own = data_home
-        .map(PathBuf::from)
-        .filter(|d| d.is_absolute())
-        .or_else(|| home.map(|h| PathBuf::from(h).join(".local/share")));
-    let system: Vec<PathBuf> = match data_dirs.filter(|d| !d.is_empty()) {
-        Some(dirs) => std::env::split_paths(dirs).collect(),
-        None => vec![
-            PathBuf::from("/usr/local/share"),
-            PathBuf::from("/usr/share"),
-        ],
-    };
-    own.into_iter()
-        .chain(system)
-        .filter(|d| d.is_absolute())
-        .any(|d| d.join("icons/hicolor/scalable/apps/prostir.svg").exists())
+/// The `icons` directory under which the app's icon is installed (see
+/// `scripts/install.sh`), the first of the XDG data directories `dirs` that has it
+/// (the Nix package puts it under its own `share`, which only `XDG_DATA_DIRS` names).
+fn icons_dir(dirs: &DataDirs) -> Option<PathBuf> {
+    dirs.all()
+        .map(|d| d.join("icons"))
+        .find(|icons| icons.join("hicolor/scalable/apps/prostir.svg").exists())
 }
 
 /// The app's icon itself, for a panel that cannot find it by its name (not installed,
@@ -178,7 +151,10 @@ fn icon_installed(
 /// python3 -c 'import sys; d = sys.stdin.buffer.read(); sys.stdout.buffer.write(bytes(b
 /// for i in range(0, len(d), 4) for b in (d[i + 3], *d[i:i + 3])))' >
 /// crates/prostir/assets/prostir-N.argb`.
-fn icon_pixmap() -> Vec<ksni::Icon> {
+///
+/// Made once: ksni asks for them on every update of the tray, to see whether they
+/// changed. Its trait gives them by value, so each update still copies them (20 KiB).
+static ICON_PIXMAP: LazyLock<Vec<ksni::Icon>> = LazyLock::new(|| {
     [
         (32, &include_bytes!("../../../assets/prostir-32.argb")[..]),
         (64, &include_bytes!("../../../assets/prostir-64.argb")[..]),
@@ -190,7 +166,7 @@ fn icon_pixmap() -> Vec<ksni::Icon> {
         data: data.to_vec(),
     })
     .collect()
-}
+});
 
 impl Tray {
     fn status_line(&self) -> String {
@@ -223,12 +199,30 @@ impl ksni::Tray for Tray {
         "Prostir".into()
     }
 
+    /// The app icon's name when it is installed; otherwise none, and the panel shows
+    /// the picture sent with it ([`ICON_PIXMAP`]).
     fn icon_name(&self) -> String {
-        icon()
+        if self.icons.is_some() {
+            "prostir".into()
+        } else {
+            String::new()
+        }
+    }
+
+    /// Where the icon was found, so a panel whose own search does not reach there
+    /// (it read the icon themes before the icon was installed, or it runs with
+    /// another `XDG_DATA_DIRS`, as Prostir started by the user's systemd may) still
+    /// finds it by its name.
+    fn icon_theme_path(&self) -> String {
+        self.icons
+            .as_deref()
+            .and_then(|d| d.to_str())
+            .unwrap_or_default()
+            .to_owned()
     }
 
     fn icon_pixmap(&self) -> Vec<ksni::Icon> {
-        icon_pixmap()
+        ICON_PIXMAP.clone()
     }
 
     /// A click on the icon (a double click where the panel says so): the settings
@@ -543,30 +537,30 @@ mod tests {
         let dirs = std::env::join_paths([&first, &second]).unwrap();
         let empty = std::env::join_paths([&first]).unwrap();
 
-        let found = icon_installed(Some(home.as_os_str()), None, Some(&dirs));
-        let own = icon_installed(
+        let found = icons_dir(&DataDirs::of(Some(home.as_os_str()), None, Some(&dirs)));
+        let own = icons_dir(&DataDirs::of(
             Some(home.as_os_str()),
             Some(second.as_os_str()),
             Some(&empty),
-        );
-        let nowhere = icon_installed(
+        ));
+        let nowhere = icons_dir(&DataDirs::of(
             Some(home.as_os_str()),
             Some(first.as_os_str()),
             Some(&empty),
-        );
+        ));
         std::fs::remove_dir_all(&root).unwrap();
-        assert!(found, "in the second of XDG_DATA_DIRS");
-        assert!(own, "in XDG_DATA_HOME");
-        assert!(!nowhere);
+        let icons = Some(second.join("icons"));
+        assert_eq!(found, icons, "in the second of XDG_DATA_DIRS");
+        assert_eq!(own, icons, "in XDG_DATA_HOME");
+        assert_eq!(nowhere, None);
     }
 
     /// The pictures sent with the icon are whole: a side's square of four bytes a pixel,
     /// and not all of them clear.
     #[test]
     fn the_icon_s_pictures_are_whole() {
-        let icons = icon_pixmap();
-        assert_eq!(icons.len(), 2);
-        for i in icons {
+        assert_eq!(ICON_PIXMAP.len(), 2);
+        for i in ICON_PIXMAP.iter() {
             assert_eq!(i.width, i.height);
             assert_eq!(i.data.len(), (i.width * i.height * 4) as usize);
             assert_eq!(i.data[..4], [0, 0, 0, 0], "{}: a clear corner", i.width);
