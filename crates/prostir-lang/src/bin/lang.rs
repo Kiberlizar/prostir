@@ -23,6 +23,17 @@ use prostir_lang::status::{Status, status};
 /// How many ids of a long list are shown without `--all`.
 const SHOWN: usize = 25;
 
+/// `println!` that stops quietly when what reads the output has gone (`cargo lang | head`)
+/// instead of panicking.
+macro_rules! say {
+    ($($arg:tt)*) => {{
+        use std::io::Write as _;
+        if writeln!(std::io::stdout(), $($arg)*).is_err() {
+            std::process::exit(0);
+        }
+    }};
+}
+
 fn main() -> ExitCode {
     let args: Vec<String> = std::env::args().skip(1).collect();
     match run(&args) {
@@ -49,7 +60,7 @@ fn run(args: &[String]) -> Result<bool, String> {
         .filter(|a| *a != "--all")
         .collect();
     if words.iter().any(|a| matches!(*a, "help" | "--help" | "-h")) {
-        print!("{HELP}");
+        say!("{}", HELP.trim_end());
         return Ok(true);
     }
     let root = root();
@@ -133,9 +144,14 @@ fn overview(
     files: &[LangFile],
     covers: &dyn Fn(char) -> bool,
 ) -> bool {
-    println!(
+    say!(
         "{:<8} {:<20} {:>12} {:>8} {:>8} {:>8}  ready",
-        "code", "language", "translated", "missing", "english", "changed"
+        "code",
+        "language",
+        "translated",
+        "missing",
+        "english",
+        "changed"
     );
     let mut clean = true;
     let mut details = Vec::new();
@@ -153,7 +169,7 @@ fn overview(
         } else {
             "no, lacks the first menus".to_owned()
         };
-        println!(
+        say!(
             "{:<8} {:<20} {:>12} {:>8} {:>8} {:>8}  {ready}",
             file.code,
             if s.name.is_empty() {
@@ -171,13 +187,13 @@ fn overview(
             details.push((file.code.clone(), s.problems, dev));
         }
     }
-    println!(
+    say!(
         "\nmissing: shown in English. english: the same as English (not translated yet, or the same word). \
          changed: translated before English was last changed (? : no stamps yet, see TRANSLATING.md).\n\
          `cargo lang CODE` says which."
     );
     for (code, problems, dev) in details {
-        println!("\n{code}: what is wrong");
+        say!("\n{code}: what is wrong");
         print_findings(&format!("{code}.ftl"), &problems);
         print_findings(&format!("dev/{code}.ftl"), &dev);
     }
@@ -186,7 +202,7 @@ fn overview(
 
 fn print_findings(file: &str, found: &[Finding]) {
     for f in found {
-        println!("  {file}: {f}");
+        say!("  {file}: {f}");
     }
 }
 
@@ -203,49 +219,49 @@ fn detail(
     } else {
         s.name.as_str()
     };
-    println!("{}: {name}", file.code);
+    say!("{}: {name}", file.code);
     let percent = (100 * s.translated).checked_div(s.total).unwrap_or(0);
-    println!("  translated: {} of {} ({percent}%)", s.translated, s.total);
-    println!("  missing: {} (shown in English)", s.missing.len());
-    println!(
+    say!("  translated: {} of {} ({percent}%)", s.translated, s.total);
+    say!("  missing: {} (shown in English)", s.missing.len());
+    say!(
         "  the same as English: {} (not translated yet, or the same word in the language)",
         s.same_as_english.len()
     );
     if s.stamped {
-        println!(
+        say!(
             "  changed in English since translated: {} ({} not recorded yet)",
             s.stale.len(),
             s.unrecorded
         );
     } else {
-        println!(
+        say!(
             "  changed in English since translated: not known, the language has no stamps yet (cargo lang stamp {})",
             file.code
         );
     }
     if s.translators.is_empty() {
-        println!(
+        say!(
             "  translators: none named (a line `# Translators: Name, Name` at the top of the file)"
         );
     } else {
-        println!("  translators: {}", s.translators.join(", "));
+        say!("  translators: {}", s.translators.join(", "));
     }
     if s.ready() && dev.is_empty() {
-        println!("  ready: yes");
+        say!("  ready: yes");
     } else {
-        println!("  ready: no");
+        say!("  ready: no");
         for (menu, ids) in &s.lacking_first_menus {
-            println!(
+            say!(
                 "    lacks {} messages of the first menus, {menu}",
                 ids.len()
             );
         }
         if !s.problems.is_empty() || !dev.is_empty() {
-            println!("    something is wrong in the file, see below");
+            say!("    something is wrong in the file, see below");
         }
     }
     if !s.problems.is_empty() || !dev.is_empty() {
-        println!("\nWhat is wrong:");
+        say!("\nWhat is wrong:");
         print_findings(&format!("{}.ftl", file.code), &s.problems);
         print_findings(&format!("dev/{}.ftl", file.code), &dev);
     }
@@ -267,13 +283,13 @@ fn list(title: &str, ids: &[String], all: bool) {
     if ids.is_empty() {
         return;
     }
-    println!("\n{title} ({}):", ids.len());
+    say!("\n{title} ({}):", ids.len());
     let shown = if all { ids.len() } else { SHOWN };
     for id in ids.iter().take(shown) {
-        println!("  {id}");
+        say!("  {id}");
     }
     if ids.len() > shown {
-        println!(
+        say!(
             "  ... and {} more (--all shows every one)",
             ids.len() - shown
         );
@@ -316,7 +332,7 @@ fn stamp(
             .iter()
             .filter(|(id, s)| before.0.get(*id) != Some(*s))
             .count();
-        println!(
+        say!(
             "{}: {} messages stamped ({changed} new or changed) in {}",
             file.code,
             after.0.len(),

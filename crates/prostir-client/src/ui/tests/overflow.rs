@@ -382,7 +382,7 @@ fn the_translators_credit_fits_the_help_page() {
             format!(
                 "# Translators: {}\n{}",
                 names(count, len),
-                crate::lang::BUILTIN[1].1
+                prostir_lang::builtin("uk").expect("a built-in language")
             )
             .into_boxed_str(),
         );
@@ -394,7 +394,7 @@ fn the_translators_credit_fits_the_help_page() {
             texts.credit().is_some(),
             "the names of the file are not credited"
         );
-        for lang in [texts.clone(), crate::lang::builtin("en")] {
+        for lang in [texts, crate::lang::builtin("en")] {
             let mut st = sample_state();
             st.texts = lang.clone();
             st.tab = Tab::Settings(Section::Help);
