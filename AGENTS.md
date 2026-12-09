@@ -261,7 +261,13 @@ The way of working that keeps this project reliable. Follow it even for small ch
    SIMD) can still differ. Do not make tests depend on bits that are not pinned.
 10. **Clean up after yourself.** Remove temporary worktrees, branches and build directories
     once a branch is merged. Never stop or modify a running Prostir that you did not start.
-11. **Report plainly.** Say what was done, what was checked and how, what failed and what
+11. **Small finds: fix or file, by where they are.** A small problem you find while working
+    (a missing test, a wrong comment, a pure function of a few lines) is fixed in your
+    branch when it blocks your work or sits in a file your branch already changes. Anything
+    else small goes into a new issue with `good first issue` and a hint where to start,
+    instead of into your branch: it keeps the branch on one topic, and gives newcomers a
+    way in. A review only reads and files; it does not fix.
+12. **Report plainly.** Say what was done, what was checked and how, what failed and what
     you are unsure about. Do not present a guess as a fact.
 
 ## Stop and ask
