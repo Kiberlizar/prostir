@@ -269,11 +269,11 @@ mod tests {
     #[test]
     fn a_reader_that_panics_still_ends_its_session() {
         let rx = read(Box::new(Panics));
-        let ended = rx.recv_timeout(Duration::from_secs(10));
-        assert!(
-            matches!(ended, Ok(Event::SessionEnded(7, _))),
-            "the control loop was not told the session ended"
-        );
+        match rx.recv_timeout(Duration::from_secs(10)) {
+            // The reason says the reader ended abnormally, not that the connection did.
+            Ok(Event::SessionEnded(7, e)) => assert_eq!(e.kind(), io::ErrorKind::Other),
+            _ => panic!("the control loop was not told the session ended"),
+        }
     }
 
     #[test]
