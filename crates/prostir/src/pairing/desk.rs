@@ -349,6 +349,13 @@ impl PairingDesk {
         self.current.is_some() || !self.queue.is_empty()
     }
 
+    /// Until when the program must not leave when idle: the wrong codes counted are
+    /// remembered until the longest pause after the last of them is over, or a fresh
+    /// start would forget them (see `Limiter::remember_until`).
+    pub fn remember_until(&self) -> Option<Instant> {
+        self.limiter.remember_until()
+    }
+
     /// The name of the headset waiting for its code to be typed in the settings
     /// window.
     pub fn code_for(&self) -> Option<String> {

@@ -123,3 +123,36 @@ fn only_a_failed_attempt_counts_and_warns_of_the_pause() {
     l.begin(now);
     assert!(!l.failed(now), "once");
 }
+
+/// The wrong codes are remembered until the longest pause after the last of them is
+/// over (a program that leaves when idle stays meanwhile), and forgotten at once after
+/// a success or when the only one counted was not an attempt.
+#[test]
+fn wrong_codes_are_remembered_for_the_longest_pause() {
+    let start = Instant::now();
+    let mut l = Limiter::new();
+    assert_eq!(l.remember_until(), None, "nothing to remember");
+    l.begin(start);
+    assert_eq!(
+        l.remember_until(),
+        Some(start + secs(900)),
+        "counted from its start"
+    );
+    l.not_attempted();
+    assert_eq!(l.remember_until(), None, "it did not count");
+    let mut now = start;
+    for _ in 0..=FREE_FAILURES {
+        now += secs(5);
+        l.begin(now);
+        now += secs(5);
+        let _ = l.failed(now);
+    }
+    assert!(l.wait(now).is_some(), "paused");
+    assert_eq!(
+        l.remember_until(),
+        Some(now + secs(900)),
+        "from the last failure"
+    );
+    l.succeeded();
+    assert_eq!(l.remember_until(), None, "forgotten after a success");
+}

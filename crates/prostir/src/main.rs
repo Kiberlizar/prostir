@@ -356,6 +356,11 @@ impl Brain {
             // A connection waiting for its turn to pair is told on time that another
             // headset pairs.
             self.pairing.due(),
+            // A program that leaves when idle stays while it remembers wrong pairing
+            // codes, and leaves once it may.
+            self.pairing
+                .remember_until()
+                .filter(|at| self.door.leaves() && *at > Instant::now()),
             // Looked at again now and then, by a program that leaves when idle,
             // while a Quest on USB waits for its `adb reverse` or, with nothing
             // else to do, a worker puts things back (only then).
@@ -378,13 +383,20 @@ impl Brain {
     /// Whether the program leaves now, its sockets having come from outside (see
     /// `door`).
     fn leaves_now(&mut self) -> bool {
-        let now = Instant::now();
+        self.leaves_at(Instant::now())
+    }
+
+    /// Whether the program leaves at `now` (see [`Brain::leaves_now`]).
+    fn leaves_at(&mut self, now: Instant) -> bool {
         let busy = !self.sessions.is_empty()
             || !matches!(self.phase, Phase::Idle)
             || !self.closing.is_empty()
             || self.listening.busy()
             || self.code_reply.is_some()
             || self.pairing.code_shown().is_some()
+            // Wrong pairing codes are not forgotten by leaving: a fresh start would let
+            // a guesser start over.
+            || self.pairing.remember_until().is_some_and(|at| now < at)
             || self.workers_busy()
             // A Quest on USB waits for its `adb reverse` (USB debugging not allowed yet,
             // say): the program it starts must not leave before it connects.
@@ -1923,5 +1935,48 @@ mod tests {
         the_loop.settle();
         assert_eq!(the_loop.brain.control.shown_code, None, "the tray");
         assert_eq!(api_code(&the_loop), None, "the local API");
+    }
+
+    /// A program that leaves when idle does not leave while it remembers wrong pairing
+    /// codes: started afresh for the next connection, it would forget them and let a
+    /// guesser start over. It leaves once the longest pause after the last one is over.
+    #[test]
+    fn wrong_pairing_codes_keep_the_program_until_their_pause_is_over() {
+        let mut the_loop = Loop::new("remember-codes");
+        let start = Instant::now();
+        the_loop.brain.door = door::Door::new(find::PairingOpen::default(), true, start);
+        let first_wait = Duration::from_secs(60);
+        assert!(!the_loop.brain.leaves_at(start + first_wait));
+        assert!(
+            the_loop.brain.leaves_at(start + first_wait * 2),
+            "with nothing to remember, it leaves"
+        );
+        for _ in 0..4 {
+            let (reply, answer) = std::sync::mpsc::sync_channel(1);
+            let ask = pairing::Ask {
+                headset_shows: false,
+                name: "guesser".into(),
+                typed_to: None,
+            };
+            the_loop.events.send(Event::PairTurn { ask, reply });
+            the_loop.settle();
+            let Ok(pairing::Turn::Go(ticket)) = answer.try_recv() else {
+                panic!("a turn")
+            };
+            assert!(ticket.end(pairing::Outcome::Failed));
+            the_loop.settle();
+        }
+        let failed = Instant::now();
+        let until = the_loop.brain.pairing.remember_until().unwrap();
+        let longest = Duration::from_secs(900);
+        assert!(until >= failed + longest - Duration::from_secs(1));
+        for after in [Duration::ZERO, first_wait, longest - Duration::from_secs(1)] {
+            assert!(!the_loop.brain.leaves_at(failed + after), "{after:?} after");
+        }
+        assert!(!the_loop.brain.leaves_at(until + first_wait));
+        assert!(
+            the_loop.brain.leaves_at(until + first_wait * 2),
+            "it leaves once the pause is over"
+        );
     }
 }

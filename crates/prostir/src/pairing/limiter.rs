@@ -17,6 +17,8 @@ pub(super) struct Limiter {
     pub(super) failures: u32,
     pub(super) not_before: Option<Instant>,
     pub(super) warned: bool,
+    /// When the last wrong code was counted.
+    pub(super) last: Option<Instant>,
 }
 
 impl Limiter {
@@ -26,6 +28,7 @@ impl Limiter {
             failures: 0,
             not_before: None,
             warned: false,
+            last: None,
         }
     }
 
@@ -40,6 +43,7 @@ impl Limiter {
     /// that never ends (a connection dropped half way) is not free.
     pub(super) fn begin(&mut self, now: Instant) {
         self.failures += 1;
+        self.last = Some(now);
         self.pause(now);
     }
 
@@ -48,6 +52,7 @@ impl Limiter {
     /// pause); an attempt that only began is not told, since it may show nothing.
     #[must_use]
     pub(super) fn failed(&mut self, now: Instant) -> bool {
+        self.last = Some(now);
         self.pause(now);
         let tell = self.failures > FREE_FAILURES && !self.warned;
         self.warned |= tell;
@@ -75,6 +80,19 @@ impl Limiter {
         self.failures = 0;
         self.not_before = None;
         self.warned = false;
+        self.last = None;
+    }
+
+    /// Until when the wrong codes so far must be remembered: until the longest pause
+    /// after the last of them is over, so a program that leaves when idle (and starts
+    /// afresh for the next connection) cannot forget them and let a guesser start
+    /// over; and never before a pause ends. `None`: nothing to remember.
+    pub(super) fn remember_until(&self) -> Option<Instant> {
+        let last = self.last.filter(|_| self.failures > 0)?;
+        Some(
+            self.not_before
+                .map_or(last + LONGEST_PAUSE, |t| t.max(last + LONGEST_PAUSE)),
+        )
     }
 }
 
