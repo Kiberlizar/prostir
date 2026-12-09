@@ -6,8 +6,9 @@
 #     cargo +nightly fuzz run -a <target> fuzz/corpus/<target> fuzz/seeds/<target> \
 #         -- -max_total_time=300
 #
-# `fuzz/seeds/` (committed) is made of the samples of prostir-proto's tests; write it
-# again after a change of the messages with
+# `fuzz/seeds/` (not committed: it is made from the samples of prostir-proto's tests)
+# is written before the first run and
+# again after a change of the messages, with
 # `PROSTIR_FUZZ_SEEDS=$PWD/fuzz/seeds cargo test -p prostir-proto --lib seeds -- --ignored`.
 # `fuzz/corpus/` (what a run found, not committed) grows in the first directory given.
 [package]
