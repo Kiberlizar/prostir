@@ -521,6 +521,19 @@ fn save_owed(path: &std::path::Path, secrets: &FindSecrets) -> Result<()> {
         .with_context(|| format!("cannot write {}", file.display()))
 }
 
+#[cfg(test)]
+impl Security {
+    /// A PC's keys kept in `dir`, for the tests of the control loop.
+    pub(crate) fn in_dir(dir: &std::path::Path) -> Self {
+        Self {
+            identity: Identity::load_or_create(&dir.join("identity")).unwrap(),
+            trusted: Mutex::new(TrustStore::load(&dir.join("paired_headsets"))),
+            find: Mutex::new(FindSecrets::default()),
+            find_file: find_secret_file(dir),
+        }
+    }
+}
+
 impl Security {
     pub fn load() -> Result<Self> {
         let dir = config_dir();

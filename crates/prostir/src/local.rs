@@ -1123,6 +1123,8 @@ impl Brain {
 
     /// Everything the local API shows, as it is now, with the `scene` it shows.
     fn api_state(&self, scene: Option<api::Scene>) -> api::State {
+        #[cfg(test)]
+        STATES_BUILT.with(|n| n.set(n.get() + 1));
         let wanted = self.store.wanted();
         let mut order: Vec<_> = self.sessions.iter().collect();
         order.sort_by_key(|(_, s)| s.id);
@@ -1586,6 +1588,13 @@ fn start_detached(errors: std::process::Stdio) -> std::io::Result<std::process::
         .stdout(std::process::Stdio::null())
         .stderr(errors);
     platform::start_detached(command)
+}
+
+#[cfg(test)]
+thread_local! {
+    /// How many times the state of the local API was built on this thread: what the
+    /// control loop's tests count, to see which events cost a pass.
+    pub(crate) static STATES_BUILT: std::cell::Cell<u32> = const { std::cell::Cell::new(0) };
 }
 
 #[cfg(test)]
