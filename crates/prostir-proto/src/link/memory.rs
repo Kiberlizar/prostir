@@ -8,6 +8,7 @@ use std::sync::{Arc, Condvar, Mutex};
 use std::time::{Duration, Instant};
 
 use super::{Class, Closer, Link, LinkInfo, PeerInfo, RecordReceiver, RecordSender, Via};
+use crate::sync::{lock, wait, wait_timeout};
 
 /// A send waits at most this long for room, like a TCP write timeout.
 const WRITE_LIMIT: Duration = Duration::from_secs(5);
@@ -16,12 +17,12 @@ const WRITE_LIMIT: Duration = Duration::from_secs(5);
 pub fn pair(capacity: usize) -> (Link, Link) {
     let ab = Arc::new(Pipe::new(capacity));
     let ba = Arc::new(Pipe::new(capacity));
-    (end(ab.clone(), ba.clone()), end(ba, ab))
+    (end(Arc::clone(&ab), Arc::clone(&ba)), end(ba, ab))
 }
 
 fn end(out: Arc<Pipe>, inbound: Arc<Pipe>) -> Link {
     let closer = {
-        let (out, inbound) = (out.clone(), inbound.clone());
+        let (out, inbound) = (Arc::clone(&out), Arc::clone(&inbound));
         // As a socket shut down both ways: the peer still reads what was sent before.
         Closer::new(move || {
             out.update(|s| s.writer_closed = true);
@@ -72,7 +73,7 @@ impl Pipe {
     }
 
     fn update(&self, change: impl FnOnce(&mut State)) {
-        change(&mut self.state.lock().unwrap());
+        change(&mut lock(&self.state));
         self.changed.notify_all();
     }
 }
@@ -89,7 +90,7 @@ impl RecordSender for Sender {
             ));
         }
         let until = Instant::now() + WRITE_LIMIT;
-        let mut s = self.0.state.lock().unwrap();
+        let mut s = lock(&self.0.state);
         loop {
             if s.writer_closed || s.reader_closed {
                 return Err(io::ErrorKind::BrokenPipe.into());
@@ -103,7 +104,7 @@ impl RecordSender for Sender {
             if left.is_zero() {
                 return Err(io::ErrorKind::TimedOut.into());
             }
-            s = self.0.changed.wait_timeout(s, left).unwrap().0;
+            s = wait_timeout(&self.0.changed, s, left);
         }
     }
 
@@ -128,7 +129,7 @@ struct Receiver {
 impl RecordReceiver for Receiver {
     fn recv(&mut self) -> io::Result<&[u8]> {
         let until = self.idle.map(|idle| Instant::now() + idle);
-        let mut s = self.pipe.state.lock().unwrap();
+        let mut s = lock(&self.pipe.state);
         loop {
             if s.reader_closed {
                 return Err(io::ErrorKind::UnexpectedEof.into());
@@ -143,13 +144,13 @@ impl RecordReceiver for Receiver {
                 return Err(io::ErrorKind::UnexpectedEof.into());
             }
             s = match until {
-                None => self.pipe.changed.wait(s).unwrap(),
+                None => wait(&self.pipe.changed, s),
                 Some(until) => {
                     let left = until.saturating_duration_since(Instant::now());
                     if left.is_zero() {
                         return Err(io::ErrorKind::TimedOut.into());
                     }
-                    self.pipe.changed.wait_timeout(s, left).unwrap().0
+                    wait_timeout(&self.pipe.changed, s, left)
                 }
             };
         }

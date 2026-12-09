@@ -473,7 +473,7 @@ fn transport(
         sender: Box::new(TcpSender {
             stream: stream.try_clone()?,
             seal: Seal {
-                keys: keys.clone(),
+                keys: Arc::clone(&keys),
                 count: Count::new(every),
             },
             plain: vec![0; MAX_RECORD].into_boxed_slice(),

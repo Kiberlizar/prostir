@@ -65,6 +65,10 @@
 // would). The tests index freely.
 #![forbid(unsafe_code)]
 #![cfg_attr(not(test), warn(clippy::indexing_slicing))]
+// No `unwrap` or `expect` outside tests (a panic is `unreachable!` or `assert!` with a
+// message, a poisoned lock is recovered by `sync::lock`), and a clone of an `Arc` or
+// `Rc` is written `Arc::clone(&x)`. Tests are exempt through `clippy.toml`.
+#![warn(clippy::unwrap_used, clippy::expect_used, clippy::clone_on_ref_ptr)]
 
 pub mod discovery;
 pub mod handshake;
@@ -78,6 +82,9 @@ pub mod stats;
 pub mod timecode;
 pub mod volume;
 pub mod wire;
+
+mod random;
+mod sync;
 
 use std::io::{self, Read, Write};
 
