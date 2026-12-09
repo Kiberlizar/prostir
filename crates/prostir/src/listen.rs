@@ -15,7 +15,6 @@ use log::{debug, warn};
 use crate::events::{Accepted, Event, EventSink};
 use crate::pairing;
 use crate::platform::sockets::{self, Waker};
-use crate::platform::tray;
 
 /// Connections set up at once, at most: more are closed at once, so a peer opening
 /// connection after connection cannot make the PC start threads without end.
@@ -47,7 +46,6 @@ pub struct Listening {
     security: Arc<pairing::Security>,
     /// The one timer for the setups' deadlines.
     deadlines: Arc<pairing::Deadlines>,
-    tray: Option<tray::Handle>,
     events: EventSink,
     /// Wakes the thread to stop it, which then ends.
     stop: Option<(Waker, std::thread::JoinHandle<()>)>,
@@ -78,7 +76,6 @@ impl Listening {
                 self.setups.clone(),
                 self.security.clone(),
                 Arc::clone(&self.deadlines),
-                self.tray.clone(),
                 self.events.clone(),
             )?);
         }
@@ -91,7 +88,6 @@ pub fn spawn(
     listener: TcpListener,
     first: Option<TcpStream>,
     security: Arc<pairing::Security>,
-    tray: Option<tray::Handle>,
     events: EventSink,
 ) -> Result<Listening> {
     let setups = Arc::new(AtomicUsize::new(0));
@@ -107,7 +103,6 @@ pub fn spawn(
             setup,
             security.clone(),
             Arc::clone(&deadlines),
-            tray.clone(),
             events.clone(),
         );
     }
@@ -116,7 +111,6 @@ pub fn spawn(
         setups.clone(),
         security.clone(),
         Arc::clone(&deadlines),
-        tray.clone(),
         events.clone(),
     )?;
     Ok(Listening {
@@ -124,7 +118,6 @@ pub fn spawn(
         setups,
         security,
         deadlines,
-        tray,
         events,
         stop: Some(stop),
     })
@@ -136,7 +129,6 @@ fn start(
     setups: Arc<AtomicUsize>,
     security: Arc<pairing::Security>,
     deadlines: Arc<pairing::Deadlines>,
-    tray: Option<tray::Handle>,
     events: EventSink,
 ) -> Result<(Waker, std::thread::JoinHandle<()>)> {
     let (stop, stopped) = sockets::waker()?;
@@ -182,7 +174,6 @@ fn start(
                     setup,
                     security.clone(),
                     Arc::clone(&deadlines),
-                    tray.clone(),
                     events.clone(),
                 );
             }
@@ -198,14 +189,13 @@ fn set_up(
     setup: Setup,
     security: Arc<pairing::Security>,
     deadlines: Arc<pairing::Deadlines>,
-    tray: Option<tray::Handle>,
     events: EventSink,
 ) {
     let spawned = std::thread::Builder::new()
         .name("setup".into())
         .spawn(move || {
             let _setup = setup;
-            match pairing::accept(stream, &security, &deadlines, tray.as_ref(), &events) {
+            match pairing::accept(stream, &security, &deadlines, &events) {
                 Ok((conn, open)) => {
                     let accepted = Accepted { conn, open, from };
                     events.send(Event::Accepted(Box::new(accepted)));

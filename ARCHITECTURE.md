@@ -126,12 +126,19 @@ local API.
 **Single owner.** `Brain` in `main.rs` is the control loop and the one owner of the
 PC's state: the `Store` (settings, and the paired headsets with their rights),
 `Displays` (which screens exist and their states), the sessions
-(`BTreeMap<[u8; 32], Session>`), the pairing queue and its limiter (`pairing`), the
-`Door` (pairing window, when to leave), `Listening`, the local API's outlet. Nothing
-else changes these.
+(`BTreeMap<[u8; 32], Session>`), the `pairing::PairingDesk` (who pairs and who waits
+for the turn, the limiter of wrong codes, the code the PC shows with its lifetime,
+where a code typed in the settings window goes), the `Door` (pairing window, when to
+leave), `Listening`, the local API's outlet. Nothing else changes these: the tray and
+the local API read the pairing code and the headset waiting for its code from the
+desk.
 
 **One event channel.** Every other thread sends an `events::Event` through an
-`EventSink`: the listener (`Event::Accepted`), each session's reader (`Event::Headset`,
+`EventSink`: the listener (`Event::Accepted`), a connection being set up
+(`Event::PairTurn`, asking for its turn to pair with a channel for the answer:
+`Turn::Go` with its ticket, `Busy` or `Paused`; `Event::PairEnded`, sent by the ticket,
+also when it is dropped; `Event::TurnedAway`, whether to tell the person about a
+headset of another version), each session's reader (`Event::Headset`,
 `Event::InputWish`, `Event::SessionEnded`), the tray, the local API (`Event::Ctl` with its `Reply`), the
 signals, the desktop's worker (`Event::Desk`), the router (`Event::TooBig`, a stream
 larger than every headset decodes, on an encoder's thread as it says its size or on the
@@ -177,7 +184,8 @@ where before it waited for the next session.
 
 **Pure rules apart from the loop.** The rules of the loop live in modules with no
 threads, files or clock: `brain.rs` (`Phase::Idle`, `Live`, `Lingering`, clocks, who may
-open a session), `door.rs`, `pairing` (the limiter, the queue), `find::Responder`,
+open a session), `door.rs`, `pairing::desk` (the queue, the code, the window's channel)
+and `pairing::limiter`, `find::Responder`,
 `wake.rs`, `router/priority.rs`, `input::held`. They take the time as a parameter and
 are tested with made-up times. The control loop itself is a state machine with the same
 shape as the headset's `Model`: events and the time in, effects out, built in unit tests
@@ -203,9 +211,13 @@ or an encoder itself:
 **Threads that only carry.** `listen` and one `setup` thread per incoming connection
 (handshake, pairing, which may wait for the person, never holding the PC; it asks the
 control loop for its turn to pair and hears the answer, and holds no pairing state of
-its own); per session a reader (answers pings at once, hands input to the `input`
-thread through its input route, forwards the rest within its quota) and a writer;
-`find` (discovery answers); the local API's
+its own but its ticket, which ends its attempt as it goes; the loop answers with
+`try_send` into a channel with room, so it never waits for a setup thread). Each read
+of a setup has its timeout, and one `deadlines` thread closes every setup that runs
+over its time (a peer trickling a byte now and then), asleep until the earliest. A
+setup waiting for the code typed in the settings window sleeps in the kernel until the
+code comes or its headset hangs up (`platform::sockets::hang_up_or_wake`); per session a reader (answers pings at once, hands input to the `input`
+thread through its input route, forwards the rest within its quota) and a writer; `find` (discovery answers); the local API's
 `local-api` thread (sends states and replies in order, at most ten states a second) and
 zbus's own; `signals`; the tray; the encoder probes; `sound-events` (one `pactl
 subscribe`). Each sleeps in the kernel until something happens, so an idle PC is not

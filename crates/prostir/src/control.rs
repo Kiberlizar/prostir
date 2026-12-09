@@ -17,6 +17,8 @@ pub(super) struct Control {
     /// The name of the headset the tray asks about: may it use the mouse and
     /// keyboard (see `allow_input`).
     pub(crate) input_ask: Option<([u8; 32], String)>,
+    /// The pairing code the tray shows.
+    pub(crate) shown_code: Option<String>,
 }
 
 impl Control {
@@ -82,6 +84,16 @@ impl Control {
         if self.shown_settings != Some(settings) {
             tray::set_settings(self.tray.as_ref(), settings.0, settings.1, settings.2);
             self.shown_settings = Some(settings);
+        }
+    }
+}
+
+impl Control {
+    /// Shows the pairing code the PC shows now in the tray, or none.
+    pub(crate) fn show_code(&mut self, code: Option<String>) {
+        if self.shown_code != code {
+            tray::set_pairing(self.tray.as_ref(), code.clone());
+            self.shown_code = code;
         }
     }
 }

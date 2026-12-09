@@ -1,4 +1,8 @@
-//! Encrypted connections and pairing on the PC side.
+//! Encrypted connections and pairing on the PC side: the setup of one connection, on a
+//! thread of its own (see `listen`). Pairing's state (who pairs now and who waits, the
+//! wrong codes, the code the PC shows, where a code typed in the settings window goes)
+//! is the control loop's, in a [`PairingDesk`]: a connection asks it for its turn and
+//! hears the answer, and holds nothing of it but its `Ticket`.
 
 // What a peer that is not trusted yet sends is read here: no index or slice that can
 // panic (`get` and the like instead), as in prostir-proto. The tests index freely.
@@ -7,8 +11,8 @@
 use crate::i18n::t;
 use std::io;
 use std::net::TcpStream;
-use std::sync::atomic::{AtomicBool, Ordering};
-use std::sync::{Arc, Mutex, TryLockError};
+use std::sync::Arc;
+use std::sync::mpsc::{Receiver, SyncSender};
 use std::time::{Duration, Instant};
 
 use anyhow::{Result, bail};
@@ -21,14 +25,19 @@ use prostir_proto::secure::{self, Identity, Pairing, confirmation, tags_match};
 use prostir_proto::state::Part;
 use prostir_proto::{ClientMsg, HostMsg, PROTOCOL_VERSION};
 
+use crate::events::{Event, EventSink};
+use crate::platform::NoCode;
 use crate::platform::dialogs::{ask_code, notify};
-use crate::platform::sockets::{self, Waker, Woken};
-use crate::platform::{NoCode, tray};
+use crate::platform::sockets::{self, Woken};
+
+mod deadlines;
+mod desk;
+mod limiter;
+pub use deadlines::Deadlines;
+pub use desk::{Ask, Code, Outcome, PairingDesk, Turn, TypedTo};
 
 /// Wrong codes allowed per connection before giving up.
 const MAX_ATTEMPTS: u32 = 3;
-/// A code made on the PC stays the same for this long, however many attempts use it.
-const CODE_LIFETIME: Duration = Duration::from_secs(300);
 /// Encryption, hello and opening the session must be done within this time, however
 /// slowly bytes trickle.
 const SETUP_TIME: Duration = Duration::from_secs(10);
@@ -36,239 +45,27 @@ const SETUP_TIME: Duration = Duration::from_secs(10);
 const PAIRING_TIME: Duration = Duration::from_secs(300);
 /// Before the session, each message from the headset comes within this.
 const READ_TIME: Duration = Duration::from_secs(5);
+/// The control loop answers a connection's question within this, or the connection
+/// gives up: it answers at once, or (for a turn to pair) once the attempt before ends
+/// or after `desk::PAIRING_HANDOVER`.
+const ANSWER_WITHIN: Duration = Duration::from_secs(10);
 
-mod deadlines;
-mod limiter;
-pub use deadlines::Deadlines;
-#[cfg(test)]
-use limiter::FREE_FAILURES;
-use limiter::Limiter;
-
-static LIMITER: Mutex<Limiter> = Mutex::new(Limiter::new());
-
-/// An attempt that did not succeed: counted as failed, and the person at the PC told
-/// once that new attempts wait now.
-fn attempt_failed() {
-    let tell = LIMITER.lock().unwrap().failed(Instant::now());
-    if tell {
-        notify(
-            t("pc-pairing-wrong-pairing-codes"),
-            t("pc-pairing-someone-typed-wrong-codes-several"),
-        );
+/// Asks the control loop: the event `ask` makes with where its answer goes, sent
+/// through `events`. The answer; none when the loop is gone (the program quits) or did
+/// not answer within [`ANSWER_WITHIN`]. An answer that comes later is dropped with
+/// the channel (a ticket in it ends its attempt so).
+fn ask_the_loop<T>(events: &EventSink, ask: impl FnOnce(SyncSender<T>) -> Event) -> Option<T> {
+    let (reply, answer) = std::sync::mpsc::sync_channel(1);
+    if !events.send(ask(reply)) {
+        return None;
     }
+    answer.recv_timeout(ANSWER_WITHIN).ok()
 }
-
-/// The connection whose code the tray shows now, if one does (by its number), and
-/// the code.
-static CODE_SHOWN_BY: Mutex<Option<(u64, String)>> = Mutex::new(None);
-/// Told when the code shown comes or goes (the local API shows it too), and how each
-/// pairing ends.
-static ON_CODE: std::sync::OnceLock<crate::events::EventSink> = std::sync::OnceLock::new();
-
-/// From now on, `events` hears when the PC begins or stops showing a pairing code, and
-/// how each pairing ends.
-pub fn tell_about_codes(events: crate::events::EventSink) {
-    let _ = ON_CODE.set(events);
-}
-
-fn tell(event: crate::events::Event) {
-    if let Some(events) = ON_CODE.get() {
-        events.send(event);
-    }
-}
-
-/// The settings window is on the bus: a code a headset shows is typed there, not in
-/// a dialog.
-static WINDOW_TYPES: AtomicBool = AtomicBool::new(false);
-
-/// A headset waiting for its code to be typed in the settings window: its connection's
-/// number, its name, where the code goes, and what wakes its connection's thread
-/// (dropped, it wakes it too).
-#[expect(clippy::type_complexity, reason = "the pieces of one waiting headset")]
-static CODE_FOR: Mutex<Option<(u64, String, std::sync::mpsc::Sender<String>, Waker)>> =
-    Mutex::new(None);
-
-/// Whether the settings window is on the bus (codes are typed there). Once it leaves,
-/// a headset waiting for its code there is told no code was typed.
-pub fn window_types_codes(on: bool) {
-    WINDOW_TYPES.store(on, Ordering::Release);
-    if !on && CODE_FOR.lock().unwrap().take().is_some() {
-        code_changed();
-    }
-}
-
-/// The name of the headset waiting for its code to be typed in the settings window.
-pub fn code_for() -> Option<String> {
-    CODE_FOR
-        .lock()
-        .unwrap()
-        .as_ref()
-        .map(|(_, name, _, _)| name.clone())
-}
-
-/// The code a headset shows, typed in the settings window: `false` when no headset
-/// waits for one.
-pub fn type_code(code: String) -> bool {
-    CODE_FOR
-        .lock()
-        .unwrap()
-        .as_mut()
-        .is_some_and(|(_, _, to, waker)| {
-            let sent = to.send(code).is_ok();
-            waker.wake();
-            sent
-        })
-}
-
-/// The pairing code the PC shows now, if any.
-pub fn code_shown() -> Option<String> {
-    CODE_SHOWN_BY
-        .lock()
-        .unwrap()
-        .as_ref()
-        .map(|(_, code)| code.clone())
-}
-
-/// Whether a pairing code of the PC is good: shown now, or made less than
-/// [`CODE_LIFETIME`] ago and not used yet. After the connection that showed it ended,
-/// a notification with it may still be on the screen, and the headset can still be
-/// given it.
-pub fn code_alive() -> bool {
-    code_shown().is_some()
-        || PC_CODE
-            .lock()
-            .unwrap()
-            .as_ref()
-            .is_some_and(|(_, made)| made.elapsed() < CODE_LIFETIME)
-}
-
-fn code_changed() {
-    if let Some(events) = ON_CODE.get() {
-        events.send(crate::events::Event::Pairing);
-    }
-}
-/// The number of the next connection set up.
-static NEXT_CONNECTION: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(1);
-
-/// The tray's pairing code as one connection sees it: shown by it, and hidden when it
-/// ends, but only if it is still the one that showed it (another connection ending
-/// leaves the code of the one pairing).
-struct TrayCode<'a> {
-    tray: Option<&'a tray::Handle>,
-    connection: u64,
-}
-
-impl<'a> TrayCode<'a> {
-    fn new(tray: Option<&'a tray::Handle>) -> Self {
-        Self {
-            tray,
-            connection: NEXT_CONNECTION.fetch_add(1, Ordering::Relaxed),
-        }
-    }
-
-    fn show(&self, code: String) {
-        *CODE_SHOWN_BY.lock().unwrap() = Some((self.connection, code.clone()));
-        tray::set_pairing(self.tray, Some(code));
-        code_changed();
-    }
-
-    /// The attempt ended: a headset waiting for its code to be typed in the settings
-    /// window waits no more, if it was this connection's.
-    fn code_done(&self) {
-        let mut waiting = CODE_FOR.lock().unwrap();
-        if waiting
-            .as_ref()
-            .is_some_and(|(by, _, _, _)| *by == self.connection)
-        {
-            *waiting = None;
-            drop(waiting);
-            code_changed();
-        }
-    }
-
-    fn hide(&self) {
-        self.code_done();
-        let mut shown_by = CODE_SHOWN_BY.lock().unwrap();
-        if shown_by
-            .as_ref()
-            .is_some_and(|(by, _)| *by == self.connection)
-        {
-            *shown_by = None;
-            drop(shown_by);
-            tray::set_pairing(self.tray, None);
-            code_changed();
-        }
-    }
-
-    #[cfg(test)]
-    fn shows(&self) -> bool {
-        CODE_SHOWN_BY
-            .lock()
-            .unwrap()
-            .as_ref()
-            .is_some_and(|(by, _)| *by == self.connection)
-    }
-}
-
-impl Drop for TrayCode<'_> {
-    fn drop(&mut self) {
-        self.hide();
-    }
-}
-
-/// Held while a headset pairs: one pairing at a time, so the wrong codes counted
-/// before each attempt hold for every connection (several at once would each pass
-/// the check before any had failed).
-static PAIRING: Mutex<()> = Mutex::new(());
-
-/// How long a headset that asks to pair waits for the pairing of another connection
-/// to end before it is told to wait: a headset that hung up and dials again (the
-/// other way round) finds its earlier attempt ending as it comes.
-const PAIRING_HANDOVER: Duration = Duration::from_secs(1);
-
-/// The pairing taken for this connection, once no other connection pairs (within
-/// [`PAIRING_HANDOVER`]); `None` while another one still does.
-fn take_pairing() -> Option<std::sync::MutexGuard<'static, ()>> {
-    let until = Instant::now() + PAIRING_HANDOVER;
-    loop {
-        match PAIRING.try_lock() {
-            Ok(guard) => return Some(guard),
-            Err(TryLockError::Poisoned(e)) => return Some(e.into_inner()),
-            Err(TryLockError::WouldBlock) if Instant::now() < until => {
-                std::thread::sleep(Duration::from_millis(20));
-            }
-            Err(TryLockError::WouldBlock) => return None,
-        }
-    }
-}
-
-/// Why a headset that asks to pair does not get its turn.
-enum NoTurn {
-    /// Another headset pairs.
-    Busy,
-    /// Attempts wait after wrong codes, this long still.
-    Paused(Duration),
-}
-
-/// This connection's turn to pair: the pairing taken (see [`take_pairing`]), and the
-/// pause after wrong codes looked at once it is, so headsets that waited for the
-/// pairing do not slip past a pause the attempt before them set.
-fn take_turn() -> Result<std::sync::MutexGuard<'static, ()>, NoTurn> {
-    let turn = take_pairing().ok_or(NoTurn::Busy)?;
-    let wait = LIMITER.lock().unwrap().wait(Instant::now());
-    match wait {
-        Some(wait) => Err(NoTurn::Paused(wait)),
-        None => Ok(turn),
-    }
-}
-
-/// The code shown on the PC: one per pairing window, not one per attempt.
-static PC_CODE: Mutex<Option<(String, Instant)>> = Mutex::new(None);
 
 /// The PC's key and who it trusts, shared by the connections being set up (each on a
 /// thread of its own) and the find thread. Who is trusted is the store's (the control
 /// loop's): these threads read the latest view of it, and a headset paired here goes
-/// to the control loop as [`crate::events::Event::Paired`].
+/// to the control loop as [`Outcome::Paired`].
 /// Both are the store's: see `Store::identity` and `Store::trust`.
 pub struct Security {
     pub identity: Arc<Identity>,
@@ -309,17 +106,16 @@ impl Connection {
 /// session, with the parts of the headset's state its `Open` carried. The caller
 /// answers `Snapshot` once it can serve the session (its monitors made, its writer
 /// running), or an `Error` saying why it cannot.
-/// A headset paired here goes to the control loop through `events`, which trusts it
-/// from then on.
-/// `deadlines` closes it if its setup is not done in time.
+/// A headset that asks to pair asks the control loop for its turn through `events`,
+/// and a headset paired here goes to it the same way, which trusts it from then on.
+/// `deadlines` closes the connection if its setup is not done in time.
 pub fn accept(
     stream: TcpStream,
     security: &Security,
     deadlines: &Deadlines,
-    tray: Option<&tray::Handle>,
-    events: &crate::events::EventSink,
+    events: &EventSink,
 ) -> Result<(Connection, Vec<Part>)> {
-    accept_within(stream, security, deadlines, tray, events, SETUP_TIME)
+    accept_within(stream, security, deadlines, events, SETUP_TIME)
 }
 
 /// As [`accept`], with `setup` for everything up to `Open` (but pairing).
@@ -327,8 +123,7 @@ fn accept_within(
     stream: TcpStream,
     security: &Security,
     deadlines: &Deadlines,
-    tray: Option<&tray::Handle>,
-    events: &crate::events::EventSink,
+    events: &EventSink,
     setup: Duration,
 ) -> Result<(Connection, Vec<Part>)> {
     // A vanished headset does not hold the PC (the transport also gives up a write
@@ -352,10 +147,8 @@ fn accept_within(
         Arc::new(crate::platform::TcpOptions),
     )? {
         Accepted::Link(link) => link,
-        Accepted::Legacy(old) => return Err(refuse_classic(old)),
+        Accepted::Legacy(old) => return Err(refuse_classic(old, events)),
     };
-    // However this connection ends, the tray stops showing a code it showed.
-    let tray_code = TrayCode::new(tray);
     let peer = link.peer.clone();
     // Versions first, before pairing: this exchange is the same in every version, so
     // a headset of any version learns which side to update.
@@ -371,7 +164,7 @@ fn accept_within(
             } else {
                 Update::Headset
             };
-            let first = incompatible(&mut link, update, &app)?;
+            let first = incompatible(&mut link, update, &app, events)?;
             link.close_gently();
             return Err(turned_away(
                 first,
@@ -382,7 +175,7 @@ fn accept_within(
         // other messages.
         First::Hello { app, .. } if !prostir_proto::same_revision(&app) => {
             let app = peer_version(&app);
-            let first = incompatible(&mut link, Update::Both, &app)?;
+            let first = incompatible(&mut link, Update::Both, &app, events)?;
             link.close_gently();
             return Err(turned_away(
                 first,
@@ -399,7 +192,7 @@ fn accept_within(
         // Only headsets from before protocol 2 (0.1) start with anything else: they
         // could ask to pair before saying hello.
         First::Other => {
-            let first = incompatible(&mut link, Update::Headset, "0.1.x")?;
+            let first = incompatible(&mut link, Update::Headset, "0.1.x", events)?;
             link.close_gently();
             return Err(turned_away(
                 first,
@@ -445,9 +238,16 @@ fn accept_within(
                 if attempts > MAX_ATTEMPTS {
                     bail!("too many wrong pairing codes");
                 }
-                let _pairing = match take_turn() {
-                    Ok(turn) => turn,
-                    Err(NoTurn::Paused(wait)) => {
+                // Where a code typed in the settings window would come.
+                let (typed_to, typed) = window_channel(headset_shows);
+                let ask = Ask {
+                    headset_shows,
+                    name: name.clone(),
+                    typed_to,
+                };
+                let ticket = match ask_the_loop(events, |reply| Event::PairTurn { ask, reply }) {
+                    Some(Turn::Go(ticket)) => ticket,
+                    Some(Turn::Paused(wait)) => {
                         let minutes = wait.as_secs().div_ceil(60);
                         refuse(
                             &mut conn,
@@ -461,7 +261,7 @@ fn accept_within(
                             wait.as_secs()
                         );
                     }
-                    Err(NoTurn::Busy) => {
+                    Some(Turn::Busy) => {
                         info!("another headset is pairing: this one is told to wait");
                         refuse(
                             &mut conn,
@@ -473,20 +273,30 @@ fn accept_within(
                         }
                         continue;
                     }
+                    None => bail!("no answer from the control loop to a turn to pair"),
                 };
-                LIMITER.lock().unwrap().begin(Instant::now());
                 // The user needs time to read and type the code.
                 conn.set_idle_limit(PAIRING_TIME);
                 deadline.extend(PAIRING_TIME);
+                let code = match (ticket.code(), &typed) {
+                    (Code::Shown { code, new }, _) => {
+                        show_code(code, *new);
+                        Ok(code.clone())
+                    }
+                    (Code::Dialog, _) => ask_code(&gone),
+                    (Code::Window, Some((typed, woken))) => typed_in_window(typed, woken, &watched),
+                    // Never so: the desk waits for the window only with a channel.
+                    (Code::Window, None) => Err(NoCode::Cancelled),
+                };
                 // `None`: no attempt (the dialog was cancelled or there is none), which
                 // is not a wrong code.
                 let mut shown = true;
-                let paired = match obtain_code(headset_shows, &name, &tray_code, &watched, &gone) {
+                let paired = match code {
                     Ok(code) => pair(&mut conn, &security.identity, &peer, &code).map(Some),
-                    // Its pairing is let go of as this returns, for the headset dialling
-                    // again (the other way round, say).
+                    // The ticket, dropped as this returns, ends the attempt as failed and
+                    // lets go of the turn, for the headset dialling again (the other way
+                    // round, say).
                     Err(NoCode::Gone) => {
-                        attempt_failed();
                         bail!("the headset hung up while its code was asked for");
                     }
                     Err(NoCode::Cancelled) => {
@@ -505,29 +315,20 @@ fn accept_within(
                     let _ = conn.recv();
                 }
                 // Every attempt that did not succeed counted towards the slowdown (from
-                // its start), once: a cancelled dialog or a broken exchange too, so a peer
-                // cannot keep the PC showing dialogs and codes for free. One that showed
-                // nothing (no dialog on the PC) does not count.
-                let paired = match paired {
-                    Ok(p) => p,
-                    Err(e) => {
-                        attempt_failed();
-                        return Err(e);
-                    }
-                };
-                match paired {
+                // its start), once: a cancelled dialog or a broken exchange too (the
+                // ticket dropped as this returns), so a peer cannot keep the PC showing
+                // dialogs and codes for free. One that showed nothing (no dialog on the
+                // PC) does not count.
+                let outcome = match paired? {
                     None if !shown => {
                         info!("pairing not attempted: no dialog for the code on the PC");
-                        LIMITER.lock().unwrap().not_attempted();
+                        Outcome::NotAttempted
                     }
                     None => {
                         info!("pairing not attempted: no code on the PC");
-                        attempt_failed();
+                        Outcome::Failed
                     }
                     Some(true) => {
-                        LIMITER.lock().unwrap().succeeded();
-                        *PC_CODE.lock().unwrap() = None;
-                        tray_code.hide();
                         let label = if name.is_empty() { "headset" } else { &name };
                         info!("paired with {label} ({})", secure::fingerprint(&peer.key));
                         notify(
@@ -540,96 +341,69 @@ fn accept_within(
                         // Trusted from now on, by this connection and any other of this
                         // headset at once; the control loop keeps it.
                         security.trust.paired(peer.key);
-                        if !events.send(crate::events::Event::Paired {
+                        Outcome::Paired {
                             key: peer.key,
                             name,
-                        }) {
-                            bail!("the program is quitting");
                         }
                     }
                     Some(false) => {
                         warn!("pairing failed: the codes did not match");
-                        attempt_failed();
-                        tell(crate::events::Event::WrongCode);
+                        Outcome::WrongCode
                     }
+                };
+                if !ticket.end(outcome) {
+                    bail!("the program is quitting");
                 }
-                tray_code.code_done();
             }
             other => bail!("unexpected message before the session: {}", brief(&other)),
         }
     }
 }
 
-/// The code for this attempt: typed on the PC (the headset shows it), or generated
-/// here and shown in the tray and a notification (the headset asks for it). While it
-/// is typed, a hang-up of the headset on `socket` (which `gone` says in a dialog) ends
-/// the wait.
-fn obtain_code(
-    headset_shows: bool,
-    name: &str,
-    tray: &TrayCode<'_>,
-    socket: &TcpStream,
-    gone: &dyn Fn() -> bool,
-) -> Result<String, NoCode> {
-    if headset_shows {
-        if !WINDOW_TYPES.load(Ordering::Acquire) {
-            return ask_code(gone);
-        }
-        // The settings window is open: the code is typed there.
-        let (waker, woken) = match sockets::waker() {
-            Ok(waker) => waker,
-            Err(e) => {
-                warn!("cannot wait for a code typed in the settings window: {e}");
-                return ask_code(gone);
-            }
-        };
-        let (to, typed) = std::sync::mpsc::channel();
-        let name = if name.is_empty() {
-            t("pc-pairing-headset").to_owned()
-        } else {
-            name.to_owned()
-        };
-        *CODE_FOR.lock().unwrap() = Some((tray.connection, name, to, waker));
-        code_changed();
-        // The window shows the headset waiting until the attempt ends (`code_done`).
-        return typed_in_window(&typed, &woken, socket);
-    }
-    let mut current = PC_CODE.lock().unwrap();
-    let (code, new) = match &*current {
-        Some((code, made)) if made.elapsed() < CODE_LIFETIME => (code.clone(), false),
-        _ => {
-            let code = secure::pairing_code();
-            *current = Some((code.clone(), Instant::now()));
-            (code, true)
-        }
-    };
-    drop(current);
-    let shown = match code.split_at_checked(3) {
-        Some((a, b)) => format!("{a} {b}"),
-        None => code.clone(),
-    };
+/// The PC shows its code `code` for this attempt: the tray and the local API show it
+/// (from the control loop's state), and a notification, once per code (`new`): a peer
+/// asking again and again must not flood the desktop.
+fn show_code(code: &str, new: bool) {
     // Never into the log: whoever can read the journal could pair with it.
     info!("pairing code shown in the tray");
-    tray.show(shown.clone());
-    // Once per code: a peer asking again and again must not flood the desktop.
     if new {
         notify(
             t("pc-pairing-pairing-a-headset"),
             &crate::i18n::f(
                 "pc-pairing-type-this-code-in-the-headset",
-                &[("code", shown.as_str().into())],
+                &[("code", desk::spaced(code).into())],
             ),
         );
     }
-    Ok(code)
+}
+
+/// The channel for a code typed in the settings window, should the headset show its
+/// code (`headset_shows`): the end the control loop sends it to, and this connection's
+/// end with what wakes it. None where nothing can wake a connection's thread (then the
+/// code is asked for in a dialog).
+fn window_channel(headset_shows: bool) -> (Option<TypedTo>, Option<(Receiver<String>, Woken)>) {
+    if !headset_shows {
+        return (None, None);
+    }
+    match sockets::waker() {
+        Ok((waker, woken)) => {
+            let (to, typed) = std::sync::mpsc::channel();
+            (Some(TypedTo { to, waker }), Some((typed, woken)))
+        }
+        Err(e) => {
+            debug!("no code typed in the settings window: {e}");
+            (None, None)
+        }
+    }
 }
 
 /// The code a headset shows, typed in the settings window: it comes on `typed`, and
-/// `woken` wakes the wait when it came or none will come (the window left). Asleep in
+/// `woken` wakes the wait when it came or none will come (the window left, see
+/// [`TypedTo`]). Asleep in
 /// the kernel meanwhile, until then, the headset hanging up on `socket` (the attempt
 /// ends at once) or [`PAIRING_TIME`] passing.
 fn typed_in_window(
-    typed: &std::sync::mpsc::Receiver<String>,
+    typed: &Receiver<String>,
     woken: &Woken,
     socket: &TcpStream,
 ) -> Result<String, NoCode> {
@@ -724,7 +498,7 @@ fn said_app(first: &First) -> String {
 /// hybrid one), whatever its key and whatever it says: it is told to update, and the
 /// person at the PC too; it is never welcomed, paired or given a session. The error
 /// that ends the connection.
-fn refuse_classic(old: LegacyLink) -> anyhow::Error {
+fn refuse_classic(old: LegacyLink, events: &EventSink) -> anyhow::Error {
     let ours = prostir_proto::app_version(env!("CARGO_PKG_VERSION"));
     // Only a 0.1 headset says anything but hello first.
     let app = |first: &First| match first {
@@ -740,7 +514,7 @@ fn refuse_classic(old: LegacyLink) -> anyhow::Error {
         Err(e) => return before_hello(e),
     };
     let (title, body) = update_texts(Update::Headset, &app);
-    let first_time = tell_once(title, &body, &app);
+    let first_time = tell_once(title, &body, &app, events);
     turned_away(
         first_time,
         format!("headset {app} speaks the classic handshake, without ML-KEM"),
@@ -789,7 +563,12 @@ fn update_texts(update: Update, headset_app: &str) -> (&'static str, String) {
 
 /// The headset speaks another protocol: tell both the headset and the person at the PC
 /// which side needs the update. `false` when this was logged and shown a moment ago.
-fn incompatible(link: &mut Link, update: Update, headset_app: &str) -> Result<bool> {
+fn incompatible(
+    link: &mut Link,
+    update: Update,
+    headset_app: &str,
+    events: &EventSink,
+) -> Result<bool> {
     let ours = prostir_proto::app_version(env!("CARGO_PKG_VERSION"));
     let (title, body) = update_texts(update, headset_app);
     // Headsets from before `Incompatible` existed still show this text.
@@ -802,23 +581,18 @@ fn incompatible(link: &mut Link, update: Update, headset_app: &str) -> Result<bo
         app: ours,
     };
     handshake::send_from_pc(&mut *link.sender, &answer)?;
-    Ok(tell_once(title, &body, headset_app))
+    Ok(tell_once(title, &body, headset_app, events))
 }
 
 /// Logs and shows the person at the PC that a headset (of version `headset_app`) needs
-/// an update: `false` when this was done a moment ago.
-fn tell_once(title: &str, body: &str, headset_app: &str) -> bool {
-    // Once per headset version, and at most once in ten minutes whatever versions a
-    // peer claims: not on every reconnection attempt.
-    static TOLD: Mutex<(Vec<String>, Option<Instant>)> = Mutex::new((Vec::new(), None));
-    let mut told = TOLD.lock().unwrap();
-    let quiet = told
-        .1
-        .is_some_and(|t| t.elapsed() < Duration::from_secs(600));
-    let first = !quiet && !told.0.iter().any(|t| t == headset_app);
+/// an update: `false` when this was done a moment ago. Once per headset version, and
+/// at most once in ten minutes whatever versions a peer claims, not on every
+/// reconnection attempt: the control loop keeps which were told (see
+/// `PairingDesk::turned_away`).
+fn tell_once(title: &str, body: &str, headset_app: &str, events: &EventSink) -> bool {
+    let app = headset_app.to_owned();
+    let first = ask_the_loop(events, |reply| Event::TurnedAway { app, reply }).unwrap_or(false);
     if first {
-        told.0.push(headset_app.to_owned());
-        told.1 = Some(Instant::now());
         warn!("{title}: {body}");
         notify(title, body);
     } else {
