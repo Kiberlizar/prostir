@@ -273,7 +273,12 @@ relies on order only within a lane, never between lanes: tests deliver the lanes
 order of their own (`link::shuffle`). The sender names each record's lane and class
 (`link::Class`: `Reliable`, `Latest`, `Droppable`); TCP ignores both, a later transport
 maps them onto its streams or datagrams. Over TCP any packet out of place ends the
-connection; limits are checked before anything is allocated.
+connection; limits are checked before anything is allocated. Not done yet, and the
+first step of a transport with a stream for each lane: each side has one writer for
+every lane and a `send` that blocks, so a lane whose stream the network holds back
+(its flow control) holds back the others too; such a transport first needs a `send`
+that tells a lane that cannot take more now apart from the others (or a queue for
+each lane), so the writer goes on with the lanes that can.
 PROTOCOL.md section 3.
 
 **Who computes what.** A value both sides need is computed on one side and sent; the

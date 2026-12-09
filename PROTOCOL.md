@@ -522,8 +522,9 @@ answer) never waits behind a whole video frame, and each packet is one encrypted
   each lane, or datagrams with error correction) would carry the same messages in its
   own way, with a version or a suite of its own; nothing above changes with it.
 
-**What a lane promises.** The messages of one lane arrive whole, each once, in the
-order they were sent. Messages of **different lanes have no order**: one sent after
+**What a lane promises.** What arrives of one lane arrives whole, each message once,
+in the order it was sent; a message is missing only as its delivery class lets it be
+(below), and nothing else of the lane is missing. Messages of **different lanes have no order**: one sent after
 another in another lane may arrive first. One TCP connection keeps every record in
 order, but no reader relies on that: a transport with a stream for each lane does not
 keep it, and the current apps are tested with the lanes delivered in an order of their
@@ -550,8 +551,9 @@ Between lanes a receiver takes either order:
 
 | Messages | Either may come first; the receiver |
 |---|---|
-| `Snapshot` (control) and the `StreamStart`, `Frame`, `StreamEnd` (stream lanes) and `Audio` (sound) sent after it | The headset keeps the starts, ends and frames that come before the snapshot (up to 64 starts and ends and 16 MiB of frames; a frame beyond is dropped, and its stream waits for a keyframe), drops the sound, and takes them once the snapshot is in (`crates/prostir-client/src/net/link.rs`, `Early`) |
-| `Displays` (control) and a `StreamStart` or `StreamEnd` | The headset sets up a stream of a display not listed yet and shows it once `Displays` lists it; a display that left `Displays` keeps no place, whether its `StreamEnd` came before or comes after (see [Streams and generations](#streams-and-generations)) |
+| `Snapshot` (control) and the `StreamStart`, `Frame`, `StreamEnd` (stream lanes) and `Audio` (sound) sent after it | The headset keeps the starts, ends and frames that come before the snapshot (up to 64 starts and ends, and 1024 frames or 16 MiB, each frame counted with 256 bytes more), drops the sound, and takes them once the snapshot is in. A frame beyond is dropped, and so are the later frames of its stream up to a keyframe; once the session runs, that stream asks for a keyframe. A host whose stream messages come and whose snapshot does not within the time a host has to set up a headset (10 s in the current client) is let go (`crates/prostir-client/src/net/link.rs`, `Early`) |
+| `Displays` (control) and a `StreamStart` or `StreamEnd` | The headset sets up a stream of a display not listed yet and shows it once `Displays` lists it. A display that left `Displays` keeps no place, but only its `StreamEnd` ends its stream: a list without it may come after the display came back and a new stream of it started (see [Streams and generations](#streams-and-generations)) |
+| A `StreamStart` and a `StreamStart` of the same display of an older generation (a stream's lane may change between generations) | The headset skips a start older than the newest it took in the session, and the frames and end of that generation with it |
 | `RequestKeyframe` (control) and `FrameShown` (sound lane), and either and a new `StreamStart` | Each names its generation: the host ignores those of a generation that is not the current one, the headset frames of a generation it did not see start |
 | `Goodbye` (control) and sound or video sent before it | The reader closes once it read the goodbye, and what comes after it is not used |
 | `UpState`, `UpWanted` (control) and `UpStart`, `Up`, `UpEnd` (sound lane) | The host follows an up stream from its `UpStart` whatever the parts say, and takes its pieces to its end of the microphone only while the control loop gives this session the microphone |
@@ -562,11 +564,23 @@ A sender may keep an order between lanes where TCP shows it (the host sends
 
 **Delivery classes.** With every message its sender says what it may go through on
 the way, for a transport that can treat them differently; nothing on the wire says
-it, and TCP takes them all the same. `Reliable`: it must arrive (control, requests and
-replies, `StreamStart`, `StreamEnd`, `UpStart`, `UpEnd`). `Latest`: only the newest of
-its kind counts (`CursorAt`, `FrameShown`). `Droppable`: it may be lost, and the
-receiver sees the gap (`Audio`, `Frame`, `Up`; after a lost frame the headset waits for
-a keyframe). The current apps say these in `crates/prostir/src/outbox.rs` and
+it, and TCP takes them all the same. A class says only whether a message arrives,
+never when: **no class loosens the order of a lane**, so a message that may be missing
+still never comes before one sent ahead of it in its lane, nor after one sent behind
+it, and the order the table above relies on holds next to such messages too
+(`CursorShape` before `CursorAt`, `StreamStart` before frames before `StreamEnd`,
+`UpStart` before `Up` before `UpEnd`).
+
+| Class | May be missing | Messages |
+|---|---|---|
+| `Reliable` | never | control, requests and replies, `StreamStart`, `StreamEnd`, `UpStart`, `UpEnd` |
+| `Latest(kind)` | only when a newer one of the same lane and kind arrives after it; the newest one sent always arrives | `CursorAt` (lane `0`, one kind: the pointer), `FrameShown` (lane `1`, a kind for each display: its number) |
+| `Droppable` | yes; the receiver sees the gap | `Audio`, `Frame`, `Up` (after a lost frame the headset waits for a keyframe) |
+
+A transport that drops a message drops all of its packets. Keeping a lane's order
+where its own channels do not (datagrams) is the job of that transport's mapping, with
+numbers of its own: a receiver never sees an older `CursorAt` after a newer one, so
+`CursorAt` needs no number of its own. The current apps say the classes in `crates/prostir/src/outbox.rs` and
 `crates/prostir-client/src/outbox.rs` (`prostir_proto::link::Class`).
 
 ### Records
@@ -1662,7 +1676,9 @@ them. A display
 whose stream cannot start (its output or encoder fails) stands in `Displays` as
 `Failed`, without a `StreamStart`, keeps its place and is tried again; a display
 removed leaves `Displays`, and its `StreamEnd` and the `Displays` without it may come
-in either order.
+in either order. A client ends a stream only on its `StreamEnd` (or the session's
+end), never because a `Displays` left its display out: that list may be older than a
+`StreamStart` of the same display that came back.
 
 ### Frames
 
