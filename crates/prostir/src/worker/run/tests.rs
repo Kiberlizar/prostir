@@ -752,6 +752,27 @@ fn an_encoder_failure_is_seen_without_the_workers_tick() {
     assert_eq!(failed, Some(id), "the worker heard of it by itself");
 }
 
+/// One failure said twice by the encoder it befell (its source lost, then the
+/// stream broken) is acted on once: the screen fails once, and is not started over
+/// for the second report.
+#[test]
+fn one_failure_said_twice_is_acted_on_once() {
+    if !has_x264() {
+        return;
+    }
+    let harness = Harness::start();
+    harness.settle(streamed(&[(1, 1, 640)]));
+    let id = ScreenId::saved(1);
+    harness.broke(id, 1, true);
+    harness.broke(id, 1, false);
+    harness.tick();
+    assert_eq!(*harness.failed.lock().unwrap(), [id], "failed once");
+    assert_eq!(*harness.started.lock().unwrap(), [id], "not started over");
+    let calls = harness.end();
+    let made = calls.iter().filter(|c| *c == "make Prostir-1").count();
+    assert_eq!(made, 1, "{calls:?}");
+}
+
 /// What an encoder that is not the screen's any more said (stopped, left behind, or
 /// one whose start failed after it began) changes nothing, though it reaches the
 /// worker: neither a failure nor a start over.
