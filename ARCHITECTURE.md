@@ -179,8 +179,13 @@ replaced whole by the control loop when sessions or streams change), each stream
 sender (its own small lock, taken by its encoder), and each session's `Outbox` (encoders
 and readers queue, its writer takes). They hold delivery state only. Which streams and
 sessions exist, who wears a headset, where it looks, and every policy (priorities,
-keyframe pacing, too-big decisions, the pointer) belong to the control loop. Locks are
-taken in one order, written down in `locks.rs`: the router's routes and delivery state
+keyframe pacing, too-big decisions, the pointer) belong to the control loop. The code
+is not there yet (issue #369): the router still keeps the routes, every stream's and
+session's delivery state, who wears a headset, where it looks, Focus, the pointer and
+the keyframe pacing together under one lock (`Router::inner`), which every encoder and
+the control loop take. What it found goes to its owner at once, though: an encoder's
+failure to the desktop's worker, a stream too big for every headset to the control loop
+(see "One event channel"). Locks are taken in one order, written down in `locks.rs`: the router's routes and delivery state
 (`Router::inner`), then the router's small locks (the screenshot waiting for a keyframe,
 where its events go), then one session's `Outbox`; never two of one level, never upwards.
 Each is a `locks::Ordered` mutex: in a debug build (the unit tests, `cargo e2e`) taking

@@ -244,6 +244,12 @@
   right click. Where it has touch (KDE Plasma), the pointer hides while a finger
   touches, as on a touch screen, and shows again once the mouse moves. Nothing stays
   pressed when the headset leaves or is taken off.
+- A monitor whose encoder breaks, loses its picture from the desktop or does not open is
+  put right as soon as the encoder says so, instead of up to half a second later. A
+  monitor too large for every headset connected shows as failed at once, and a still
+  monitor a headset waits for a fresh picture of starts over exactly 3 s after, not up
+  to half a second later. Inside the PC program, the parts that pass frames to the
+  headsets now take their locks in one written order, which every test checks.
 
 ### Picture and video in the headset
 
