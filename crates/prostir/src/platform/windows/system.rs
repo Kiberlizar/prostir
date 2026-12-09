@@ -8,6 +8,8 @@ use std::process::{Child, Command};
 
 use anyhow::{Result, bail};
 
+use crate::i18n::t;
+
 /// Where per-user settings go (`%APPDATA%\Prostir` later): nowhere yet.
 pub fn config_home() -> Option<PathBuf> {
     None
@@ -28,7 +30,7 @@ impl Drop for Lock {
 
 /// The one Prostir of a user: cannot be taken yet, so `serve` does not start.
 pub fn single_instance(_role: &str) -> Result<Lock> {
-    bail!("Prostir does not run on Windows yet")
+    bail!("{}", t("pc-windows-does-not-run-yet"))
 }
 
 /// Whether `e` says Prostir runs already.
@@ -115,7 +117,7 @@ pub fn screenshot_dir() -> PathBuf {
 
 /// A new file for a screenshot: none yet.
 pub fn screenshot_path() -> Result<PathBuf> {
-    bail!("screenshots are not taken on Windows yet")
+    bail!("{}", t("pc-windows-no-screenshots-yet"))
 }
 
 /// Whether `path` is a file with something in it.

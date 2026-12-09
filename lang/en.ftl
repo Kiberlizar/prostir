@@ -290,6 +290,21 @@ pc-autostart-for-prostir-to-wait-for-the = For Prostir to wait for the headset a
 pc-autostart-starting-with-sway = Starting with Sway
 pc-autostart-add-to-the-sway-config = For Prostir to wait for the headset after login, add this line to the Sway config: exec prostir serve
 
+## src/platform/windows/audio.rs
+
+pc-windows-no-sound-to-the-headset-yet = The PC's sound does not go to the headset on Windows yet
+pc-windows-no-microphone-yet = The headset's microphone does not reach Windows yet
+
+## src/platform/windows/system.rs
+
+pc-windows-does-not-run-yet = Prostir does not run on Windows yet
+pc-windows-no-screenshots-yet = Screenshots are not taken on Windows yet
+
+## src/platform/windows/watcher.rs
+
+pc-windows-no-system-holds-the-sockets = On Windows no system service holds Prostir's sockets
+pc-windows-the-watcher-does-not-run-yet = The sockets' watcher does not run on Windows yet
+
 ## src/platform/local_api.rs
 
 pc-local-api-prostir-is-quitting = Prostir is quitting

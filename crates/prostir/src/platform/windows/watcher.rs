@@ -5,12 +5,13 @@
 
 use anyhow::{Result, bail};
 
+use crate::i18n::t;
 use crate::platform::sockets::Sockets;
 use crate::wake::{Sorted, Start};
 
 /// The light phase: only under systemd's socket, which Windows does not have.
 pub fn sort(_sockets: &Sockets) -> Result<Option<Sorted>> {
-    bail!("no system holds Prostir's sockets on Windows")
+    bail!("{}", t("pc-windows-no-system-holds-the-sockets"))
 }
 
 /// The sockets' watcher: not there yet.
@@ -19,5 +20,5 @@ pub fn sort(_sockets: &Sockets) -> Result<Option<Sorted>> {
     reason = "the same signature as Linux's watcher, which owns the sockets"
 )]
 pub fn watch(_sockets: Sockets, _start: Start, _window: bool) -> Result<i32> {
-    bail!("the sockets' watcher does not run on Windows yet")
+    bail!("{}", t("pc-windows-the-watcher-does-not-run-yet"))
 }
