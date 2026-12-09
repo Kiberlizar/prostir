@@ -13,6 +13,7 @@
 use std::collections::{BTreeMap, VecDeque};
 use std::io;
 use std::net::{Ipv4Addr, Shutdown, SocketAddr, TcpStream};
+use std::ops::ControlFlow;
 use std::path::PathBuf;
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, mpsc};
@@ -24,12 +25,12 @@ use prostir_proto::link::tcp::{NoiseTcp, OlderPc, Plain};
 use prostir_proto::link::{Closer, Link, PeerInfo, RecordReceiver};
 use prostir_proto::packet::Assembler;
 use prostir_proto::secure::{self, Pairing, confirmation, tags_match};
-use prostir_proto::state::{self, DisplayId, Gen, PcState};
-use prostir_proto::stats::{Gaps, Period};
+use prostir_proto::state::{self, DisplayId, Gen, HeadsetCaps, PcState};
+use prostir_proto::stats::{Gaps, Period, SoundGaps};
 use prostir_proto::{ClientMsg, HostMsg, PcGoodbye};
 
 use super::discovery::{self, read_addr, try_connect};
-use super::{Current, Disconnect, Feedback, Inbox, NetEvent, Shared};
+use super::{Current, Disconnect, Feedback, Inbox, Media, NetEvent, Shared};
 use crate::connecting::Ended;
 use crate::frames::{Frame, FrameQueue, KeyframeWait, Pushed};
 use crate::ids::PcId;
@@ -699,6 +700,7 @@ fn pair(conn: &mut Conn, wire: &mut Wire) -> io::Result<bool> {
     Err(io::Error::other("pairing stopped after wrong codes"))
 }
 
+/// A stream of the session, as the core keeps it.
 struct StreamSlot {
     /// The generation its frames belong to.
     generation: Gen,
@@ -716,37 +718,431 @@ impl Drop for StreamSlot {
     }
 }
 
-/// A session's streams. However the session ends (an error, a panic), each one left
-/// is told ended, so no monitor keeps the decoder of a connection that is gone (and a
-/// frozen picture after the next one opens).
-struct Streams<'a> {
-    pc: PcId,
-    shared: &'a Shared,
-    slots: BTreeMap<DisplayId, StreamSlot>,
+/// What the session's thread does for the core ([`LinkCore`]), in the order given.
+pub(super) enum LinkOut {
+    /// An event for the app.
+    Tell(NetEvent),
+    /// News for the network thread.
+    Note(Inbox),
+    /// A message to the PC. One that cannot be queued ends the session.
+    Send(ClientMsg),
+    /// A frame for the decoder of display `id`'s stream ([`LinkCore::queue`]), moved
+    /// as it came. A decoder that is behind does not take it, and the core hears so
+    /// ([`LinkCore::behind`]).
+    Push { id: DisplayId, frame: Frame },
+    /// A slice of the PC's sound to play.
+    Play(Vec<u8>),
+    /// A slice of the PC's sound that another session plays: its buffer is received
+    /// into again.
+    Recycle(Vec<u8>),
+    /// The PC's sound no longer comes to the headset: playing stops.
+    Silence,
+    /// Recording the microphone to the PC starts (`true`) or stops.
+    Record(bool),
+    /// The PC answered the ping numbered so.
+    Pong(u32),
 }
 
-impl Drop for Streams<'_> {
-    fn drop(&mut self) {
-        let pc = self.pc;
-        for (id, slot) in std::mem::take(&mut self.slots) {
-            drop(slot);
-            self.shared.tell(NetEvent::StreamEnd { pc, id });
+/// A trusted PC's session once its snapshot is in: what to do with each message,
+/// without the socket, the clock or the threads, which the session's thread keeps
+/// (see `session`). It keeps the PC's state, checked part by part, and the table of
+/// the streams, so ending the session ([`LinkCore::end`]) ends every stream in one
+/// place, whatever the way out. What it decides comes out as [`LinkOut`]s into a
+/// `Vec` the thread keeps and reuses: a frame from the PC to its decoder is moved
+/// through it, never copied, and takes no memory.
+pub(super) struct LinkCore {
+    pc: PcId,
+    key: [u8; 32],
+    addr: SocketAddr,
+    state: PcState,
+    /// What this headset decodes, as its `Open` said.
+    caps: HeadsetCaps,
+    /// Given to the decoder of each stream, which acknowledges frames through it.
+    feedback: Feedback,
+    /// The newest generation of each display's stream that started in this session.
+    newest: BTreeMap<DisplayId, Gen>,
+    streams: BTreeMap<DisplayId, StreamSlot>,
+    /// This session has the sound and the microphone (see [`LinkCore::media`]).
+    has_media: bool,
+    /// The user's microphone switch is on.
+    mic_allowed: bool,
+    /// Recording only while a PC program records from the headset microphone, the
+    /// user's switch on the headset is on, and this session has the microphone.
+    recording: bool,
+    /// The PC said goodbye, and why.
+    goodbye: Option<PcGoodbye>,
+    /// When the PC last said why it cannot serve this headset.
+    refused: Option<Instant>,
+}
+
+impl LinkCore {
+    /// The session with the PC of `key` at `addr`, whose snapshot made `state`.
+    pub(super) fn new(
+        key: [u8; 32],
+        addr: SocketAddr,
+        state: PcState,
+        caps: HeadsetCaps,
+        feedback: Feedback,
+    ) -> Self {
+        Self {
+            pc: PcId::of(&key),
+            key,
+            addr,
+            state,
+            caps,
+            feedback,
+            newest: BTreeMap::new(),
+            streams: BTreeMap::new(),
+            has_media: false,
+            mic_allowed: false,
+            recording: false,
+            goodbye: None,
+            refused: None,
         }
     }
-}
 
-/// Asks the PC for a keyframe for each stream whose ask held back is due at `now`
-/// (see `KeyframeWait::due`).
-fn ask_held(streams: &mut Streams<'_>, feedback: &Feedback, now: Instant) -> io::Result<()> {
-    for (&id, slot) in &mut streams.slots {
-        if slot.keyframe.due(now) {
-            feedback.send(ClientMsg::RequestKeyframe {
+    /// Whether this session has the sound and the microphone, and whether the user's
+    /// microphone switch is on, as they are when the next message is taken.
+    pub(super) fn media(&mut self, has_media: bool, mic_allowed: bool) {
+        self.has_media = has_media;
+        self.mic_allowed = mic_allowed;
+    }
+
+    /// Takes `msg`, which came at `now`. An error, or a goodbye
+    /// ([`ControlFlow::Break`]), ends the session: every stream and the microphone
+    /// end with it, in `out` too.
+    pub(super) fn on_msg(
+        &mut self,
+        now: Instant,
+        msg: HostMsg,
+        out: &mut Vec<LinkOut>,
+    ) -> io::Result<ControlFlow<()>> {
+        let flow = self.take(now, msg, out);
+        if !matches!(flow, Ok(ControlFlow::Continue(()))) {
+            self.end(out);
+        }
+        flow
+    }
+
+    fn take(
+        &mut self,
+        now: Instant,
+        msg: HostMsg,
+        out: &mut Vec<LinkOut>,
+    ) -> io::Result<ControlFlow<()>> {
+        use LinkOut::{Send, Tell};
+        let go = Ok(ControlFlow::Continue(()));
+        let pc = self.pc;
+        self.quiet(now, out);
+        // A part of the PC's state: checked, kept, and told to the app. Only the part
+        // the state keeps is copied: anything else (pictures, sound, the pointer, most
+        // of what comes) goes on as it came.
+        if self.state.apply(&msg).map_err(io::Error::from)? {
+            if let HostMsg::Sound { part } = &msg
+                && !part.to_headset
+            {
+                out.push(LinkOut::Silence);
+            }
+            out.push(Tell(NetEvent::Part(pc, msg)));
+            self.record(out);
+            return go;
+        }
+        self.record(out);
+        match msg {
+            HostMsg::StreamStart {
+                id,
+                generation,
+                w,
+                h,
+                codec,
+            } => {
+                // A start of an older generation that came after a newer one (its
+                // lane, which the newer one no longer uses, was slower) is over.
+                if self.newest.get(&id).is_some_and(|g| generation < *g) {
+                    info!(
+                        "stream {} {generation:?}: older than the one started, skipped",
+                        id.0
+                    );
+                    return go;
+                }
+                self.newest.insert(id, generation);
+                info!("stream {} {generation:?}: {w}x{h} {codec:?}", id.0);
+                if self.streams.remove(&id).is_some() {
+                    out.push(Tell(NetEvent::StreamEnd { pc, id }));
+                }
+                // The PC sends only what this headset decodes. One that does not
+                // (an older PC) is that display's trouble, not the session's: it
+                // shows nothing, and its frames go nowhere.
+                if !self.caps.fits(codec, w, h) {
+                    warn!(
+                        "stream {}: {w}x{h} in {codec:?} is too large to decode",
+                        id.0
+                    );
+                    let name = self
+                        .state
+                        .displays
+                        .as_ref()
+                        .and_then(|d| d.get(id))
+                        .map_or_else(String::new, |d| crate::ui::display_label(&d.name));
+                    out.push(Tell(NetEvent::TooBig {
+                        pc,
+                        name,
+                        size: (w, h),
+                        codec,
+                    }));
+                    return go;
+                }
+                let queue = Arc::new(FrameQueue::default());
+                let mut keyframe = KeyframeWait::default();
+                // The PC starts every stream with one.
+                keyframe.expect();
+                let frames = queue.frames();
+                self.streams.insert(
+                    id,
+                    StreamSlot {
+                        generation,
+                        queue,
+                        keyframe,
+                    },
+                );
+                out.push(Tell(NetEvent::StreamStart {
+                    pc,
+                    id,
+                    generation,
+                    width: w,
+                    height: h,
+                    codec,
+                    frames,
+                    feedback: self.feedback.clone(),
+                }));
+            }
+            HostMsg::Frame {
+                id,
+                generation,
+                seq,
+                pts_us,
+                keyframe,
+                data,
+            } => {
+                // A frame of another start of the stream is of no use.
+                let Some(slot) = self
+                    .streams
+                    .get_mut(&id)
+                    .filter(|s| s.generation == generation)
+                else {
+                    return go;
+                };
+                // Asked again while frames come and no keyframe: the PC may have
+                // ignored the last ask (it answers one every 300 ms at most).
+                let verdict = slot.keyframe.passes(keyframe, now);
+                if verdict.ask {
+                    out.push(Send(ClientMsg::RequestKeyframe { id, generation }));
+                }
+                // Its decoder is gone (the monitor was closed here): nobody takes it.
+                if !verdict.pass || slot.queue.abandoned() {
+                    return go;
+                }
+                let frame = Frame {
+                    received: now,
+                    seq,
+                    pts_us,
+                    keyframe,
+                    data,
+                };
+                out.push(LinkOut::Push { id, frame });
+            }
+            HostMsg::StreamEnd { id, generation } => {
+                if self
+                    .streams
+                    .get(&id)
+                    .is_some_and(|s| s.generation == generation)
+                {
+                    self.streams.remove(&id);
+                    out.push(Tell(NetEvent::StreamEnd { pc, id }));
+                }
+            }
+            HostMsg::Reply { req, outcome } => {
+                out.push(Tell(NetEvent::Reply { pc, req, outcome }));
+            }
+            HostMsg::Problem { error, detail, .. } => {
+                out.push(Tell(NetEvent::Problem { pc, error, detail }));
+            }
+            HostMsg::Error { text } => {
+                self.refused = Some(now);
+                out.push(Tell(NetEvent::HostError(text)));
+            }
+            // Only the session with the sound plays it; a slice played is received
+            // into again.
+            HostMsg::Audio { pcm, .. } if self.has_media => out.push(LinkOut::Play(pcm)),
+            HostMsg::Audio { pcm, .. } => out.push(LinkOut::Recycle(pcm)),
+            HostMsg::Command { req, asked } => {
+                out.push(Tell(NetEvent::Command { pc, req, asked }));
+            }
+            HostMsg::Notice { text } => out.push(Tell(NetEvent::Notice(pc, text))),
+            HostMsg::CursorShape {
+                shape,
+                w,
+                h,
+                hot_x,
+                hot_y,
+                rgba,
+            } => out.push(Tell(NetEvent::CursorShape {
+                pc,
+                shape,
+                look: crate::cursors::Look {
+                    w,
+                    h,
+                    hot_x,
+                    hot_y,
+                    rgba,
+                },
+            })),
+            HostMsg::CursorAt {
+                display,
+                u,
+                v,
+                shape,
+            } => out.push(Tell(NetEvent::CursorAt {
+                pc,
+                display,
+                u,
+                v,
+                shape,
+            })),
+            HostMsg::VolumeAsk { asked } => out.push(Tell(NetEvent::VolumeAsk { pc, asked })),
+            // What the next queries ask for this PC with: from this PC's own session
+            // only, kept under its key.
+            HostMsg::FindSecret { secret } => out.push(LinkOut::Note(Inbox::Secret {
+                key: self.key,
+                secret,
+            })),
+            // Answered at once, from here: the round trip is the network's.
+            HostMsg::Ping { seq } => out.push(Send(ClientMsg::Pong { seq })),
+            HostMsg::Pong { seq } => out.push(LinkOut::Pong(seq)),
+            HostMsg::Goodbye { reason } => {
+                let reason = PcGoodbye::from_code(reason);
+                self.goodbye = Some(reason);
+                // It no longer trusts this headset: ask the user before pairing again,
+                // and connect to nothing meanwhile.
+                if reason == PcGoodbye::Forgotten {
+                    out.push(Tell(NetEvent::PairOffer {
+                        key: self.key,
+                        addr: self.addr,
+                        why: OfferWhy::Forgotten,
+                    }));
+                }
+                return Ok(ControlFlow::Break(()));
+            }
+            // Only before the session: ignored in it, as parts already taken are.
+            _ => {}
+        }
+        go
+    }
+
+    /// Records the microphone while the PC's part, the user's switch and this
+    /// session's hold of the media all say so.
+    fn record(&mut self, out: &mut Vec<LinkOut>) {
+        let record = self
+            .state
+            .up_wanted
+            .get(&state::UpKind::Mic)
+            .is_some_and(|u| u.on)
+            && self.mic_allowed
+            && self.has_media;
+        if record != self.recording {
+            self.recording = record;
+            out.push(LinkOut::Record(record));
+        }
+    }
+
+    /// When an ask for a keyframe held back is due (see `KeyframeWait::due_at`): the
+    /// next message is waited for no longer than that.
+    pub(super) fn ask_at(&self) -> Option<Instant> {
+        self.streams
+            .values()
+            .filter_map(|s| s.keyframe.due_at())
+            .min()
+    }
+
+    /// Nothing came by `now`: each stream whose ask for a keyframe held back is due
+    /// asks for one.
+    pub(super) fn quiet(&mut self, now: Instant, out: &mut Vec<LinkOut>) {
+        for (&id, slot) in &mut self.streams {
+            if slot.keyframe.due(now) {
+                out.push(LinkOut::Send(ClientMsg::RequestKeyframe {
+                    id,
+                    generation: slot.generation,
+                }));
+            }
+        }
+    }
+
+    /// The streams that lost a frame before the snapshot ask for a keyframe at `now`,
+    /// once their starts were taken: their frames up to one are dropped.
+    pub(super) fn lost_before(
+        &mut self,
+        lost: &mut Vec<(DisplayId, Gen)>,
+        now: Instant,
+        out: &mut Vec<LinkOut>,
+    ) {
+        for (id, generation) in lost.drain(..) {
+            if let Some(slot) = self
+                .streams
+                .get_mut(&id)
+                .filter(|s| s.generation == generation)
+                && slot.keyframe.lost(now)
+            {
+                out.push(LinkOut::Send(ClientMsg::RequestKeyframe { id, generation }));
+            }
+        }
+    }
+
+    /// The queue of display `id`'s stream, for a [`LinkOut::Push`].
+    pub(super) fn queue(&self, id: DisplayId) -> Option<&FrameQueue> {
+        self.streams.get(&id).map(|s| &*s.queue)
+    }
+
+    /// The decoder of display `id`'s stream did not take a frame at `now`, being
+    /// behind: frames are dropped until the next keyframe, which is asked for.
+    pub(super) fn behind(&mut self, id: DisplayId, now: Instant, out: &mut Vec<LinkOut>) {
+        let Some(slot) = self.streams.get_mut(&id) else {
+            return;
+        };
+        warn!("decoder {} is behind, dropping until next keyframe", id.0);
+        if slot.keyframe.lost(now) {
+            out.push(LinkOut::Send(ClientMsg::RequestKeyframe {
                 id,
                 generation: slot.generation,
-            })?;
+            }));
+        }
+        #[cfg(all(feature = "selftest", not(feature = "store")))]
+        crate::selftest::dropped_to_keyframe();
+    }
+
+    /// The session is over: the microphone stops, and each stream left ends (its
+    /// decoder takes what waits, and the app hears it ended), in the order of their
+    /// displays. Nothing is left to end after it.
+    pub(super) fn end(&mut self, out: &mut Vec<LinkOut>) {
+        if self.recording {
+            self.recording = false;
+            out.push(LinkOut::Record(false));
+        }
+        let pc = self.pc;
+        for (id, slot) in std::mem::take(&mut self.streams) {
+            drop(slot);
+            out.push(LinkOut::Tell(NetEvent::StreamEnd { pc, id }));
         }
     }
-    Ok(())
+
+    /// Why the PC ended the session, if it said goodbye.
+    pub(super) fn goodbye(&self) -> Option<PcGoodbye> {
+        self.goodbye
+    }
+
+    /// When the PC last said why it cannot serve this headset.
+    pub(super) fn refused(&self) -> Option<Instant> {
+        self.refused
+    }
 }
 
 /// What the PC sent in the lanes of its streams and sound before its snapshot. It
@@ -825,27 +1221,6 @@ impl Early {
     }
 }
 
-/// The streams that lost a frame before the snapshot ask for a keyframe now, once
-/// their starts were taken: their frames up to one are dropped.
-fn ask_lost(
-    lost: &mut Vec<(DisplayId, Gen)>,
-    streams: &mut Streams<'_>,
-    feedback: &Feedback,
-    now: Instant,
-) -> io::Result<()> {
-    for (id, generation) in lost.drain(..) {
-        if let Some(slot) = streams
-            .slots
-            .get_mut(&id)
-            .filter(|s| s.generation == generation)
-            && slot.keyframe.lost(now)
-        {
-            feedback.send(ClientMsg::RequestKeyframe { id, generation })?;
-        }
-    }
-    Ok(())
-}
-
 /// A trusted PC's session: `Open`, its snapshot, then everything it sends until the
 /// connection ends.
 fn session(conn: &mut Conn, wire: &mut Wire, language: Option<Lang>) -> io::Result<()> {
@@ -898,7 +1273,7 @@ fn session(conn: &mut Conn, wire: &mut Wire, language: Option<Lang>) -> io::Resu
             other => return Err(io::Error::other(format!("unexpected {other:?}"))),
         }
     };
-    let mut state = PcState::from_snapshot(&snapshot).map_err(io::Error::from)?;
+    let state = PcState::from_snapshot(&snapshot).map_err(io::Error::from)?;
     // Left meanwhile (a Forget, the app closing): the connection is being closed, and
     // what the PC sent before it closed must not make a session, nor count as one (the
     // search would connect again at once to a PC just left), nor keep its address or
@@ -941,343 +1316,211 @@ fn session(conn: &mut Conn, wire: &mut Wire, language: Option<Lang>) -> io::Resu
     for part in state.parts() {
         shared.tell(NetEvent::Part(pc, part));
     }
-    // The newest generation of each display's stream that started in this session.
-    let mut newest: BTreeMap<DisplayId, Gen> = BTreeMap::new();
-    let mut streams = Streams {
-        pc,
-        shared: &shared,
-        slots: BTreeMap::new(),
-    };
-    let mut media = shared.media.open();
-    // Recording only while a PC program records from the headset microphone, the
-    // user's switch on the headset is on, and this session has the microphone.
-    let mut recording = false;
-    // Pauses between messages: with sound on, anything over ~10 ms is something
-    // (a frame being written, Wi-Fi) holding the rest up.
-    let mut gaps = Gaps::default();
-    let mut sound_gaps = prostir_proto::stats::SoundGaps::default();
-    let mut media_bytes = 0u64;
-    let mut report = Period::new(REPORT_EVERY);
     let caps = opened_with.caps.unwrap_or_default();
-    // When the last message came, and how long the next one is waited for: SILENCE,
-    // or less while an ask for a keyframe is held back (it goes once its time comes,
-    // also when nothing else does).
-    let mut heard = Instant::now();
-    let mut idle = SILENCE;
-    let result = loop {
-        let wanted = match streams
-            .slots
-            .values()
-            .filter_map(|s| s.keyframe.due_at())
-            .min()
-        {
-            Some(at) => {
-                let quiet_left = SILENCE.saturating_sub(heard.elapsed());
-                at.saturating_duration_since(Instant::now())
-                    .min(quiet_left)
-                    .max(Duration::from_millis(1))
-            }
-            None => SILENCE,
-        };
-        if wanted != idle {
-            idle = wanted;
-            wire.receiver.set_idle_limit(Some(idle));
+    let key = wire.peer.key;
+    let mut live = Live {
+        core: LinkCore::new(key, addr, state, caps, feedback.clone()),
+        out: Vec::new(),
+        shared: &shared,
+        media: shared.media.open(),
+        feedback,
+        wire,
+    };
+    let result = live.run(&mut early);
+    if let Some(reason) = live.core.goodbye() {
+        conn.ended.goodbye = Some(reason);
+    }
+    if let Some(at) = live.core.refused() {
+        conn.ended.refused = Some(at);
+    }
+    // The microphone stops and every stream left ends here (see `Live`), before the
+    // connection does.
+    drop(live);
+    result
+}
+
+/// What the session's thread logs every [`REPORT_EVERY`] of what it receives.
+struct Stats {
+    /// Pauses between messages: with sound on, anything over ~10 ms is something (a
+    /// frame being written, Wi-Fi) holding the rest up.
+    gaps: Gaps,
+    sound_gaps: SoundGaps,
+    media_bytes: u64,
+    report: Period,
+}
+
+impl Stats {
+    fn new() -> Self {
+        Self {
+            gaps: Gaps::default(),
+            sound_gaps: SoundGaps::default(),
+            media_bytes: 0,
+            report: Period::new(REPORT_EVERY),
         }
-        let received = match early.msgs.pop_front() {
-            Some(msg) => Ok(msg),
-            None => {
-                if let Err(e) = ask_lost(&mut early.lost, &mut streams, &feedback, Instant::now()) {
-                    break Err(e);
-                }
-                HostMsg::recv(&mut *wire.receiver, &mut wire.packets)
-            }
-        };
-        let msg = match received {
-            Ok(m) => m,
-            // Cut short for an ask held back, not silence yet.
-            Err(e) if e.kind() == io::ErrorKind::TimedOut && heard.elapsed() < SILENCE => {
-                if let Err(e) = ask_held(&mut streams, &feedback, Instant::now()) {
-                    break Err(e);
-                }
-                continue;
-            }
-            Err(e) => break Err(e),
-        };
-        let now = Instant::now();
-        heard = now;
-        gaps.event(now);
-        if let Err(e) = ask_held(&mut streams, &feedback, now) {
-            break Err(e);
-        }
-        media_bytes += match &msg {
+    }
+
+    /// `msg` came at `now`.
+    fn heard(&mut self, now: Instant, msg: &HostMsg, feedback: &Feedback) {
+        self.gaps.event(now);
+        self.media_bytes += match msg {
             HostMsg::Frame { data, .. } => data.len(),
             HostMsg::Audio { pcm, .. } => pcm.len(),
             _ => 0,
         } as u64;
-        if let Some(window) = report.due(now) {
-            let (lost, silence_ms, out_of_step) = sound_gaps.take();
+        if let Some(window) = self.report.due(now) {
+            let (lost, silence_ms, out_of_step) = self.sound_gaps.take();
             info!(
                 "received {} messages, {:.1} Mbit/s of video and sound; pauses {}; \
                  round trip {}; microphone queue max {}; sound: {lost} slices lost, \
                  {silence_ms} ms of silence not sent, {out_of_step} out of step",
-                gaps.events(),
-                media_bytes as f64 * 8.0 / window.as_secs_f64() / 1e6,
-                gaps.summary(window),
+                self.gaps.events(),
+                self.media_bytes as f64 * 8.0 / window.as_secs_f64() / 1e6,
+                self.gaps.summary(window),
                 feedback.outbox.take_round_trips().summary_ms(),
                 feedback.outbox.take_lossy_max()
             );
-            gaps.restart();
-            media_bytes = 0;
+            self.gaps.restart();
+            self.media_bytes = 0;
         }
-        // A part of the PC's state: checked, kept, and told to the app. Only the part
-        // the state keeps is copied: anything else (pictures, sound, the pointer, most
-        // of what comes) goes on as it came.
-        let msg = match state.apply(&msg) {
-            Ok(true) => {
-                if let HostMsg::Sound { part } = &msg
-                    && !part.to_headset
-                {
-                    media.silence();
-                }
-                shared.tell(NetEvent::Part(pc, msg));
-                None
-            }
-            Ok(false) => Some(msg),
-            Err(e) => break Err(e.into()),
-        };
-        let record = state
-            .up_wanted
-            .get(&state::UpKind::Mic)
-            .is_some_and(|u| u.on)
-            && media.mic_allowed()
-            && shared.has_media(pc);
-        if record != recording {
-            recording = record;
-            media.record(record, &feedback);
+        if let HostMsg::Audio { seq, at, pcm } = msg {
+            let samples = pcm.len() / (2 * prostir_proto::AUDIO_CHANNELS as usize);
+            self.sound_gaps.slice(*seq, *at, samples as u64);
         }
-        let Some(msg) = msg else {
-            continue;
-        };
-        match msg {
-            HostMsg::StreamStart {
-                id,
-                generation,
-                w,
-                h,
-                codec,
-            } => {
-                // A start of an older generation that came after a newer one (its
-                // lane, which the newer one no longer uses, was slower) is over.
-                if newest.get(&id).is_some_and(|g| generation < *g) {
-                    info!(
-                        "stream {} {generation:?}: older than the one started, skipped",
-                        id.0
-                    );
-                    continue;
-                }
-                newest.insert(id, generation);
-                info!("stream {} {generation:?}: {w}x{h} {codec:?}", id.0);
-                if streams.slots.remove(&id).is_some() {
-                    shared.tell(NetEvent::StreamEnd { pc, id });
-                }
-                // The PC sends only what this headset decodes. One that does not
-                // (an older PC) is that display's trouble, not the session's: it
-                // shows nothing, and its frames go nowhere.
-                if !caps.fits(codec, w, h) {
-                    warn!(
-                        "stream {}: {w}x{h} in {codec:?} is too large to decode",
-                        id.0
-                    );
-                    let name = state
-                        .displays
-                        .as_ref()
-                        .and_then(|d| d.get(id))
-                        .map_or_else(String::new, |d| crate::ui::display_label(&d.name));
-                    shared.tell(NetEvent::TooBig {
-                        pc,
-                        name,
-                        size: (w, h),
-                        codec,
-                    });
-                    continue;
-                }
-                let queue = Arc::new(FrameQueue::default());
-                let mut keyframe = KeyframeWait::default();
-                // The PC starts every stream with one.
-                keyframe.expect();
-                streams.slots.insert(
-                    id,
-                    StreamSlot {
-                        generation,
-                        queue: Arc::clone(&queue),
-                        keyframe,
-                    },
-                );
-                shared.tell(NetEvent::StreamStart {
-                    pc,
-                    id,
-                    generation,
-                    width: w,
-                    height: h,
-                    codec,
-                    frames: queue.frames(),
-                    feedback: feedback.clone(),
-                });
-            }
-            HostMsg::Frame {
-                id,
-                generation,
-                seq,
-                pts_us,
-                keyframe,
-                data,
-            } => {
-                // A frame of another start of the stream is of no use.
-                let Some(slot) = streams
-                    .slots
-                    .get_mut(&id)
-                    .filter(|s| s.generation == generation)
-                else {
-                    continue;
-                };
-                // Asked again while frames come and no keyframe: the PC may have
-                // ignored the last ask (it answers one every 300 ms at most).
-                let verdict = slot.keyframe.passes(keyframe, now);
-                // A send that fails (the outbox closed, or the goodbye said) ends the
-                // session, never skipping what follows the loop.
-                if verdict.ask
-                    && let Err(e) = feedback.send(ClientMsg::RequestKeyframe { id, generation })
-                {
-                    break Err(e);
-                }
-                // Its decoder is gone (the monitor was closed here): nobody takes it.
-                if !verdict.pass || slot.queue.abandoned() {
-                    continue;
-                }
-                let frame = Frame {
-                    received: now,
-                    seq,
-                    pts_us,
-                    keyframe,
-                    data,
-                };
-                if slot.queue.push(frame, now) == Pushed::Behind {
-                    warn!("decoder {} is behind, dropping until next keyframe", id.0);
-                    if slot.keyframe.lost(now)
-                        && let Err(e) = feedback.send(ClientMsg::RequestKeyframe { id, generation })
-                    {
-                        break Err(e);
-                    }
-                    #[cfg(all(feature = "selftest", not(feature = "store")))]
-                    crate::selftest::dropped_to_keyframe();
-                }
-            }
-            HostMsg::StreamEnd { id, generation } => {
-                if streams
-                    .slots
-                    .get(&id)
-                    .is_some_and(|s| s.generation == generation)
-                {
-                    streams.slots.remove(&id);
-                    shared.tell(NetEvent::StreamEnd { pc, id });
-                }
-            }
-            HostMsg::Reply { req, outcome } => {
-                shared.tell(NetEvent::Reply { pc, req, outcome });
-            }
-            HostMsg::Problem { error, detail, .. } => {
-                shared.tell(NetEvent::Problem { pc, error, detail });
-            }
-            HostMsg::Error { text } => {
-                conn.ended.refused = Some(Instant::now());
-                shared.tell(NetEvent::HostError(text));
-            }
-            HostMsg::Audio { seq, at, pcm } => {
-                let samples = pcm.len() / (2 * prostir_proto::AUDIO_CHANNELS as usize);
-                sound_gaps.slice(seq, at, samples as u64);
-                // Only the session with the sound plays it; a slice played is
-                // received into again.
-                if shared.has_media(pc) {
-                    media.play(pcm);
-                } else {
-                    wire.packets.recycle(HostMsg::AUDIO_TAG, pcm);
-                }
-                while let Some(played) = media.played() {
-                    wire.packets.recycle(HostMsg::AUDIO_TAG, played);
-                }
-            }
-            HostMsg::Command { req, asked } => {
-                shared.tell(NetEvent::Command { pc, req, asked });
-            }
-            HostMsg::Notice { text } => shared.tell(NetEvent::Notice(pc, text)),
-            HostMsg::CursorShape {
-                shape,
-                w,
-                h,
-                hot_x,
-                hot_y,
-                rgba,
-            } => shared.tell(NetEvent::CursorShape {
-                pc,
-                shape,
-                look: crate::cursors::Look {
-                    w,
-                    h,
-                    hot_x,
-                    hot_y,
-                    rgba,
-                },
-            }),
-            HostMsg::CursorAt {
-                display,
-                u,
-                v,
-                shape,
-            } => shared.tell(NetEvent::CursorAt {
-                pc,
-                display,
-                u,
-                v,
-                shape,
-            }),
-            HostMsg::VolumeAsk { asked } => shared.tell(NetEvent::VolumeAsk { pc, asked }),
-            // What the next queries ask for this PC with: from this PC's own session
-            // only, kept under its key.
-            HostMsg::FindSecret { secret } => shared.note(Inbox::Secret {
-                key: wire.peer.key,
-                secret,
-            }),
-            // Answered at once, from here: the round trip is the network's.
-            HostMsg::Ping { seq } => {
-                if let Err(e) = feedback.send(ClientMsg::Pong { seq }) {
-                    break Err(e);
-                }
-            }
-            HostMsg::Pong { seq } => feedback.outbox.pong(seq),
-            HostMsg::Goodbye { reason } => {
-                let reason = PcGoodbye::from_code(reason);
-                conn.ended.goodbye = Some(reason);
-                // It no longer trusts this headset: ask the user before pairing again,
-                // and connect to nothing meanwhile.
-                if reason == PcGoodbye::Forgotten {
-                    shared.tell(NetEvent::PairOffer {
-                        key: wire.peer.key,
-                        addr,
-                        why: OfferWhy::Forgotten,
-                    });
-                }
-                break Ok(());
-            }
-            // Only before the session: ignored in it, as parts already taken are.
-            _ => {}
-        }
-    };
-    if recording {
-        media.record(false, &feedback);
     }
-    // Every stream left ends here (see `Streams`), before the connection does.
-    drop(streams);
-    result
+}
+
+/// A session as its thread runs it: the core ([`LinkCore`]) and what carries out its
+/// outputs. However the session ends (an error, a goodbye, a panic), the core ends the
+/// microphone and every stream left when this is dropped, and the app hears it, so no
+/// monitor keeps the decoder of a connection that is gone (and a frozen picture after
+/// the next one opens).
+struct Live<'a> {
+    core: LinkCore,
+    /// What the core said to do, done and cleared after each message: kept, so a
+    /// message takes no memory for it.
+    out: Vec<LinkOut>,
+    shared: &'a Shared,
+    media: Box<dyn Media>,
+    feedback: Feedback,
+    wire: &'a mut Wire,
+}
+
+impl Drop for Live<'_> {
+    fn drop(&mut self) {
+        // What a panic left undone is dropped: only the ends are carried out.
+        self.out.clear();
+        self.core.end(&mut self.out);
+        let _ = self.carry(Instant::now());
+    }
+}
+
+impl Live<'_> {
+    /// Everything the PC sends, the messages kept before its snapshot first, until the
+    /// connection ends.
+    fn run(&mut self, early: &mut Early) -> io::Result<()> {
+        let pc = self.core.pc;
+        let mut stats = Stats::new();
+        // When the last message came, and how long the next one is waited for:
+        // SILENCE, or less while an ask for a keyframe is held back (it goes once its
+        // time comes, also when nothing else does).
+        let mut heard = Instant::now();
+        let mut idle = SILENCE;
+        loop {
+            let wanted = match self.core.ask_at() {
+                Some(at) => {
+                    let quiet_left = SILENCE.saturating_sub(heard.elapsed());
+                    at.saturating_duration_since(Instant::now())
+                        .min(quiet_left)
+                        .max(Duration::from_millis(1))
+                }
+                None => SILENCE,
+            };
+            if wanted != idle {
+                idle = wanted;
+                self.wire.receiver.set_idle_limit(Some(idle));
+            }
+            let received = match early.msgs.pop_front() {
+                Some(msg) => Ok(msg),
+                None => {
+                    let now = Instant::now();
+                    self.core.lost_before(&mut early.lost, now, &mut self.out);
+                    self.carry(now)?;
+                    HostMsg::recv(&mut *self.wire.receiver, &mut self.wire.packets)
+                }
+            };
+            let msg = match received {
+                Ok(m) => m,
+                // Cut short for an ask held back, not silence yet.
+                Err(e) if e.kind() == io::ErrorKind::TimedOut && heard.elapsed() < SILENCE => {
+                    let now = Instant::now();
+                    self.core.quiet(now, &mut self.out);
+                    self.carry(now)?;
+                    continue;
+                }
+                Err(e) => return Err(e),
+            };
+            let now = Instant::now();
+            heard = now;
+            stats.heard(now, &msg, &self.feedback);
+            self.core
+                .media(self.shared.has_media(pc), self.media.mic_allowed());
+            let flow = self.core.on_msg(now, msg, &mut self.out);
+            // A send that fails (the outbox closed, or the goodbye said) ends the
+            // session, after the ends the core gave are told.
+            let carried = self.carry(now);
+            if flow?.is_break() {
+                return carried;
+            }
+            carried?;
+        }
+    }
+
+    /// Does what the core said, in order, and empties the list. Once a message to the
+    /// PC cannot be queued the session is over: what is left for the PC, the decoders
+    /// and the speaker is dropped, what the app and the network thread must hear is
+    /// still told, and the error is returned.
+    fn carry(&mut self, now: Instant) -> io::Result<()> {
+        let mut sent = Ok(());
+        loop {
+            let mut behind = None;
+            for out in self.out.drain(..) {
+                match out {
+                    LinkOut::Tell(event) => self.shared.tell(event),
+                    LinkOut::Note(news) => self.shared.note(news),
+                    LinkOut::Record(on) => self.media.record(on, &self.feedback),
+                    _ if sent.is_err() => {}
+                    LinkOut::Send(msg) => sent = self.feedback.send(msg),
+                    LinkOut::Push { id, frame } => {
+                        if self
+                            .core
+                            .queue(id)
+                            .is_some_and(|q| q.push(frame, now) == Pushed::Behind)
+                        {
+                            behind = Some(id);
+                        }
+                    }
+                    LinkOut::Play(pcm) => {
+                        self.media.play(pcm);
+                        while let Some(played) = self.media.played() {
+                            self.wire.packets.recycle(HostMsg::AUDIO_TAG, played);
+                        }
+                    }
+                    LinkOut::Recycle(pcm) => {
+                        self.wire.packets.recycle(HostMsg::AUDIO_TAG, pcm);
+                        while let Some(played) = self.media.played() {
+                            self.wire.packets.recycle(HostMsg::AUDIO_TAG, played);
+                        }
+                    }
+                    LinkOut::Silence => self.media.silence(),
+                    LinkOut::Pong(seq) => self.feedback.outbox.pong(seq),
+                }
+            }
+            match behind {
+                Some(id) => self.core.behind(id, now, &mut self.out),
+                None => return sent,
+            }
+        }
+    }
 }
 
 #[cfg(test)]
