@@ -823,11 +823,13 @@ interface: it turns the check off for all of them.
 
 **Hyprland: no tray icon, no notifications, no autostart.** See [Hyprland](#hyprland).
 
-**GNOME 46: a monitor stays black.** On GNOME 46 (Mutter 46, as in Ubuntu 24.04), Mutter
-sometimes has no picture for a monitor whose screen does not change, and sends nothing
-until something on it changes, so the monitor can stay black. Move the pointer over it,
-or open a window on it, and the picture appears. GNOME 48 and newer did not show this
-in Prostir's checks.
+**A monitor in the headset stays black.** On GNOME 46 (Mutter 46, as in Ubuntu 24.04),
+Mutter sometimes has no picture for a monitor whose screen does not change, and sends
+nothing until something on it changes, so the monitor can stay black in the headset.
+Open a window on that monitor, or move one there: that changes what is on it, and the
+picture should appear. Moving the pointer over it may not help: Prostir records GNOME's
+monitors with the pointer sent apart from the picture, so moving it can leave the
+monitor black. GNOME 48 and newer did not show this in Prostir's checks.
 
 **`prostir: command not found` after `install.sh`.** `~/.local/bin` is not on your
 `PATH`. Run `~/.local/bin/prostir`, or add the folder to `PATH` in your shell profile.

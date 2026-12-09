@@ -354,8 +354,8 @@ sudo firewall-cmd --reload</code></pre>
           <p>Started from the config (<code>prostir serve</code>), Prostir runs in the background with its menu in the tray, and Hyprland has no tray of its own; <code>prostir</code> opens its settings window. Add a bar with one, for example Waybar with the <code>tray</code> module. For its notifications, run a notification daemon such as mako, dunst or swaync.</p>
         </div>
         <div>
-          <h3>GNOME 46: a monitor stays black</h3>
-          <p>On GNOME 46 (Mutter 46, as in Ubuntu 24.04), Mutter sometimes has no picture for a monitor whose screen does not change, and sends nothing until something on it changes, so the monitor can stay black. Move the pointer over it, or open a window on it, and the picture appears. GNOME 48 and newer did not show this in Prostir's checks.</p>
+          <h3>A monitor in the headset stays black</h3>
+          <p>On GNOME 46 (Mutter 46, as in Ubuntu 24.04), Mutter sometimes has no picture for a monitor whose screen does not change, and sends nothing until something on it changes, so the monitor can stay black in the headset. Open a window on that monitor, or move one there: that changes what is on it, and the picture should appear. Moving the pointer over it may not help: Prostir records GNOME's monitors with the pointer sent apart from the picture, so moving it can leave the monitor black. GNOME 48 and newer did not show this in Prostir's checks.</p>
         </div>
         <div>
           <h3>No pairing dialog opens on the PC</h3>
