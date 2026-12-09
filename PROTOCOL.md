@@ -439,6 +439,30 @@ tag(role) = HMAC-SHA256(key = SPAKE2 key,
 Because the tag covers the handshake hash and both static keys, a man in the middle
 who runs two separate handshakes cannot relay a valid confirmation.
 
+**Test vectors.** One pairing with fixed random scalars, all values in hex. An
+implementation that makes other bytes from the same inputs cannot pair with this one.
+`crates/prostir-proto/src/secure.rs` (`a_pairing_is_the_same_in_every_build`) checks
+them.
+
+```
+code (both sides)   123456  (the headset shows "123 456")
+PC scalar           7a3c6282f02d37a05023b60d5428e6cc5961d4c31221937adae0b574e4d07205
+headset scalar      c96df00be8c42e58f4e1d8f2726694899b090dffc7e136634fc67427b85daf0b
+PC PairMsg          53af2dac35655f40f511bc2ac6b4261f8dc9e60ddd4cf3d8aa5e4d4c259b1d0ace
+headset PairMsg     531e2cd860ff8408050b8a35dceb14ac1abd0b94f0fe1392126ea4f827f2b473b5
+SPAKE2 key          5e5facc988da3b07f4c0a982babde224cdbef25f5a1f6051d87f5ec1c30e7592
+handshake_hash      04 repeated 32 times
+PC static key       01 repeated 32 times
+headset static key  02 repeated 32 times
+tag("headset")      5cad7c5cc68bb70c78155b70512a8caf7a7213c701d72a1da48fe718393cafd5
+tag("pc")           f0ecbfec058ffa304fb7c76c7b36e2b3b08dcae836e47b6d8a0c25204be3bc55
+```
+
+A scalar is written as 32 bytes, little-endian. In the test each one is drawn from 64
+fixed bytes (`00 01 .. 3f` for the PC, `40 41 .. 7f` for the headset), read as a
+little-endian number and reduced modulo the order of the Ed25519 group, which is how
+the `spake2` crate turns its 64 random bytes into a scalar.
+
 **Message sequence** (after `Hello` and `Welcome`, before the session is open; the
 client starts it when it does not trust the host, or when the host answered `Open`
 with `PairingRequired`):

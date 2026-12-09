@@ -44,6 +44,9 @@ curve25519-dalek = { version = "4", default-features = false }
 # ML-KEM: a second implementation to check `libcrux-ml-kem` against, and SHAKE-128 for
 # the known-answer vectors of C2SP/CCTV.
 ml-kem = { version = "0.3.4", default-features = false }
+# The traits of `spake2`'s randomness, for the test that pins the bytes of a pairing
+# with a fixed seed.
+rand_core = { version = "0.6", default-features = false }
 shake = { version = "0.1", default-features = false }
 
 [lints]
