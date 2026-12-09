@@ -282,8 +282,8 @@ pc-autostart-add-to-the-sway-config = Щоб Prostir чекав на шолом 
 
 ## src/platform/windows/audio.rs
 
-pc-windows-no-sound-to-the-headset-yet = У Windows звук ПК ще не йде на шолом
-pc-windows-no-microphone-yet = Мікрофон шолома ще не доходить до Windows
+pc-windows-no-sound-to-the-headset-yet = У Windows звук ПК ще не передається на шолом
+pc-windows-no-microphone-yet = У Windows мікрофон шолома ще не працює
 
 ## src/platform/windows/system.rs
 

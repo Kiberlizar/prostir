@@ -26,6 +26,22 @@ const CALLS: &[&str] = &[
     "label:",
 ];
 
+/// The calls that make an error. Elsewhere an error is for the log or for a program and
+/// stays in English, but the errors of the Windows part, while it is not there yet,
+/// reach a person (`prostir serve` ends with one, the headset hears why its sound did
+/// not start), so there they are read for a text as the calls above are.
+const WINDOWS_CALLS: &[&str] = &["bail!(", "anyhow!(", "ensure!("];
+
+/// The calls to read in the file `rel`, its path below the crate with `/` between the
+/// folders.
+fn calls(rel: &str) -> Vec<&'static str> {
+    let mut calls = CALLS.to_vec();
+    if rel.starts_with("src/platform/windows/") {
+        calls.extend(WINDOWS_CALLS);
+    }
+    calls
+}
+
 /// Words that are no text: the program's own parts, which are named so in every language.
 const NAMES: &[&str] = &["prostir", "window", "ctl", "mcp"];
 
@@ -298,6 +314,7 @@ fn no_text_for_a_person_is_written_in_the_code() {
     assert!(files.len() > 100, "{} files of code", files.len());
     let mut used = BTreeSet::new();
     let mut found = Vec::new();
+    let mut windows_files = 0;
     for path in files {
         let rel = path
             .strip_prefix(root)
@@ -307,13 +324,15 @@ fn no_text_for_a_person_is_written_in_the_code() {
         let source = std::fs::read_to_string(&path).expect("a file of the crate");
         let source = without_tests(&source);
         let tokens = tokens(source);
+        let calls = calls(&rel);
+        windows_files += usize::from(rel.starts_with("src/platform/windows/"));
         for (i, (at, token)) in tokens.iter().enumerate() {
             let Token::Other(word) = token else {
                 continue;
             };
             // `notify(` is the word `notify` and the token `(`; `label:` is one word.
             let opens = matches!(tokens.get(i + 1), Some((_, Token::Open)));
-            let strings = match CALLS.iter().find(|c| {
+            let strings = match calls.iter().find(|c| {
                 let name = c.trim_end_matches('(');
                 (word == name || word.ends_with(&format!("::{name}"))) && c.ends_with('(') == opens
             }) {
@@ -336,6 +355,12 @@ fn no_text_for_a_person_is_written_in_the_code() {
             }
         }
     }
+    // The Windows part is a handful of files: a walk that found fewer looked in the wrong
+    // place, and its errors would go unread.
+    assert!(
+        windows_files >= 5,
+        "{windows_files} files of the Windows part"
+    );
     assert!(
         found.is_empty(),
         "text written in the code (a message of lang/*.ftl, or a line with the reason in \
@@ -366,7 +391,7 @@ fn the_scan_finds_a_text_and_only_a_text() {
         for (i, (_, token)) in tokens.iter().enumerate() {
             if let Token::Other(w) = token {
                 let strings = match w.as_str() {
-                    "notify" => given(&tokens, i + 1),
+                    "notify" | "bail!" | "anyhow!" | "ensure!" => given(&tokens, i + 1),
                     "label:" => label(&tokens, i),
                     _ => continue,
                 };
@@ -399,56 +424,26 @@ fn the_scan_finds_a_text_and_only_a_text() {
     );
     // A string that goes on over lines is one text.
     assert_eq!(find("notify(\"Some \\\n    words\", b)"), ["Some words"]);
+    // The errors of the Windows part: a text in one is found, a message id is not.
+    assert_eq!(find(r#"bail!("Not there yet")"#), ["Not there yet"]);
+    assert_eq!(
+        find(r#"return Err(anyhow!("Not there yet"))"#),
+        ["Not there yet"]
+    );
+    assert_eq!(find(r#"ensure!(ok, "Not there yet")"#), ["Not there yet"]);
+    assert_eq!(
+        find(r#"bail!("{}", t("pc-windows-not-there-yet"))"#).len(),
+        0
+    );
 }
 
-/// The errors the Windows part gives while it is not there yet reach a person
-/// (`prostir serve` ends with one, the headset hears why its sound did not start): an
-/// error made with `bail!`, `anyhow!` or `ensure!` there is a message of `lang/*.ftl`
-/// too.
+/// Errors are read for texts in the Windows part only: elsewhere they are for the log.
 #[test]
-fn the_windows_part_says_its_errors_in_every_language() {
-    const ERRORS: &[&str] = &["bail!", "anyhow!", "ensure!"];
-    let root = Path::new(env!("CARGO_MANIFEST_DIR"));
-    let mut files = Vec::new();
-    rust_files(&root.join("src/platform/windows"), &mut files);
-    files.sort();
-    assert!(
-        files.len() >= 5,
-        "{} files of the Windows part",
-        files.len()
-    );
-    let mut found = Vec::new();
-    for path in files {
-        let rel = path
-            .strip_prefix(root)
-            .expect("below the crate")
-            .to_string_lossy()
-            .replace('\\', "/");
-        let source = std::fs::read_to_string(&path).expect("a file of the crate");
-        let source = without_tests(&source);
-        let tokens = tokens(source);
-        for (i, (_, token)) in tokens.iter().enumerate() {
-            let Token::Other(word) = token else {
-                continue;
-            };
-            let error = ERRORS
-                .iter()
-                .any(|e| word == e || word.ends_with(&format!("::{e}")));
-            if !error || !matches!(tokens.get(i + 1), Some((_, Token::Open))) {
-                continue;
-            }
-            for (at, text) in given(&tokens, i + 1)
-                .into_iter()
-                .filter(|(_, t)| is_text(t))
-            {
-                let line = source[..at].matches('\n').count() + 1;
-                found.push(format!("{rel}:{line}: {text:?}"));
-            }
-        }
+fn only_the_windows_part_has_its_errors_read() {
+    for call in WINDOWS_CALLS {
+        assert!(calls("src/platform/windows/system.rs").contains(call));
+        assert!(!calls("src/platform/lock.rs").contains(call));
     }
-    assert!(
-        found.is_empty(),
-        "text written in the code (a message of lang/*.ftl):\n{}",
-        found.join("\n")
-    );
+    assert!(calls("src/platform/windows/system.rs").contains(&"notify("));
+    assert!(calls("src/platform/lock.rs").contains(&"notify("));
 }
