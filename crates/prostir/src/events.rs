@@ -71,6 +71,10 @@ pub enum Event {
     /// A keyframe was asked of stream `id` while its screen is still: its source is to
     /// send a picture now (see `Router::keyframe_asked`).
     StillPicture(crate::screen::ScreenId),
+    /// Stream `id` is larger than every headset with a session decodes, as the router
+    /// found when its encoder said its size (on the encoder's thread) or the headsets
+    /// changed: its display is to stand failed (see `Displays::too_big`).
+    TooBig(crate::screen::ScreenId),
     /// A signal asked the program to quit.
     Quit,
 }

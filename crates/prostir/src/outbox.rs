@@ -23,7 +23,7 @@
 use std::collections::{BTreeMap, BTreeSet, VecDeque};
 use std::io;
 use std::sync::atomic::{AtomicBool, Ordering};
-use std::sync::{Arc, Condvar, Mutex, MutexGuard};
+use std::sync::{Arc, Condvar};
 use std::time::{Duration, Instant};
 
 use log::warn;
@@ -32,6 +32,8 @@ use prostir_proto::packet::{CURSOR_KIND, Encoded, FRAGMENT, Outgoing, lane};
 use prostir_proto::state::DisplayId;
 use prostir_proto::stats::{Histogram, Pings, per_minute};
 use prostir_proto::{HostMsg, PcGoodbye};
+
+use crate::locks::{Level, Locked, Ordered};
 
 /// Sound queued at most: 8 slices of 10 ms. Older slices make room for newer ones.
 const MAX_AUDIO: usize = 8;
@@ -177,7 +179,8 @@ struct State {
 }
 
 pub struct Outbox {
-    state: Mutex<State>,
+    /// Taken below the router's locks (see `locks.rs`).
+    state: Ordered<State>,
     ready: Condvar,
     /// Raised with `State::dropped` (the same flag): the router's every frame looks at
     /// this, not at the queues behind the lock.
@@ -188,10 +191,13 @@ impl Default for Outbox {
     fn default() -> Self {
         let lost = Arc::new(AtomicBool::new(false));
         Self {
-            state: Mutex::new(State {
-                lost: lost.clone(),
-                ..State::default()
-            }),
+            state: Ordered::new(
+                Level::Outbox,
+                State {
+                    lost: lost.clone(),
+                    ..State::default()
+                },
+            ),
             ready: Condvar::new(),
             lost,
         }
@@ -247,7 +253,7 @@ fn send_next(out: &mut Option<Outgoing>, tx: &mut dyn RecordSender) -> io::Resul
 }
 
 /// Lets go of the queues, then frees what was dropped meanwhile.
-fn unlock(mut s: MutexGuard<'_, State>) {
+fn unlock(mut s: Locked<'_, State>) {
     let garbage = std::mem::take(&mut s.garbage);
     drop(s);
     drop(garbage);
@@ -261,8 +267,8 @@ fn encode(msg: HostMsg) -> Option<Encoded> {
 }
 
 impl Outbox {
-    fn lock(&self) -> MutexGuard<'_, State> {
-        self.state.lock().unwrap()
+    fn lock(&self) -> Locked<'_, State> {
+        self.state.lock()
     }
 
     /// Queues a control message; `false` once the session is over. Starting or ending
@@ -503,7 +509,7 @@ impl Outbox {
                 return Some(pick);
             }
             let wait = ping_at.saturating_duration_since(now);
-            s = self.ready.wait_timeout(s, wait).unwrap().0;
+            s = s.wait_timeout(&self.ready, wait);
         }
     }
 

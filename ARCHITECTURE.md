@@ -121,7 +121,10 @@ else changes these.
 **One event channel.** Every other thread sends an `events::Event` through an
 `EventSink`: the listener (`Event::Accepted`), each session's reader (`Event::Headset`,
 `Event::SessionEnded`), the tray, the local API (`Event::Ctl` with its `Reply`), the
-signals, the desktop's worker (`Event::Desk`), the encoders (`Event::Encoder`), the
+signals, the desktop's worker (`Event::Desk`), the router (`Event::TooBig`, a stream
+larger than every headset decodes, on an encoder's thread as it says its size or on the
+control loop's as a headset leaves; `Event::StillPicture`, a keyframe asked of a still
+screen, on an encoder's thread, a headset's reader or the control loop's housekeeping), the
 sound worker (`Event::SoundDevices`), the input thread (`Event::Input`), the sound
 watcher (`Event::Sound`). The control loop waits for the next event or its next deadline
 (`brain::earliest`), handles events for at most `TAKE_AT_ONCE`, and logs a pass longer
@@ -131,9 +134,16 @@ after an event that can have changed what it publishes
 headset's pointer positions and `FrameShown` do not, but the first position of a headset
 without the input right does: it asks the person) or when a deadline falls due. A new
 kind of event runs it unless it is named there. Without a session the loop has no
-deadline and sleeps. Nothing else carries news to an owner: no shared mailbox is read on
-a timer, and an encoder's failure reaches the control loop and the desktop's worker as
-events.
+deadline and sleeps. What falls due with time is a deadline of the loop's own, on time
+(a still screen's keyframe, a monitor the gaze left, a stream a headset waits for a
+fresh picture of in vain: `Displays::starved_due`). Nothing else carries news to an
+owner: no shared mailbox is read on a timer. An encoder that breaks or does not open
+says so from its own thread straight into the desktop worker's inbox
+(`worker::Job::Encoder`, through `encoder_sink`, numbered so that news of an encoder no
+longer the screen's is dropped), since the worker owns the encoder and puts it right at
+once; the control loop hears what it did (`Done`). So an encoder that breaks while the
+PC lingers without a headset (`Phase::Lingering`, no housekeeping) is put right too,
+where before it waited for the next session.
 
 **Pure rules apart from the loop.** The rules of the loop live in modules with no
 threads, files or clock: `brain.rs` (`Phase::Idle`, `Live`, `Lingering`, clocks, who may
@@ -175,8 +185,25 @@ replaced whole by the control loop when sessions or streams change), each stream
 sender (its own small lock, taken by its encoder), and each session's `Outbox` (encoders
 and readers queue, its writer takes). They hold delivery state only. Which streams and
 sessions exist, who wears a headset, where it looks, and every policy (priorities,
-keyframe pacing, too-big decisions, the pointer) belong to the control loop. Locks are
-taken in one documented order and recover from poisoning.
+keyframe pacing, too-big decisions, the pointer) belong to the control loop. The code
+is not there yet (issue #369): the router still keeps the routes, every stream's and
+session's delivery state, who wears a headset, where it looks, Focus, the pointer and
+the keyframe pacing together under one lock (`Router::inner`), which every encoder and
+the control loop take. What it found goes to its owner at once, though: an encoder's
+failure to the desktop's worker, a stream too big for every headset to the control loop
+(see "One event channel"). Locks are taken in one order, written down in `locks.rs`:
+the router's routes and delivery state (`Router::inner`), then the router's small locks
+(the screenshot waiting for a keyframe, where its events go), then one session's
+`Outbox`; never two of one level, never upwards.
+GStreamer's locks and an encoder's own come above them all (the appsink's callback holds
+its stream lock while it hands the router a frame), so whoever holds one of these never
+calls into GStreamer: the router asks an encoder for a keyframe only after letting go of
+`Router::inner`. An encoder's pause and gate come below them all. Each is a
+`locks::Ordered` mutex: in a debug build (the unit tests, `cargo e2e`) taking one out of
+order is said at once, naming both levels and the thread, and ends the program (an abort,
+since a panic on an encoder's thread would be caught and look like an encoder that
+broke); `cargo e2e` fails any test whose PC app said so. A release build checks nothing
+and pays nothing. They recover from poisoning.
 
 **How platform code plugs in.** The core reaches the OS only through
 `crate::platform`. Per desktop: the traits of `platform/contract.rs` (`Desktop`,

@@ -4,8 +4,59 @@
 use super::*;
 
 impl Worker {
-    /// One job.
-    pub(super) fn job(&mut self, job: Job) {
+    /// The jobs of one mail, in order, after what the encoders said among them: that
+    /// is news of the encoders running when the mail was taken, so it goes first, and
+    /// all at once (a stream that broke twice, or whose output also closed, is put
+    /// right once: see [`Worker::check_closed`]; encoders that did not open together
+    /// leave each other out of the sessions held: see [`Worker::retry_unopened`]).
+    /// News of an encoder that is not its screen's now is dropped.
+    pub(super) fn jobs(&mut self, jobs: Vec<Job>) {
+        let mut broken = Vec::new();
+        let mut unopened = Vec::new();
+        let mut rest = Vec::with_capacity(jobs.len());
+        for job in jobs {
+            match job {
+                Job::Encoder { id, encoder, .. } if !self.runs(id, encoder) => {
+                    debug!("{id}: news of encoder {encoder}, no longer its own: dropped");
+                }
+                Job::Encoder {
+                    id,
+                    news: EncoderNews::Broke(broke),
+                    ..
+                } => broken.push((id, broke)),
+                Job::Encoder {
+                    id,
+                    news: EncoderNews::Unopened(not),
+                    ..
+                } => unopened.push((id, not)),
+                job => rest.push(job),
+            }
+        }
+        if !broken.is_empty() {
+            self.begin("putting right the streams that broke");
+            self.check_closed(broken);
+            self.end();
+        }
+        if !unopened.is_empty() {
+            self.begin("starting the encoders that did not open over");
+            self.retry_unopened(unopened);
+            self.end();
+        }
+        for job in rest {
+            self.job(job);
+        }
+    }
+
+    /// Whether encoder number `encoder` is screen `id`'s now.
+    fn runs(&self, id: ScreenId, encoder: u64) -> bool {
+        self.slots
+            .get(&id)
+            .and_then(|s| s.encoder.as_ref())
+            .is_some_and(|r| r.number == encoder)
+    }
+
+    /// One job (an encoder's news among them goes in [`Worker::jobs`]).
+    fn job(&mut self, job: Job) {
         match job {
             Job::Tick => self.upkeep(),
             Job::Focus => {
@@ -68,6 +119,7 @@ impl Worker {
                 self.end();
                 self.done(Done::Job { job, result });
             }
+            job @ Job::Encoder { .. } => self.jobs(vec![job]),
         }
     }
 
@@ -164,7 +216,7 @@ impl Worker {
             && streaming
         {
             let (tx, rx) = std::sync::mpsc::sync_channel(1);
-            *self.shared.router.snapshot.lock().unwrap() = Some((id, tx));
+            *self.shared.router.snapshot.lock() = Some((id, tx));
             if self.shared.router.flowing(id) {
                 if let Some(encoder) = self.slots.get(&id).and_then(|s| s.encoder.as_ref()) {
                     encoder.force_keyframe();
@@ -177,7 +229,7 @@ impl Worker {
                 self.set_paused(id, false);
             }
             let frame = rx.recv_timeout(Duration::from_secs(2));
-            self.shared.router.snapshot.lock().unwrap().take();
+            self.shared.router.snapshot.lock().take();
             match frame
                 .map_err(anyhow::Error::from)
                 .and_then(|data| crate::encoder::keyframe_to_png(&data, codec))

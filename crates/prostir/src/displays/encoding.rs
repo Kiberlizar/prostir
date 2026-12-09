@@ -127,44 +127,48 @@ impl Displays {
         Some(state::clip(&line, 120))
     }
 
-    /// Stops the streams larger than every headset decodes (see [`Router::attach`]):
-    /// a monitor or a display of the PC stands `Failed` with `BAD_SIZE` and why, and
-    /// is tried again with the next headset or codec; a window panel closes, its
-    /// window back where it was, and the headsets hear why. One that some headset
-    /// decodes goes on for it, failed only for the others (see `displays_part`).
-    pub fn stop_too_big(&mut self) {
-        for (id, (w, h), codec) in self.router.take_too_big() {
-            let Some(s) = self.screens.get(&id) else {
-                continue;
-            };
-            if !self.router.still_too_big(id) {
-                continue;
-            }
-            let why = too_big_why((w, h), codec);
-            warn!("{}: {why}", s.name());
-            if s.is_window() {
-                // Said with no display: its name says which.
-                let named = format!("{}: {why}", s.name());
-                self.close_window_panel(id);
-                self.router.send_all(&HostMsg::Problem {
-                    error: state::ErrorCode::BAD_SIZE,
-                    detail: state::clip(&named, state::MAX_DETAIL),
-                    display: None,
-                });
-                continue;
-            }
-            if s.is_physical() {
-                self.stop_physical(id);
-            }
-            if let Some(s) = self.screens.get_mut(&id) {
-                s.encoding = None;
-                s.state = ScreenState::Failed {
-                    error: state::ErrorCode::BAD_SIZE,
-                    why,
-                };
-            }
-            self.too_big.insert(id, ((w, h), codec));
+    /// Stops stream `id`, which the router found larger than every headset decodes
+    /// (`Event::TooBig`, see [`Router::attach`]), if it still is: a monitor or a
+    /// display of the PC stands `Failed` with `BAD_SIZE` and why, and is tried again
+    /// with the next headset or codec; a window panel closes, its window back where it
+    /// was, and the headsets hear why. One that some headset decodes goes on for it,
+    /// failed only for the others (see `displays_part`).
+    pub fn too_big(&mut self, id: ScreenId) {
+        // Another headset that decodes it may have come since, or the stream started
+        // over in another size or codec.
+        if !self.router.still_too_big(id) {
+            return;
         }
+        let Some(((w, h), codec)) = self.router.stream_format(id) else {
+            return;
+        };
+        let Some(s) = self.screens.get(&id) else {
+            return;
+        };
+        let why = too_big_why((w, h), codec);
+        warn!("{}: {why}", s.name());
+        if s.is_window() {
+            // Said with no display: its name says which.
+            let named = format!("{}: {why}", s.name());
+            self.close_window_panel(id);
+            self.router.send_all(&HostMsg::Problem {
+                error: state::ErrorCode::BAD_SIZE,
+                detail: state::clip(&named, state::MAX_DETAIL),
+                display: None,
+            });
+            return;
+        }
+        if s.is_physical() {
+            self.stop_physical(id);
+        }
+        if let Some(s) = self.screens.get_mut(&id) {
+            s.encoding = None;
+            s.state = ScreenState::Failed {
+                error: state::ErrorCode::BAD_SIZE,
+                why,
+            };
+        }
+        self.too_big.insert(id, ((w, h), codec));
     }
 
     /// Whether display `id` waits for a headset or codec it fits.

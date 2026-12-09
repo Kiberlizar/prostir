@@ -223,23 +223,28 @@ impl Worker {
             self.shared
                 .router
                 .set_stream_output(id, output.key().clone(), panel);
-            let router = self.shared.router.clone();
             let (input, gpu) = (source.input.clone(), self.gpu.clone());
             // Left behind after its time, a late encoder sends nothing; nor does one
             // let go.
             let retired = Arc::new(AtomicBool::new(false));
-            let late = retired.clone();
+            // Numbered before it starts: what it says while starting is its own too.
+            let number = self.encoders_started.get() + 1;
+            self.encoders_started.set(number);
+            let sink = encoder_sink(
+                id,
+                number,
+                name.to_owned(),
+                Arc::clone(&self.shared.router),
+                Arc::clone(&self.shared.inbox),
+                Arc::clone(&retired),
+            );
             let started = timed::call_counted(
                 &self.behind,
                 kind,
                 "encoder-start",
                 &format!("starting the encoder of {name}"),
                 ENCODER_START,
-                move || {
-                    Encoder::start(&input, &cfg, choice.adapter, &gpu, move |ev| {
-                        !late.load(Ordering::Relaxed) && router.on_event(id, ev)
-                    })
-                },
+                move || Encoder::start(&input, &cfg, choice.adapter, &gpu, sink),
             )
             .unwrap_or_else(|e| {
                 retired.store(true, Ordering::Relaxed);
@@ -313,6 +318,7 @@ impl Worker {
             encoder.set_choice(&choice, note);
             return Ok(Running {
                 encoder,
+                number,
                 retired,
                 since: Instant::now(),
             });
@@ -430,12 +436,12 @@ impl Worker {
         self.start(id, None);
     }
 
-    /// Streams whose encoder did not open go on with the next encoder for them, or try
-    /// the same once more when it was short of sessions the first time (see
-    /// `Catalog::did_not_open`, which learns limits from these). Streams that did not
-    /// open together are left out of each other's count of sessions held.
-    pub(super) fn retry_unopened(&mut self) {
-        let unopened = self.shared.router.take_unopened();
+    /// Streams whose encoder did not open (`unopened`, as each said) go on with the
+    /// next encoder for them, or try the same once more when it was short of sessions
+    /// the first time (see `Catalog::did_not_open`, which learns limits from these).
+    /// Streams said not to open together are left out of each other's count of
+    /// sessions held.
+    pub(super) fn retry_unopened(&mut self, unopened: Vec<(ScreenId, NotOpened)>) {
         let ids: Vec<ScreenId> = unopened.iter().map(|(id, _)| *id).collect();
         for (id, failure) in unopened {
             let Some(encoder) = self.slots.get(&id).and_then(|s| s.encoder.as_ref()) else {
@@ -449,6 +455,12 @@ impl Worker {
             }
             self.restart_same(id);
         }
+    }
+
+    /// Encoders seen holding more sessions than a limit says: it rises (see
+    /// `Catalog::seen_open`). Not while encoders are left behind, whose sessions are
+    /// not known.
+    pub(super) fn note_opened(&self) {
         if self.behind.total() > 0 {
             return;
         }
@@ -465,6 +477,54 @@ impl Worker {
                 catalog.seen_open(kind, n);
             }
         }
+    }
+}
+
+/// Where the encoder numbered `number` of screen `id` (output `name`) says what it
+/// does, from its own threads; nothing once it is `retired`. Its frames and size go to the router, which
+/// fans them out (the router's answer, whether to make a keyframe, is the encoder's);
+/// what it says of itself going wrong goes straight to the worker's inbox, since the
+/// worker owns the encoder and puts it right, at once rather than at its next look
+/// after the outputs.
+pub(super) fn encoder_sink(
+    id: ScreenId,
+    number: u64,
+    name: String,
+    router: Arc<Router>,
+    inbox: Arc<Inbox<Wanted, Job>>,
+    retired: Arc<AtomicBool>,
+) -> impl Fn(EncoderEvent) -> bool + Send + Sync + 'static {
+    move |event| {
+        if retired.load(Ordering::Relaxed) {
+            return false;
+        }
+        let news = match event {
+            // Not the end of anything: the worker starts this stream again by itself,
+            // after a pause (see `Worker::check_closed`), and the others go on.
+            EncoderEvent::Failed(why) => {
+                error!("{name}: {why}");
+                EncoderNews::Broke(Broke {
+                    why,
+                    by_source: false,
+                })
+            }
+            EncoderEvent::SourceLost(why) => {
+                warn!("{name}: its source is gone: {why}");
+                EncoderNews::Broke(Broke {
+                    why,
+                    by_source: true,
+                })
+            }
+            // Not the end of anything: the worker starts the next encoder for it.
+            EncoderEvent::Unopened(not) => EncoderNews::Unopened(not),
+            event => return router.on_event(id, event),
+        };
+        inbox.ask(Job::Encoder {
+            id,
+            encoder: number,
+            news,
+        });
+        false
     }
 }
 

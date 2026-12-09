@@ -7,7 +7,7 @@ use std::sync::atomic::{AtomicBool, Ordering};
 use std::time::{Duration, Instant};
 
 use anyhow::{Context, Result, anyhow, bail};
-use log::{error, info, warn};
+use log::{debug, error, info, warn};
 use prostir_layout::desk;
 use prostir_proto::state::{self, ErrorCode};
 use prostir_proto::{Codec, HostMsg};
@@ -15,11 +15,12 @@ use prostir_proto::{Codec, HostMsg};
 use super::inbox::Inbox;
 use super::watch::Steps;
 use super::{
-    Connected, Done, Encoding, Gone, Job, JobId, JobOk, Primary, Start, Wanted, What, timed,
+    Broke, Connected, Done, EncoderNews, Encoding, Gone, Job, JobId, JobOk, Primary, Start, Wanted,
+    What, timed,
 };
 use crate::encoder::{
-    Backend, Choice, Encoder, EncoderConfig, GpuDevices, Kind, Next, NotOpened, SourceFailed,
-    Wanted as Asked,
+    Backend, Choice, Encoder, EncoderConfig, EncoderEvent, GpuDevices, Kind, Next, NotOpened,
+    SourceFailed, Wanted as Asked,
 };
 use crate::errors::{UserError, code_of};
 use crate::events::{Event, EventSink};
@@ -175,6 +176,9 @@ impl Made {
 /// sends nothing more, and a headset never gets frames of two encoders for one stream.
 struct Running {
     encoder: Encoder,
+    /// Its number among the encoders this worker started: what it says of itself
+    /// carries it (see `Job::Encoder`).
+    number: u64,
     retired: Arc<AtomicBool>,
     /// When it started.
     since: Instant,
@@ -315,6 +319,9 @@ pub struct Worker {
     taken: u64,
     /// Encoders left behind (a start, stop or pause that ran out of time), by kind.
     behind: Arc<timed::Behind<Kind>>,
+    /// How many encoders it began to start: the last one's number (see
+    /// [`Running::number`]).
+    encoders_started: std::cell::Cell<u64>,
     /// Panels it made (or tried to) for these jobs: each is made once.
     detached: std::collections::BTreeSet<JobId>,
     /// The desktop is to be laid out again.
@@ -411,6 +418,7 @@ impl Worker {
             taken: 0,
             detached: std::collections::BTreeSet::new(),
             behind: Arc::default(),
+            encoders_started: std::cell::Cell::new(0),
             layout_due: false,
             applied: (Vec::new(), Vec::new()),
             layout_waits: false,
@@ -438,9 +446,7 @@ impl Worker {
             if let Some(w) = mail.wanted {
                 self.take(w);
             }
-            for job in mail.jobs {
-                self.job(job);
-            }
+            self.jobs(mail.jobs);
             if !self.work() {
                 break;
             }
@@ -570,9 +576,7 @@ impl Worker {
             if let Some(w) = newer {
                 self.take(w);
             }
-            for job in jobs {
-                self.job(job);
-            }
+            self.jobs(jobs);
             let Some(step) = self.next_step() else {
                 break;
             };
@@ -739,14 +743,14 @@ impl Worker {
         self.begin("looking after the outputs");
         self.check_sizes();
         self.check_scales();
-        self.check_closed();
+        self.check_closed(Vec::new());
         self.check_paused();
         if !self.stopped_told && self.desktop.stopped_on_pc() {
             warn!("the person stopped Prostir's use of the screen on the PC");
             self.stopped_told = true;
             self.done(Done::StoppedOnPc);
         }
-        self.retry_unopened();
+        self.note_opened();
         self.check_primary();
         self.check_panels();
         self.end();

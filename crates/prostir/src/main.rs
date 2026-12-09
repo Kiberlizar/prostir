@@ -29,6 +29,7 @@ mod journal;
 mod layout;
 mod listen;
 mod local;
+mod locks;
 mod login;
 mod mcp;
 mod outbox;
@@ -239,34 +240,7 @@ impl Brain {
     /// [`quits_for_good`]).
     fn run(mut self, events: &Receiver<Event>) -> (Option<i32>, bool, bool) {
         loop {
-            let next = brain::earliest([
-                self.phase.due(),
-                self.closing.iter().map(|c| c.until).min(),
-                self.sessions.values().filter_map(Session::volume_at).min(),
-                // A headset off the head counts as gone at its time, not at the next
-                // housekeeping after it.
-                self.sessions.values().filter_map(gone_at).min(),
-                self.desk_due(),
-                // A still screen's keyframe on time: the one that sharpens a coarse
-                // picture is due 0.65 s after it, not at the next housekeeping.
-                self.displays
-                    .as_ref()
-                    .filter(|_| !self.sessions.is_empty())
-                    .and_then(Displays::still_due),
-                // A monitor the gaze left gets fewer frames 2 s later, on time.
-                self.displays
-                    .as_ref()
-                    .filter(|_| !self.sessions.is_empty())
-                    .and_then(|d| d.router.priority_due()),
-                self.door.due(),
-                // Looked at again now and then, by a program that leaves when idle,
-                // while a Quest on USB waits for its `adb reverse` or, with nothing
-                // else to do, a worker puts things back (only then).
-                (self.door.leaves()
-                    && (platform::usb_waiting()
-                        || (matches!(self.phase, Phase::Idle) && self.workers_busy())))
-                .then(|| Instant::now() + LOOK_AGAIN),
-            ]);
+            let next = self.next_deadline();
             let first = match next {
                 // Nothing to do until something happens: no wakeups at all.
                 None => events.recv().ok(),
@@ -348,6 +322,44 @@ impl Brain {
             self.pass();
         }
         due
+    }
+
+    /// When the loop is next to wake without an event: the earliest of its deadlines.
+    fn next_deadline(&self) -> Option<Instant> {
+        brain::earliest([
+            self.phase.due(),
+            self.closing.iter().map(|c| c.until).min(),
+            self.sessions.values().filter_map(Session::volume_at).min(),
+            // A headset off the head counts as gone at its time, not at the next
+            // housekeeping after it.
+            self.sessions.values().filter_map(gone_at).min(),
+            self.desk_due(),
+            // A still screen's keyframe on time: the one that sharpens a coarse
+            // picture is due 0.65 s after it, not at the next housekeeping.
+            self.displays
+                .as_ref()
+                .filter(|_| !self.sessions.is_empty())
+                .and_then(Displays::still_due),
+            // A stream a headset waits for a fresh picture of in vain starts over
+            // 3 s after, on time.
+            self.displays
+                .as_ref()
+                .filter(|_| !self.sessions.is_empty())
+                .and_then(Displays::starved_due),
+            // A monitor the gaze left gets fewer frames 2 s later, on time.
+            self.displays
+                .as_ref()
+                .filter(|_| !self.sessions.is_empty())
+                .and_then(|d| d.router.priority_due()),
+            self.door.due(),
+            // Looked at again now and then, by a program that leaves when idle,
+            // while a Quest on USB waits for its `adb reverse` or, with nothing
+            // else to do, a worker puts things back (only then).
+            (self.door.leaves()
+                && (platform::usb_waiting()
+                    || (matches!(self.phase, Phase::Idle) && self.workers_busy())))
+            .then(|| Instant::now() + LOOK_AGAIN),
+        ])
     }
 
     /// Whether the desktop's worker or the sound thread still has work: a session
@@ -486,6 +498,11 @@ impl Brain {
                     d.fresh_picture(id);
                 }
             }
+            Event::TooBig(id) => {
+                if let Some(d) = &mut self.displays {
+                    d.too_big(id);
+                }
+            }
             Event::Quit => {
                 self.quit = true;
                 self.quit_signaled = true;
@@ -581,6 +598,7 @@ impl Brain {
             s.publish(displays, &self.store, self.focus);
         }
         displays.still_keyframes();
+        displays.restart_starved();
         displays.router.priorities();
         displays.push();
         self.store.flush();
@@ -1417,6 +1435,76 @@ mod tests {
             self.brain.listening.stop();
             let _ = std::fs::remove_dir_all(&self.dir);
         }
+    }
+
+    /// A headset on the head waits for a fresh picture of a still stream: the loop
+    /// wakes when its time is up (`Displays::starved_due` among its deadlines), and the
+    /// pass then starts the stream over (`Displays::restart_starved`), after which the
+    /// headset waits anew from then.
+    #[test]
+    fn the_loop_wakes_for_a_stream_a_headset_waits_for_in_vain() {
+        use prostir_proto::Codec;
+        use prostir_proto::state::{Decoder, HeadsetCaps};
+
+        use crate::encoder::EncoderEvent;
+        use crate::screen::ScreenId;
+
+        let mut the_loop = Loop::with_session("starved", 0);
+        let displays = the_loop.brain.displays.as_mut().unwrap();
+        displays.set_streaming(true);
+        let router = Arc::clone(&displays.router);
+        let s = ScreenId::saved(3);
+        router.add_stream(s, Codec::H264, "test".into());
+        router.on_event(
+            s,
+            EncoderEvent::Size {
+                width: 64,
+                height: 32,
+                kbps: 30_000,
+                sharpens: false,
+            },
+        );
+        router.on_event(
+            s,
+            EncoderEvent::Frame {
+                pts_us: 0,
+                keyframe: true,
+                data: vec![0],
+                timing: None,
+            },
+        );
+        let caps = HeadsetCaps {
+            decoders: vec![Decoder {
+                codec: 0,
+                max_w: 7680,
+                max_h: 4320,
+            }],
+            ..HeadsetCaps::default()
+        };
+        // Its stream sent its keyframe before the headset came: it waits for one.
+        std::thread::sleep(Duration::from_millis(2));
+        // A headset of the router's own: the loop's session lists no displays (the
+        // desktop has none), and each pass says so to the router for it.
+        let _ = router.attach(2, Arc::new(crate::outbox::Outbox::default()), caps, true);
+        router.publish(2, &std::collections::BTreeSet::from([s]));
+        let starved = the_loop.brain.displays.as_ref().unwrap().starved_due();
+        assert!(starved.is_some());
+        assert_eq!(
+            the_loop.brain.next_deadline(),
+            starved,
+            "the loop wakes then"
+        );
+
+        // Its time is up: the loop wakes, and the pass starts the stream over.
+        router.earlier_by(2, s, Duration::from_secs(10));
+        let due = the_loop.brain.next_deadline();
+        assert!(due.is_some_and(|at| at <= Instant::now()), "{due:?}");
+        assert!(the_loop.brain.turn(None, &the_loop.received, due));
+        let anew = the_loop.brain.displays.as_ref().unwrap().starved_due();
+        assert!(
+            anew.is_some_and(|at| at > Instant::now() + Duration::from_secs(2)),
+            "it waits anew from the pass: {anew:?}"
+        );
     }
 
     fn pointer() -> ClientMsg {
