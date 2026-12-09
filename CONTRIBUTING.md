@@ -38,26 +38,15 @@ comments on its own.
 
 ### Pull request description
 
-Use these headings (there is no template file yet, so copy them):
+GitHub fills the description from `.github/pull_request_template.md` with these headings:
 
-```markdown
-Fixes #<issue number>
+- **What changed:** what a reader of the diff will see, in a few sentences.
+- **Why:** the problem, and why this is the way to solve it. What you tried or ruled out.
+- **How it was tested:** the commands you ran, and what you did by hand (app, fake headset, a real headset).
+- **AI tools:** which tool, which parts, and how you checked them. "None" if none.
+- **What I am unsure about:** parts you did not fully check, guesses, questions for the reviewer. "Nothing" only if true.
 
-## What changed
-What a reader of the diff will see, in a few sentences.
-
-## Why
-The problem, and why this is the way to solve it. What you tried or ruled out.
-
-## How it was tested
-The commands you ran, and what you did by hand (app, fake headset, a real headset).
-
-## AI tools
-Which tool, which parts, and how you checked them. "None" if none.
-
-## What I am unsure about
-Parts you did not fully check, guesses, questions for the reviewer. "Nothing" only if true.
-```
+Start it with "Fixes #<issue number>".
 
 ## Repository layout
 
