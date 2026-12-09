@@ -2,7 +2,7 @@
 //! stream stats, and dumps each monitor's elementary stream into
 //! `<dir>/monitor-N.{h264,h265}` and the sound into `<dir>/audio.raw`.
 //!
-//! Usage: prostir-probe [HOST:PORT] [SECONDS] [DIR]
+//! Usage: `prostir-probe [HOST:PORT] [SECONDS] [DIR]`
 //!
 //! `PROBE_SEND=detach|here:N|shot:N|close:N|find|mouse:N` sends one request after
 //! two seconds. `PROBE_CURSOR=1` (a headset trusted already) says it draws the pointer

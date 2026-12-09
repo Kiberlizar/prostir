@@ -79,6 +79,12 @@ jobs:
         run: cargo clippy -p prostir --no-default-features --features fake-desktop,prostir-proto/rekey-often --all-targets --locked -- -D warnings
       - name: End-to-end tests
         run: cargo e2e --locked
+      # The docs, with every warning an error: a broken link between them fails here. After
+      # the tests, so that a failing test does not stay unseen behind a broken link.
+      - name: Docs
+        run: cargo doc -p prostir -p prostir-proto -p prostir-layout -p prostir-api -p prostir-testkit -p prostir-lang -p prostir-window --no-deps --locked
+        env:
+          RUSTDOCFLAGS: -D warnings
 
   # The PC part where it will run on Windows, on both of its processors: the crates
   # that need nothing from the system (the protocol, the layout, the local API's

@@ -272,7 +272,7 @@ pub fn need(a: i32, b: i32) -> i32 {
 }
 
 /// The largest difference taken as noise next to a monitor `len` pixels long, in whole
-/// pixels (whole, so planning a plan again decides the same: see [`snap`]).
+/// pixels (whole, so planning a plan again decides the same: see `snap`).
 pub fn noise(len: i32) -> i32 {
     (NOISE * f64::from(len.max(0))).floor() as i32
 }
