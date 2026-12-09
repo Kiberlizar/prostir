@@ -529,18 +529,29 @@ fn the_headset_pairs_with_a_new_pc() {
     });
     assert_eq!(code.as_deref(), Some("314 159"));
     eprintln!(
-        "{:?} code shown, waiting for the pairing",
+        "{:?} code shown, waiting for the pairing and the session",
         started.elapsed()
     );
-    let paired = wait(&rx, START, |e| match e {
-        NetEvent::Paired(list) if !list.is_empty() => Some(list),
-        _ => None,
-    });
+    // The PC kept among the paired ones (the network thread) and the session open (the
+    // connection's thread), in either order: two threads say them.
+    let (mut paired, mut connected) = (None, false);
+    while paired.is_none() || !connected {
+        match wait(&rx, START, |e| match e {
+            NetEvent::Paired(list) if !list.is_empty() => Some(Some(list)),
+            NetEvent::Connected { pc, .. } if pc == id => Some(None),
+            _ => None,
+        }) {
+            Some(list) => paired = Some(list),
+            None => connected = true,
+        }
+        eprintln!(
+            "{:?} paired: {}, connected: {connected}",
+            started.elapsed(),
+            paired.is_some()
+        );
+    }
+    let paired = paired.expect("the PC among the paired ones");
     assert_eq!(paired[0].pc, id);
-    eprintln!("{:?} paired, waiting for the session", started.elapsed());
-    wait(&rx, START, |e| {
-        matches!(e, NetEvent::Connected { pc, .. } if pc == id).then_some(())
-    });
     assert!(net.stop(Duration::from_secs(2)));
     pc.quit();
 }
