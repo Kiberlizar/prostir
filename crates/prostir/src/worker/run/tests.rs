@@ -187,6 +187,26 @@ impl Desktop for Stub {
 }
 
 /// Monitors `specs` (id, number, width), none streaming (no encoders here).
+/// Whether GStreamer's x264 is here, which the tests with a real encoder need (said
+/// when not: they are skipped).
+fn has_x264() -> bool {
+    gstreamer::init().unwrap();
+    let here = gstreamer::ElementFactory::find("x264enc").is_some();
+    if !here {
+        eprintln!("skipped: no x264enc");
+    }
+    here
+}
+
+/// The screens of `specs` as [`wanted`] has them, each streaming.
+fn streamed(specs: &[(u32, u32, u32)]) -> Wanted {
+    let mut wanted = wanted(specs);
+    for (_, s) in &mut wanted.screens {
+        s.stream = true;
+    }
+    wanted
+}
+
 fn wanted(specs: &[(u32, u32, u32)]) -> Wanted {
     let screens = specs
         .iter()
@@ -458,6 +478,8 @@ struct Harness {
     pauses: Mutex<Vec<(ScreenId, bool)>>,
     /// The screens whose encoder it said started, in order.
     started: Mutex<Vec<ScreenId>>,
+    /// The screens it said failed, in order.
+    failed: Mutex<Vec<ScreenId>>,
     /// Where it said the outputs went, each time it laid the desktop out.
     placed: Mutex<Vec<BTreeMap<OutputKey, state::DeskRect>>>,
     inbox: Arc<Inbox<Wanted, Job>>,
@@ -523,6 +545,7 @@ impl Harness {
             router,
             pauses: Mutex::default(),
             started: Mutex::default(),
+            failed: Mutex::default(),
             placed: Mutex::default(),
             inbox,
             received,
@@ -553,6 +576,7 @@ impl Harness {
                     self.pauses.lock().unwrap().push((id, pause.is_some()));
                 }
                 Event::Desk(_, Done::Started { id, .. }) => self.started.lock().unwrap().push(id),
+                Event::Desk(_, Done::Failed { id, .. }) => self.failed.lock().unwrap().push(id),
                 Event::Desk(_, Done::Placed { on_desk, .. }) => {
                     self.placed.lock().unwrap().push(on_desk);
                 }
@@ -562,14 +586,16 @@ impl Harness {
         }
     }
 
-    /// The encoder of screen `id` says it broke (`by_source`: its source lost its
-    /// stream), as `encoder_sink` hands it over, waited for.
-    fn broke(&self, id: ScreenId, by_source: bool) {
+    /// Encoder number `encoder` of screen `id` says it broke (`by_source`: its source
+    /// lost its stream), as `encoder_sink` hands it over, waited for.
+    fn broke(&self, id: ScreenId, encoder: u64, by_source: bool) {
         let why = "a test broke it".to_owned();
-        let upto = self.inbox.ask(Job::Encoder(
-            id,
-            EncoderNews::Broke(Broke { why, by_source }),
-        ));
+        self.news(id, encoder, EncoderNews::Broke(Broke { why, by_source }));
+    }
+
+    /// Encoder number `encoder` of screen `id` says `news`, waited for.
+    fn news(&self, id: ScreenId, encoder: u64, news: EncoderNews) {
+        let upto = self.inbox.ask(Job::Encoder { id, encoder, news });
         self.until(upto);
     }
 
@@ -671,12 +697,15 @@ fn a_paused_output_removed_is_told_not_paused() {
 /// comes back by itself.
 #[test]
 fn a_stream_broken_while_paused_waits_for_its_output() {
+    if !has_x264() {
+        return;
+    }
     let harness = Harness::start();
-    harness.settle(wanted(&[(1, 1, 640)]));
+    harness.settle(streamed(&[(1, 1, 640)]));
     harness.paused.store(true, Ordering::Relaxed);
-    harness.broke(ScreenId::saved(1), true);
+    harness.broke(ScreenId::saved(1), 1, true);
     harness.tick();
-    harness.broke(ScreenId::saved(1), false);
+    harness.broke(ScreenId::saved(1), 1, false);
     harness.tick();
     harness.paused.store(false, Ordering::Relaxed);
     harness.tick();
@@ -693,11 +722,17 @@ fn a_stream_broken_while_paused_waits_for_its_output() {
 /// fails, to be made again) with no look after the outputs (`Job::Tick`) asked for.
 #[test]
 fn an_encoder_failure_is_seen_without_the_workers_tick() {
+    if !has_x264() {
+        return;
+    }
     let harness = Harness::start();
-    harness.settle(wanted(&[(1, 1, 640)]));
+    harness.settle(streamed(&[(1, 1, 640)]));
     let id = ScreenId::saved(1);
+    assert_eq!(*harness.started.lock().unwrap(), [id]);
+    // The first encoder this worker started.
     let sink = encoder_sink(
         id,
+        1,
         "Prostir-1".into(),
         Arc::clone(&harness.router),
         Arc::clone(&harness.inbox),
@@ -715,6 +750,38 @@ fn an_encoder_failure_is_seen_without_the_workers_tick() {
     };
     harness.end();
     assert_eq!(failed, Some(id), "the worker heard of it by itself");
+}
+
+/// What an encoder that is not the screen's any more said (stopped, left behind, or
+/// one whose start failed after it began) changes nothing, though it reaches the
+/// worker: neither a failure nor a start over.
+#[test]
+fn news_of_an_encoder_no_longer_the_screens_changes_nothing() {
+    if !has_x264() {
+        return;
+    }
+    let harness = Harness::start();
+    harness.settle(streamed(&[(1, 1, 640)]));
+    let id = ScreenId::saved(1);
+    // The screen's encoder is the first; the second never ran.
+    harness.broke(id, 2, true);
+    harness.broke(id, 2, false);
+    harness.news(
+        id,
+        2,
+        EncoderNews::Unopened(NotOpened {
+            why: "an old one".into(),
+            short: false,
+            resumed: false,
+        }),
+    );
+    harness.tick();
+    assert_eq!(*harness.started.lock().unwrap(), [id], "not started over");
+    assert!(harness.failed.lock().unwrap().is_empty(), "not failed");
+    let calls = harness.end();
+    let times = |what: &str| calls.iter().filter(|c| *c == what).count();
+    assert_eq!(times("make Prostir-1"), 1, "{calls:?}");
+    assert_eq!(times("attach Prostir-1"), 1, "{calls:?}");
 }
 
 /// An encoder that says it did not open reaches the worker at once too: the stream
@@ -738,6 +805,7 @@ fn an_encoder_that_did_not_open_is_seen_without_the_workers_tick() {
     assert_eq!(*harness.started.lock().unwrap(), [id]);
     let sink = encoder_sink(
         id,
+        1,
         "Prostir-41".into(),
         Arc::clone(&harness.router),
         Arc::clone(&harness.inbox),
@@ -772,6 +840,7 @@ fn a_retired_encoder_says_nothing() {
     let inbox: Arc<Inbox<Wanted, Job>> = Arc::default();
     let sink = encoder_sink(
         ScreenId::saved(1),
+        1,
         "Prostir-1".into(),
         Arc::new(Router::new()),
         Arc::clone(&inbox),
@@ -854,7 +923,7 @@ fn a_stream_broken_while_paused_starts_over_once_back() {
     let id = ScreenId::saved(1);
     assert_eq!(*harness.started.lock().unwrap(), [id]);
     harness.paused.store(true, Ordering::Relaxed);
-    harness.broke(id, true);
+    harness.broke(id, 1, true);
     harness.tick();
     harness.tick();
     assert_eq!(*harness.started.lock().unwrap(), [id], "not while paused");

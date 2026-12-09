@@ -168,10 +168,15 @@ pub enum Job {
         id: ScreenId,
         until: Instant,
     },
-    /// What the encoder of a screen said of itself. Never joins another: each is news
-    /// of its own, dropped when the screen's encoder starts anew before the worker
-    /// takes it.
-    Encoder(ScreenId, EncoderNews),
+    /// What the encoder numbered `encoder` (see `Worker::start_encoder`) of screen `id`
+    /// said of itself. Never joins another: each is news of its own, and it is dropped
+    /// unless that encoder is still the screen's when the worker takes it (one stopped,
+    /// left behind, or that never got to run is no news of the one there now).
+    Encoder {
+        id: ScreenId,
+        encoder: u64,
+        news: EncoderNews,
+    },
 }
 
 impl Job {

@@ -220,11 +220,6 @@ impl Worker {
             self.shared
                 .router
                 .add_stream(id, choice.codec, name.to_owned());
-            // What an encoder before this one said and the worker did not take yet is
-            // no news of the new one.
-            self.shared
-                .inbox
-                .cancel(|j| matches!(j, Job::Encoder(i, _) if *i == id));
             self.shared
                 .router
                 .set_stream_output(id, output.key().clone(), panel);
@@ -232,8 +227,12 @@ impl Worker {
             // Left behind after its time, a late encoder sends nothing; nor does one
             // let go.
             let retired = Arc::new(AtomicBool::new(false));
+            // Numbered before it starts: what it says while starting is its own too.
+            let number = self.encoders_started.get() + 1;
+            self.encoders_started.set(number);
             let sink = encoder_sink(
                 id,
+                number,
                 name.to_owned(),
                 Arc::clone(&self.shared.router),
                 Arc::clone(&self.shared.inbox),
@@ -319,6 +318,7 @@ impl Worker {
             encoder.set_choice(&choice, note);
             return Ok(Running {
                 encoder,
+                number,
                 retired,
                 since: Instant::now(),
             });
@@ -480,14 +480,15 @@ impl Worker {
     }
 }
 
-/// Where the encoder of screen `id` (output `name`) says what it does, from its own
-/// threads; nothing once it is `retired`. Its frames and size go to the router, which
+/// Where the encoder numbered `number` of screen `id` (output `name`) says what it
+/// does, from its own threads; nothing once it is `retired`. Its frames and size go to the router, which
 /// fans them out (the router's answer, whether to make a keyframe, is the encoder's);
 /// what it says of itself going wrong goes straight to the worker's inbox, since the
 /// worker owns the encoder and puts it right, at once rather than at its next look
 /// after the outputs.
 pub(super) fn encoder_sink(
     id: ScreenId,
+    number: u64,
     name: String,
     router: Arc<Router>,
     inbox: Arc<Inbox<Wanted, Job>>,
@@ -518,7 +519,11 @@ pub(super) fn encoder_sink(
             EncoderEvent::Unopened(not) => EncoderNews::Unopened(not),
             event => return router.on_event(id, event),
         };
-        inbox.ask(Job::Encoder(id, news));
+        inbox.ask(Job::Encoder {
+            id,
+            encoder: number,
+            news,
+        });
         false
     }
 }

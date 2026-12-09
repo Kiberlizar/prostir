@@ -7,7 +7,7 @@ use std::sync::atomic::{AtomicBool, Ordering};
 use std::time::{Duration, Instant};
 
 use anyhow::{Context, Result, anyhow, bail};
-use log::{error, info, warn};
+use log::{debug, error, info, warn};
 use prostir_layout::desk;
 use prostir_proto::state::{self, ErrorCode};
 use prostir_proto::{Codec, HostMsg};
@@ -176,6 +176,9 @@ impl Made {
 /// sends nothing more, and a headset never gets frames of two encoders for one stream.
 struct Running {
     encoder: Encoder,
+    /// Its number among the encoders this worker started: what it says of itself
+    /// carries it (see `Job::Encoder`).
+    number: u64,
     retired: Arc<AtomicBool>,
     /// When it started.
     since: Instant,
@@ -316,6 +319,9 @@ pub struct Worker {
     taken: u64,
     /// Encoders left behind (a start, stop or pause that ran out of time), by kind.
     behind: Arc<timed::Behind<Kind>>,
+    /// How many encoders it began to start: the last one's number (see
+    /// [`Running::number`]).
+    encoders_started: std::cell::Cell<u64>,
     /// Panels it made (or tried to) for these jobs: each is made once.
     detached: std::collections::BTreeSet<JobId>,
     /// The desktop is to be laid out again.
@@ -412,6 +418,7 @@ impl Worker {
             taken: 0,
             detached: std::collections::BTreeSet::new(),
             behind: Arc::default(),
+            encoders_started: std::cell::Cell::new(0),
             layout_due: false,
             applied: (Vec::new(), Vec::new()),
             layout_waits: false,
