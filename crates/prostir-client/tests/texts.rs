@@ -10,8 +10,7 @@
 
 use std::path::{Path, PathBuf};
 
-const EN: &str = prostir_lang::BUILTIN[0].1;
-const UK: &str = prostir_lang::BUILTIN[1].1;
+const EN: &str = prostir_lang::ENGLISH;
 
 /// The folders whose code the dash check reads, from the crate's own: every `.rs` file
 /// below them, so a new file is checked without being added to a list.
@@ -74,7 +73,11 @@ fn the_texts_name_no_desktop_store_or_headset() {
         "vive",
         "htc",
     ];
-    for (name, file) in [("en.ftl", EN), ("uk.ftl", UK)] {
+    // The two languages the authors of the headset's code write. Another language is a
+    // translation of these, and its own words (`meta`, `pico` and `vive` are common
+    // ones) are not a name of a maker.
+    let uk = prostir_lang::builtin("uk").expect("Ukrainian is built in");
+    for (name, file) in [("en.ftl", EN), ("uk.ftl", uk)] {
         // The headset's messages are the last part of the shared file.
         let first = file
             .lines()

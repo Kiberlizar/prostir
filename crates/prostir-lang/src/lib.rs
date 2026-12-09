@@ -2,9 +2,11 @@
 //!
 //! The texts of all three programs (the PC app, the settings window, the headset app) are
 //! one file per language in `lang/` at the root of the repository, built into every
-//! program as [`BUILTIN`]; each program names its messages with its own prefix (`pc-`,
-//! `window-`, `headset-`). Every program that shows text uses the same loader with its
-//! own *domain*: the files built into the program, and more files dropped into a folder:
+//! program as [`BUILTIN`], a list the build script makes from the files there are (adding
+//! a language is adding `lang/<code>.ftl`, and nothing else); each program names its
+//! messages with its own prefix (`pc-`, `window-`, `headset-`). Every program that shows
+//! text uses the same loader with its own *domain*: the files built into the program, and
+//! more files dropped into a folder:
 //!
 //! - `$XDG_DATA_HOME/prostir/lang/<domain>/<code>.ftl` (`~/.local/share/...`),
 //! - `<dir>/prostir/lang/<domain>/<code>.ftl` for each of `$XDG_DATA_DIRS`.
@@ -16,6 +18,15 @@
 
 // Reads text files: no unsafe code at all.
 #![forbid(unsafe_code)]
+
+pub mod audit;
+pub mod credit;
+pub mod font;
+mod plural;
+pub mod repo;
+pub mod status;
+
+pub use credit::translators;
 
 use std::borrow::Cow;
 use std::collections::{BTreeMap, BTreeSet};
@@ -30,43 +41,27 @@ use fluent_syntax::ast::{
 use unic_langid::LanguageIdentifier;
 use unicode_segmentation::UnicodeSegmentation;
 
-/// The files built into every program: `lang/<code>.ftl` at the root of the repository,
-/// one per language, English (complete, behind every other one) and Ukrainian. The PC
-/// app, the settings window and the headset app share them; each uses the messages
-/// whose ids start with its own name (`pc-`, `window-`, `headset-`).
-#[cfg(not(feature = "preview"))]
-pub const BUILTIN: &[(&str, &str)] = &[
-    ("en", include_str!("../../../lang/en.ftl")),
-    ("uk", include_str!("../../../lang/uk.ftl")),
-];
+// `BUILTIN`: the files of `lang/`, listed by the build script (`build.rs`).
+include!(concat!(env!("OUT_DIR"), "/builtin.rs"));
 
-/// [`BUILTIN`] in the headset's preview build: with the texts of its "For development"
-/// part (`lang/dev/<code>.ftl`, one per language as well).
-#[cfg(feature = "preview")]
-pub const BUILTIN: &[(&str, &str)] = &[
-    (
-        "en",
-        concat!(
-            include_str!("../../../lang/en.ftl"),
-            "\n",
-            include_str!("../../../lang/dev/en.ftl")
-        ),
-    ),
-    (
-        "uk",
-        concat!(
-            include_str!("../../../lang/uk.ftl"),
-            "\n",
-            include_str!("../../../lang/dev/uk.ftl")
-        ),
-    ),
-];
+/// The text of the built-in language `code` (its `lang/<code>.ftl`), if there is one.
+pub fn builtin(code: &str) -> Option<&'static str> {
+    BUILTIN.iter().find(|(c, _)| *c == code).map(|(_, t)| *t)
+}
+
+/// The built-in English: the first of [`BUILTIN`], complete, and the reference of every
+/// other language.
+pub const ENGLISH: &str = BUILTIN[0].1;
 
 /// The language every other one falls back to; always built in.
 pub const FALLBACK: &str = "en";
 
 /// The message each file names its own language with, in that language.
 pub const NAME_ID: &str = "language-name";
+
+/// A message only the tests show has this in its id (`pc-worker-run-tests-...`): English
+/// has it, a translation need not.
+pub const TESTS_ONLY: &str = "-tests-";
 
 /// A translation file larger than this is not read: no language needs a megabyte.
 pub const FILE_MAX: u64 = 1 << 20;
@@ -241,11 +236,16 @@ impl Catalog {
         let primary = (code != FALLBACK)
             .then(|| self.bundle(code, &mut problems))
             .filter(|b| b.has_any);
+        // The credit is the shown language's: English's own file names its writers too.
+        let translators = primary
+            .as_ref()
+            .map_or_else(|| fallback.translators.clone(), |p| p.translators.clone());
         Strings {
             code: if primary.is_some() { code } else { FALLBACK }.to_owned(),
             primary: primary.map(|b| b.bundle),
             fallback: fallback.bundle,
             problems,
+            translators,
         }
     }
 
@@ -260,8 +260,14 @@ impl Catalog {
             log::warn!("Fluent's built-in functions: {e}");
         }
         let mut has_any = false;
+        let mut translators: Vec<String> = Vec::new();
         let english = self.builtin.iter().find(|(c, _)| *c == FALLBACK);
         for (file, text, dropped) in self.sources(code) {
+            for name in credit::translators(&text) {
+                if !translators.contains(&name) {
+                    translators.push(name);
+                }
+            }
             if dropped && let Some((_, english)) = english {
                 for id in check(english, &text).extra {
                     warn_once(
@@ -288,13 +294,20 @@ impl Catalog {
             has_any = true;
             bundle.add_resource_overriding(resource);
         }
-        Loaded { bundle, has_any }
+        translators.truncate(credit::NAMES_MAX);
+        Loaded {
+            bundle,
+            has_any,
+            translators,
+        }
     }
 }
 
 struct Loaded {
     bundle: FluentBundle<FluentResource>,
     has_any: bool,
+    /// The names in the files' comments at the top ([`translators`]).
+    translators: Vec<String>,
 }
 
 /// The messages of one language, with English behind them.
@@ -303,6 +316,7 @@ pub struct Strings {
     primary: Option<FluentBundle<FluentResource>>,
     fallback: FluentBundle<FluentResource>,
     problems: Vec<Problem>,
+    translators: Vec<String>,
 }
 
 impl Strings {
@@ -314,6 +328,13 @@ impl Strings {
     /// Lines that could not be read in this language's files and English.
     pub fn problems(&self) -> &[Problem] {
         &self.problems
+    }
+
+    /// Who translated this language, as its files name them in a comment at the top
+    /// (`# Translators: Anna, Jan`): the built-in file's names, then those of a dropped
+    /// file. Empty when nobody is named.
+    pub fn translators(&self) -> &[String] {
+        &self.translators
     }
 
     /// The text of `id`.

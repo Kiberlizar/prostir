@@ -16,12 +16,20 @@ fn scratch(name: &str) -> PathBuf {
     dir
 }
 
-/// Each language has every text, and the count picks the form.
+/// Each language has no text of its own that English lacks, and English and Ukrainian
+/// have every text (the others may lack some: English stands in for them), and the
+/// count picks the form.
 #[test]
 fn counts_take_their_plural_forms() {
     for (code, text) in prostir_lang::BUILTIN {
-        let report = prostir_lang::check(prostir_lang::BUILTIN[0].1, text);
-        assert!(report.is_clean(), "{code}: {report:?}");
+        let report = prostir_lang::check(prostir_lang::ENGLISH, text);
+        assert!(
+            report.errors.is_empty() && report.extra.is_empty(),
+            "{code}: {report:?}"
+        );
+        if matches!(*code, "en" | "uk") {
+            assert!(report.missing.is_empty(), "{code}: {report:?}");
+        }
     }
     let uk = built_in("uk");
     let at_most = |n: usize| uk.f("pc-limit-physical", &[("n", n.into())]);
@@ -136,9 +144,10 @@ fn a_dropped_file_replaces_messages_and_adds_a_language() {
         "pc-ctl-done = Зроблено\npc-ctl-yes = авжеж\n",
     )
     .unwrap();
+    // A language no file of the repository has, so that one added there changes nothing here.
     std::fs::write(
-        dir.join("pl.ftl"),
-        "language-name = Polski\npc-ctl-done = Gotowe\n",
+        dir.join("nl.ftl"),
+        "language-name = Nederlands\npc-ctl-done = Klaar\n",
     )
     .unwrap();
     let texts = texts_with(vec![dir.clone()]);
@@ -147,9 +156,9 @@ fn a_dropped_file_replaces_messages_and_adds_a_language() {
     assert_eq!(texts.t("pc-ctl-yes"), "авжеж");
     // What the file leaves out stays as it was.
     assert_eq!(texts.t("pc-ctl-no"), "ні");
-    assert!(texts.follow(Some("pl"), None));
-    assert_eq!(texts.code(), "pl");
-    assert_eq!(texts.t("pc-ctl-done"), "Gotowe");
+    assert!(texts.follow(Some("nl"), None));
+    assert_eq!(texts.code(), "nl");
+    assert_eq!(texts.t("pc-ctl-done"), "Klaar");
     assert_eq!(texts.t("pc-ctl-no"), "no", "English behind it");
     std::fs::remove_dir_all(&dir).unwrap();
 }
@@ -235,19 +244,29 @@ fn rendered(texts: &Texts, id: &str, source: &str) -> (String, Vec<String>) {
     (texts.f(id, &args), texts.now().strings.errors(id, &args))
 }
 
-/// The language files as `Texts`: English, Ukrainian and the pseudo-language that is
-/// two fifths longer.
+/// The language files as `Texts`: every built-in language (English first), and the
+/// pseudo-language that is two fifths longer.
 fn languages() -> Vec<(&'static str, Texts)> {
     let one = |code: &str| {
         let texts = texts_with(Vec::new());
         texts.use_language(code);
         texts
     };
-    vec![
-        ("en", one("en")),
-        ("uk", one("uk")),
-        ("pseudo", pseudo::texts()),
-    ]
+    let mut all: Vec<(&'static str, Texts)> = prostir_lang::BUILTIN
+        .iter()
+        .map(|(code, _)| (*code, one(code)))
+        .collect();
+    all.push(("pseudo", pseudo::texts()));
+    all
+}
+
+/// English and Ukrainian: the two languages the authors of the code write, for the rules
+/// of how a text is written that a translation is not held to.
+fn written_by_the_authors() -> Vec<(&'static str, Texts)> {
+    languages()
+        .into_iter()
+        .filter(|(name, _)| matches!(*name, "en" | "uk"))
+        .collect()
 }
 
 fn letters(text: &str) -> usize {
@@ -343,7 +362,7 @@ const CLAUSES: &[(&str, &str)] = &[
 #[test]
 fn no_message_is_a_piece_of_a_sentence() {
     let all = sources(EN);
-    for (name, texts) in languages().iter().take(2) {
+    for (name, texts) in &written_by_the_authors() {
         for (id, source) in &all {
             let (text, _) = rendered(texts, id, source);
             let first = text.chars().next().expect("a text");
@@ -358,7 +377,7 @@ fn no_message_is_a_piece_of_a_sentence() {
             .iter()
             .find(|(id, _)| id == listed)
             .unwrap_or_else(|| panic!("{listed} ({why}) is no message"));
-        let pieces = languages().iter().take(2).any(|(_, texts)| {
+        let pieces = written_by_the_authors().iter().any(|(_, texts)| {
             let (text, _) = rendered(texts, &source.0, &source.1);
             text.chars().next().is_some_and(char::is_lowercase)
         });

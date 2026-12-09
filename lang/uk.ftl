@@ -824,6 +824,8 @@ window-look-palette-graphite = Нейтральна
 window-look-palette-desc = Prostir має відтінок синього. Нейтральна лише сіра, тож нічого не відтінює монітори.
 window-look-lang = Мова
 window-look-lang-more = Інші мови: покладіть файл .ftl у { $dir }
+# $names (String): the people who translated the language, separated by commas
+window-look-lang-credit = Переклад: { $names }
 window-look-local = Prostir не запущено: вибір діє, поки відкрите це вікно.
 window-look-file = Файл теми
 window-look-file-ok = Застосовано. Зміни у файлі видно одразу, перезапуск не потрібен.
@@ -1184,7 +1186,8 @@ headset-streams-at-most = На цьому шоломі разом щонайбі
 }
 headset-add-limit-together = До { $count } { $count ->
     [one] монітора чи екрана ПК
-   *[other] моніторів і екранів ПК
+    [few] моніторів і екранів ПК
+   *[many] моніторів і екранів ПК
 }
 headset-paired-pcs = Сполучені ПК
 headset-paired-none = Немає
@@ -1200,6 +1203,8 @@ headset-hint-rest = Долоня донизу: рука в спокої й не 
 headset-hint-controller = Контролер: курок натискає, grip переносить
 headset-hint-stick = Стік, поки тримаєте: відстань і розмір. A: вирівняти
 headset-help-show-tips = Показати підказки знову
+# $names (String): the people who translated the language, separated by commas
+headset-help-translators = Переклад: { $names }
 
 ## Біля моніторів
 

@@ -86,6 +86,16 @@ pub(super) fn look(ui: &mut Ui, v: &mut View<'_, '_>) {
                 }));
             }
         });
+        // Who translated the language, as its file says in a comment at the top.
+        let names = tk.s.translators();
+        if !names.is_empty() {
+            w::divider(ui, tk);
+            let credit = tk.f(
+                "window-look-lang-credit",
+                &[("names", names.join(", ").into())],
+            );
+            w::row(ui, tk, &credit, None, |_| {});
+        }
         if !live {
             w::divider(ui, tk);
             w::status(ui, tk, p.text_muted, &tk.t("window-look-local"));

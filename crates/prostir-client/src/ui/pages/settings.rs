@@ -274,6 +274,19 @@ fn settings_page(
                 MUTED,
                 &format!("Prostir {} · {SITE}", env!("CARGO_PKG_VERSION")),
             ));
+            // Who translated this language, when its file says.
+            if let Some(credit) = l.credit() {
+                for (k, line) in wrap(credit, 19.0, cw).iter().enumerate() {
+                    items.push(text(
+                        cx,
+                        y + 176.0 + k as f32 * 24.0,
+                        19.0,
+                        false,
+                        MUTED,
+                        line,
+                    ));
+                }
+            }
         }
     }
 }

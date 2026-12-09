@@ -69,6 +69,27 @@ fn languages() -> std::sync::Arc<[crate::lang::Known]> {
         .collect()
 }
 
+/// The languages the menu's tests run in: every built-in one (each `lang/<code>.ftl`
+/// there is, so a language added is tested the day it is added) and the longer
+/// pseudo-language.
+pub(super) fn every_language() -> Vec<Texts> {
+    crate::lang::BUILTIN
+        .iter()
+        .map(|(code, _)| crate::lang::builtin(code))
+        .chain(std::iter::once(pseudo()))
+        .collect()
+}
+
+/// The three languages the golden test draws, whatever other languages there are: its
+/// hashes are of these, so that a language added changes none of them.
+pub(super) fn golden_languages() -> Vec<Texts> {
+    vec![
+        crate::lang::builtin("uk"),
+        crate::lang::builtin("en"),
+        pseudo(),
+    ]
+}
+
 /// The longer pseudo-language (see [`crate::lang::pseudo`]).
 fn pseudo() -> Texts {
     let qps: &'static str =
