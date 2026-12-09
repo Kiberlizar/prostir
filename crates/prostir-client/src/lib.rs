@@ -8,6 +8,11 @@
 //! The core (the model and its rules, what the menu shows) builds and is tested on any
 //! system; the shell (`main_loop`, `platform`, the decoders) is Android's.
 
+// No `unwrap` or `expect` outside tests (a panic is `unreachable!` or `assert!` with a
+// message, a poisoned lock is recovered by the module's `lock` helper), and a clone of
+// an `Arc` or `Rc` is written `Arc::clone(&x)`. Tests are exempt through `clippy.toml`.
+#![warn(clippy::unwrap_used, clippy::expect_used, clippy::clone_on_ref_ptr)]
+
 pub mod app;
 pub mod autoscale;
 pub mod background;
@@ -28,6 +33,10 @@ pub mod layout;
 #[cfg(feature = "preview")]
 pub mod metrics;
 pub mod model;
+#[expect(
+    clippy::clone_on_ref_ptr,
+    reason = "the network threads still write `x.clone()` for their `Arc`s; remove this once they are cleaned up"
+)]
 pub mod net;
 pub mod note;
 pub mod outbox;

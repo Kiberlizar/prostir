@@ -372,7 +372,7 @@ impl Saver {
         let (to_app, events) = mpsc::channel();
         let thread = {
             let writer = Writer {
-                shared: shared.clone(),
+                shared: Arc::clone(&shared),
                 dir: dir.to_owned(),
                 start,
                 paths: paths.clone(),
@@ -476,7 +476,7 @@ impl Saver {
             );
             locked(&LEFT).push(Left {
                 dir: self.dir.clone(),
-                shared: self.shared.clone(),
+                shared: Arc::clone(&self.shared),
                 thread,
             });
         } else if thread.join().is_err() {
@@ -762,7 +762,7 @@ mod tests {
     fn a_thread_that_ended_leaves_saving_in_place() {
         let dir = folder("ended");
         let mut saver = saver(&dir);
-        let shared = saver.shared.clone();
+        let shared = Arc::clone(&saver.shared);
         let panicked = std::thread::spawn(move || {
             let _ends = Ends(&shared);
             panic!("the thread's end, as a panic leaves it");
@@ -785,7 +785,7 @@ mod tests {
         let mut old = saver(&dir);
         old.hold(true);
         old.save(File::Settings, |out| out.push_str("mic off\n"));
-        let old_shared = old.shared.clone();
+        let old_shared = Arc::clone(&old.shared);
         let started = Instant::now();
         old.stop(Duration::from_millis(30));
         assert!(started.elapsed() < Duration::from_secs(5));
@@ -814,11 +814,11 @@ mod tests {
         let mut old = saver(&dir);
         old.hold(true);
         old.save(File::Settings, |out| out.push_str("mic off\n"));
-        let old_shared = old.shared.clone();
+        let old_shared = Arc::clone(&old.shared);
         old.stop(Duration::from_millis(30));
         drop(old);
         let letting_go = {
-            let shared = old_shared.clone();
+            let shared = Arc::clone(&old_shared);
             std::thread::spawn(move || {
                 std::thread::sleep(Duration::from_millis(50));
                 release(&shared);

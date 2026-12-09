@@ -9,7 +9,9 @@ use fontdue::{Font, FontSettings, Metrics};
 use tiny_skia::{Pixmap, PixmapMut, Rect};
 
 use crate::ui::action::{Action, Tab};
-use crate::ui::draw::area::{Area, Canvas, LIT_MARGIN, LitPart, PART_PAD, copy_in, copy_out};
+use crate::ui::draw::area::{
+    Area, Canvas, LIT_MARGIN, LitPart, PART_PAD, copy_in, copy_out, pixmap,
+};
 use crate::ui::draw::item::{Item, Style, sector_bounds};
 use crate::ui::draw::shapes::{rect, union};
 use crate::ui::panel::notes::NOTE_GAP;
@@ -93,7 +95,10 @@ impl Default for Panel {
 
 impl Panel {
     pub fn new() -> Self {
-        let load = |bytes| Font::from_bytes(bytes, FontSettings::default()).expect("bundled font");
+        let load = |bytes| match Font::from_bytes(bytes, FontSettings::default()) {
+            Ok(font) => font,
+            Err(why) => unreachable!("the bundled font does not load: {why}"),
+        };
         Self {
             regular: load(REGULAR),
             medium: load(MEDIUM),
@@ -101,7 +106,7 @@ impl Panel {
             items: Vec::new(),
             state: None,
             hovered: None,
-            pixmap: Pixmap::new(WIDTH, HEIGHT).expect("panel size"),
+            pixmap: pixmap(WIDTH, HEIGHT),
             dirty: true,
             lit: None,
             lit_parts: Vec::new(),
@@ -117,7 +122,7 @@ impl Panel {
     /// The small menu by the left wrist: four big buttons.
     pub fn wrist() -> Self {
         Self {
-            pixmap: Pixmap::new(WRIST_WIDTH, WRIST_HEIGHT).expect("wrist menu size"),
+            pixmap: pixmap(WRIST_WIDTH, WRIST_HEIGHT),
             wrist: true,
             ..Self::new()
         }

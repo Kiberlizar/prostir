@@ -514,17 +514,15 @@ impl Loader {
         for p in strings.problems() {
             log::warn!("{}: {}", p.file, p.what);
         }
-        let fixed = self
-            .fixed
-            .get_or_insert_with(|| {
-                // The built-in files only: the same words whatever was dropped in.
-                let builtin = prostir_lang::Catalog::with_dirs(BUILTIN, Vec::new());
-                Arc::new(Fixed {
-                    uk: Calendar::of(&builtin.load("uk")),
-                    en: Calendar::of(&builtin.load("en")),
-                })
+        let fixed = self.fixed.get_or_insert_with(|| {
+            // The built-in files only: the same words whatever was dropped in.
+            let builtin = prostir_lang::Catalog::with_dirs(BUILTIN, Vec::new());
+            Arc::new(Fixed {
+                uk: Calendar::of(&builtin.load("uk")),
+                en: Calendar::of(&builtin.load("en")),
             })
-            .clone();
+        });
+        let fixed = Arc::clone(fixed);
         Texts::new(lang, strings, fixed)
     }
 }

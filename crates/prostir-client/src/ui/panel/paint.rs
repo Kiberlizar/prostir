@@ -3,14 +3,14 @@
 use std::collections::HashMap;
 
 use fontdue::{Font, Metrics};
-use tiny_skia::{PathBuilder, Pixmap, Rect};
+use tiny_skia::{PathBuilder, Rect};
 
 use crate::note::Kind;
 use crate::ui::colors::{
     ACCENT, ARMED, BUTTON, BUTTON_HOVER, DANGER, DISABLED_EDGE, DISABLED_TEXT, GOOD, MUTED, NONE,
     NOTE_BOX, PANEL, TAB_HOVER, TAB_ON, TEXT, TIP, TIP_EDGE, WAIT, WEDGE_HOVER, WHITE,
 };
-use crate::ui::draw::area::Canvas;
+use crate::ui::draw::area::{Canvas, pixmap};
 use crate::ui::draw::item::{Item, Style, sector, wedge_center};
 use crate::ui::draw::shapes::{circle, fill, rect, rounded, stroke};
 use crate::ui::panel::Panel;
@@ -20,10 +20,7 @@ use crate::ui::{HEIGHT, WIDTH, WRIST_HEIGHT, WRIST_WIDTH};
 impl Panel {
     /// The whole picture drawn anew, nothing pointed at.
     pub(super) fn render(&mut self) {
-        let mut pixmap = std::mem::replace(
-            &mut self.pixmap,
-            Pixmap::new(1, 1).expect("1x1 is a valid size"),
-        );
+        let mut pixmap = std::mem::replace(&mut self.pixmap, pixmap(1, 1));
         pixmap.fill(tiny_skia::Color::TRANSPARENT);
         let items = std::mem::take(&mut self.items);
         self.paint(&mut Canvas::whole(&mut pixmap), &items, None);

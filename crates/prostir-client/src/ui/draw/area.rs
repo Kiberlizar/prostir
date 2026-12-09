@@ -100,6 +100,17 @@ pub(in crate::ui) const LIT_MARGIN: f32 = 3.0;
 /// edge of a part are smoothed a little differently there.
 pub(in crate::ui) const PART_PAD: u32 = 2;
 
+/// A transparent picture of `width`×`height` pixels. Every caller passes a size it
+/// fixed itself (a constant, or one clamped to a range), so a size that tiny-skia
+/// refuses (zero, or too large) is a mistake of that caller: it stops here, saying
+/// which size.
+pub(in crate::ui) fn pixmap(width: u32, height: u32) -> Pixmap {
+    match Pixmap::new(width, height) {
+        Some(p) => p,
+        None => unreachable!("a picture of {width}x{height} pixels cannot be made"),
+    }
+}
+
 /// `area` of `pixmap`, row by row, added to `out`.
 pub(in crate::ui) fn copy_out(pixmap: &Pixmap, area: Area, out: &mut Vec<u8>) {
     let row = pixmap.width() as usize * 4;

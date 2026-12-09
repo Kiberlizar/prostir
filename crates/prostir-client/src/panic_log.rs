@@ -226,7 +226,7 @@ mod tests {
         // are looked at).
         let before: Arc<Hook> = Arc::new(panic::take_hook());
         let usual = {
-            let (seen, before) = (seen.clone(), before.clone());
+            let (seen, before) = (Arc::clone(&seen), Arc::clone(&before));
             Box::new(move |info: &PanicHookInfo<'_>| {
                 seen.lock()
                     .unwrap()
@@ -235,7 +235,7 @@ mod tests {
             })
         };
         let write = {
-            let seen = seen.clone();
+            let seen = Arc::clone(&seen);
             move |text: &str| {
                 seen.lock()
                     .unwrap()
