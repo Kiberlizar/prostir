@@ -214,6 +214,16 @@ impl TestPc {
     fn paired(&self) -> Vec<[u8; 32]> {
         self.paired.lock().unwrap().clone()
     }
+
+    /// Waits up to 5 s until the control loop was told of `n` headsets that paired (it
+    /// takes the end of an attempt a moment after the connection is through).
+    fn wait_paired(&self, n: usize) {
+        let until = Instant::now() + Duration::from_secs(5);
+        while self.paired().len() < n {
+            assert!(Instant::now() < until, "the control loop was not told");
+            std::thread::sleep(Duration::from_millis(5));
+        }
+    }
 }
 
 /// The test PC's control loop, as far as pairing goes: what the connections ask of the
@@ -687,6 +697,7 @@ fn code_shown_on_the_pc_pairs() {
     });
     assert_eq!(opened, HostMsg::Snapshot { parts: Vec::new() });
     assert!(again.is_ok());
+    pc.wait_paired(1);
     assert_eq!(pc.paired().len(), 1, "the control loop is told");
     assert_eq!(pc.desk.lock().unwrap().code_shown(), None, "used");
 }
@@ -793,6 +804,7 @@ fn two_pcs_pair_apart() {
     });
     assert_eq!(paired, Ok(true));
     assert!(accepted.is_ok());
+    second.wait_paired(1);
     assert_eq!(second.paired().len(), 1);
     assert!(first.paired().is_empty());
     assert!(
@@ -895,6 +907,7 @@ fn a_code_typed_in_the_window_pairs() {
     assert!(paired, "the codes must match");
     assert_eq!(opened, HostMsg::Snapshot { parts: Vec::new() });
     assert!(accepted.is_ok());
+    pc.wait_paired(1);
     assert_eq!(pc.paired().len(), 1);
     pc.settle("the attempt ended", |d| d.code_for().is_none());
 }
