@@ -1,0 +1,7 @@
+# Settings for the crates that have no `clippy.toml` of their own (clippy reads only
+# the nearest one, so `prostir-client` and `prostir-layout` repeat these two lines).
+# A test may unwrap and expect: a failing test should stop with the error at hand.
+# Outside tests the crates that have been cleaned up warn about both through
+# `#![warn(clippy::unwrap_used, clippy::expect_used, clippy::clone_on_ref_ptr)]`.
+allow-unwrap-in-tests = true
+allow-expect-in-tests = true
