@@ -1,3 +1,15 @@
+# The std maps and sets start each run with a random seed, so walking one gives another
+# order in every run: whatever takes "the first" of it makes a seeded test or the replay
+# of a recording differ from run to run. The core uses `BTreeMap` and `BTreeSet`
+# (every key of a map there has an order), which walk in the order of their keys. The
+# shell (the network threads in `net`, `platform`, `main_loop`) may keep the std ones,
+# with `#[expect(clippy::disallowed_types, reason = "...")]` on its module: nothing
+# there is replayed from a seed.
+disallowed-types = [
+    { path = "std::collections::HashMap", reason = "walks in a different order in every run: use BTreeMap (the shell may allow it)" },
+    { path = "std::collections::HashSet", reason = "walks in a different order in every run: use BTreeSet (the shell may allow it)" },
+]
+
 # What the headset's core (the model, its rules, what the menu shows) must not call:
 # it is tested on the desktop with time as a parameter, and nothing in it waits,
 # starts threads or touches files. The shell (OpenXR, Android, the network, the

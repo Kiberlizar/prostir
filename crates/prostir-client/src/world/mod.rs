@@ -21,7 +21,7 @@ mod auto;
 #[cfg(test)]
 mod tests;
 
-use std::collections::{BTreeMap, HashMap};
+use std::collections::BTreeMap;
 use std::ops::Bound;
 use std::time::{Duration, Instant};
 
@@ -69,7 +69,7 @@ pub const ARRANGE_AFTER: Duration = Duration::from_millis(800);
 const DIMMED: f32 = 0.4;
 /// Two of a piece scaled as one that cut into each other when first looked at in a
 /// hold: how deep, and how wide the one held was then (see `World::unbent_first`).
-type FirstCuts = HashMap<(DisplayKey, DisplayKey), (f32, f32)>;
+type FirstCuts = BTreeMap<(DisplayKey, DisplayKey), (f32, f32)>;
 
 /// Two of a piece by their places in it, how deep they cut when first looked at, and
 /// how wide the one held was then (see `World::unbent`).
@@ -259,9 +259,9 @@ struct Clear {
 #[cfg(feature = "preview")]
 #[derive(Debug, Clone)]
 struct BeforeDev {
-    placements: HashMap<DisplayKey, Placement>,
+    placements: BTreeMap<DisplayKey, Placement>,
     /// The stream size each was made for (see [`World::placed_for`]).
-    sizes: HashMap<DisplayKey, PixelSize>,
+    sizes: BTreeMap<DisplayKey, PixelSize>,
     radius: f32,
     tilt: f32,
     sized: layout::Sizes,
@@ -286,9 +286,9 @@ pub struct World {
     /// Cinema: one screen shown, the desk arrangement kept aside (see `set_cinema`).
     cinema: bool,
     /// The PCs' displays as their lists last said (none of a PC outside its session).
-    listed: HashMap<DisplayKey, Listed>,
+    listed: BTreeMap<DisplayKey, Listed>,
     /// Every stream shown, and its size in pixels.
-    streams: HashMap<DisplayKey, PixelSize>,
+    streams: BTreeMap<DisplayKey, PixelSize>,
     /// The runtime draws curved layers.
     curve_supported: bool,
     /// The monitors left to right (each PC's order first, by PC, those no order has
@@ -298,13 +298,13 @@ pub struct World {
     sizes: Vec<(DisplayKey, u32, u32)>,
 
     // The arrangement.
-    placements: HashMap<DisplayKey, Placement>,
+    placements: BTreeMap<DisplayKey, Placement>,
     /// Where each display is drawn: follows `placements`, easing into new spots.
-    shown: HashMap<DisplayKey, Placement>,
+    shown: BTreeMap<DisplayKey, Placement>,
     /// How far each monitor has faded in (0 to 1) since it appeared.
-    appear: HashMap<DisplayKey, f32>,
+    appear: BTreeMap<DisplayKey, f32>,
     /// Current brightness of each monitor, easing towards 1 or the dimmed level.
-    brightness: HashMap<DisplayKey, f32>,
+    brightness: BTreeMap<DisplayKey, f32>,
     /// Where layouts are centred and which way they face (head position, yaw).
     center: (Vec3, f32),
     /// The circle around the head the arrangement stands on (it grows for many
@@ -323,14 +323,14 @@ pub struct World {
     #[cfg(feature = "preview")]
     before_dev: Option<BeforeDev>,
     /// How sharp each monitor's layer is (see [`World::layer_quality`]).
-    clear: HashMap<DisplayKey, Clear>,
+    clear: BTreeMap<DisplayKey, Clear>,
     /// How far up the arrangement's frame is tilted (see `layout::frame`): lying down,
     /// a band overhead seen from below. The arrangement's own, as a profile keeps it:
     /// a preset sets it when it lays the monitors out.
     tilt: f32,
     /// The stream size each desk placement was made for (see `fit_to_stream`). Not
     /// kept for the cinema view.
-    placed_for: HashMap<DisplayKey, PixelSize>,
+    placed_for: BTreeMap<DisplayKey, PixelSize>,
     /// The desk arrangement as last kept, in memory (`layout.txt` follows it and is
     /// never read again); see `save_layout`. In cinema it waits here under the view.
     desk: Desk,
@@ -453,7 +453,7 @@ pub fn floor_height(y: f32) -> Option<f32> {
 }
 
 /// A window panel, as `listed` says.
-fn window(listed: &HashMap<DisplayKey, Listed>, id: DisplayKey) -> bool {
+fn window(listed: &BTreeMap<DisplayKey, Listed>, id: DisplayKey) -> bool {
     listed.get(&id).is_some_and(|l| l.kind == Kind::Window)
 }
 
@@ -502,7 +502,7 @@ fn moved_along(p: &Placement, before: &Placement, after: &Placement, scale: f32)
 /// limits (one outside them goes no further out): one scale for all, its own too, or
 /// they would go into each other as it alone went on growing.
 fn one_scale(
-    placements: &HashMap<DisplayKey, Placement>,
+    placements: &BTreeMap<DisplayKey, Placement>,
     along: impl Fn(DisplayKey) -> bool,
     before: &Placement,
     after: Placement,
@@ -528,7 +528,7 @@ fn one_scale(
 /// Every one of `placements` that goes `along` moves as a monitor went from `before`
 /// to `after` (see [`one_scale`]), one piece: moved, turned and scaled with it.
 fn carry_along(
-    placements: &mut HashMap<DisplayKey, Placement>,
+    placements: &mut BTreeMap<DisplayKey, Placement>,
     along: impl Fn(DisplayKey) -> bool,
     before: &Placement,
     after: &Placement,
@@ -558,15 +558,15 @@ impl World {
             pcs: BTreeMap::new(),
             last: None,
             cinema: s.cinema,
-            listed: HashMap::new(),
-            streams: HashMap::new(),
+            listed: BTreeMap::new(),
+            streams: BTreeMap::new(),
             curve_supported,
             lineup: Vec::new(),
             sizes: Vec::new(),
-            placements: HashMap::new(),
-            shown: HashMap::new(),
-            appear: HashMap::new(),
-            brightness: HashMap::new(),
+            placements: BTreeMap::new(),
+            shown: BTreeMap::new(),
+            appear: BTreeMap::new(),
+            brightness: BTreeMap::new(),
             center: (Vec3::ZERO, 0.0),
             radius: layout::RADIUS,
             ppd,
@@ -574,9 +574,9 @@ impl World {
             dev,
             #[cfg(feature = "preview")]
             before_dev: None,
-            clear: HashMap::new(),
+            clear: BTreeMap::new(),
             tilt: layout::tilt(s.preset),
-            placed_for: HashMap::new(),
+            placed_for: BTreeMap::new(),
             desk,
             draw_order: Vec::new(),
             drawn: Vec::new(),
@@ -699,7 +699,7 @@ impl World {
         self.streams.keys().copied().filter(move |k| k.pc == pc)
     }
 
-    /// The window panels whose streams show, with their sizes in pixels (in no order).
+    /// The window panels whose streams show, with their sizes in pixels (by their keys).
     pub fn windows(&self) -> impl Iterator<Item = (DisplayKey, PixelSize)> + '_ {
         self.streams
             .iter()
@@ -1435,8 +1435,8 @@ impl World {
     /// the user sat and looked when they last asked to bring everything in front.
     fn around_user(
         &self,
-        mut placements: HashMap<DisplayKey, Placement>,
-    ) -> HashMap<DisplayKey, Placement> {
+        mut placements: BTreeMap<DisplayKey, Placement>,
+    ) -> BTreeMap<DisplayKey, Placement> {
         for p in placements.values_mut() {
             *p = layout::carried(p, (Vec3::ZERO, 0.0), self.center);
         }
@@ -1963,7 +1963,7 @@ impl World {
             }
         }
         self.center = saved.center.unwrap_or_else(|| {
-            let desk: HashMap<DisplayKey, Placement> = self
+            let desk: BTreeMap<DisplayKey, Placement> = self
                 .placements
                 .iter()
                 .filter(|(id, _)| !self.is_window(**id))
@@ -2125,7 +2125,7 @@ impl World {
     pub fn profile(&self, shown: Vec<DisplayKey>, scale: impl Fn(DisplayKey) -> u16) -> Profile {
         let live = layout::Arrangement {
             placements: self.placements.clone(),
-            sizes: HashMap::new(),
+            sizes: BTreeMap::new(),
             center: Some(self.center),
             radius: Some(self.radius),
             tilt: self.tilt,
@@ -2569,7 +2569,7 @@ impl World {
             .filter(|m| self.placements.contains_key(&m.0))
             .copied()
             .collect();
-        let unseen = |placements: &HashMap<DisplayKey, Placement>| {
+        let unseen = |placements: &BTreeMap<DisplayKey, Placement>| {
             laid.iter().filter(|m| !group.contains(&m.0)).any(|m| {
                 placements
                     .get(&m.0)
@@ -2584,7 +2584,7 @@ impl World {
         let (was, was_radius) = (self.placements.clone(), self.radius);
         let lead = group.first().and_then(|id| was.get(id)).copied();
         // Every monitor of `was` carried as if its circle were `radius` (see above).
-        let carry = |radius: f32, to: &mut HashMap<DisplayKey, Placement>| {
+        let carry = |radius: f32, to: &mut BTreeMap<DisplayKey, Placement>| {
             let k = radius / was_radius;
             let lead_by = lead.map_or(Vec3::ZERO, |p| {
                 layout::further(p, &frame, k, wall).position - p.position

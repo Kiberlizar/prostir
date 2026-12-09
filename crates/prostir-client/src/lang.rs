@@ -24,7 +24,7 @@
 //! not show correctly until a font and shaping of its own come (after 0.2.0). The
 //! menu's tests list every character the font lacks.
 
-use std::collections::HashMap;
+use std::collections::BTreeMap;
 use std::path::PathBuf;
 use std::sync::Arc;
 
@@ -292,7 +292,7 @@ struct Loaded {
     lang: Lang,
     strings: prostir_lang::Strings,
     /// Every message of English's formatted once, in this language.
-    plain: HashMap<String, String>,
+    plain: BTreeMap<String, String>,
     calendar: Calendar,
     fixed: Arc<Fixed>,
     /// What the person is told about the files, in this language: lines that could

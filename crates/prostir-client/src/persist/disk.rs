@@ -874,7 +874,7 @@ mod tests {
         let three = DisplayKey::new(PcId([3; 8]), DisplayId(3));
         desk.keep(
             [(three, place)],
-            &std::collections::HashMap::new(),
+            &std::collections::BTreeMap::new(),
             ((glam::Vec3::ZERO, 0.0), layout::RADIUS, 0.0),
             false,
         );
@@ -1243,7 +1243,7 @@ mod tests {
             loaded.desk.arrangement().placements[&three],
             loaded.keyboard.unwrap(),
         );
-        let sizes = std::collections::HashMap::from([(three, (2560, 1440))]);
+        let sizes = std::collections::BTreeMap::from([(three, (2560, 1440))]);
         let around = loaded.desk.arrangement().center.unwrap();
         let mut save_all = |loaded: &mut Loaded, place: Placement, keyboard_at: &Placement| {
             loaded

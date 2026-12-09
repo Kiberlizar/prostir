@@ -4,7 +4,7 @@
 //! ray hits, the rows for the PC and the files to write.
 
 use prostir_layout::m;
-use std::collections::HashMap;
+use std::collections::BTreeMap;
 use std::time::{Duration, Instant};
 
 use glam::{Quat, Vec3};
@@ -195,7 +195,7 @@ impl Sim {
     }
 
     /// The places of every display, by key.
-    fn places(&self) -> HashMap<DisplayKey, Placement> {
+    fn places(&self) -> BTreeMap<DisplayKey, Placement> {
         self.world.placements.clone()
     }
 
@@ -227,7 +227,7 @@ fn near(a: &Placement, b: &Placement) -> bool {
         && (a.width - b.width).abs() < 1e-6
 }
 
-fn same_places(a: &HashMap<DisplayKey, Placement>, b: &HashMap<DisplayKey, Placement>) -> bool {
+fn same_places(a: &BTreeMap<DisplayKey, Placement>, b: &BTreeMap<DisplayKey, Placement>) -> bool {
     a.len() == b.len() && a.iter().all(|(k, p)| b.get(k).is_some_and(|q| near(p, q)))
 }
 
@@ -1007,7 +1007,7 @@ fn moving_all_from_the_way_nothing_jumps() {
     let (one, other) = (sim.world.monitors()[0].0, sim.world.monitors()[1].0);
     sim.world.swap(&sim.s, one, 1);
     sim.after(30);
-    let drawn: HashMap<DisplayKey, Placement> = sim
+    let drawn: BTreeMap<DisplayKey, Placement> = sim
         .world
         .monitors()
         .iter()
@@ -2953,7 +2953,7 @@ fn a_row_carries_all_the_pcs_displays_or_none() {
         sim.world.let_go(thing, &sim.s, sim.now);
         sim.settled();
         // Each as it stood to 101, in 101's own frame.
-        let to_first = |places: &HashMap<DisplayKey, Placement>, n: u32| {
+        let to_first = |places: &BTreeMap<DisplayKey, Placement>, n: u32| {
             let first = places[&k(101)];
             first.rotation.inverse() * (places[&k(n)].position - first.position)
         };
@@ -3012,7 +3012,7 @@ fn a_row_takes_the_pcs_displays_out_of_reach_or_away() {
             sim.stream(103, (1920, 1080));
         }
         sim.settled();
-        let to_first = |places: &HashMap<DisplayKey, Placement>, n: u32| {
+        let to_first = |places: &BTreeMap<DisplayKey, Placement>, n: u32| {
             let first = places[&k(101)];
             first.rotation.inverse() * (places[&k(n)].position - first.position)
         };
@@ -3343,7 +3343,7 @@ fn the_pcs_displays_stand_the_same_in_every_order_of_their_streams() {
         [103, 101, 102],
         [103, 102, 101],
     ];
-    let mut first: Option<HashMap<DisplayKey, Placement>> = None;
+    let mut first: Option<BTreeMap<DisplayKey, Placement>> = None;
     for order in orders {
         let mut sim = Sim::new(None);
         sim.connect(PC);
@@ -3411,7 +3411,7 @@ fn seen_whole(sim: &Sim, sizes: &[(u32, (u32, u32))]) {
 
 /// Whether the PC's displays went from `before` to where they are as one piece turned
 /// round the eye (each as far from it as it was, all turned alike): the angle (radians).
-fn turned_as_one(sim: &Sim, before: &HashMap<DisplayKey, Placement>) -> f32 {
+fn turned_as_one(sim: &Sim, before: &BTreeMap<DisplayKey, Placement>) -> f32 {
     let eye = sim.world.center.0;
     let turn = |n: u32| sim.place(k(n)).rotation * before[&k(n)].rotation.inverse();
     for n in [101, 102, 103] {
@@ -3604,7 +3604,7 @@ fn a_saved_place_that_stands_in_a_monitor_is_put_apart() {
     for (_, p) in &mut saved.shown_places {
         p.position.y += 0.1;
     }
-    let kept: HashMap<DisplayKey, Placement> = saved.shown_places.iter().copied().collect();
+    let kept: BTreeMap<DisplayKey, Placement> = saved.shown_places.iter().copied().collect();
     sim.world.switch_to(Some((
         PC,
         ProfileSwitch {

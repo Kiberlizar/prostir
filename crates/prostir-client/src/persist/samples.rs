@@ -8,7 +8,7 @@
 //! The numbers of a turn are those a read leaves as they are (a turn is made a unit
 //! one on reading), so that what is written is the sample byte for byte.
 
-use std::collections::HashMap;
+use std::collections::BTreeMap;
 
 use glam::{Quat, Vec3};
 use prostir_proto::state::{DisplayId, Mode};
@@ -57,7 +57,7 @@ fn desk() -> Desk {
             place([-0.6, 1.6, -1.2], [0.0, -0.28, 0.0, 0.96], 0.77),
         ),
     ];
-    let sizes = HashMap::from([
+    let sizes = BTreeMap::from([
         (key(1), (2560, 1440)),
         (key(2), (1920, 1080)),
         (key(3), (2560, 1440)),
@@ -105,7 +105,7 @@ fn profiles() -> Slots {
         }),
         rows: vec![vec![0, 1, 2]],
         extra: Vec::new(),
-        tails: std::collections::BTreeMap::new(),
+        tails: BTreeMap::new(),
     };
     let bare = Profile {
         name: None,
@@ -118,7 +118,7 @@ fn profiles() -> Slots {
         frame: None,
         rows: Vec::new(),
         extra: Vec::new(),
-        tails: std::collections::BTreeMap::new(),
+        tails: BTreeMap::new(),
     };
     vec![work, bare]
 }

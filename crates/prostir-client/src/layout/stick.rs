@@ -1,7 +1,7 @@
 //! The magnet: where a monitor let go almost against another sticks to it, edge to
 //! edge, as seen from the eye (on a wall, in the wall's plane).
 
-use std::collections::HashMap;
+use std::collections::BTreeMap;
 
 use glam::{Quat, Vec2, Vec3};
 
@@ -232,7 +232,7 @@ type OnWall<K> = (K, Vec3, f32, f32);
 /// `eye`: `id` first, into `out`. Worked out in `scratch`; allocates nothing once it is
 /// large enough.
 pub fn glued_group<K: Key>(
-    placements: &HashMap<K, Placement>,
+    placements: &BTreeMap<K, Placement>,
     monitors: &[(K, u32, u32)],
     eye: Vec3,
     id: K,
@@ -318,7 +318,7 @@ pub const MATCH_SIZE: f32 = 0.15;
 
 /// The placed ones of `monitors`, into `out`.
 fn parts<K: Key>(
-    placements: &HashMap<K, Placement>,
+    placements: &BTreeMap<K, Placement>,
     monitors: &[(K, u32, u32)],
     out: &mut Vec<Part<K>>,
 ) {
@@ -550,7 +550,7 @@ pub struct Stick<K> {
 /// only upright). `curve`: the radius of the cylinder the monitors are drawn on (none
 /// flat), for what goes through what in the room. Worked out in `scratch`.
 pub fn stick<K: Key>(
-    placements: &HashMap<K, Placement>,
+    placements: &BTreeMap<K, Placement>,
     (monitors, curve): (&[(K, u32, u32)], Option<f32>),
     center: (Vec3, f32),
     id: K,
@@ -578,7 +578,7 @@ pub fn stick<K: Key>(
 /// Worked out in `scratch`; allocates nothing once it is large enough.
 #[allow(clippy::too_many_arguments)]
 pub fn stick_group<K: Key>(
-    placements: &HashMap<K, Placement>,
+    placements: &BTreeMap<K, Placement>,
     (monitors, curve): (&[(K, u32, u32)], Option<f32>),
     center: (Vec3, f32),
     id: K,
@@ -721,7 +721,7 @@ fn stick_one<K: Key>(
 /// The magnet on a wall: like [`stick`], but in the wall's plane (monitors there are
 /// flat in one plane, facing the same way). Worked out in `scratch`.
 pub fn stick_on_wall<K: Key>(
-    placements: &HashMap<K, Placement>,
+    placements: &BTreeMap<K, Placement>,
     monitors: &[(K, u32, u32)],
     center: (Vec3, f32),
     id: K,
@@ -734,7 +734,7 @@ pub fn stick_on_wall<K: Key>(
 /// the monitors that stay, `size_from` as there. Worked out in `scratch`.
 #[allow(clippy::too_many_arguments)]
 pub fn stick_group_on_wall<K: Key>(
-    placements: &HashMap<K, Placement>,
+    placements: &BTreeMap<K, Placement>,
     monitors: &[(K, u32, u32)],
     center: (Vec3, f32),
     id: K,

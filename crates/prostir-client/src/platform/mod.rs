@@ -33,6 +33,10 @@ pub mod room;
 #[cfg(target_os = "android")]
 pub mod sound;
 #[cfg(target_os = "android")]
+#[expect(
+    clippy::disallowed_types,
+    reason = "the decoders are the shell: their tables are not walked in an order a seeded test or a recording could replay"
+)]
 pub mod video;
 
 #[cfg(target_os = "android")]

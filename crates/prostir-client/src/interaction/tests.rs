@@ -7,7 +7,7 @@
     reason = "a test's own starting time; the code under test takes the time as a parameter"
 )]
 
-use std::collections::HashMap;
+use std::collections::BTreeMap;
 use std::time::Duration;
 
 use glam::{Quat, Vec2, Vec3};
@@ -51,7 +51,7 @@ struct Fake {
     pick_for: [Option<Target>; 2],
     menu: Option<Placement>,
     wrist: Option<Placement>,
-    places: HashMap<Thing, Placement>,
+    places: BTreeMap<Thing, Placement>,
     held: Vec<Thing>,
     resizing: Option<DisplayKey>,
     windows: Vec<DisplayKey>,

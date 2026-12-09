@@ -3,7 +3,7 @@
 //! `fit`, the notes under the buttons in `notes`, the drawing in `paint` and the round menu of
 //! the wrist in `wrist`.
 
-use std::collections::HashMap;
+use std::collections::BTreeMap;
 
 use fontdue::{Font, FontSettings, Metrics};
 use tiny_skia::{Pixmap, PixmapMut, Rect};
@@ -29,7 +29,7 @@ static MEDIUM: &[u8] = include_bytes!("../../../assets/NotoSans-Medium.ttf");
 pub struct Panel {
     regular: Font,
     medium: Font,
-    glyphs: HashMap<(bool, char, u32), (Metrics, Vec<u8>)>,
+    glyphs: BTreeMap<(bool, char, u32), (Metrics, Vec<u8>)>,
     pub(super) items: Vec<Item>,
     state: Option<UiState>,
     pub(super) hovered: Option<usize>,
@@ -102,7 +102,7 @@ impl Panel {
         Self {
             regular: load(REGULAR),
             medium: load(MEDIUM),
-            glyphs: HashMap::new(),
+            glyphs: BTreeMap::new(),
             items: Vec::new(),
             state: None,
             hovered: None,

@@ -1,6 +1,6 @@
 //! Drawing the items of a page on a canvas: shapes, texts, the note and the label of a shortened name.
 
-use std::collections::HashMap;
+use std::collections::BTreeMap;
 
 use fontdue::{Font, Metrics};
 use tiny_skia::{PathBuilder, Rect};
@@ -327,7 +327,7 @@ impl Panel {
 /// Glyph `c` of `font` (the medium one if `medium`) at `size`, rasterized once and
 /// kept in `glyphs`.
 fn cached_glyph<'a>(
-    glyphs: &'a mut HashMap<(bool, char, u32), (Metrics, Vec<u8>)>,
+    glyphs: &'a mut BTreeMap<(bool, char, u32), (Metrics, Vec<u8>)>,
     font: &Font,
     medium: bool,
     c: char,

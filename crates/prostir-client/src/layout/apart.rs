@@ -15,7 +15,7 @@
 #![forbid(unsafe_code)]
 
 use std::cell::{Cell, RefCell};
-use std::collections::HashMap;
+use std::collections::BTreeMap;
 
 use glam::{DVec3, Vec3};
 use prostir_layout::m;
@@ -348,8 +348,8 @@ pub struct Apart<K> {
 /// How deep pairs cut into each other (see [`Apart::deep`]).
 #[derive(Debug, Default, Clone)]
 struct Deep {
-    first: HashMap<(usize, usize), f32>,
-    now: HashMap<(usize, usize), f32>,
+    first: BTreeMap<(usize, usize), f32>,
+    now: BTreeMap<(usize, usize), f32>,
 }
 
 impl<K> Default for Apart<K> {
@@ -441,7 +441,7 @@ impl<K: Key> Apart<K> {
     #[allow(clippy::too_many_arguments)]
     pub fn sync(
         &mut self,
-        placements: &HashMap<K, Placement>,
+        placements: &BTreeMap<K, Placement>,
         standing: impl Iterator<Item = (K, u32, u32)>,
         (frame, wall): (Frame, bool),
         piece: impl Fn(K) -> bool,

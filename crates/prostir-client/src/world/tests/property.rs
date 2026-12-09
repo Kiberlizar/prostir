@@ -531,7 +531,7 @@ impl Trial {
 
     /// Monitor `m` was carried alone (one monitor): none of the others moved from where
     /// they were (`before`), the rest of its row included. What moved goes into `torn`.
-    fn others_stayed(&mut self, m: u32, before: &HashMap<DisplayKey, Placement>) {
+    fn others_stayed(&mut self, m: u32, before: &BTreeMap<DisplayKey, Placement>) {
         for (key, was) in before {
             let Some(now) = self.sim.world.placement(*key).filter(|_| key.id.0 != m) else {
                 continue;

@@ -2,7 +2,7 @@
 //! place (`overflow`), its notes (`notes`), drawing only what changed (`damage`), the
 //! map of the monitors (`map`), and the golden test of how it all looks (`golden`).
 
-use std::collections::HashMap;
+use std::collections::BTreeMap;
 
 use prostir_proto::Codec;
 use prostir_proto::state::{Encoding, Limits};
