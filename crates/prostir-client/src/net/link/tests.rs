@@ -373,7 +373,8 @@ fn a_code_typed_as_soon_as_asked_is_the_one_taken() {
         };
         let say = |link: &mut Link, msg: HostMsg| {
             let msg = msg.encode().unwrap();
-            packet::send_whole(&mut *link.sender, lane::CONTROL, msg, 1200).unwrap();
+            packet::send_whole(&mut *link.sender, lane::CONTROL, Class::Reliable, msg, 1200)
+                .unwrap();
         };
         say(&mut link, HostMsg::PairMsg { msg: mine });
         let secret = pairing.finish(&theirs).unwrap();
