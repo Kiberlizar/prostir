@@ -121,8 +121,10 @@ else changes these.
 **One event channel.** Every other thread sends an `events::Event` through an
 `EventSink`: the listener (`Event::Accepted`), each session's reader (`Event::Headset`,
 `Event::SessionEnded`), the tray, the local API (`Event::Ctl` with its `Reply`), the
-signals, the desktop's worker (`Event::Desk`), the router on an encoder's thread
-(`Event::TooBig`: a stream larger than every headset decodes; `Event::StillPicture`), the
+signals, the desktop's worker (`Event::Desk`), the router (`Event::TooBig`, a stream
+larger than every headset decodes, on an encoder's thread as it says its size or on the
+control loop's as a headset leaves; `Event::StillPicture`, a keyframe asked of a still
+screen, on an encoder's thread, a headset's reader or the control loop's housekeeping), the
 sound worker (`Event::SoundDevices`), the input thread (`Event::Input`), the sound
 watcher (`Event::Sound`). The control loop waits for the next event or its next deadline
 (`brain::earliest`), handles events for at most `TAKE_AT_ONCE`, and logs a pass longer
@@ -135,9 +137,13 @@ kind of event runs it unless it is named there. Without a session the loop has n
 deadline and sleeps. What falls due with time is a deadline of the loop's own, on time
 (a still screen's keyframe, a monitor the gaze left, a stream a headset waits for a
 fresh picture of in vain: `Displays::starved_due`). Nothing else carries news to an
-owner: no shared mailbox is read on a timer. An encoder that breaks or does not open says so from its own thread straight
-into the desktop worker's inbox (`worker::Job::Encoder`, through `encoder_sink`), since the worker owns
-the encoder and puts it right at once; the control loop hears what it did (`Done`).
+owner: no shared mailbox is read on a timer. An encoder that breaks or does not open
+says so from its own thread straight into the desktop worker's inbox
+(`worker::Job::Encoder`, through `encoder_sink`, numbered so that news of an encoder no
+longer the screen's is dropped), since the worker owns the encoder and puts it right at
+once; the control loop hears what it did (`Done`). So an encoder that breaks while the
+PC lingers without a headset (`Phase::Lingering`, no housekeeping) is put right too,
+where before it waited for the next session.
 
 **Pure rules apart from the loop.** The rules of the loop live in modules with no
 threads, files or clock: `brain.rs` (`Phase::Idle`, `Live`, `Lingering`, clocks, who may

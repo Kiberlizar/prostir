@@ -248,8 +248,7 @@
   put right as soon as the encoder says so, instead of up to half a second later. A
   monitor too large for every headset connected shows as failed at once, and a still
   monitor a headset waits for a fresh picture of starts over exactly 3 s after, not up
-  to half a second later. Inside the PC program, the parts that pass frames to the
-  headsets now take their locks in one written order, which every test checks.
+  to half a second later.
 
 ### Picture and video in the headset
 
