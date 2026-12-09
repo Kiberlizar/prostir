@@ -7,8 +7,9 @@ issues, and the design is not changed to fit it.
 
 Other documents: [README.md](README.md) (what it does), [PROTOCOL.md](PROTOCOL.md) (the
 wire protocol, the source for every byte), [LOCAL-API.md](LOCAL-API.md) (`prostir ctl`,
-D-Bus, MCP) and [CONTRIBUTING.md](CONTRIBUTING.md) (how to send a change, the checks,
-the code rules). The `//!` comment at the top of each module says what that module owns
+D-Bus, MCP), [CONTRIBUTING.md](CONTRIBUTING.md) (how to send a change, the checks,
+the code rules) and [design/](design/README.md) (the agreed design of each part, with
+its open questions). The `//!` comment at the top of each module says what that module owns
 and why; read it before changing the module.
 
 ## 1. The parts
