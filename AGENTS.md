@@ -169,7 +169,7 @@ every job of every workflow has passed, not the first one.
 
 ## Code rules
 
-The owner insists on these for every line you write or change. Existing code does not
+These rules apply to every line you write or change. Existing code does not
 meet them everywhere yet (see the end of this section); new and changed code does.
 
 1. **Correct architecture first.** Fit the change into [ARCHITECTURE.md](ARCHITECTURE.md):

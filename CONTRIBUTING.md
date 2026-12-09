@@ -249,7 +249,7 @@ the rules under [Texts](#texts-and-translations), and `neutrality.rs` and
 
 ## Code rules
 
-The owner insists on the first five rules below for every line that is written or
+The first five rules below apply to every line that is written or
 changed. Existing code does not meet them everywhere yet; [where it stands](#where-the-code-is-now)
 is at the end of this section.
 
