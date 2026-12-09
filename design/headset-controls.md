@@ -1,48 +1,48 @@
-# Керування моніторами в шоломі
+# Monitor controls in the headset
 
-Стан: задум погоджено, код у гілках `b2-curve`, `b2-menu`, `b2-handles`; вигляд ручок окремою нотаткою з прототипом.
+Status: design agreed, code in the branches `b2-curve`, `b2-menu`, `b2-handles`; the look of the handles in a separate note with a prototype.
 
-## Рішено
+## Decided
 
-### Модель
-- Монітор беруть лише за ручки: смужка під ним переносить, чотири кути міняють розмір від центру, ручка праворуч вигинає. Щипок чи курок по картинці завжди клік. Так у всіх збірках. Інші способи взяти (кулак, щипок середнім з утриманням, утримання, дві руки по картинці) і перемикач старого керування прибираються; щипок середнім лишається правим кліком і прокруткою.
-- Ручки діють на набір, який рухає «Тягнути» (`Settings.drag`): `One` один монітор, `Row` ряд якоря, `All` уся розстановка одним набором ручок (коробка розстановки: смужка під серединою низу, кути на кутах, вигин праворуч; якір найближчий до центру). Ручки якоря діють на весь ряд (ряд підсвічується), ручки іншого монітора лише на нього. У `Locked` і кінотеатрі ручок нема.
-- Відкріплені вікна: ті самі смужка й кути, без вигину; щипок по вмісту клік.
-- Свій вигин у кожного монітора: кут дуги до 120°, `World.bends: HashMap<DisplayKey, f32>`; без запису монітор іде за меню (`Settings.curve`: Flat, Gentle, Strong). Меню «Вигин»: «Пласкі», «Легкий», «Сильний» і сегмент «Свій» (вибраний і не натискається, коли хоч один монітор вигнуто ручкою); натискання вибраного сегмента теж діє. Новий монітор іде за меню.
-- Вигин іде за рухом руки відносно місця, де взяли, в обидва боки однаково: від 120° до плаского ≈ 18 см; менше 4° стає пласким із коротким відгуком у контролер; відпустити й узяти знову продовжує. Число градусів біля вигину не показується.
-- Сусіди дають місце тим самим `apart`; де не можуть, вигин спиняється на найбільшому чистому; монітори ніколи не перетинаються. Вигин зберігає довжину дуги (`space-and-clarity.md`).
+### Model
+- A monitor is taken only by its handles: the bar under it moves it, the four corners resize it from the centre, the handle on the right bends it. A pinch or trigger on the picture is always a click. This holds in all builds. Other ways to take it (a fist, a middle-finger pinch with a hold, a hold, two hands on the picture) and the switch for the old controls are removed; the middle-finger pinch stays as a right click and scrolling.
+- The handles act on the set that "Drag" moves (`Settings.drag`): `One` one monitor, `Row` the anchor's row, `All` the whole arrangement with one set of handles (the arrangement box: the bar under the middle of the bottom, corners at the corners, bend on the right; the anchor is the one nearest the centre). The anchor's handles act on the whole row (the row is highlighted), the handles of another monitor only on it. In `Locked` and cinema there are no handles.
+- Detached windows: the same bar and corners, no bend; a pinch on the content is a click.
+- Each monitor has its own bend: arc angle up to 120°, `World.bends: HashMap<DisplayKey, f32>`; without an entry the monitor follows the menu (`Settings.curve`: Flat, Gentle, Strong). The "Curve" menu: "Flat", "Gentle", "Strong" and the segment "Custom" (selected and not pressable when at least one monitor is bent with a handle); pressing the selected segment also works. A new monitor follows the menu.
+- The bend follows the hand's movement relative to where it was grabbed, equally in both directions: from 120° to flat ≈ 18 cm; less than 4° snaps to flat with a short controller haptic; releasing and grabbing again continues. The number of degrees is not shown near the bend.
+- Neighbours make room through the same `apart`; where they cannot, the bend stops at the largest clean one; monitors never intersect. The bend keeps the arc length (`space-and-clarity.md`).
 
-### Рука для миші
-- Налаштування «Рука для миші»: Ліва, Права, Обидві (за замовчуванням Обидві). Інша рука мишу не рухає й не клікає по моніторах, але бере ручки, меню, вікно клавіатури; її промінь над моніторами блідий і короткий. Для контролерів так само.
-- «Обидві» означає активну руку з перемиканням кліком: мишею керує одна рука за раз; промінь іншої блідий. Щоб передати мишу, іншою рукою клікають (щипок чи курок); цей перший клік лише перемикає руку й не доходить до ПК. Дотик пальцем до монітора й ручок працює обома руками.
-- Рука відпочиває, коли долоня донизу: нема променя, нема миші, будь-де (над клавіатурою, мишею, столом). Така рука не показує й не бере ручок; дотик пальцем працює. Мишею рука керує, лише коли долоня стоїть ребром. Ознака відпочинку: зазвичай нічого; коли рука, що лежить, робить щипок чи курок, на мить блідий кружечок біля пальців. Порада в навчанні (`tutorial.md`).
+### Mouse hand
+- The "Mouse hand" setting: Left, Right, Both (Both by default). The other hand does not move the mouse and does not click on monitors, but takes handles, menus, the keyboard window; its ray over monitors is pale and short. The same for controllers.
+- "Both" means an active hand with switching by click: one hand controls the mouse at a time; the ray of the other is pale. To hand the mouse over, click with the other hand (a pinch or trigger); this first click only switches the hand and does not reach the PC. Finger touch on the monitor and the handles works with both hands.
+- A hand is resting when the palm faces down: no ray, no mouse, anywhere (above the keyboard, the mouse, the desk). Such a hand neither shows nor takes handles; finger touch works. A hand controls the mouse only when the palm is edge-on. The sign of resting: usually nothing; when a resting hand makes a pinch or trigger, a pale circle appears near the fingers for a moment. A tip in the tutorial (`tutorial.md`).
 
-### Ручки
-- Кут монітора «Авто» міняє розмір у шоломі, текст лишається, вмісту більше чи менше; на фіксованому кут = збільшення. Під час руху біля ручки мітка майбутньої роздільності (для фіксованого відсоток збільшення) і засічки на кроках сітки.
-- Стани: спокій (ледь видно, лише біля погляду чи променя) → наведено (відгук у контролер раз на вхід) → тримаю → застосовується (тонка смуга по рамці, поки ПК міняє режим; ручки цього монітора не беруться) → межа (90° плаского, 120° дуги, межа декодера, сусід без місця; ручка міняє тон, один відгук).
-- Поріг старту: натиск не рухає, доки рука не зрушила на 2 см чи промінь не повернувся на 3°; далі без стрибка. Числа в `Feel`.
-- Зони між сусідами: кут і ручка вигину беруть до половини щілини й не лежать над чужою картинкою; у щілині до 2 см заходять на свій край. Заборонена смуга 0,5 см між ціллю кута й картинкою, щоб кут не забирав клік «закрити» в куті вікна. Відпускання після ручки ніколи не клік.
-- Розміри: ціль кута не менша за 2° (тремтіння променя ≈ 0,5°), видима мітка 0,6-0,8°, лінії не тонші за 2 пікселі шолома (0,08°).
-- Стік у руці на смужці міняє відстань.
-- Розмір міняється від центру.
-- Вигляд: не кульки, а цілісний інтерфейс у шоломі (ручки, смужка, кути, вигин, підсвітка наведення й захоплення, стани, межі набору, меню й підказки в одному стилі). Перед `b2-handles` окрема нотатка вигляду з одноразовим прототипом кількох варіантів (#128), разом із прототипом введення (`cursor-and-input.md`), щоб числа `Feel` міряти один раз; можлива гілка `b2-look` (свої шейдери, згладжування, товщина в пікселях незалежно від відстані).
+### Handles
+- The corner of an "Auto" monitor changes the size in the headset, the text stays, with more or less content; on a fixed one the corner = magnification. During the move, near the handle there is a label with the upcoming resolution (for a fixed one, the magnification percentage) and ticks at the grid steps.
+- States: rest (barely visible, only near the gaze or the ray) → hovered (a controller haptic once per entry) → holding → applying (a thin strip along the frame while the PC changes the mode; the handles of this monitor cannot be taken) → limit (90° flat, 120° arc, decoder limit, a neighbour with no room; the handle changes tone, one haptic).
+- Start threshold: a press does not move anything until the hand has moved 2 cm or the ray has turned 3°; after that, with no jump. The numbers are in `Feel`.
+- Zones between neighbours: a corner and the bend handle take up to half of the gap and do not lie over another picture; in a gap of up to 2 cm they extend onto their own edge. A forbidden strip of 0.5 cm between the corner's target and the picture, so that the corner does not take the "close" click in a window's corner. A release after a handle is never a click.
+- Sizes: a corner target no smaller than 2° (ray tremor ≈ 0.5°), a visible mark 0.6-0.8°, lines no thinner than 2 headset pixels (0.08°).
+- With a hand on the bar, the stick changes the distance.
+- Resizing is done from the centre.
+- Look: not little balls, but a coherent interface in the headset (handles, bar, corners, bend, hover and grab highlighting, states, limits of the set, menus and hints in one style). Before `b2-handles`, a separate note on the look with a throwaway prototype of several variants (#128), together with the input prototype (`cursor-and-input.md`), so that the `Feel` numbers are measured once; a branch `b2-look` is possible (own shaders, smoothing, thickness in pixels independent of distance).
 
-### Де лежить стан
-| Стан | Де |
+### Where the state lives
+| State | Where |
 |---|---|
-| свій вигин | `World.bends`, рядок `bend <DisplayKey> <градуси>` у `layout.txt`, `bend <номер> <градуси>` у `profiles.txt` |
-| рука для миші | `Settings.mouse_hand`, ключ `mouse-hand left/right/both` |
-| ручки | `interaction::handles::State` у `Hands`, геометрія `layout/outline.rs`, малювання `view/fx.rs` |
+| own bend | `World.bends`, the line `bend <DisplayKey> <degrees>` in `layout.txt`, `bend <number> <degrees>` in `profiles.txt` |
+| mouse hand | `Settings.mouse_hand`, the key `mouse-hand left/right/both` |
+| handles | `interaction::handles::State` in `Hands`, geometry in `layout/outline.rs`, drawing in `view/fx.rs` |
 
-- Протокол не міняється; формат файлів лишається 2. Коли редактор розстановки шле `Scene`, `Scene.curve` отримує значення `OWN = 3`.
-- Гілки: `b2-curve` (вигин, правило дуги), `b2-menu` (меню), `b2-handles` (ручки, рука для миші; після нотатки вигляду).
-- Після 0.2.0: вертикальний вигин, вигин з ПК і з редактора (поле в кінці `Curve`, `Spot`, `Place`).
-- Відкладено: магніт лише на повільному русі (прилипає нижче ~0,25 м/с після 80 мс, вимикається вище ~0,45 м/с), ручний радіус вигину, розмір двох моніторів перетягуванням щілини, «Закріпити розмір», тап по смужці як меню монітора, перецентрування з утриманням, положення смужки (низ, верх, бік), тимчасове збільшення двома руками, миша лише при торканні, підказка біля руки при першому захопленні.
-- p = 1 для миші, контролер променем, 70° униз для руки: поки як є, переглядаються після перевірки в шоломі (#321).
-- Не робимо: краї навколо вікна для перенесення, самомасштаб при відсуванні, прилипання до стін кімнати, колір променя за кнопкою, погляд очима як ціль на Quest 3.
+- The protocol does not change; the file format stays 2. When the arrangement editor sends `Scene`, `Scene.curve` gets the value `OWN = 3`.
+- Branches: `b2-curve` (bend, the arc rule), `b2-menu` (menu), `b2-handles` (handles, mouse hand; after the look note).
+- After 0.2.0: vertical bend, bend from the PC and from the editor (a field at the end of `Curve`, `Spot`, `Place`).
+- Deferred: a magnet only on slow movement (sticks below ~0.25 m/s after 80 ms, switches off above ~0.45 m/s), a manual bend radius, resizing two monitors by dragging the gap, "Lock size", a tap on the bar as a monitor menu, re-centring with a hold, the position of the bar (bottom, top, side), temporary enlargement with two hands, mouse only on touch, a hint near the hand on the first grab.
+- p = 1 for the mouse, the controller by ray, 70° down for the hand: as they are for now, to be revisited after the check in the headset (#321).
+- Not done: edges around a window for moving it, self-scaling when moved away, sticking to the room's walls, ray colour by button, eye gaze as a target on Quest 3.
 
-## Відкрито
-- Вигляд ручок і інтерфейсу: вибір варіанта в шоломі. Відкрито, вирішить замір: #128.
-- Чому в прототипі ручкою не вдавалося розігнути до плаского (тест «вигнути, потім від себе до плаского» до злиття `b2-handles`). Відкрито, вирішить замір: #131.
-- «Усі разом»: набір ручок на розстановці понад 180° (паралакс лишається, `eye-and-pose.md`). Відкрито, вирішить замір: #134.
-- Перевірка в шоломі: режими «Тягнути», розгинання, «Свій» у меню, усі чотири кути, вигнуті впритул, «Рука для миші», долоня донизу, перезапуск і профіль, контролери. Відкрито, вирішить замір: #321.
+## Open
+- The look of the handles and the interface: choosing a variant in the headset. Open, decided by measurement: #128.
+- Why in the prototype the handle could not unbend to flat (the test "bend, then away from you to flat" before `b2-handles` is merged). Open, decided by measurement: #131.
+- "All together": the set of handles on an arrangement wider than 180° (parallax remains, `eye-and-pose.md`). Open, decided by measurement: #134.
+- Check in the headset: the "Drag" modes, unbending, "Custom" in the menu, all four corners, curved monitors flush against each other, "Mouse hand", palm down, restart and profile, controllers. Open, decided by measurement: #321.

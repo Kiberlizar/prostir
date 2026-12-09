@@ -1,96 +1,96 @@
-# Курсор, введення з шолома, медіа і звук
+# Cursor, headset input, media and sound
 
-Стан: курсор шаром (KDE, wlroots), віртуальне введення на ПК і право «введення» працюють у `dev/0.2.0`. Дотик, промінь як миша, плитка клавіатури, медіа з шолома і спільна миша між ПК входять у 0.2.0. VR-застосунки з ПК після 0.2.0. Ручки моніторів: `headset-controls.md`; кілька ПК: `multi-pc.md`.
+Status: cursor as a layer (KDE, wlroots), virtual input on the PC and the "input" permission work in `dev/0.2.0`. Touch, ray as mouse, keyboard tile, media from the headset and shared mouse between PCs are in 0.2.0. VR apps from the PC after 0.2.0. Monitor handles: `headset-controls.md`; several PCs: `multi-pc.md`.
 
-## Рішено
+## Decided
 
-### Курсор окремим шаром
-ПК не вмальовує курсор у відео, а шле вигляд і положення; шолом малює курсор шаром поверх монітора в кожному своєму кадрі. Виграш: затримка миші без кодека й каналу, рух миші над нерухомим екраном не дає кадрів і бітів, основа для однієї миші на кілька ПК. Мінус: при перетягуванні вікна курсор іде попереду вікна на затримку відео.
+### Cursor as a separate layer
+The PC does not paint the cursor into the video, but sends its shape and position; the headset draws the cursor as a layer over the monitor in each of its own frames. Gain: mouse latency without the codec and the channel, mouse movement over a still screen produces no frames and no bits, a basis for one mouse across several PCs. Cost: when a window is dragged, the cursor leads the window by the video latency.
 
-- Положенням володіє ПК, на чиїй стільниці вказівник; шолом лише малює з `CursorAt`.
-- Контракт `CursorSource`: `Shape` RGBA з гарячою точкою, `Moved { output, x, y }`, `Hidden`. Стільниця без нього: курсор у кадрі.
+- The position is owned by the PC on whose desktop the pointer is; the headset only draws from `CursorAt`.
+- Contract `CursorSource`: `Shape` RGBA with a hot spot, `Moved { output, x, y }`, `Hidden`. A desktop without it: the cursor is in the frame.
 
-| Стільниця | Як | Стан |
+| Desktop | How | Status |
 |---|---|---|
-| KDE | `zkde_screencast` з режимом вказівника metadata, `SPA_META_Cursor` у власному споживачі PipeWire (буфер лише з курсором у кодувальник не йде) | працює |
-| Sway 1.11+, wlroots | кадри без курсора, сесія курсора `ext-image-copy-capture-v1` | працює |
-| Hyprland | той самий код wlroots, але курсор у кадрі, доки Hyprland не дасть картинок курсора (ворота `POINTER_PICTURES_SINCE`) | курсор у кадрі |
-| Sway 1.10 | нема `ext_image_copy_capture`: курсор у кадрі | так і лишається |
-| GNOME, Windows | Mutter `cursor-mode` metadata; Desktop Duplication `GetFramePointerShape` | після 0.2.0 |
+| KDE | `zkde_screencast` with the pointer mode metadata, `SPA_META_Cursor` in its own PipeWire consumer (a cursor-only buffer does not go to the encoder) | works |
+| Sway 1.11+, wlroots | frames without the cursor, cursor session of `ext-image-copy-capture-v1` | works |
+| Hyprland | the same wlroots code, but the cursor is in the frame until Hyprland provides cursor pictures (gate `POINTER_PICTURES_SINCE`) | cursor in the frame |
+| Sway 1.10 | no `ext_image_copy_capture`: cursor in the frame | stays that way |
+| GNOME, Windows | Mutter `cursor-mode` metadata; Desktop Duplication `GetFramePointerShape` | after 0.2.0 |
 
-- Протокол: `CursorShape { shape:u32, w, h, hot_x, hot_y, rgba }` лише для нового вигляду (до 256x256, звичайний 4-9 КБ, керувальна смуга); `CursorAt { display:opt<DisplayId>, u, v, shape }` у частках картинки дисплея (як `MouseTo` і `Gaze`), лише на зміну, не частіше частоти виходу; `display` none: курсор не на дисплеях Prostir; `shape` 0: схований. Свій клас в `outbox`: чекає одне `CursorAt`, новіше заміняє. Після `Snapshot` ПК шле поточні вигляд і положення. Можливості: ПК 16, шолом 10.
-- Шолом без підтримки курсора в сесії: курсор у кадрі для всіх, `CursorAt { display: none }`. На KDE це новий потік (нове покоління); на wlroots нічого не коштує.
-- Шолом: шар `PcCursor` у дотичній площині монітора; розмір з пікселів (іде за масштабом стільниці); кеш 64 виглядів на ПК, swapchain 256x256 sRGB, вантаження лише при зміні `shape`; `RESERVED_LAYERS` 8 (курсор одного ПК ніколи не витісняє монітор); нуль алокацій у кадрі.
-- Збої: миша рухалась на дисплеї Prostir, а 1 с нема `CursorAt`: дисплей вертається до вмальованого курсора. Після затору курсор стрибає в правильне місце (лише найновіше). Перезапуск потоку курсора не чіпає.
-- Курсор на дзеркалі фізичного екрана видно в кожному вигляді; вказівник малюється над курсорами, які малює програма.
-- Hyprland (#76): issue hyprwm/Hyprland#15895 закрито як «not planned», над ним ніхто не працює. Шляхи: обговорення в Discussions Hyprland з відтворенням або виправлення, внесене в сам Hyprland. До того курсор на Hyprland у кадрі; ворота `POINTER_PICTURES_SINCE` у `hyprland/mod.rs` уже є.
+- Protocol: `CursorShape { shape:u32, w, h, hot_x, hot_y, rgba }` only for a new shape (up to 256x256, usually 4-9 KB, control lane); `CursorAt { display:opt<DisplayId>, u, v, shape }` in fractions of the display picture (like `MouseTo` and `Gaze`), only on change, not more often than the output rate; `display` none: the cursor is not on Prostir displays; `shape` 0: hidden. Its own class in `outbox`: it waits for one `CursorAt`, a newer one replaces it. After `Snapshot` the PC sends the current shape and position. Capabilities: PC 16, headset 10.
+- A headset without cursor support in the session: the cursor is in the frame for all, `CursorAt { display: none }`. On KDE this is a new stream (new generation); on wlroots it costs nothing.
+- Headset: layer `PcCursor` in the monitor's tangent plane; size from pixels (follows the desktop scale); cache of 64 shapes per PC, swapchain 256x256 sRGB, upload only when `shape` changes; `RESERVED_LAYERS` 8 (the cursor of one PC never displaces a monitor); zero allocations in a frame.
+- Failures: the mouse moved on a Prostir display, but there is no `CursorAt` for 1 s: the display returns to the painted-in cursor. After a stall the cursor jumps to the right place (only the newest). Restarting the cursor stream does not affect it.
+- The cursor on the mirror of the physical screen is visible in every view; the pointer is drawn above the cursors that the application draws.
+- Hyprland (#76): issue hyprwm/Hyprland#15895 is closed as "not planned", nobody works on it. Paths: a discussion in Hyprland Discussions with a reproduction, or a fix contributed to Hyprland itself. Until then the cursor on Hyprland is in the frame; the gate `POINTER_PICTURES_SINCE` in `hyprland/mod.rs` is already there.
 
-### Одна стрілка: промінь, дотик і курсор ПК
-- Поки шолом сам рухає мишу (`MouseTo`), стрілка малюється одразу в точці променя (`OWN_FOR` 200 мс, поки `CursorAt` не наздожене з точністю 1 %): промінь і стрілка не розходяться. Крапки променя на моніторі тоді нема, промінь закінчується на стрілці.
-- Промінь не миша (нема права, ПК без можливості 15, вимкнено, кінотеатр): крапка. Справжній дотик: ПК ховає курсор, шолом малює кільце під пальцем.
-- Нерухомий промінь (менше 0,1°) нічого не шле, тож справжня миша на столі виграє. `MouseTo` не частіше кадру й 100 разів на секунду, лише найновіше.
-- Мишею керує активна рука; передача іншій руці кліком (`headset-controls.md`).
+### One arrow: ray, touch and PC cursor
+- While the headset itself moves the mouse (`MouseTo`), the arrow is drawn at once at the ray point (`OWN_FOR` 200 ms, until `CursorAt` catches up within 1%): the ray and the arrow do not diverge. There is then no ray dot on the monitor, the ray ends at the arrow.
+- The ray is not a mouse (no permission, PC without capability 15, turned off, cinema): a dot. Real touch: the PC hides the cursor, the headset draws a ring under the finger.
+- A still ray (less than 0.1°) sends nothing, so a real mouse on the desk wins. `MouseTo` not more often than once per frame and 100 times a second, only the newest.
+- The mouse is controlled by the active hand; handing over to the other hand by a click (`headset-controls.md`).
 
-### Введення з шолома
-Числа відчуття живуть у структурі `Feel`.
-- Дотик: монітор як сенсорний екран. Наведення ближче 6 см спереду, натискання перетином площини, точка закріплена до зсуву 1-2 см, відпускання з recoil, рука зупиняється на поверхні. На ПК справжні події дотику зі слотами (KDE, GNOME, Windows); де дотику нема, ПК робить мишу: тап клік, провести прокрутка з інерцією, 0,6 с правий клік. Мультитач: слоти є, жести двома пальцями після 0.2.0. На wlroots дотик теж як миша; `uinput` для дотику не береться.
-- Далекий промінь і щипок: щипок вказівним клік у точці променя, затиснути й вести перетягування; від натискання точка «замерзає» на 300 мс або до 1,5°. Перемикання для кожної руки: кінчик ближче 15 см до поверхні діє дотик, далі 20 см промінь повертається; посеред натискання не перемикається.
-- Прототип введення (жест «взяти», рух, числа дотику, перемикання, ефекти) збирається наново на свіжій `dev/0.2.0` разом із прототипом вигляду ручок (`headset-controls.md`, #128), щоб числа `Feel` міряти один раз.
-- Контролер: курок клік і перетягування, B/Y правий клік, стік прокрутка (за часом кадру). Модель контролера від системи (`XR_FB_render_model`, `XR_MSFT_controller_model`, загальна з APK).
-- Невидима рамка 2 % ширини (не менше 1,5 см) притискає курсор до краю; згладжування напрямку для миші one-euro окремо від намальованого променя.
-- «Руки: керування» вимкнено за замовчуванням (руки над клавіатурою); дотик і промінь рук лише з ним.
-- ПК: один модуль віртуального введення (рух, кнопки, прокрутка v120, дотик зі слотами, клавіші): KDE і GNOME через портал RemoteDesktop з libei (один дозвіл з токеном відновлення), Hyprland і wlroots `zwlr_virtual_pointer_v1` і `zwp_virtual_keyboard_v1`, Windows `SendInput`, запасний `uinput` з правилом udev.
-- Протокол: `MouseTo` і для променя; `MouseButton { id, u, v, button, down }` (несе позицію), `MouseScroll { id, dx, dy }` (v120), `Touch { id, slot, u, v, phase }`; можливість ПК 15 лише з правом «введення»; команда `Lock`. Номери тегів: `PROTOCOL.md`.
-- Безпека: ПК відпускає все натиснуте шоломом при кінці сесії, знятому шоломі, 2 с тиші; натиснуте двічі не дублюється. Клавіші в журнал не пишуться, кліки й позиції лише на рівні debug.
+### Input from the headset
+The feel numbers live in the `Feel` struct.
+- Touch: the monitor as a touchscreen. Hover closer than 6 cm in front, press by crossing the plane, the point is pinned until a 1-2 cm shift, release with recoil, the hand stops at the surface. On the PC, real touch events with slots (KDE, GNOME, Windows); where there is no touch, the PC makes a mouse: tap is a click, swipe is a scroll with inertia, 0.6 s is a right click. Multitouch: slots exist, two-finger gestures after 0.2.0. On wlroots touch is also done as a mouse; `uinput` is not used for touch.
+- Far ray and pinch: an index-finger pinch is a click at the ray point, hold and move is a drag; from the press the point "freezes" for 300 ms or until 1.5°. Switching for each hand: with the fingertip closer than 15 cm to the surface, touch acts; farther than 20 cm, the ray returns; no switching in the middle of a press.
+- The input prototype (the "grab" gesture, movement, touch numbers, switching, effects) is rebuilt on a fresh `dev/0.2.0` together with the handles look prototype (`headset-controls.md`, #128), so that the `Feel` numbers are measured once.
+- Controller: trigger is a click and drag, B/Y is a right click, stick is a scroll (by frame time). The controller model comes from the system (`XR_FB_render_model`, `XR_MSFT_controller_model`, shared with the APK).
+- An invisible margin of 2% of the width (at least 1.5 cm) clamps the cursor to the edge; one-euro direction smoothing for the mouse is separate from the drawn ray.
+- "Hands: control" is off by default (hands over the keyboard); hand touch and ray only with it.
+- PC: one virtual input module (motion, buttons, scroll v120, touch with slots, keys): KDE and GNOME through the RemoteDesktop portal with libei (one permission with a restore token), Hyprland and wlroots `zwlr_virtual_pointer_v1` and `zwp_virtual_keyboard_v1`, Windows `SendInput`, fallback `uinput` with a udev rule.
+- Protocol: `MouseTo` for the ray as well; `MouseButton { id, u, v, button, down }` (carries the position), `MouseScroll { id, dx, dy }` (v120), `Touch { id, slot, u, v, phase }`; PC capability 15 only with the "input" permission; command `Lock`. Tag numbers: `PROTOCOL.md`.
+- Safety: the PC releases everything the headset pressed at the end of a session, when the headset is taken off, and after 2 s of silence; something pressed twice is not duplicated. Keys are not written to the log, clicks and positions only at debug level.
 
-### Права
-- «Введення» вимкнене за замовчуванням для кожного шолома. Вмикає лише людина на ПК: запит при першій спробі шолома (сповіщення, трей, вікно), перемикач «Керування мишею й клавіатурою» на сторінці шоломів, `prostir ctl input on|off ШОЛОМ`, D-Bus `SetInput`. Право покриває кліки, колесо, дотик, мишу за поглядом, перенесення вікна на монітор, клавіатуру, перехід між ПК (на обох ПК) і керування медіа.
-- `clipboard` вимкнене за замовчуванням.
-- Інші права рядка `access` у налаштуваннях ПК: `mic`, `changes`, `private`; ролі `main`, `guest`. Шолом без рядка: `main` з `mic`, `changes`, `private`, без `input`.
+### Permissions
+- "Input" is off by default for every headset. Only a person at the PC turns it on: a request at the headset's first attempt (notification, tray, window), the switch "Mouse and keyboard" on the headsets page, `prostir ctl input on|off HEADSET`, D-Bus `SetInput`. The permission covers clicks, wheel, touch, mouse by gaze, moving a window to a monitor, keyboard, crossing between PCs (on both PCs) and media control.
+- `clipboard` is off by default.
+- Other permissions of the `access` line in the PC settings: `mic`, `changes`, `private`; roles `main`, `guest`. A headset without a line: `main` with `mic`, `changes`, `private`, without `input`.
 
-### Миша за поглядом
-- Погляд це напрям голови. Миша стрибає на монітор під поглядом; під правом «введення». Мовчить, поки промінь чи палець діє на моніторі, і 1 с після.
-- На KDE і GNOME працює через портал з libei.
-- «Де миша» (`ShowMouse`) і миша за поглядом можуть брати положення курсора з шолома без запиту до ПК.
+### Mouse by gaze
+- Gaze is the head direction. The mouse jumps to the monitor under the gaze; under the "input" permission. It stays silent while the ray or a finger acts on a monitor, and for 1 s after.
+- On KDE and GNOME it works through the portal with libei.
+- "Where is the mouse" (`ShowMouse`) and mouse by gaze can take the cursor position from the headset without a request to the PC.
 
-### Клавіатура
-- У каналі коди evdev (`u16`), не символи; розкладку застосовує ПК, що отримує (libei і віртуальна клавіатура з його розкладкою; Windows за таблицею evdev ↔ набір 1). Розкладку перемикають на тому ПК, де зараз клавіатура. Повтор робить ПК-отримувач.
-- Клавіатура Bluetooth, підключена до шолома, іде на ПК через віртуальне введення.
-- Плитка клавіатури в 0.2.0: людина торкається двох кутів пальцем, плитка лягає на площину стола, місце тримає просторовий якір (`XR_FB_spatial_entity`), руки поверх через `XR_FB_passthrough_keyboard_hands` або проріз passthrough; без фото й без камери, тож дозволу камери в магазині не потребує. Питання дозволу камери постане з фото клавіатури в 0.3.0 (#280). Власне 3D-сканування й відстеження камерою не робиться.
-- Вікно клавіатури малюється попереду моніторів.
-- Після 0.2.0: фото клавіатури, «Тема», розкладки KLE/QMK, розділені клавіатури (кожна половина окрема плитка), анімація натискань лише для клавіатури, підключеної до шолома; згодом Vial і нативне відстеження. Віртуальна клавіатура в шоломі потребує нотатки задуму (і перевірки системної клавіатури Horizon OS).
+### Keyboard
+- On the wire there are evdev codes (`u16`), not characters; the layout is applied by the receiving PC (libei and the virtual keyboard with its layout; Windows by the evdev ↔ set 1 table). The layout is switched on the PC where the keyboard currently is. Key repeat is done by the receiving PC.
+- A Bluetooth keyboard connected to the headset goes to the PC through virtual input.
+- The keyboard tile in 0.2.0: the person touches two corners with a finger, the tile lies on the desk plane, the place is held by a spatial anchor (`XR_FB_spatial_entity`), hands on top through `XR_FB_passthrough_keyboard_hands` or a passthrough cutout; no photo and no camera, so it needs no camera permission in the store. The camera permission question will arise with the keyboard photo in 0.3.0 (#280). Own 3D scanning and camera tracking are not done.
+- The keyboard window is drawn in front of the monitors.
+- After 0.2.0: keyboard photo, "Theme", KLE/QMK layouts, split keyboards (each half a separate tile), key-press animation only for a keyboard connected to the headset; later Vial and native tracking. A virtual keyboard in the headset needs a design note (and a check of the Horizon OS system keyboard).
 
-### Спільна миша й клавіатура між ПК
-Коротко; повністю в `multi-pc.md`.
-- Шолом лише пересилає й малює; ПК A ловить, ПК B вводить; прямого зв'язку ПК з ПК нема. Хто отримує введення A, вирішує шолом; межі між моніторами різних ПК знає лише шолом.
-- Ловлення на A: портал `InputCapture` + EIS (`reis`) на KDE 6.1+, GNOME 45+ і Hyprland тим самим кодом; wlroots без порталу лише як B. Windows: хуки низького рівня.
-- Повернення миші на A: ліві Ctrl+Alt+Shift+Meta. Перехід при натиснутій кнопці заборонено. Рух у логічних пікселях A без прискорення B.
-- Буфер обміну разом із переходом; позначене менеджером паролів не йде ніколи; файли в тимчасову теку на B, межа 2 ГБ, понад межу питати.
-- Знак на B: трей і рамка в шоломі, без сповіщення на кожен перехід. Порядок: введення KDE, Hyprland, GNOME, Windows; перехід: KDE як A, KDE і Hyprland як B, далі Windows як A і як B (обидва в 0.2.0, `multi-pc.md`).
-- Мета затримки: подія від руки на A до вводу на B 15 мс p95 по Wi-Fi, 5 мс по USB.
+### Shared mouse and keyboard between PCs
+Short; in full in `multi-pc.md`.
+- The headset only forwards and draws; PC A captures, PC B injects; there is no direct PC-to-PC link. Which PC receives A's input is decided by the headset; the borders between monitors of different PCs are known only to the headset.
+- Capture on A: the `InputCapture` portal + EIS (`reis`) on KDE 6.1+, GNOME 45+ and Hyprland with the same code; wlroots without the portal only as B. Windows: low-level hooks.
+- Returning the mouse to A: left Ctrl+Alt+Shift+Meta. Crossing with a button held is forbidden. Movement in A's logical pixels without B's acceleration.
+- The clipboard goes with the crossing; anything marked by a password manager never goes; files go to a temporary folder on B, limit 2 GB, ask when over the limit.
+- Indicator on B: tray and a frame in the headset, no notification on every crossing. Order: input KDE, Hyprland, GNOME, Windows; crossing: KDE as A, KDE and Hyprland as B, then Windows as A and as B (both in 0.2.0, `multi-pc.md`).
+- Latency goal: from a hand event on A to input on B 15 ms p95 over Wi-Fi, 5 ms over USB.
 
-### Керування медіа з шолома
-У 0.2.0 у простому вигляді, щоб протокол 0.2.0 мав це з першого дня.
-- Linux: MPRIS через D-Bus (програвачі, що грає, назва, виконавець, обкладинка, тривалість, позиція; грати/пауза, далі, назад, перемотка, гучність програвача). Windows після 0.2.0: SMTC. Запасне без метаданих: медіаклавіші через віртуальне введення.
-- Протокол адитивно: можливість ПК «media»; стан лише при зміні (позицію шолом рахує сам), обкладинка один раз зменшеною (~256 px); шолом шле команди; кілька програвачів: активний за MPRIS плюс вибір.
-- Право: те саме «введення».
-- У шоломі: прототип панелі на правому зап'ясті (долоня вгору чи до себе) і рядка «Зараз грає» в меню; у кінотеатрі мінімальні кнопки. Також: вікно програвача на весь екран автоматично з правильним співвідношенням, запобігання сну.
+### Media control from the headset
+In 0.2.0 in a simple form, so that the 0.2.0 protocol has it from day one.
+- Linux: MPRIS over D-Bus (players, what is playing, title, artist, cover, duration, position; play/pause, next, previous, seek, player volume). Windows after 0.2.0: SMTC. Fallback without metadata: media keys through virtual input.
+- Protocol is additive: PC capability "media"; state only on change (the headset counts the position itself), the cover once, scaled down (~256 px); the headset sends commands; several players: the MPRIS-active one plus a choice.
+- Permission: the same "input".
+- In the headset: a prototype of a panel on the right wrist (palm up or toward the person) and a "Now playing" line in the menu; in the cinema, minimal buttons. Also: a player window to full screen automatically with the correct aspect ratio, sleep prevention.
 
-### Звук
-- ПК → шолом: PCM 48 кГц стерео 16 біт шматками 10 мс (1,5 Мбіт/с); тиша не шлеться; `ctl sound headset|pc`. Аудіокодек Opus лише за замірами (виграш у трафіку малий, у затримці жодного).
-- Звук у шоломі зі сталою затримкою після ривка виправляється в 0.2.0 адаптивним буфером 20-40 мс за `Audio.at`, яке вже є (С3, #80).
-- Звук з боку екрана: напрям іде за вікном програми, що грає (за pid і батьками, інакше за класом). Незгорнуте й повноекранне має перевагу, далі вище в стосі (KDE `workspace.stackingOrder`, Hyprland найменший `focusHistoryID`). Вікно вибирається, коли потік почав грати, і тримається за id, поки існує, не згорнуте й грає; вибір наново, коли вибране закрили чи згорнули або в програми з'явилось нове вікно чи інше стало повноекранним. Кілька програм: перевага потоку, що почав грати останнім, якщо грає дві перевірки поспіль (по 1,5 с). Це підказка: два вікна браузера з відео поруч можуть переплутатись.
-- Мікрофон шолома → ПК: шматки 10 мс; пресет `VOICE_COMMUNICATION` (приглушення відлуння); дозвіл мікрофона показує системне вікно; право `mic`. Черга відправки шолома не більше 200 мс (`MAX_LOSSY` 20 в `outbox.rs`); мікрофон на ПК іде з потоку читання повз керуючий цикл (`session/ups.rs`).
+### Sound
+- PC → headset: PCM 48 kHz stereo 16-bit in 10 ms chunks (1.5 Mbit/s); silence is not sent; `ctl sound headset|pc`. The Opus audio codec only by measurements (the traffic gain is small, the latency gain is none).
+- Sound in the headset with a constant delay after a hitch is corrected in 0.2.0 by an adaptive buffer of 20-40 ms by `Audio.at`, which already exists (C3, #80).
+- Sound from the screen's direction: the direction follows the window of the application that is playing (by pid and parents, otherwise by class). Non-minimized and fullscreen windows have preference, then higher in the stack (KDE `workspace.stackingOrder`, Hyprland smallest `focusHistoryID`). A window is chosen when the stream started playing and is held by id while it exists, is not minimized and plays; it is chosen anew when the chosen one is closed or minimized, or the application gets a new window, or another becomes fullscreen. Several applications: preference goes to the stream that started playing last, if it plays on two checks in a row (1.5 s each). This is a hint: two browser windows with video side by side can get mixed up.
+- Headset microphone → PC: 10 ms chunks; preset `VOICE_COMMUNICATION` (echo suppression); the microphone permission is requested by a system window; `mic` permission. The headset send queue is at most 200 ms (`MAX_LOSSY` 20 in `outbox.rs`); the microphone on the PC goes from the reading thread past the control loop (`session/ups.rs`).
 
-### VR-застосунки з ПК
-Після 0.2.0, найпевніше 0.4+: ПК стає рантаймом OpenXR (власний драйвер чи збірка Monado, BSL-1.0; GPL-код інших рантаймів не береться), застосунок стартує, шолом сам переходить у VR з ПК, після виходу монітори повертаються; OpenVR через OpenComposite. Що не закривати вже зараз: окремий високопріоритетний потік у транспорті, режим шолома без моніторів, пози вгору.
+### VR apps from the PC
+After 0.2.0, most likely 0.4+: the PC becomes an OpenXR runtime (own driver or a Monado build, BSL-1.0; GPL code of other runtimes is not taken), the app starts, the headset itself switches to VR from the PC, after exit the monitors return; OpenVR through OpenComposite. What not to close off now: a separate high-priority stream in the transport, a headset mode without monitors, poses upward.
 
-## Відкрито
-- Абсолютний пристрій libei з областями виходів у KWin і Mutter (для дотику й `MouseTo`). Відкрито, вирішить замір: #353.
-- Чи пам'ятає портал InputCapture дозвіл на KDE. Відкрито, вирішить замір: #187.
-- Хто відпускає клавіші, коли процес B упав (KWin, Mutter, Hyprland). Відкрито, вирішить замір: #186.
-- Знак порталу на KDE і GNOME. Відкрито, вирішить замір: #354.
-- Медіа: панель на зап'ясті чи рядок у меню. Відкрито, вирішить замір: #156.
-- Затримка мікрофона від рота до вуха. Відкрито, вирішить замір: #315.
-- Затримка `pacat`/`pw-loopback`; захоплення звуку напряму з PipeWire. Відкрито, вирішить замір: #240.
-- Мікрожести великого пальця для прокрутки. Відкрито, вирішить замір: #355.
+## Open
+- Absolute libei device with output regions in KWin and Mutter (for touch and `MouseTo`). Open, decided by measurement: #353.
+- Whether the InputCapture portal remembers the permission on KDE. Open, decided by measurement: #187.
+- Who releases the keys when the process on B crashed (KWin, Mutter, Hyprland). Open, decided by measurement: #186.
+- The portal indicator on KDE and GNOME. Open, decided by measurement: #354.
+- Media: a wrist panel or a menu line. Open, decided by measurement: #156.
+- Microphone latency from mouth to ear. Open, decided by measurement: #315.
+- Latency of `pacat`/`pw-loopback`; capturing sound directly from PipeWire. Open, decided by measurement: #240.
+- Thumb micro-gestures for scrolling. Open, decided by measurement: #355.

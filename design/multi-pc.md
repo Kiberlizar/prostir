@@ -1,36 +1,36 @@
-# Кілька ПК на один шолом, спільна миша й клавіатура, буфер обміну
+# Several PCs on one headset, shared mouse and keyboard, clipboard
 
-Стан: у 0.2.0, після Windows (перевіряється парою Linux + Windows). Задум нижче погоджено. У коді вже є `PcId` і `DisplayKey` скрізь, окремий `Link` на ПК, `MAX_PCS = 1`.
+Status: in 0.2.0, after Windows (checked with a Linux + Windows pair). The design below is agreed. The code already has `PcId` and `DisplayKey` everywhere, a separate `Link` per PC, `MAX_PCS = 1`.
 
-## Рішено
-- Право «введення» вимкнене за замовчуванням для кожного шолома (запит на ПК при першій спробі плюс перемикач у вікні); `clipboard` теж вимкнене. KDE через портал RemoteDesktop.
-- Перехід між ПК (бути джерелом) на Hyprland тим самим кодом, що на KDE: портал InputCapture (xdg-desktop-portal-hyprland) + EIS (`reis`); власного шляху через layer-shell нема.
-- Монітор, створений у шоломі, має перемикач «ПК» при створенні й потім. Перенесення на інший ПК наявними повідомленнями, без окремої команди: прибрати вихід на старому, створити на новому з полем `pc`; місце й розмір тримає шолом. До заморожування тест перевіряє, що новий `DisplayKey` бере місце старого без нового поля (#183).
-- З одного ПК можна рухати монітори інших ПК (редактор розстановки).
-- Ціллю переходу миші може бути й панель вікна іншого ПК.
+## Decided
+- The "input" permission is off by default for every headset (a request on the PC at the first attempt plus a switch in the window); `clipboard` is off too. KDE through the RemoteDesktop portal.
+- Crossing between PCs (being the source) on Hyprland uses the same code as on KDE: the InputCapture portal (xdg-desktop-portal-hyprland) + EIS (`reis`); there is no own layer-shell path.
+- A monitor created in the headset has a "PC" switch at creation and afterwards. Moving to another PC uses existing messages, without a separate command: remove the output on the old one, create it on the new one with the `pc` field; the headset keeps the place and size. Before the freeze a test checks that a new `DisplayKey` takes the place of the old one without a new field (#183).
+- Monitors of other PCs can be moved from one PC (the arrangement editor).
+- The target of a mouse crossing can also be a window panel of another PC.
 
-## Задум
-- Шолом головний (знає, де що стоїть): лише він вирішує, куди йде введення й буфер; ПК виконують і звітують. ПК один одного не знають і між собою не з'єднуються; кожен сполучається з шоломом окремо й окремо дає права `INPUT` і `CLIPBOARD` (вимкнені за замовчуванням).
-- До 4 ПК одночасно (`MAX_PCS = 4`); автопідключення до кожного довіреного ПК з вимикачем «Підключати само» (у `settings.txt` за `PcId`); пошук лише широкомовний раз на 10 с, поки є сесія (щоб не будити сплячі ПК); кабель лише з одним ПК. «Змінити ПК» стає «Від'єднати» і «Додати ПК».
-- Новий ПК без збережених місць ставить монітори в кінець головного ряду праворуч. Назва ПК біля монітора при наведенні. Головний ПК вибирається в меню (за замовчуванням перший підключений у цьому запуску).
-- Звук усіх ПК змішується, гучність одна (шолома); мікрофон кожному ПК, де його просять і є право.
-- Декодери ділить шолом частиною `Share { streams_max }` порівну з перерозподілом; зайве отримує `Failed{LIMIT}`. Збій одного ПК не чіпає інших.
-- Спільна миша й клавіатура: ролі Джерело (ПК A: захоплення його фізичних миші й клавіатури, портал InputCapture з бар'єрами), Ціль (ПК B) і шолом-маршрутизатор. Карта країв `Crossings` будується з місць у `World` (сусід за порядком у ряду, проміжок не важить; відрізок краю пропорційно метрам кімнати). Автомат маршруту `Спокій`/`Веде` на джерело.
-- Рух відносний (1/256 логічного пікселя); шолом перераховує так, щоб кутова швидкість на обох моніторах була однакова. Лише фізичні коди клавіш (evdev), розкладку застосовує приймач; стан замків у кожного ПК свій.
-- Повернення миші поєднанням (ліві Ctrl+Alt+Shift+Meta); перехід при натиснутій кнопці заборонено; пункти меню «Миша лише на цьому ПК» і «Повернути мишу». Нічого не залипає (осиротілі відпускання, обрив приймача, `InputReturn`).
-- Знак на B: тонка рамка, підпис «Клавіатура й миша: <назва ПК A>», у треї «Керує <ПК A> через шолом» з «Зупинити».
-- Монітори вперемішку (A1, B1, A2): власна миша A перескакує B1, чужий вказівник іде правильно.
-- Стільниці: ціль KDE 6.1+, Hyprland, Sway і wlroots, Windows (`SendInput`); джерело KDE, GNOME 45+, Hyprland через портал, Windows через хуки (обов'язково в 0.2.0, #287). Sway і wlroots без порталу як джерело не в 0.2.0. Захищений стіл Windows (UAC) не приймає ввід: B каже про це й повертає мишу.
-- Буфер обміну: текст `text/plain;charset=utf-8` до 1 МіБ; `InputEvent` несе свою довжину. До заморожування важливі саме `Share` і `InputEvent` з довжиною. Пропозиція (`ClipOffer`: типи й розміри) іде одразу після копіювання, вміст лише при вставці (`ClipWant` → `ClipAsk` → `ClipData` → `ClipPiece`); кеш у шоломі лише в пам'яті; останній скопійований виграє; хеш відсікає відлуння; позначене менеджером паролів не йде ніколи (на Windows відповідні формати); вміст і хеш не пишуться в журнал; запит без відповіді 5 с → `ClipNone`. Одне право `CLIPBOARD` на обидва напрямки. Реалізація: `ext-data-control-v1`/`zwlr_data_control_v1` (KDE, Hyprland, Sway), GNOME через RemoteDesktop `Clipboard` (#189), Windows `AddClipboardFormatListener` і відкладена видача.
-- Вікно ПК A поверх екранів ПК B малює шолом (ПК A і так шле його); введення над таким вікном іде до A, поза ним до B. Лише якщо лишиться час, після готової спільної миші.
-- Порядок робіт: кілька ПК без миші → повідомлення й автомат з `FakePc` → ціль B → джерело A → буфер → повний e2e.
-- Протокол: теги 80-94 ПК, 180-194 шолома, права, `Share` (`protocol.md`).
-- Профілі з моніторами двох ПК: один `World::switch_pc`, запит розкладається на ПК; ПК, якого нема, отримує свою частину при підключенні, а його місце лишається (#184).
-- Зручне відкріплення вікон на одному ПК (прототип жесту): лише якщо лишиться час (#279).
+## Design
+- The headset is in charge (it knows where everything stands): only it decides where input and clipboard go; PCs execute and report. PCs do not know each other and do not connect among themselves; each pairs with the headset separately and separately grants the `INPUT` and `CLIPBOARD` permissions (off by default).
+- Up to 4 PCs at once (`MAX_PCS = 4`); automatic connection to every trusted PC with the switch "Connect automatically" (in `settings.txt` by `PcId`); discovery by broadcast only, once per 10 s while a session exists (so as not to wake sleeping PCs); a cable only with one PC. "Change PC" becomes "Disconnect" and "Add a PC".
+- A new PC without saved places puts its monitors at the end of the main row on the right. The PC name next to a monitor on hover. The main PC is chosen in the menu (by default the first one connected in this run).
+- The sound of all PCs is mixed, one volume (the headset's); the microphone goes to every PC that asks for it and has the permission.
+- The headset splits decoders with the part `Share { streams_max }` equally, with redistribution; the excess gets `Failed{LIMIT}`. A failure of one PC does not affect the others.
+- Shared mouse and keyboard: roles Source (PC A: capture of its physical mouse and keyboard, the InputCapture portal with barriers), Target (PC B) and the headset as router. The map of edges `Crossings` is built from the places in `World` (neighbour by order in the row, the gap does not matter; the edge segment is proportional to the room's metres). The route state machine `Idle`/`Leading` per source.
+- Movement is relative (1/256 of a logical pixel); the headset recalculates it so that the angular speed on both monitors is the same. Only physical key codes (evdev), the receiver applies the layout; the state of the lock keys is each PC's own.
+- Returning the mouse by a combination (left Ctrl+Alt+Shift+Meta); crossing with a button held is forbidden; menu items "Mouse on this PC only" and "Return the mouse". Nothing sticks (orphaned releases, receiver disconnect, `InputReturn`).
+- Indicator on B: a thin frame, the caption "Keyboard and mouse: <name of PC A>", in the tray "Controlled by <PC A> through the headset" with "Stop".
+- Monitors interleaved (A1, B1, A2): A's own mouse skips over B1, the foreign pointer moves correctly.
+- Desktops: target KDE 6.1+, Hyprland, Sway and wlroots, Windows (`SendInput`); source KDE, GNOME 45+, Hyprland through the portal, Windows through hooks (mandatory in 0.2.0, #287). Sway and wlroots without a portal as source are not in 0.2.0. The Windows secure desktop (UAC) does not accept input: B says so and returns the mouse.
+- Clipboard: text `text/plain;charset=utf-8` up to 1 MiB; `InputEvent` carries its own length. Before the freeze, `Share` and `InputEvent` with a length are what matter. The offer (`ClipOffer`: types and sizes) goes right after copying, the content only on paste (`ClipWant` → `ClipAsk` → `ClipData` → `ClipPiece`); the cache in the headset is only in memory; the last copied wins; a hash cuts off the echo; anything marked by a password manager never goes (on Windows the corresponding formats); content and hash are not written to the log; a request without a reply for 5 s → `ClipNone`. One `CLIPBOARD` permission for both directions. Implementation: `ext-data-control-v1`/`zwlr_data_control_v1` (KDE, Hyprland, Sway), GNOME through RemoteDesktop `Clipboard` (#189), Windows `AddClipboardFormatListener` and delayed rendering.
+- A window of PC A on top of PC B's screens is drawn by the headset (PC A sends it anyway); input over such a window goes to A, outside it to B. Only if time remains, after the shared mouse is ready.
+- Order of work: several PCs without the mouse → messages and the state machine with `FakePc` → target B → source A → clipboard → full e2e.
+- Protocol: tags 80-94 PC, 180-194 headset, permissions, `Share` (`protocol.md`).
+- Profiles with monitors of two PCs: one `World::switch_pc`, the request is split across PCs; a PC that is absent gets its part when it connects, and its place stays (#184).
+- Convenient unpinning of windows on one PC (a gesture prototype): only if time remains (#279).
 
-## Не в 0.2.0
-Картинки й HTML у буфері (потім без зміни повідомлень, `image/png` до 16 МіБ) і файли в буфері, перетягування файлів через край, первинне виділення, клавіатура шолома (Bluetooth, екранна) як джерело, перехід за поглядом, опір краю, множник швидкості на ПК, стільниця з розривами, Sway і wlroots як джерело, частка бітрейту на ПК, прямий зв'язок ПК з ПК, вікно на фізичний монітор іншого ПК, Handoff програм.
+## Not in 0.2.0
+Images and HTML in the clipboard (later without changing messages, `image/png` up to 16 MiB) and files in the clipboard, dragging files across the edge, primary selection, the headset's keyboard (Bluetooth, on-screen) as a source, crossing by gaze, edge resistance, a speed multiplier per PC, a desktop with gaps, Sway and wlroots as a source, a bitrate share per PC, a direct PC-to-PC link, a window onto another PC's physical monitor, Handoff of apps.
 
-## Відкрито
-- Чи пам'ятає портал InputCapture на KDE дозвіл, чи питає на кожну нову сесію (портал при зміні зон вимикає сесію, бар'єри ставляться знову). Відкрито, вирішить замір: #187.
-- Буфер на GNOME через RemoteDesktop `Clipboard` на Mutter 46 і 51. Відкрито, вирішить замір: #189.
+## Open
+- Whether the InputCapture portal on KDE remembers the permission or asks for every new session (the portal ends the session when zones change, barriers are set again). Open, decided by measurement: #187.
+- Clipboard on GNOME through RemoteDesktop `Clipboard` on Mutter 46 and 51. Open, decided by measurement: #189.

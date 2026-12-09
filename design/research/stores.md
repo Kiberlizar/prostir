@@ -1,54 +1,54 @@
-# Сім'ї шоломів і магазини
+# Headset families and stores
 
-Позначки впевненості: [В] офіційне джерело, [С] вторинне, [Н] низька. Перед публікацією звіряти на офіційних сторінках.
+Confidence marks: [O] official source, [S] secondary, [L] low. Check against the official pages before publishing.
 
-## Рішено
-- Quest: Meta Horizon Store; 0.2.0 виходить оновленням того самого застосунку (більший `versionCode`, той самий релізний ключ).
-- Інші магазини після 0.2.0, з короткою нотаткою з порядком (Google Play для Android XR, Pico Store, VIVEPORT): для кожного вимоги, завантаження з CI, перевірка покупки (своя реалізація поруч із `MetaStore` і `NoStore`, окремий прапорець збірки), перевірка на справжньому шоломі.
-- SideQuest не використовується.
-- Steam не використовується: шоломи до ПК і Steam Frame отримують програму з сайту.
-- Google Play поки ні: APK з GitHub і сайту. Play стане потрібним разом із програмою для телефона.
-- Apple App Store і Microsoft Store не використовуються (App Store через умови щодо GPL, Microsoft Store не в 0.2.0), тож їхнє завантаження з CI не звіряється, доки до них не дійде.
-- Відкрите тестування Android-шоломів: GitHub Releases з інструкцією встановлення на кожен шолом, звіти в Discussions з шаблоном (шолом, система, що працює); у 0.2.0 інші Android-шоломи «експериментально».
-- Android XR закладено в маніфест одразу (`android.software.xr.api.openxr`, режим кімнати через `xrEnumerateEnvironmentBlendModes`).
+## Decided
+- Quest: Meta Horizon Store; 0.2.0 ships as an update of the same app (a larger `versionCode`, the same release key).
+- Other stores after 0.2.0, with a short note giving the order (Google Play for Android XR, Pico Store, VIVEPORT): for each, the requirements, upload from CI, the purchase check (an own implementation next to `MetaStore` and `NoStore`, a separate build flag), a check on a real headset.
+- SideQuest is not used.
+- Steam is not used: headsets for PC and Steam Frame get the program from the site.
+- Google Play not yet: APK from GitHub and the site. Play will become necessary together with the phone app.
+- Apple App Store and Microsoft Store are not used (App Store because of the GPL terms, Microsoft Store not in 0.2.0), so their upload from CI is not checked until it gets to them.
+- Open testing of Android headsets: GitHub Releases with installation instructions for each headset, reports in Discussions with a template (headset, system, what works); in 0.2.0 other Android headsets are "experimental".
+- Android XR is put into the manifest right away (`android.software.xr.api.openxr`, room mode through `xrEnumerateEnvironmentBlendModes`).
 
-## Сім'ї шоломів
-| Сім'я | ОС і рантайм | OpenXR APK | Магазини | Кімната (passthrough) | Впевн. |
+## Headset families
+| Family | OS and runtime | OpenXR APK | Stores | Room (passthrough) | Conf. |
 |---|---|---|---|---|---|
-| Meta Quest 3, 3S | Horizon OS (Android), OpenXR | так | Horizon Store, sideload | кольоровий, `XR_FB_passthrough`, OPAQUE, шар під проєкцією | В |
-| Quest 2, Quest Pro | Horizon OS | так | ті самі | Quest 2 чорно-білий, Pro кольоровий | С |
-| Pico 4, 4 Ultra, Neo 3 | Pico OS (Android), OpenXR 1.1 | так | Pico Store (глобальний і китайський), sideload | кольоровий; `XR_FB_passthrough` чи `ALPHA_BLEND` (конфліктують, обрати один) | С |
-| Pico Project Swan, Pico OS 6 | OpenXR, WebXR, Android | заявлено | Pico Store | не знайдено | С |
-| HTC Vive Focus 3, XR Elite, Focus Vision | Wave OS (Android), OpenXR | так | VIVEPORT («Mobile») | кольоровий, `XR_HTC_passthrough` | С |
-| Samsung Galaxy XR | Android XR, OpenXR 1.1 + `XR_ANDROID_*` | так | Google Play (трек Android XR); APK з браузера | `ALPHA_BLEND`, `XR_ANDROID_passthrough_camera_state` | В |
-| XREAL Aura | Android XR, дротові окуляри | заявлено | Google Play | оптичне скло, ADDITIVE (чорне прозоре) | В |
-| Apple Vision Pro | visionOS | ні (не OpenXR) | App Store | через API visionOS | С; не підтримується |
-| Valve Steam Frame | SteamOS (ARM64, Snapdragon 8 Gen 3); Android через шар Lepton | власна збірка Linux ARM | Steam; sideload APK у режимі Desktop | є, метод не знайдено | С |
-| Valve Index, PSVR2 (адаптер), Bigscreen Beyond 2, Varjo, Pimax | SteamVR чи свої рантайми на ПК | OpenXR на ПК | Steam | Index, PSVR2, Beyond: нема чи не знайдено; Varjo є | С-Н |
-| Lynx R1 | Lynx OS (Android 10), OpenXR | так | лише sideload | кольоровий | С |
-| Play For Dream MR | Dream OS (Android) | імовірно | свій магазин | не знайдено | С |
+| Meta Quest 3, 3S | Horizon OS (Android), OpenXR | yes | Horizon Store, sideload | colour, `XR_FB_passthrough`, OPAQUE, a layer under the projection | O |
+| Quest 2, Quest Pro | Horizon OS | yes | the same | Quest 2 black and white, Pro colour | S |
+| Pico 4, 4 Ultra, Neo 3 | Pico OS (Android), OpenXR 1.1 | yes | Pico Store (global and Chinese), sideload | colour; `XR_FB_passthrough` or `ALPHA_BLEND` (they conflict, choose one) | S |
+| Pico Project Swan, Pico OS 6 | OpenXR, WebXR, Android | announced | Pico Store | not found | S |
+| HTC Vive Focus 3, XR Elite, Focus Vision | Wave OS (Android), OpenXR | yes | VIVEPORT ("Mobile") | colour, `XR_HTC_passthrough` | S |
+| Samsung Galaxy XR | Android XR, OpenXR 1.1 + `XR_ANDROID_*` | yes | Google Play (Android XR track); APK from the browser | `ALPHA_BLEND`, `XR_ANDROID_passthrough_camera_state` | O |
+| XREAL Aura | Android XR, wired glasses | announced | Google Play | optical glass, ADDITIVE (black is transparent) | O |
+| Apple Vision Pro | visionOS | no (not OpenXR) | App Store | through the visionOS API | M; not supported |
+| Valve Steam Frame | SteamOS (ARM64, Snapdragon 8 Gen 3); Android through the Lepton layer | own Linux ARM build | Steam; sideload APK in Desktop mode | exists, method not found | S |
+| Valve Index, PSVR2 (adapter), Bigscreen Beyond 2, Varjo, Pimax | SteamVR or own runtimes on the PC | OpenXR on the PC | Steam | Index, PSVR2, Beyond: none or not found; Varjo has it | S-L |
+| Lynx R1 | Lynx OS (Android 10), OpenXR | yes | sideload only | colour | S |
+| Play For Dream MR | Dream OS (Android) | probably | its own store | not found | S |
 
-## Магазини
-| Магазин | Завантаження з CI | Тестові канали | Примітки |
+## Stores
+| Store | Upload from CI | Test channels | Notes |
 |---|---|---|---|
-| Meta Horizon Store | `ovr-platform-util upload-quest-build` (Linux експериментально) | release channels alpha і beta до 200 (до 2500) людей | перевірка VRC; APK до 1 ГБ, OBB 4 ГБ |
-| Google Play | Developer API v3 (сервісний акаунт) | новий особистий акаунт: закрите тестування 12 людей 14 днів поспіль | трек Android XR |
-| Pico Store | не знайдено (веб-консоль) | Pico Lab за посиланням, чинність не підтверджено | маршрути Китай і глобальний; угода для запуску |
-| VIVEPORT | CLI у консолі [Н] | Test Users (бета) [С] | |
-| Steam | `steamcmd`, акаунт зі Steam Guard | | не використовується |
-| Apple App Store | не перевірено; потрібна macOS | | умови App Store конфліктують з GPL (позиція FSF) |
-| Microsoft Store | не перевірено | | лише для програми на ПК |
-| itch.io | `butler` | | `.apk` іноді зберігається як `.zip` |
-| F-Droid | ні: збірка з сирців на їхньому боці через fdroiddata | | лише вільне ПЗ і вільний toolchain |
+| Meta Horizon Store | `ovr-platform-util upload-quest-build` (Linux experimental) | release channels alpha and beta up to 200 (up to 2500) people | VRC check; APK up to 1 GB, OBB 4 GB |
+| Google Play | Developer API v3 (a service account) | a new personal account: closed testing with 12 people for 14 days in a row | Android XR track |
+| Pico Store | not found (web console) | Pico Lab by link, validity not confirmed | routes China and global; an agreement for launch |
+| VIVEPORT | CLI in the console [L] | Test Users (beta) [S] | |
+| Steam | `steamcmd`, an account with Steam Guard | | not used |
+| Apple App Store | not checked; macOS is needed | | App Store terms conflict with the GPL (the FSF position) |
+| Microsoft Store | not checked | | only for the PC program |
+| itch.io | `butler` | | `.apk` is sometimes stored as `.zip` |
+| F-Droid | no: a build from source on their side through fdroiddata | | only free software and a free toolchain |
 
-## Висновки
-- Google Play для Android XR не обов'язковий: Galaxy XR ставить APK з браузера без режиму розробника [В]. Пристроїв Android XR поки мало.
-- Акаунт Play потрібен, коли буде одна з умов: попит людей з Galaxy XR чи Aura; перевірка розробників Google пошириться на XR; потрібна автоматична доставка оновлень. Закрите тестування 12 людей на 14 днів треба починати заздалегідь.
-- Ризик для «лише APK у GitHub Releases»: Google вводить перевірку розробників на сертифікованих Android-пристроях, спершу в кількох країнах, далі всюди. Обмежений акаунт дозволяє до 20 пристроїв; ADB лишається. Чи стосується це XR і Pico OS, невідомо.
-- Спільний канал тестування: APK у GitHub Releases з інструкцією на шолом: Quest (магазин Meta), Pico (режим розробника й adb), Vive Focus Vision («Allow unknown apps» і файловий менеджер), Galaxy XR (браузер).
-- Pico: офіційного приватного тестового каналу не знайдено; до відповіді від Pico лише sideload.
-- Режим кімнати на будь-якому шоломі: `xrEnumerateEnvironmentBlendModes` → ADDITIVE (оптичне скло, фон чорний) → `ALPHA_BLEND` (альфа 0, на Android XR чекати камеру) → `XR_FB_passthrough` (OPAQUE, шар під проєкцією) → `XR_HTC_passthrough` → нейтральний фон.
+## Conclusions
+- Google Play is not mandatory for Android XR: Galaxy XR installs an APK from the browser without developer mode [O]. There are still few Android XR devices.
+- A Play account is needed when one of these conditions arises: demand from people with Galaxy XR or Aura; Google's developer verification spreads to XR; automatic delivery of updates is needed. Closed testing with 12 people for 14 days must be started in advance.
+- The risk for "APK in GitHub Releases only": Google is introducing developer verification on certified Android devices, first in a few countries, then everywhere. A limited account allows up to 20 devices; ADB remains. Whether this applies to XR and Pico OS is unknown.
+- A common testing channel: APK in GitHub Releases with instructions per headset: Quest (the Meta store), Pico (developer mode and adb), Vive Focus Vision ("Allow unknown apps" and a file manager), Galaxy XR (browser).
+- Pico: no official private test channel found; until Pico answers, sideload only.
+- Room mode on any headset: `xrEnumerateEnvironmentBlendModes` → ADDITIVE (optical glass, black background) → `ALPHA_BLEND` (alpha 0, on Android XR wait for the camera) → `XR_FB_passthrough` (OPAQUE, a layer under the projection) → `XR_HTC_passthrough` → a neutral background.
 
-## Відкрито
-- Pico Lab, умови угоди Pico щодо GPL, гайд VIVEPORT, режими змішування на Pico і Galaxy XR, вплив перевірки розробників Google на sideload на XR і Pico OS 6. Відкрито, потрібне залізо: #298.
-- Steam Frame: рантайм OpenXR і його розширення, програми не зі Steam, декодер на Linux ARM, Quest-APK через Lepton. Відкрито, потрібне залізо: #303.
+## Open
+- Pico Lab, the terms of the Pico agreement regarding the GPL, the VIVEPORT guide, the blend modes on Pico and Galaxy XR, the effect of Google's developer verification on sideload on XR and Pico OS 6. Open, needs hardware: #298.
+- Steam Frame: the OpenXR runtime and its extensions, programs not from Steam, the decoder on Linux ARM, a Quest APK through Lepton. Open, needs hardware: #303.

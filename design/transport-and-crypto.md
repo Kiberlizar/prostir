@@ -1,27 +1,27 @@
-# Транспорт і шифрування
+# Transport and encryption
 
-Стан: шифрування (ротація ключа, гібридне постквантове рукостискання) зроблено в `dev/0.2.0`. Датаграмний транспорт (UDP) має задум; у 0.2.0 чи 0.3.0, вирішить замір.
+Status: encryption (key rotation, hybrid post-quantum handshake) is done in `dev/0.2.0`. The datagram transport (UDP) has a design; in 0.2.0 or 0.3.0, a measurement will decide.
 
-## Рішено
+## Decided
 
-### Шифрування
-- Noise XX (`Noise_XXpsk3_25519_AESGCM_BLAKE2s`), сполучення SPAKE2 (6-значний код) усередині сесії Noise, без облікових записів. Відео, звук, введення й буфер обміну шифруються завжди.
-- Ротація ключа: обов'язкова частина протоколу 2, без біта сумісності. Кожна сторона міняє ключ (`rekey()` Noise) після кожних 2^20 записів на напрямок, лише за лічильником, без таймера й повідомлень. Причина: межа використання AES-GCM на один ключ (відео дає сотні-тисячі записів на секунду). Тести: на межі, до й після, e2e з малим порогом (`rekey-often`).
-- Гібридний постквантовий обмін: ML-KEM-768 (FIPS 203, як `X25519MLKEM768` у TLS і `mlkem768x25519-sha256` в OpenSSH) поверх X25519. Шолом шле ключ KEM у навантаженні першого повідомлення, ПК шифротекст у другому, спільний секрет іде в `psk3`; ключі залежать і від трьох DH, і від секрету KEM; власного KDF нема. Загроза: «записати зараз, розшифрувати потім».
-- Бібліотека `libcrux-ml-kem` (Apache-2.0, переносний перевірений код, лише `mlkem768`, без SIMD); RustCrypto `ml-kem` лише в тестах. Режим hfs у `snow` не підходить (Kyber раунду 3, не ML-KEM). `snow` 0.10.3.
-- Витрати: +2,3 КБ і менше 2 мс на з'єднання; гібридне рукостискання з'єднується по Wi-Fi.
-- Версії: перший кадр шолома несе байт набору; ПК упізнає старий набір (32 байти) і відмовляє через `Incompatible`; новий шолом з ПК 0.1 показує «оновіть Prostir на ПК» за довжиною відповіді 96 Б, без повторної спроби старим набором. Зниження набору неможливе: набір у prologue.
-- Постквантова автентифікація (SPAKE2 і статичні ключі) відкладена: стандартного PQ-PAKE нема; байт набору дозволить додати її новим набором. Майбутній квантовий нападник може дізнатися, які пристрої сполучались, але не вміст.
-- Неявні nonce лише на TCP (надійний порядок); датаграми мають власний формат з явним 8-байтовим лічильником і вікном проти повторів.
+### Encryption
+- Noise XX (`Noise_XXpsk3_25519_AESGCM_BLAKE2s`), SPAKE2 pairing (6-digit code) inside the Noise session, no accounts. Video, sound, input and clipboard are always encrypted.
+- Key rotation: a mandatory part of protocol 2, without a compatibility bit. Each side changes the key (Noise `rekey()`) after every 2^20 records per direction, by counter only, without a timer and without messages. Reason: the AES-GCM limit of use per key (video gives hundreds to thousands of records per second). Tests: at the limit, before and after, e2e with a small threshold (`rekey-often`).
+- Hybrid post-quantum exchange: ML-KEM-768 (FIPS 203, as `X25519MLKEM768` in TLS and `mlkem768x25519-sha256` in OpenSSH) on top of X25519. The headset sends the KEM key in the payload of the first message, the PC sends the ciphertext in the second, the shared secret goes into `psk3`; the keys depend on all three DH and on the KEM secret; there is no own KDF. Threat: "record now, decrypt later".
+- Library `libcrux-ml-kem` (Apache-2.0, portable verified code, only `mlkem768`, without SIMD); RustCrypto `ml-kem` only in tests. The hfs mode in `snow` does not fit (Kyber round 3, not ML-KEM). `snow` 0.10.3.
+- Cost: +2.3 KB and under 2 ms per connection; the hybrid handshake connects over Wi-Fi.
+- Versions: the headset's first frame carries a suite byte; the PC recognises the old suite (32 bytes) and refuses through `Incompatible`; a new headset with a PC 0.1 shows "Update Prostir on the PC" by the reply length of 96 B, without retrying with the old suite. Downgrading the suite is impossible: the suite is in the prologue.
+- Post-quantum authentication (SPAKE2 and static keys) is postponed: there is no standard PQ-PAKE; the suite byte will allow adding it as a new suite. A future quantum attacker can learn which devices paired, but not the content.
+- Implicit nonces only on TCP (reliable order); datagrams have their own format with an explicit 8-byte counter and an anti-replay window.
 
-### Транспорт
-- TCP+Noise лишається назавжди: USB через `adb reverse` знає лише `tcp:`, і TCP запасний шлях, коли UDP заблоковано. UDP це другий транспорт, а не заміна: протокол 2 лишається, датаграми додаються через `caps`.
-- На TCP уже є: смуги й фрагменти 16 КБ, пріоритет керування > курсор > звук > відео, викидання кадрів старших за 120 мс, ключовий кадр викидає старіші, темп за RTT (`pacing.rs`), `TCP_NOTSENT_LOWAT` 32 КБ, AF41 на сокеті ПК.
-- Задум UDP: власний формат датаграм для відео (другим кроком звук і положення курсора); ключі виводяться із сесії Noise (секрет іде в `Datagrams` усередині TCP+Noise); повтори втрачених шматків за запитом шолома (NACK, ~1 RTT); один регулятор перевантаження з адаптивним бітрейтом; FEC лише як дослід; налаштування «Шлях відео: Авто / Лише TCP» стає типовим «Авто» лише після A/B у трьох місцях; BBR за бажанням; Windows (`IP_UNICAST_IF`, брандмауер) перевіряється руками. Цей задум діє, якщо замір скаже, що UDP потрібен (#260). QUIC (quinn) не підходить: другий стек TLS, рантайм, регулятор Cubic бореться з власним. RTP і SRTP не підходять: без DTLS і ICE сумісності не дають. Схема «після втрати лише до ключового кадру» на розмірах кадрів Prostir не працює.
-- Заміри TCP на Wi-Fi: повторюється 0,1-0,2 % сегментів; на доброму Wi-Fi шкода мала; справжня потреба в UDP прийде з PCVR.
-- До заморожування міняється наявне: `Audio` і `Up` з номером і часом (`seq:u32, at:u64` і межа довжини шматка ≈ 100 мс), формулювання в `PROTOCOL.md` про смуги й «після діри ключовий кадр», інтерфейс сигналів для адаптивного бітрейту. Решту датаграми додають через можливості (`protocol.md`).
-- Адаптивний бітрейт і діагностика будуються на одному інтерфейсі сигналів від транспорту: TCP дає їх зараз (черга, повтори, RTT), датаграми потім (втрати й затримка зі звітів шолома). Інтерфейс застигає до заморожування (#204).
-- У 0.2.0 з ідей транспорту нічого нового: `operating-rate` декодера вже на максимумі з A/B у selftest (`decoder.rs`); прив'язка сокета до інтерфейсу (`SO_BINDTODEVICE` чи bind на адресу) для ПК з VPN лише на скаргу; VBV на один кадр, вибір кодека за заміром декодера, DSCP з боку шолома, копії кадрів n−2 і n−4 у пакетах звуку, ввід станом, бітрейт за затримкою черги й інвалідація опорних кадрів разом з UDP.
+### Transport
+- TCP+Noise stays forever: USB through `adb reverse` knows only `tcp:`, and TCP is the fallback path when UDP is blocked. UDP is a second transport, not a replacement: protocol 2 stays, datagrams are added through `caps`.
+- TCP already has: lanes and 16 KB fragments, priority control > cursor > sound > video, dropping of frames older than 120 ms, a keyframe drops older ones, pacing by RTT (`pacing.rs`), `TCP_NOTSENT_LOWAT` 32 KB, AF41 on the PC socket.
+- UDP design: its own datagram format for video (sound and cursor position as a second step); keys are derived from the Noise session (the secret goes in `Datagrams` inside TCP+Noise); retransmission of lost pieces on the headset's request (NACK, ~1 RTT); one congestion controller with adaptive bitrate; FEC only as an experiment; the setting "Video path: Auto / TCP only" becomes the default "Auto" only after A/B tests in three places; BBR optionally; Windows (`IP_UNICAST_IF`, firewall) is checked by hand. This design applies if a measurement says UDP is needed (#260). QUIC (quinn) does not fit: a second TLS stack, a runtime, the Cubic controller competes with Prostir's own. RTP and SRTP do not fit: without DTLS and ICE they give no compatibility. The scheme "after a loss, only until the keyframe" does not work at Prostir's frame sizes.
+- TCP measurements on Wi-Fi: 0.1-0.2% of segments are retransmitted; on good Wi-Fi the harm is small; the real need for UDP will come with PCVR.
+- Before the freeze, existing things change: `Audio` and `Up` with a number and time (`seq:u32, at:u64` and a chunk length limit of ≈ 100 ms), the wording in `PROTOCOL.md` about lanes and "after a hole, a keyframe", the signal interface for adaptive bitrate. Datagrams add the rest through capabilities (`protocol.md`).
+- Adaptive bitrate and diagnostics are built on one interface of signals from the transport: TCP gives them now (queue, retransmits, RTT), datagrams later (loss and delay from the headset's reports). The interface settles before the freeze (#204).
+- In 0.2.0 nothing new from the transport ideas: the decoder's `operating-rate` is already at maximum from an A/B in selftest (`decoder.rs`); binding the socket to an interface (`SO_BINDTODEVICE` or bind to an address) for PCs with a VPN only on complaint; VBV of one frame, codec choice by decoder measurement, DSCP from the headset side, copies of frames n−2 and n−4 in sound packets, input as state, bitrate by queue latency and invalidation of reference frames together with UDP.
 
-## Відкрито
-- Датаграмне відео в 0.2.0 чи 0.3.0 (проміжки між кадрами понад 50 мс поруч із повторами TCP біля роутера, в іншій кімнаті, на 2,4 ГГц). Відкрито, вирішить замір: #96.
+## Open
+- Datagram video in 0.2.0 or 0.3.0 (gaps between frames over 50 ms next to TCP retransmits near the router, in another room, on 2.4 GHz). Open, decided by measurement: #96.

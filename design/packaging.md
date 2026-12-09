@@ -1,82 +1,82 @@
-# Пакування й поширення
+# Packaging and distribution
 
-Стан: Linux-пакети (AUR, `.deb`, `.rpm`, OBS, Nix flake, архів) є й публікуються з тегу. Void, установник Windows, winget і підпис готуються до 0.2.0. nixpkgs, macOS-пакети й автооновлення після 0.2.0.
+Status: Linux packages (AUR, `.deb`, `.rpm`, OBS, Nix flake, archive) exist and are published from a tag. Void, the Windows installer, winget and signing are being prepared before 0.2.0. nixpkgs, macOS packages and auto-update after 0.2.0.
 
-## Рішено
+## Decided
 
-### Канали
-| Система | Канал | Стан |
+### Channels
+| System | Channel | Status |
 |---|---|---|
-| Arch (x86_64, aarch64) | AUR: `prostir-bin` (готовий) і `prostir` (з сирців), один замінює інший | є, публікація з CI |
-| Ubuntu, Debian, Fedora, openSUSE | `.deb`, `.rpm`; репозиторії з оновленнями на openSUSE Build Service (OBS) | є |
-| NixOS, Nix | flake (`nix run github:prostir-app/prostir`, модуль NixOS, `nix develop`); nixpkgs через PR | flake є, nixpkgs після 0.2.0 (#302) |
-| Будь-який Linux | архів tar.gz з `install.sh` (`--autostart`, `--uninstall --purge`) | є |
-| Void Linux | шаблон xbps-src (glibc і musl; для musl лише збірка з сирців, випускні бінарники glibc); правила udev для eudev; перевірка з elogind і runit | до 0.2.0 (#213) |
-| Windows (x64, ARM64) | власний установник (Inno Setup) з драйвером моніторів; winget (PR у `winget-pkgs` на підписаний установник) | у роботі |
-| macOS | `.app` спершу з ad hoc підписом, Developer ID і нотаризація за попитом (`macos.md`); окремі збірки Apple Silicon і Intel; Homebrew через репозиторій `homebrew-tap` | після 0.2.0 |
-| Шолом Quest | Meta Horizon Store | `../roadmap.md` |
-| Інші Android-шоломи | APK у GitHub Releases з інструкцією на кожен шолом, «експериментально» | `../research/stores.md` |
-| Steam Frame, шоломи до ПК | Flatpak (Flathub) чи AppImage або tar.gz з сайту в домашню теку; без Steam | після 0.2.0 |
+| Arch (x86_64, aarch64) | AUR: `prostir-bin` (prebuilt) and `prostir` (from source), one replaces the other | exists, published from CI |
+| Ubuntu, Debian, Fedora, openSUSE | `.deb`, `.rpm`; repositories with updates on the openSUSE Build Service (OBS) | exists |
+| NixOS, Nix | flake (`nix run github:prostir-app/prostir`, NixOS module, `nix develop`); nixpkgs through a PR | flake exists, nixpkgs after 0.2.0 (#302) |
+| Any Linux | a tar.gz archive with `install.sh` (`--autostart`, `--uninstall --purge`) | exists |
+| Void Linux | xbps-src template (glibc and musl; for musl a build from source only, release binaries are glibc); udev rules for eudev; checked with elogind and runit | before 0.2.0 (#213) |
+| Windows (x64, ARM64) | own installer (Inno Setup) with the monitor driver; winget (a PR to `winget-pkgs` for the signed installer) | in progress |
+| macOS | `.app` first with an ad hoc signature, Developer ID and notarization on demand (`macos.md`); separate Apple Silicon and Intel builds; Homebrew through the `homebrew-tap` repository | after 0.2.0 |
+| Quest headset | Meta Horizon Store | `../roadmap.md` |
+| Other Android headsets | APK in GitHub Releases with instructions for each headset, "experimental" | `../research/stores.md` |
+| Steam Frame, headsets for PC | Flatpak (Flathub) or AppImage or tar.gz from the site into the home folder; without Steam | after 0.2.0 |
 
-- Усе з одного тегу через workflow релізу; кожен випуск несе `THIRD-PARTY-LICENSES.txt` (`scripts/third-party-licenses.py`).
-- Для програми на ПК не робимо Flatpak, AppImage, Snap (пісочниця заважає роботі з KWin, PipeWire, D-Bus), Scoop, Chocolatey. Flatpak чи AppImage лише для збірки під Steam Frame і компонента шоломів до ПК, якщо їм пісочниця не заважає.
-- Id застосунку й ім'я на D-Bus: `io.github.prostir_app.Prostir` (підкреслення, бо дефіс у D-Bus заборонений). Ярлик і іконка в `packaging/`.
-- Linux aarch64 у матриці збірки, AUR, OBS, Nix і архівах: одразу після 0.2.0 або в ній, якщо дешево.
-- Бінарник і `.deb`/`.rpm` збираються в контейнері найстаршого підтримуваного дистрибутиву (Ubuntu 24.04, glibc 2.39). Справжня підлога glibc нижча (жорсткі версії до 2.35; бінарник з 2.39 запускається на Debian 12 з попередженням), але кодування на GStreamer 1.22 не перевірене.
-- Fedora: програмне кодування `x264enc` лише з RPM Fusion (`gstreamer1-plugins-ugly`).
+- Everything from one tag through the release workflow; each release carries `THIRD-PARTY-LICENSES.txt` (`scripts/third-party-licenses.py`).
+- For the PC program Prostir does not make Flatpak, AppImage, Snap (the sandbox gets in the way of working with KWin, PipeWire, D-Bus), Scoop, Chocolatey. Flatpak or AppImage only for a build for Steam Frame and a component for PC headsets, if the sandbox does not get in their way.
+- The app id and D-Bus name: `io.github.prostir_app.Prostir` (an underscore, because a hyphen is forbidden in D-Bus). The shortcut and icon in `packaging/`.
+- Linux aarch64 in the build matrix, AUR, OBS, Nix and archives: right after 0.2.0 or in it, if cheap.
+- The binary and `.deb`/`.rpm` are built in a container of the oldest supported distribution (Ubuntu 24.04, glibc 2.39). The real glibc floor is lower (hard versions up to 2.35; a binary from 2.39 runs on Debian 12 with a warning), but encoding on GStreamer 1.22 is not checked.
+- Fedora: software encoding `x264enc` only from RPM Fusion (`gstreamer1-plugins-ugly`).
 
-### Пакети й KWin
-- KWin 6.0-6.7 дає захоплення лише програмі з ярликом (`linux-desktops.md`). Тому в кожному пакеті ярлик з `X-KDE-Wayland-Interfaces=zkde_screencast_unstable_v1` і `Exec` з абсолютним шляхом до справжньої програми (`/usr/bin/prostir`; у Nix до справжнього файлу, не до обгортки `.prostir-wrapped`).
-- `nix run` без ярлика на KWin до 6.8 доступу не отримає: зрозуміле повідомлення «запустіть встановлений Prostir», шолом не перепідключається кожні 10 с з тією самою помилкою. На KWin 6.8 `nix run` працює.
-- Сесія бачить нові іконки лише після повторного входу, тому трей передає саму картинку (pixmap), а вікно має вбудовану іконку; іконка шукається по `XDG_DATA_HOME` і всіх `XDG_DATA_DIRS`.
-- Пакети перевіряються в контейнерах: справжні `.deb` (Ubuntu, Debian), `.rpm` (Fedora, openSUSE), AUR (Arch) і Nix ставляться так, як ставитиме людина (залежності, ярлик, іконка, служба), запуск і видалення без слідів. Таблиця «середовище, версія, результат» у README.
+### Packages and KWin
+- KWin 6.0-6.7 gives capture only to a program with a shortcut (`linux-desktops.md`). So every package has a shortcut with `X-KDE-Wayland-Interfaces=zkde_screencast_unstable_v1` and `Exec` with an absolute path to the real program (`/usr/bin/prostir`; in Nix to the real file, not to the wrapper `.prostir-wrapped`).
+- `nix run` without a shortcut gets no access on KWin before 6.8: a clear message "run the installed Prostir", the headset does not reconnect every 10 s with the same error. On KWin 6.8 `nix run` works.
+- A session sees new icons only after logging in again, so the tray passes the picture itself (pixmap) and the window has a built-in icon; the icon is looked up in `XDG_DATA_HOME` and all `XDG_DATA_DIRS`.
+- Packages are checked in containers: real `.deb` (Ubuntu, Debian), `.rpm` (Fedora, openSUSE), AUR (Arch) and Nix are installed the way a person will install them (dependencies, shortcut, icon, service), launch and removal without traces. A table "environment, version, result" in the README.
 
 ### Void Linux
-- Prostir уже працює без systemd: XDG autostart і власний сторож сокетів замість `prostir.socket` (`login.rs`, `wake.rs`, `door.rs`).
-- PipeWire на Void вмикається вручну: підказка в README. GStreamer і VA-API з репозиторіїв Void. Перевірка в контейнері Void (glibc і musl).
-- Внесок у void-packages за їхніми правилами, до 0.2.0; PR у nixpkgs після 0.2.0.
+- Prostir already works without systemd: XDG autostart and its own socket watcher instead of `prostir.socket` (`login.rs`, `wake.rs`, `door.rs`).
+- PipeWire on Void is enabled by hand: a hint in the README. GStreamer and VA-API from the Void repositories. Checked in a Void container (glibc and musl).
+- A contribution to void-packages by their rules, before 0.2.0; a PR to nixpkgs after 0.2.0.
 
-### Брандмауер одною кнопкою
-- Порти: TCP 47830 (прийом), UDP 47831 (пошук); лише для домашньої зони, не для публічних мереж.
-- Linux: кнопка «Дозволити Prostir у брандмауері» у вікні налаштувань: firewalld через D-Bus з polkit, ufw через `pkexec ufw allow Prostir`. Пакети кладуть готові описи правила (служба firewalld, профіль ufw), але не відкривають порти мовчки.
-- NixOS: опція модуля `openFirewall = true`.
-- Prostir сам виявляє ввімкнений брандмауер із закритими портами й показує кнопку з поясненням; підказка шолома «блокує брандмауер» веде до неї.
-- Windows: правило ставить установник для профілів Private і Domain; Public лише кнопкою з UAC і поясненням, як позначити мережу приватною. macOS питає сама.
+### Firewall with one button
+- Ports: TCP 47830 (incoming), UDP 47831 (discovery); only for the home zone, not for public networks.
+- Linux: the button "Allow Prostir in the firewall" in the settings window: firewalld through D-Bus with polkit, ufw through `pkexec ufw allow Prostir`. Packages ship ready rule descriptions (a firewalld service, a ufw profile) but do not open ports silently.
+- NixOS: the module option `openFirewall = true`.
+- Prostir itself detects an enabled firewall with closed ports and shows the button with an explanation; the headset hint "the firewall blocks" leads to it.
+- Windows: the rule is set by the installer for the Private and Domain profiles; Public only by a button with UAC and an explanation of how to mark the network private. macOS asks by itself.
 
-### Перевірка середовища на старті
-- На старті Prostir визначає стільницю, Wayland чи X11, версію і чи доступне захоплення. Якщо щось не так, пояснює зрозуміло у вікні налаштувань і в шоломі («bspwm (X11) поки не підтримується…», «KWin не дає доступу до екрана: ось що зробити»), а шолом показує причину замість перепідключення кожні 10 с.
-- Матриця середовищ: кожна стільниця з її старшими версіями в дистрибутивах (Plasma 5.27 і 6.0-6.8, Hyprland, Mutter 46-49+, Sway, Wayfire, labwc) і залежності (PipeWire, GStreamer з мінімальними версіями `vapostproc`, `vah264enc`, `cudaconvertscale`, Mesa VA-API, NVIDIA, glibc). Мінімальні версії чесно в документації й у перевірці середовища.
+### Environment check at startup
+- At startup Prostir determines the desktop, Wayland or X11, the version and whether capture is available. If something is wrong, it explains clearly in the settings window and in the headset ("bspwm (X11) is not supported yet…", "KWin does not give access to the screen: here is what to do"), and the headset shows the reason instead of reconnecting every 10 s.
+- The environment matrix: each desktop with its older versions in distributions (Plasma 5.27 and 6.0-6.8, Hyprland, Mutter 46-49+, Sway, Wayfire, labwc) and dependencies (PipeWire, GStreamer with the minimum versions of `vapostproc`, `vah264enc`, `cudaconvertscale`, Mesa VA-API, NVIDIA, glibc). Minimum versions stated honestly in the documentation and in the environment check.
 
-### Різні версії на ПК і шоломі
-- Несумісна `PROTOCOL_VERSION`: обидві сторони кажуть, що оновити; сторінка «несумісна версія» на шоломі завжди має «Змінити ПК» і список інших ПК, несумісний ПК не блокує пошук. ПК показує сповіщення «у шолома стара версія, оновіть його».
-- Версії порівнюються однією функцією semver у коді з тестом (бета менша за реліз). `versionCode` виводиться з версії формулою й завжди більший, ніж у 0.1.x. У магазині до публічного випуску закритий канал для тестувальників (#318).
-- Релізна збірка вже відкидає збірки з ревізією протоколу `+pN` (`same_revision_as(None, ...)`, модульний тест); до першої бети ще e2e в обидва боки й текст «що оновити» у вікні й шоломі (#95).
-- Сумісні версії, але функція лише на одній стороні: на кожній стороні одна таблиця «функція → біт `caps` другої сторони → чому нема»; перемикач сірий з причиною. Дві причини: «нема в цій версії» (оновіть ПК чи шолом, з номерами версій) і «нема на цій системі чи без дозволу» (пояснення від ПК). Тест: таблиця покриває кожен біт `caps`.
+### Different versions on the PC and the headset
+- Incompatible `PROTOCOL_VERSION`: both sides say what to update; the "incompatible version" page on the headset always has "Change PC" and a list of other PCs, an incompatible PC does not block discovery. The PC shows a notification "the headset has an old version, update it".
+- Versions are compared by one semver function in the code with a test (a beta is lower than a release). `versionCode` is derived from the version by a formula and is always larger than in 0.1.x. In the store, before the public release, a closed channel for testers (#318).
+- The release build already rejects builds with the protocol revision `+pN` (`same_revision_as(None, ...)`, a unit test); before the first beta there are still e2e in both directions and the "what to update" text in the window and the headset (#95).
+- Compatible versions, but the feature is on one side only: on each side one table "feature → the other side's `caps` bit → why it is missing"; the switch is grey with a reason. Two reasons: "not in this version" (update the PC or the headset, with version numbers) and "not on this system or without permission" (an explanation from the PC). Test: the table covers every `caps` bit.
 
-### Windows: установник і CI
-Модуль Windows: `windows.md`.
-- Inno Setup (вільна ліцензія, одне `.exe`, тихі ключі, `x64compatible` і `arm64`): ліцензія; політика приватності й прапорець лічильника; перелік того, що ставиться (драйвер моніторів, правило брандмауера, автозапуск). Ставить у `Program Files\Prostir`, ярлик у «Пуск» з `AppUserModelID`, кличе `prostir driver install` (власний виклик SetupAPI, бо `pnputil` вузла пристрою не створює), запис `Run`, якщо людина не зняла позначку. MSI (WiX) лише на прохання; MSIX драйвер не ставить.
-- Оновлення поверх: зупиняє Prostir (`Quit`), міняє файли, оновлює драйвер. Видалення прибирає драйвер, приховані вузли моніторів, записи Windows про них, сертифікат з `TrustedPublisher` (лише якщо його поклав установник), правила брандмауера, `Run`, ярлик, `%LOCALAPPDATA%\Prostir`; `%APPDATA%\Prostir` лише за згодою.
-- VB-CABLE (мікрофон) у пакет не кладеться, лише посилання.
-- GStreamer у пакет Windows не йде: кодування через Media Foundation.
-- CI: job-и `windows` (`windows-latest`) і `windows-11-arm`, `driver` (WDK, одноразовий тестовий сертифікат на ВМ раннера), тест установника (тихе встановлення, перевірка, тихе видалення без слідів). `release.yml` з того самого тегу: `prostir.exe`, драйвер, установник, архів.
+### Windows: installer and CI
+The Windows module: `windows.md`.
+- Inno Setup (free licence, one `.exe`, silent switches, `x64compatible` and `arm64`): licence; privacy policy and the counter flag; a list of what is installed (the monitor driver, the firewall rule, autostart). It installs into `Program Files\Prostir`, a Start menu shortcut with `AppUserModelID`, calls `prostir driver install` (an own SetupAPI call, because `pnputil` does not create the device node), a `Run` entry unless the person cleared the checkbox. MSI (WiX) only on request; MSIX does not install a driver.
+- An update over an existing install: stops Prostir (`Quit`), replaces files, updates the driver. Removal removes the driver, hidden monitor nodes, Windows entries about them, the certificate from `TrustedPublisher` (only if the installer put it there), firewall rules, `Run`, the shortcut, `%LOCALAPPDATA%\Prostir`; `%APPDATA%\Prostir` only with consent.
+- VB-CABLE (microphone) is not put in the package, only a link.
+- GStreamer does not go into the Windows package: encoding through Media Foundation.
+- CI: jobs `windows` (`windows-latest`) and `windows-11-arm`, `driver` (WDK, a one-off test certificate on the runner VM), the installer test (silent install, check, silent removal without traces). `release.yml` from the same tag: `prostir.exe`, the driver, the installer, an archive.
 
-### Підпис
-- Windows: SignPath Foundation (для відкритих проєктів); кілька репозиторіїв однієї організації й запасний сертифікат OV: `windows.md`. Умови: ліцензія OSI для всіх частин (GPL-3.0 з додатковим дозволом лише для збірки шолома з SDK магазину); збірка з сирців у CI; ролі; 2FA в GitHub і SignPath; розділ «Code signing policy» на сайті й у випусках; політика приватності в установнику з можливістю вимкнути лічильник; попередження про зміни в системі й повне видалення; однакові `ProductName` і `ProductVersion` у `prostir.exe`, драйвері й установнику. Кожен випуск: збірка в CI, запит `signpath/github-action-submit-signing-request`, ручне підтвердження.
-- Драйвер власний, тож питання «змінене чуже ПЗ» відпадає.
-- SmartScreen набирає репутацію для кожного файлу окремо, навіть із підписом.
-- macOS: спершу ad hoc підпис без Developer ID; Developer ID і нотаризація за попитом (`macos.md`).
-- Android: той самий релізний ключ APK для магазину й для APK з GitHub; для магазину більший `versionCode`.
+### Signing
+- Windows: SignPath Foundation (for open projects); several repositories of one organisation and the fallback OV certificate: `windows.md`. Conditions: an OSI licence for all parts (GPL-3.0 with an additional permission only for the headset build with the store SDK); a build from source in CI; roles; 2FA on GitHub and SignPath; a "Code signing policy" section on the site and in releases; a privacy policy in the installer with the ability to turn off the counter; a warning about system changes and full removal; identical `ProductName` and `ProductVersion` in `prostir.exe`, the driver and the installer. Every release: a build in CI, a `signpath/github-action-submit-signing-request` request, manual approval.
+- The driver is Prostir's own, so the question of "modified third-party software" does not arise.
+- SmartScreen builds reputation for each file separately, even with a signature.
+- macOS: first an ad hoc signature without Developer ID; Developer ID and notarization on demand (`macos.md`).
+- Android: the same release APK key for the store and for the APK from GitHub; a larger `versionCode` for the store.
 
-### Автооновлення (після 0.2.0)
-- Сама оновлюється лише збірка з власного установника. CI вшиває в кожну збірку її канал: `installer`, `aur`, `obs`, `nix`, `winget`, `brew`; пакети з репозиторіїв оновлюються своїми засобами. Збірки з магазинів себе не оновлюють.
-- Задум: перевірка нових версій через GitHub Releases, завантаження з перевіркою підпису ed25519 (ключ у програмі), заміна й перезапуск у вікні налаштувань за згодою людини. Windows: оновлення драйвера потребує прав адміністратора. macOS: заміна `.app`.
-- APK не з магазину: Android `PackageInstaller` (дозвіл `REQUEST_INSTALL_PACKAGES`, людина раз дозволяє встановлення з цього джерела й підтверджує кожне оновлення; той самий ключ підпису).
+### Auto-update (after 0.2.0)
+- Only a build from the project's own installer updates itself. CI embeds in each build its channel: `installer`, `aur`, `obs`, `nix`, `winget`, `brew`; packages from repositories are updated by their own tools. Builds from stores do not update themselves.
+- Design: check for new versions through GitHub Releases, a download with an ed25519 signature check (the key is in the program), replacement and restart from the settings window with the person's consent. Windows: updating the driver needs administrator rights. macOS: replacing the `.app`.
+- An APK not from the store: Android `PackageInstaller` (permission `REQUEST_INSTALL_PACKAGES`, the person allows installing from this source once and confirms each update; the same signing key).
 
-### Непідтримувані стільниці
-- Запасний режим (показ наявних екранів через портал без нових віртуальних) після 0.2.0 (#324); до того чесне повідомлення з перевірки середовища (#218).
+### Unsupported desktops
+- A fallback mode (showing existing screens through the portal without new virtual ones) after 0.2.0 (#324); until then an honest message from the environment check (#218).
 
-## Відкрито
-- Прототип автооновлення APK: чи показує Horizon OS вікно `PackageInstaller` без режиму розробника; нотатка задуму після нього. Відкрито, вирішить замір: #299, #301.
-- Раннер Windows: інтерактивна сесія, відеоадаптер, IddCx на ВМ. Відкрито, вирішить замір: #158.
-- Чому на живому NixOS (KWin 6.5.6) ярлик не допоміг (журнали `kwin_core`, `kbuildsycoca6 --noincremental`). Відкрито, вирішить замір: #317.
+## Open
+- An APK auto-update prototype: whether Horizon OS shows the `PackageInstaller` window without developer mode; a design note after it. Open, decided by measurement: #299, #301.
+- The Windows runner: an interactive session, a video adapter, IddCx on a VM. Open, decided by measurement: #158.
+- Why the shortcut did not help on a live NixOS (KWin 6.5.6) (logs `kwin_core`, `kbuildsycoca6 --noincremental`). Open, decided by measurement: #317.

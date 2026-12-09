@@ -1,85 +1,85 @@
-# Простір, розмір і чіткість
+# Space, size and clarity
 
-Стан: задум погоджено, код ще не написано. Головна модель розміру, роздільності й чіткості для 0.2.0.
+Status: design agreed, code not yet written. The main model of size, resolution and clarity for 0.2.0.
 
-## Рішено
+## Decided
 
-### Фізика Quest 3
-- 25 пікселів на градус у центрі (1 піксель = 2,4′), ≈20 у середньому по полю, до 12 на 50° від центру лінзи; читають у зоні ±20° (щільність ≥ 92 % від піку; вимір муаром, #98). Гострота ока 1′, тож шолом у 2,4 раза грубіший. Quest 3S і Quest 2: 20 пікселів на градус.
-- Брак не в пікселях, а в куті: на 1° вміщається 25 логічних пікселів читабельного тексту, хоч який потік слати. Людина вибирає розмір монітора в шоломі (кут) і розмір тексту; роздільність, масштаб стільниці й кількість вмісту випливають.
-- Плаский монітор, повернутий до ока: піксель на куті φ видно як cos²φ від центрального (край плаского 68° ≈ 0,69, 90° ≈ 0,5). Ширші за ~70° мають бути вигнутими. «Сильний» вигин (радіус = відстань) дає рівне p по всій ширині.
-- Шар семплюється в сітку дисплея одним білінійним відліком; сталого «піксель у піксель» немає за жодної роздільності (голова тремтить 0,05-0,2°). `QUALITY_SUPER_SAMPLING` потрібне при p < ~0,9; `QUALITY_SHARPENING` дає ореоли й світле коло і не вмикається.
-- Фокус лінз ≈ 1,3 м (перевірка F, #121); зона без утоми 0,8-3,7 м, найкраща 1,0-1,9 м. `RADIUS` за замовчуванням 1,1 м; 1,3 м стане стандартом лише після перевірки F.
+### Quest 3 physics
+- 25 pixels per degree in the centre (1 pixel = 2.4′), ≈20 on average across the field, down to 12 at 50° from the lens centre; reading happens in the ±20° zone (density ≥ 92% of the peak; measured by moiré, #98). Visual acuity is 1′, so the headset is 2.4 times coarser. Quest 3S and Quest 2: 20 pixels per degree.
+- The shortage is not in pixels but in angle: 1° holds 25 logical pixels of readable text, whatever stream is sent. The person chooses the monitor size in the headset (the angle) and the text size; resolution, desktop scale and the amount of content follow from these.
+- A flat monitor turned toward the eye: a pixel at angle φ is seen as cos²φ of the central one (the edge of a flat 68° monitor ≈ 0.69, 90° ≈ 0.5). Monitors wider than ~70° must be curved. The "Strong" curve (radius = distance) gives equal p across the whole width.
+- The layer is sampled into the display grid with a single bilinear sample; a stable "pixel for pixel" does not exist at any resolution (the head trembles 0.05-0.2°). `QUALITY_SUPER_SAMPLING` is needed at p < ~0.9; `QUALITY_SHARPENING` produces halos and a light circle and is not turned on.
+- Lens focus ≈ 1.3 m (check F, #121); the no-fatigue zone is 0.8-3.7 m, the best 1.0-1.9 m. `RADIUS` defaults to 1.1 m; 1.3 m becomes the default only after check F.
 
-### Модель монітора
-- Величини: θ кут монітора з домашнього ока (володіє шолом), N роздільність потоку (ПК), s масштаб стільниці (ПК), p = пікселі шолома на піксель потоку, k = p·s/100, k* ціль «Розмір тексту».
-- «Розмір тексту»: «Дрібніший» k* 0,85, «Звичайний» 1,0 (за замовчуванням), «Більший» 1,2; ключ `text-size smaller|normal|larger` у `settings.txt`. Велика літера 10 pt при k = 1 це 0,38°, мала літера ~7 пікселів шолома. Число 1,0 остаточне після перевірки D.
-- «Роздільність: Авто» (за замовчуванням для нових віртуальних моніторів): s = 100 %, N = найближчий розмір сітки до W/k*, де W ширина монітора в пікселях шолома. Дробового масштабу нема, пікселів потоку удвічі менше, біт на піксель удвічі більше, згладжування шару не потрібне.
-- «Точна роздільність…» (ігри, запис екрана): кут = збільшення; «Авто» масштабу лишається доступним.
-- Сітка: сторони кратні 8, форма точна (16:9 крок 128x72, 16:10 128x80, 9:16 72x128, 32:9 256x72, 4:3 64x48, інша: ширина кратна 64). Перехід, коли ціль пройшла середину кроку ще на чверть кроку; зміна менш ніж на ~5 % нічого не міняє. Межі: `Limits`, декодер, `PixelBudget`; плаский «Авто» до 90° (`WIDEST`), ширше лише вигнутий до 120° (`MOST_ARC`).
-- Приклад (Quest 3, `RADIUS` 1,1): бічні 69x42° 2560x1440 при 150 % стають 1920x1080 при 100 % (p 1,03); середній вертикальний 37x62° стає 936x1664. Пікселів потоку 5,7 млн замість 11,1 млн; розстановка не рухається.
-- Класи при створенні (Quest 3, «Звичайний»): Малий 48° 1280x720; Середній 58° 1536x864; Великий 68° 1920x1080 (за замовчуванням); Широкий 100° вигнутий 2560x1080; Вертикальний 38x62° 936x1664. У меню «Додати» вибраним стоїть клас, узятий востаннє. «Широкий» створюється вигнутим; для плаского ширшого за 70° тиха порада «Широкий монітор чіткіший вигнутим», сам монітор не вигинається.
-- Роздільність «Авто» міняють: кут (ручка), смужка разом зі стіком у глибину, «Розмір тексту», інший головний шолом. Не міняють: «Радіус», «Перед собою», «Слідом за головою», рух голови, вигин, нахил дому.
-- Коли міняється: лише після відпускання й 0,8 с спокою (`ARRANGE_AFTER`), не частіше разу на 3 с на монітор; відмовлений розмір не просити, доки кут не зміниться. Під час руху p пливе, біля ручки мітка майбутньої роздільності («1792 × 1008») і засічки на кожному кроці сітки (сильніші на 720p, 1080p, 1440p).
-- Відсунутий монітор «Авто» втрачає вміст, а не розмір тексту; хто хоче «далі й дрібніше», робить монітор «Точним».
-- Зміна режиму на місці: вихід лишається, вікна лишаються, потік стартує нову генерацію (`StreamStart` з новими `w`, `h`), шолом тримає стару картинку до першого кадру нової й міняє swapchain у тому ж кадрі; очікувано 0,2-0,5 с (перевірка H, #112). Стільниці: KDE (проба, #97, #103), GNOME (#105), Sway `output … mode --custom`, Hyprland правило монітора, Windows `IddCxMonitorUpdateModes` + `ChangeDisplaySettingsEx`. Де стільниця не вміє: роздільність за розміром лише при створенні й за кнопкою «Підлаштувати роздільність» (з попередженням про вікна).
-- `SetDisplays` на ПК з можливістю 25 міняє розміри наявних моніторів на місці за порядком: вікна переживають перемикання профілю.
-- Наявні монітори й профілі стають фіксованими; один раз з'являється рядок «Чіткіший текст: роздільність за розміром монітора» з кнопками «Увімкнути для всіх» і «Не зараз». Профіль зберігає рядок `fit <номери>`.
-- Фізичні екрани ПК: роздільність і масштаб не чіпаються ніколи, вільний лише кут. Розмір за замовчуванням: k = k* за логічними пікселями, але не ширше 50°. При k < 0,85 рядок стану «Текст дрібний: збільшіть екран або масштаб на ПК». Екран, чий прямокутник стільниці не торкається інших, стає окремо за своїм розміром.
+### Monitor model
+- Quantities: θ monitor angle from the home eye (the headset owns it), N stream resolution (PC), s desktop scale (PC), p = headset pixels per stream pixel, k = p·s/100, k* the "Text size" target.
+- "Text size": "Smaller" k* 0.85, "Normal" 1.0 (default), "Larger" 1.2; key `text-size smaller|normal|larger` in `settings.txt`. A 10 pt capital letter at k = 1 is 0.38°, a lowercase letter ~7 headset pixels. The number 1.0 is final after check D.
+- "Resolution: Auto" (the default for new virtual monitors): s = 100%, N = the grid size nearest to W/k*, where W is the monitor width in headset pixels. There is no fractional scale, there are half as many stream pixels, twice as many bits per pixel, and layer smoothing is not needed.
+- "Exact resolution…" (games, screen recording): angle = magnification; the scale "Auto" stays available.
+- Grid: sides are multiples of 8, the shape is exact (16:9 step 128x72, 16:10 128x80, 9:16 72x128, 32:9 256x72, 4:3 64x48, other: width a multiple of 64). The switch happens when the target has passed the middle of the step by a further quarter step; a change of less than ~5% changes nothing. Limits: `Limits`, the decoder, `PixelBudget`; flat "Auto" up to 90° (`WIDEST`), wider only curved up to 120° (`MOST_ARC`).
+- Example (Quest 3, `RADIUS` 1.1): the side monitors 69x42° 2560x1440 at 150% become 1920x1080 at 100% (p 1.03); the medium vertical 37x62° becomes 936x1664. Stream pixels: 5.7 million instead of 11.1 million; the arrangement does not move.
+- Classes at creation (Quest 3, "Normal"): Small 48° 1280x720; Medium 58° 1536x864; Large 68° 1920x1080 (default); Wide 100° curved 2560x1080; Vertical 38x62° 936x1664. In the "Add" menu the class used last time is preselected. "Wide" is created curved; for a flat monitor wider than 70° there is a quiet hint "A wide monitor is sharper when curved", and the monitor itself is not curved.
+- The "Auto" resolution is changed by: the angle (handle), the bar together with the stick for depth, "Text size", another main headset. It is not changed by: "Radius", "In front of me", "Follow my head", head movement, bend, home tilt.
+- When it changes: only after release and 0.8 s of rest (`ARRANGE_AFTER`), no more than once per 3 s per monitor; a refused size is not requested again until the angle changes. During the move p drifts; near the handle there is a label with the upcoming resolution ("1792 × 1008") and ticks at every grid step (stronger at 720p, 1080p, 1440p).
+- An "Auto" monitor moved farther away loses content, not text size; whoever wants "farther and smaller" makes the monitor "Exact".
+- In-place mode change: the output stays, the windows stay, the stream starts a new generation (`StreamStart` with new `w`, `h`), the headset keeps the old picture until the first frame of the new one and swaps the swapchain in the same frame; expected 0.2-0.5 s (check H, #112). Desktops: KDE (probe, #97, #103), GNOME (#105), Sway `output … mode --custom`, Hyprland monitor rule, Windows `IddCxMonitorUpdateModes` + `ChangeDisplaySettingsEx`. Where the desktop cannot do it: resolution by size only at creation and with the "Fit resolution" button (with a warning about windows).
+- `SetDisplays` on a PC with capability 25 resizes the existing monitors in place, in order: windows survive a profile switch.
+- Existing monitors and profiles become fixed; once, a line "Sharper text: resolution by monitor size" appears with the buttons "Turn on for all" and "Not now". A profile stores the line `fit <numbers>`.
+- Physical PC screens: resolution and scale are never touched, only the angle is free. Default size: k = k* by logical pixels, but not wider than 50°. At k < 0.85 the status line "Text is small: enlarge the screen or the scale on the PC". A screen whose desktop rectangle does not touch the others is placed on its own, at its own size.
 
-### Розстановка в цій моделі
-- Усе, що вирішує про розмір, рахується з домашнього ока в кутах. Радіус це зручність очей, не розмір.
-- Пресети розкладають за кутом і не зменшують монітори мовчки: ряд вміщається, якщо сума кутів із проміжками ≤ `ARC` 210° (на стіні ±40°); інакше ряди (до `MAX_ROWS` 3, до `VIEW_CONE` 40°). Три «Великі» (204°) в одному ряду, четвертий вище.
-- Новий монітор: поруч → ряд вище → третій ряд → «Не вмістився» з кнопками «Зменшити всі на 10 %» і «Розставити заново». Наявні монітори самі ніколи не зменшуються.
-- Косий погляд на стіні: p = p_прямо · √cos φ для вибору роздільності, менша з двох осей для згладжування.
-- «Ряд» і «Усі разом»: кути масштабують набір навколо якоря, усі монітори «Авто» набору отримують нові розміри одним запитом `AutoMode`.
-- Екрани ПК «трохи менші» до 80 % (k не нижче 0,6, далі «частково закритий»). `MATCH_SIZE` 15 % і сітка дають рівні висоти й точний шов.
-- Правила розстановки докладно: `layout-and-placement.md`.
+### Arrangement in this model
+- Everything that decides about size is computed from the home eye in angles. The radius is eye comfort, not size.
+- Presets arrange by angle and do not shrink monitors silently: a row fits if the sum of angles with gaps is ≤ `ARC` 210° (on the wall ±40°); otherwise rows (up to `MAX_ROWS` 3, up to `VIEW_CONE` 40°). Three "Large" (204°) in one row, the fourth above.
+- New monitor: beside → row above → third row → "Did not fit" with the buttons "Shrink all by 10%" and "Arrange again". Existing monitors never shrink on their own.
+- Oblique view on the wall: p = p_straight · √cos φ for choosing the resolution, the smaller of the two axes for smoothing.
+- "Row" and "All together": the corners scale the set around the anchor, all "Auto" monitors of the set get new sizes in one `AutoMode` request.
+- PC screens are "slightly smaller" down to 80% (k not below 0.6, then "partly covered"). `MATCH_SIZE` 15% and the grid give equal heights and an exact seam.
+- Arrangement rules in detail: `layout-and-placement.md`.
 
-### Вигин зберігає довжину дуги
-Ширина монітора в моделі це довжина дуги (ширина картинки); хорда = дуга · sin(a/2)/(a/2). Середина картинки стоїть, краї йдуть до ока й досередини, p у середині не міняється, вигин не штовхає сусідів убік і не розтягує картинку. `Spot.width` лишається хордою; рядок місця в `layout.txt` несе ширину картинки (для пласких те саме).
+### The bend keeps the arc length
+A monitor's width in the model is the arc length (the picture width); chord = arc · sin(a/2)/(a/2). The middle of the picture stays, the edges move toward the eye and inward, p in the middle does not change, the bend does not push neighbours sideways and does not stretch the picture. `Spot.width` stays the chord; the place line in `layout.txt` carries the picture width (the same for flat monitors).
 
-### Чіткість по всьому шляху
-| Ланка | 0.2.0 |
+### Clarity along the whole path
+| Stage | 0.2.0 |
 |---|---|
-| Растр на ПК | 100 % для «Авто»; фіксовані як є; 200 % («2×») лише як вибір, якщо перевірка C покаже різницю |
-| Шрифти ПК | порада в довідці й `doctor`: сіре згладжування, без субпікселів, 10-11 pt, не менше 9 |
-| Колір | явний BT.709, обмежений діапазон у VUI (#74) |
-| Кодек | HEVC CBR 60 Мбіт/с, `target-usage` 4; біт на піксель росте сам (0,27 → 0,48) |
-| Підточування шару | ніколи в «Авто» |
-| Згладжування шару | p < 0,9 у середині або менша вісь на краю < 0,75 (поріг краю за перевіркою B); при p < 0,6 якісне |
-| Відкладено | смуга без втрат для нерухомого (власна текстура в шоломі, нова смуга протоколу), AV1 A/B, 10 біт і HDR, бітрейт за пікселями (ціль 0,5 біт на піксель) |
+| Raster on the PC | 100% for "Auto"; fixed ones as they are; 200% ("2×") only as a choice, if check C shows a difference |
+| PC fonts | a tip in the help and `doctor`: grey smoothing, no subpixels, 10-11 pt, not below 9 |
+| Colour | explicit BT.709, limited range in VUI (#74) |
+| Codec | HEVC CBR 60 Mbit/s, `target-usage` 4; bits per pixel grow on their own (0.27 → 0.48) |
+| Layer sharpening | never in "Auto" |
+| Layer smoothing | p < 0.9 in the middle or the smaller axis at the edge < 0.75 (the edge threshold by check B); at p < 0.6 the high-quality one |
+| Deferred | lossless lane for still content (own texture in the headset, a new protocol lane), AV1 A/B, 10 bit and HDR, bitrate by pixels (target 0.5 bit per pixel) |
 
-- Слабке місце: 4:2:0 і кольоровий текст (колір має половину роздільності логічного пікселя); ліки: «2×» або смуга без втрат (#266, після 0.2.0). Декодер Quest 3 4:4:4 не має в жодному кодеку (`video-pipeline.md`).
-- Бюджет: 4K при 100 % на 25 пікселів на градус це 107° плаский або 154° дугою; так не читається, і це треба казати людині.
-- Шоломи щільніші за 25 пікселів на градус (Galaxy XR): точка розширення k = k_кроку · max(1, ppd/25); у 0.2.0 не діє (#269).
+- Weak point: 4:2:0 and coloured text (colour has half the resolution of a logical pixel); remedy: "2×" or a lossless lane (#266, after 0.2.0). The Quest 3 decoder has no 4:4:4 in any codec (`video-pipeline.md`).
+- Budget: 4K at 100% at 25 pixels per degree is 107° flat or 154° as an arc; that is not readable, and the person must be told so.
+- Headsets denser than 25 pixels per degree (Galaxy XR): extension point k = k_step · max(1, ppd/25); not active in 0.2.0 (#269).
 
-### Гілки
-- `clarity-auto`: прибрати підточування, явний BT.709, лінія «Авто» масштабу з k*.
-- `bench-tools`: сторінка «Міра» з муаром, `lens.py`, `resample.py`.
-- `spike-mode`: проба зміни розміру виходу на місці в KWin; не зливається; від неї залежить `pc-mode`.
-- `proto-size`, `size-core` (нові файли `fit.rs` у `prostir-layout` і `prostir-client`), `pc-mode`, `size-ui`, `size-world`, `rows-by-angle`; правило дуги в `b2-curve`. Порядок: `roadmap.md`.
+### Branches
+- `clarity-auto`: remove sharpening, explicit BT.709, the scale "Auto" line from k*.
+- `bench-tools`: the "Gauge" page with moiré, `lens.py`, `resample.py`.
+- `spike-mode`: a probe of resizing an output in place in KWin; not merged; `pc-mode` depends on it.
+- `proto-size`, `size-core` (new files `fit.rs` in `prostir-layout` and `prostir-client`), `pc-mode`, `size-ui`, `size-world`, `rows-by-angle`; the arc rule in `b2-curve`. Order: `roadmap.md`.
 
-### «Авто» масштабу як запасний шлях
-`autoscale.rs` лишається для фіксованих моніторів і стільниць без можливості 25: лінія з k* (0,85 / 1,0 / 1,2), один відсоток на весь склеєний ряд.
+### Scale "Auto" as a fallback path
+`autoscale.rs` stays for fixed monitors and desktops without capability 25: a line from k* (0.85 / 1.0 / 1.2), one percentage for the whole glued row.
 
-## Перевірки в шоломі
-- A: 1080p при 100 % проти 1440p при 150 % (#118).
-- B: згладжування на краю плаского 68° (#119).
-- C: 3840x2160 при 200 %, зменшений до 68°, проти A на кольоровому коді (#120).
-- D: k 0,85 / 1,0 / 1,2 протягом години (#118).
-- E: муарова міра в центрі, на 15° і 30° (#119).
-- F: радіус 1,3 м протягом години (#121).
-- G: вигин 90° з колами до й після правила дуги.
-- H: після `size-world` одна зміна за ~1 с без чорного кадру (#112).
-- I: кінотеатр (#149).
+## Checks in the headset
+- A: 1080p at 100% versus 1440p at 150% (#118).
+- B: smoothing at the edge of a flat 68° monitor (#119).
+- C: 3840x2160 at 200%, shrunk to 68°, versus A on coloured code (#120).
+- D: k 0.85 / 1.0 / 1.2 over an hour (#118).
+- E: moiré gauge in the centre, at 15° and 30° (#119).
+- F: radius 1.3 m over an hour (#121).
+- G: 90° bend with circles before and after the arc rule.
+- H: after `size-world`, one change per ~1 s without a black frame (#112).
+- I: cinema (#149).
 
-## Відкрито
-- Зміна розміру виходу на місці в KWin і Mutter (від неї залежить обсяг `pc-mode` і `size-world`). Відкрито, вирішить замір: #97, #103, #105.
-- Об'єктивні виміри: сторінка «Міра» (муар, число смуг 125·|1/p − 1| на 10°), `XR_META_recommended_layer_resolution` для quad і cylinder, знімок крізь лінзу (`scripts/clarity-bench/lens.py`), модель на ПК (`resample.py`). Відкрито, вирішить замір: #98, #99.
-- Перевірки A і D (1080p@100 проти 1440p@150, k* протягом години). Відкрито, вирішить замір: #118.
-- Перевірки B і E (згладжування на краю 68°, муар на 0, 15, 30°). Відкрито, вирішить замір: #119.
-- Перевірка C (4K@200 % проти 1080p на кольоровому коді). Відкрито, вирішить замір: #120.
-- Перевірка F (фокус лінз 1,3 м і відстань за замовчуванням). Відкрито, вирішить замір: #121.
-- Перевірка H (зміна режиму без чорного кадру за 0,2-0,5 с). Відкрито, вирішить замір: #112.
-- Колір: чи бере Android BT.601 для вузьких картинок (вертикальний 936x1664). Відкрито, вирішить замір: #74.
+## Open
+- Resizing an output in place in KWin and Mutter (the scope of `pc-mode` and `size-world` depends on it). Open, decided by measurement: #97, #103, #105.
+- Objective measurements: the "Gauge" page (moiré, the number of bands 125·|1/p − 1| per 10°), `XR_META_recommended_layer_resolution` for quad and cylinder, a capture through the lens (`scripts/clarity-bench/lens.py`), a model on the PC (`resample.py`). Open, decided by measurement: #98, #99.
+- Checks A and D (1080p@100 versus 1440p@150, k* over an hour). Open, decided by measurement: #118.
+- Checks B and E (smoothing at the 68° edge, moiré at 0, 15, 30°). Open, decided by measurement: #119.
+- Check C (4K@200% versus 1080p on coloured code). Open, decided by measurement: #120.
+- Check F (lens focus 1.3 m and the default distance). Open, decided by measurement: #121.
+- Check H (mode change without a black frame in 0.2-0.5 s). Open, decided by measurement: #112.
+- Colour: whether Android takes BT.601 for narrow pictures (vertical 936x1664). Open, decided by measurement: #74.

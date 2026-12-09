@@ -1,92 +1,92 @@
-# Профілі, сетапи, теми, мови, нотатки, телефон, інші шоломи, PCVR
+# Profiles, setups, themes, languages, notes, phone, other headsets, PCVR
 
-Стан: у 0.2.0 лише профілі як збережені розстановки й мови як файли `.ftl`; усе інше тут після 0.2.0. Для тем, сетапів і обміну профілями потрібна нотатка задуму.
+Status: in 0.2.0 only profiles as saved arrangements and languages as `.ftl` files; everything else here is after 0.2.0. Themes, setups and profile exchange need a design note.
 
-## Рішено
+## Decided
 
-### Що в 0.2.0, а що після
-| Тема | 0.2.0 | Після 0.2.0 |
+### What is in 0.2.0 and what comes after
+| Topic | 0.2.0 | After 0.2.0 |
 |---|---|---|
-| Профілі розстановки | у шоломі: список, «Зберегти як профіль», перейменування з ПК | обмін профілями, бібліотека на ПК |
-| Мови | одна тека `lang/<код>.ftl`, тексти ПК у `.ftl` | «Додати мову…» з ПК у шолом, можливо Weblate |
-| Скіни (руки, фон, кімната, звуки, оздоблення, палітра з файлу) | ні; кольори меню зведено в одне місце, якщо дешево | так |
-| Сетапи `.prostir`, бібліотека компонентів | ні | так |
-| Нотатки-стікери | ні | так; малювання в повітрі згодом |
-| Телефон як монітор | ні (кілька ПК на шолом як основа) | програма для Android |
-| Кімнати разом через інтернет | ні | відкладено без терміну |
-| Інші Android-шоломи | APK з GitHub Releases, «експериментально» | модулі виробників, магазини |
-| Steam Frame, шоломи до ПК, VR Box | ні | окремими кроками |
-| «Грати в VR», власний PCVR | ні | так; власний PCVR найпевніше 0.4+ |
+| Arrangement profiles | in the headset: a list, "Save as profile", renaming from the PC | profile exchange, a library on the PC |
+| Languages | one folder `lang/<code>.ftl`, PC texts in `.ftl` | "Add a language…" from the PC into the headset, possibly Weblate |
+| Skins (hands, background, room, sounds, decorations, a palette from a file) | no; menu colours are gathered in one place, if cheap | yes |
+| Setups `.prostir`, a component library | no | yes |
+| Sticky notes | no | yes; drawing in the air later |
+| Phone as a monitor | no (several PCs per headset as the basis) | an Android app |
+| Rooms together over the internet | no | postponed indefinitely |
+| Other Android headsets | APK from GitHub Releases, "experimental" | manufacturer modules, stores |
+| Steam Frame, headsets for PC, VR Box | no | in separate steps |
+| "Play in VR", own PCVR | no | yes; own PCVR most likely 0.4+ |
 
-### Профілі
-- Профіль це збережена розстановка: які монітори (розміри, масштаб, головний, які екрани ПК показано) і де вони стоять. Готових профілів нема; кінотеатр, фон, вигин і розкладки лишаються окремими налаштуваннями поверх профілю.
-- Список без фіксованих слотів (межа 20), «Новий профіль», видалення з підтвердженням, відгук «Збережено в «<назва>»», підсвітка активного. Перейменування з ПК командою `RenameProfile`; у шоломі разом із віртуальною клавіатурою.
-- Живуть у шоломі (`profiles.txt`); показані дисплеї ПК як `DisplayKey` (PcId + DisplayId). Кожен показаний дисплей ПК має своє місце. Дисплей іншого чи зниклого ПК не показується, але місце лишається; профіль на кілька пристроїв застосовує наявне й місць відсутніх не займає; склеєні ряди в межах одного ПК. На місці відсутнього ПК у просторі нічого не малюється (місце лишається порожнім); у меню профілю рядок «<ПК> не підключено» (#184).
-- Резервної копії профілів на ПК у 0.2.0 нема: профілями володіє шолом, `Profiles` і `Profile` не міняються; копію можна додати потім через `caps`.
-- Нечитаний файл шолома відкладається як `*.old` (одна копія); даних 0.1 не переносимо.
+### Profiles
+- A profile is a saved arrangement: which monitors (sizes, scale, main, which PC screens are shown) and where they stand. There are no ready-made profiles; cinema, background, curve and layouts stay separate settings on top of a profile.
+- A list without fixed slots (limit 20), "New profile", deletion with confirmation, the feedback "Saved to '<name>'", highlight of the active one. Renaming from the PC with the command `RenameProfile`; in the headset together with the virtual keyboard.
+- They live in the headset (`profiles.txt`); the shown PC displays as `DisplayKey` (PcId + DisplayId). Each shown PC display has its own place. A display of another or a vanished PC is not shown, but its place stays; a profile for several devices applies what is present and does not take the places of absent ones; joined rows within one PC. In place of an absent PC nothing is drawn in the space (the place stays empty); in the profile menu a line "<PC> not connected" (#184).
+- There is no backup of profiles on the PC in 0.2.0: the headset owns the profiles, `Profiles` and `Profile` do not change; a backup can be added later through `caps`.
+- An unreadable headset file is set aside as `*.old` (one copy); 0.1 data is not migrated.
 
-### Сетапи й бібліотека
-- Сетап одним архівом: zip з розширенням `.prostir`, усередині `manifest.toml` (вид, версія формату, компоненти) і теки компонентів: розстановка, тема рук, фон, кімната, вигляд меню. Окремий компонент це той самий архів з однією частиною.
-- Експорт: галочки, що класти; архів самодостатній. Імпорт: показ, що всередині, вибір, що застосувати; компоненти розпаковуються в бібліотеку окремими об'єктами (однакові за вмістом зберігаються раз), сетап у конфігу посилається на них.
-- Безпека: лише дані, без коду й плагінів; суворий формат з межами (розмір, кількість і розмір текстур і моделей, кількість моніторів); без `../` і символьних посилань, вміст за хешем; картинки й моделі через безпечні декодери на Rust з перекодуванням у свій формат; шейдери процедурних фонів не входять у поширювані профілі або обмежені набором параметрів; імпорт лише через ПК, розбір в окремому процесі без мережі й доступу до файлів людини; фазинг зіпсованими й зловмисними файлами.
-- Формат архіву окремий від `profiles.txt` і протоколу не чіпає.
-- Нотатка сетапів після 0.2.0 (#294). Напрям: профіль це лише розстановка; чужа розстановка на іншому ПК зіставляється за розміром моніторів; фото кімнати за замовчуванням не експортується. Опис для галереї (назва, автор, прев'ю, версія) і межа розміру архіву для пам'яті шолома вирішуються в нотатці.
+### Setups and library
+- A setup as one archive: a zip with the extension `.prostir`, inside `manifest.toml` (kind, format version, components) and component folders: arrangement, hands theme, background, room, menu look. A separate component is the same archive with one part.
+- Export: checkboxes for what to include; the archive is self-contained. Import: a view of what is inside, a choice of what to apply; components are unpacked into the library as separate objects (those identical in content are stored once), the setup in the config refers to them.
+- Security: data only, no code and no plugins; a strict format with limits (size, number and size of textures and models, number of monitors); no `../` and no symbolic links, content by hash; pictures and models through safe decoders in Rust with re-encoding into its own format; shaders of procedural backgrounds are not included in distributed profiles or are limited to a set of parameters; import only through the PC, parsing in a separate process without network and without access to the person's files; fuzzing with corrupted and malicious files.
+- The archive format is separate from `profiles.txt` and does not touch the protocol.
+- The setups note is after 0.2.0 (#294). Direction: a profile is only an arrangement; someone else's arrangement on another PC is matched by monitor sizes; the room photo is not exported by default. The description for the gallery (name, author, preview, version) and the archive size limit for the headset's memory are decided in the note.
 
-### Теми
-- Тема це тека чи zip: `theme.toml` + `hands.glb` + `background.jpg` чи `.frag`; окремо руки, фон чи кімната, вигляд меню. Додається перетягуванням у вікно налаштувань на ПК (воно передає в шолом шматками з найнижчим пріоритетом) або відкриттям файлу в шоломі. PR з темою в теку тем репозиторію з тестом коректності.
-- Руки: glTF 2.0 (`.glb`), скелет 26 суглобів OpenXR з тими самими назвами, шаблон `.blend`; без моделювання: колір, прозорість, лише кінчики пальців. Профілі вводу контролерів окремо, як дані.
-- Фон: панорама 360° (2:1, моно чи стерео верх-низ) шаром `XR_KHR_composition_layer_equirect2`, поворот `yaw`; 3D-кімната `.glb` зі світлом, запеченим у текстури (`KHR_materials_unlit`), на справжній підлозі; монітори лишаються шарами компоновника поверх сцени.
-- Жива кімната: просторові звуки в точках (поля як у `KHR_audio_emitter` або `[[sound]]` у `theme.toml`), випадкові одиночні звуки, варіанти (`[variant.night]`), місця (`[[seat]]`), світло кімнати йде за середнім кольором моніторів.
-- Звук фону (петля плюс випадкові одиночні) і звукові ефекти рук і контролерів у темі рук: короткі OGG чи WAV до ~1 с, межа частоти, своя гучність, пауза в кінотеатрі й коли звук ПК гучний; разом із вібрацією; руки без вібрації отримують звук як відгук.
-- Процедурний фон: шейдер GLSL ES, малює в текстуру панорами з низькою частотою, нерухомий не перемальовується.
-- Перевірка при завантаженні: зіпсований файл, glTF без скелета чи шейдер, що не компілюється, дають стандартну тему й пояснення. Бюджети (трикутники, текстури, шейдер) м'які: понад бюджет Prostir каже, що завелике і чим загрожує, і пропонує «Без обмежень» (одне налаштування для всіх бюджетів, належить шолому).
-- Вигляд меню в темі лише палітра (акцент, колір і прозорість фону, текст, можливо заокруглення); шрифти й розташування ні; тест контрастності відкидає нечитабельне; світла палітра для AR-окулярів.
-- Оздоблення: рамка меню nine-slice поза робочою зоною меню; рамки моніторів усі в одному фоновому шарі позаду моніторів (шарів обмежена кількість). Рамка лише по зовнішньому краю склеєної групи, щоб шви лишались точні; після 0.2.0 (#292). Меблі й кронштейни згодом.
-- Галерея тем на сайті проєкту.
+### Themes
+- A theme is a folder or a zip: `theme.toml` + `hands.glb` + `background.jpg` or `.frag`; hands, background or room, and menu look can be separate. It is added by dragging into the settings window on the PC (which passes it to the headset in chunks with the lowest priority) or by opening the file in the headset. A PR with a theme into the repository's themes folder with a correctness test.
+- Hands: glTF 2.0 (`.glb`), a skeleton of the 26 OpenXR joints with the same names, a `.blend` template; without modelling: colour, transparency, fingertips only. Controller input profiles separately, as data.
+- Background: a 360° panorama (2:1, mono or stereo top-bottom) as a `XR_KHR_composition_layer_equirect2` layer, a `yaw` turn; a 3D room `.glb` with light baked into textures (`KHR_materials_unlit`), on the real floor; the monitors stay compositor layers over the scene.
+- Live room: spatial sounds at points (fields as in `KHR_audio_emitter` or `[[sound]]` in `theme.toml`), random one-shot sounds, variants (`[variant.night]`), seats (`[[seat]]`), the room light follows the average colour of the monitors.
+- Background sound (a loop plus random one-shots) and sound effects of hands and controllers in the hands theme: short OGG or WAV up to ~1 s, a rate limit, own volume, paused in the cinema and when the PC sound is loud; together with vibration; hands without vibration get sound as feedback.
+- Procedural background: a GLSL ES shader, draws into the panorama texture at a low rate, a still one is not redrawn.
+- Check on loading: a corrupted file, a glTF without a skeleton or a shader that does not compile give the standard theme and an explanation. The budgets (triangles, textures, shader) are soft: over a budget Prostir says what is too big and what it risks, and offers "No limits" (one setting for all budgets, owned by the headset).
+- The menu look in a theme is only a palette (accent, background colour and transparency, text, possibly rounding); fonts and placement are not; a contrast test rejects the unreadable; a light palette for AR glasses.
+- Decorations: a nine-slice menu frame outside the menu's working area; the monitor frames are all in one background layer behind the monitors (the number of layers is limited). A frame only along the outer edge of a joined group, so that seams stay exact; after 0.2.0 (#292). Furniture and brackets later.
+- A theme gallery on the project site.
 
-### Мови як дані
-- Fluent (`.ftl`, крейт `fluent`): множина й рід. Одна тека `lang/<код>.ftl` для шолома, вікна й програми на ПК, ідентифікатори з префіксом програми (`headset-`, `window-`, `pc-`), тест, що файл має все потрібне кожній програмі.
-- Українська й англійська вбудовані; неперекладене показується англійською; свій файл мови в теці налаштувань Prostir на ПК; у шолом вручну в `Android/data/dev.prostir.client/files/lang/`; «Додати мову…» з ПК після 0.2.0 разом із темами. `prostir ctl lang check FILE.ftl`; переклади приймаються через PR і стають вбудованими.
-- Даними також будуть профілі контролерів, розкладки клавіатури, набори розмірів для «Додати монітор».
+### Languages as data
+- Fluent (`.ftl`, the `fluent` crate): plurals and gender. One folder `lang/<code>.ftl` for the headset, the window and the PC program, identifiers with the program's prefix (`headset-`, `window-`, `pc-`), a test that the file has everything each program needs.
+- Ukrainian and English are built in; what is untranslated is shown in English; a custom language file in the Prostir settings folder on the PC; into the headset by hand in `Android/data/dev.prostir.client/files/lang/`; "Add a language…" from the PC after 0.2.0 together with themes. `prostir ctl lang check FILE.ftl`; translations are accepted through PRs and become built in.
+- Controller profiles, keyboard layouts and size sets for "Add a monitor" will also be data.
 
-### Нотатки й малювання
-- Нотатки-стікери: панель як меню (tiny-skia, fontdue), на стіні, біля монітора чи на моніторі; текст з фізичної клавіатури, буфера обміну, віртуальної клавіатури; входять у сетап; багато нотаток в одному шарі.
-- Малювання в повітрі: лінії як 3D-сітка в шарі проєкції, кольори, товщина, гумка, «скасувати», у сетапі.
+### Notes and drawing
+- Sticky notes: a panel like the menu (tiny-skia, fontdue), on the wall, next to a monitor or on a monitor; text from a physical keyboard, the clipboard, the virtual keyboard; they go into the setup; many notes in one layer.
+- Drawing in the air: lines as a 3D mesh in the projection layer, colours, thickness, an eraser, "undo", in the setup.
 
-### Телефон як монітор
-- Android-телефон як ще одне джерело з роллю програми на ПК: той самий протокол, сполучення й розстановка; MediaProjection, MediaCodec, звук телефона, дотики й «Назад»/«Додому» через службу доступності.
-- Кілька джерел одночасно = кілька ПК на шолом. Протокол лише додається: нове значення `os`, «Назад» і «Додому» як клавіші, `Touch` уже є.
-- iPhone напряму ні; лише через «Дзеркалення iPhone» на Mac, коли буде macOS.
+### Phone as a monitor
+- An Android phone as one more source with the role of the PC program: the same protocol, pairing and arrangement; MediaProjection, MediaCodec, the phone's sound, touches and "Back"/"Home" through the accessibility service.
+- Several sources at once = several PCs per headset. The protocol is only added to: a new `os` value, "Back" and "Home" as keys, `Touch` already exists.
+- iPhone not directly; only through "iPhone Mirroring" on a Mac, when macOS is available.
 
-### Кімнати разом через інтернет (відкладено)
-- Публічних хабів не робимо. Якщо повернемось: кімнати за запрошенням, P2P з наскрізним шифруванням (код запрошення як SPAKE2), сервер лише для зустрічі, який можна запустити самому. Модель стану й сесії вже розрахована на кількох учасників; у сцені шолома не закладати «людина одна».
+### Rooms together over the internet (postponed)
+- Prostir does not make public hubs. If this is taken up again: rooms by invitation, P2P with end-to-end encryption (the invitation code as SPAKE2), a server only for meeting, which one can run oneself. The state and session model is already built for several participants; in the headset's scene do not build in "one person".
 
-### Шоломи інших виробників
-- Архітектура нейтральна до платформи: шолом це будь-який шолом на OpenXR, Quest лише перша реалізація; ядро вирішує лише за `Caps`, назви виробника лише в модулях `platform/`; ядро шолома збирається без Android.
-- Усі сім'ї, крім Apple Vision Pro, якомога нативніше: одна Android-оболонка з модулем на виробника (`pico`, `htc`, `android_xr`, як `meta`), таблиця профілів контролерів, своя збірка й перевірка покупки на магазин; загальний OpenXR як запас.
-- CI збирає APK для кожного шолома, що теоретично працює (Quest 2/3/3S/Pro, Pico 4+, Vive Focus 3 і XR Elite, Android XR), для перевірки спільнотою; сайт показує «перевірено / не перевірено». У 0.2.0 вони «експериментально», тестування через GitHub Releases і Discussions.
-- Порядок: кімната (passthrough) на всіх шоломах з камерами (`xrEnumerateEnvironmentBlendModes`, далі `XR_FB_passthrough`, далі `XR_HTC_passthrough`; на Pico не змішувати `ALPHA_BLEND` і `XR_FB_passthrough`), модулі за поширеністю (Pico, Android XR, Vive, Play For Dream), оболонка «OpenXR на ПК» і Steam Frame, магазини.
-- Android XR: APK з сайту (Galaxy XR ставить з браузера), маніфест Android XR одразу. AR-окуляри з Android XR: «режим окулярів» за ADDITIVE (світліші панелі, без фонів «Кімната»). Окуляри-екрани без власної системи не підтримуються.
-- Steam Frame: власна збірка під Linux ARM64 + OpenXR (не APK), та сама оболонка, що для шоломів до ПК; Flatpak через Flathub або архів з сайту, без Steam.
-- Шоломи до ПК (Index, Vive Pro, Bigscreen Beyond, Pimax, Reverb, PS VR2, Varjo): компонент програми на ПК, окремий процес `prostir-vr` (OpenXR-застосунок з ядром шолома), кадри від служби через спільну пам'ять відеокарти (DMA-BUF, спільні текстури D3D11), керування тим самим протоколом локально; окремий процес, бо рантайми VR падають. Перемикач «Шоломи, підключені до ПК» вимкнено за замовчуванням.
-- Quest на кабелі лишається з кодуванням (USB ~5 Гбіт/с проти ~20 Гбіт/с сирої картинки).
-- VR Box і Cardboard: лише одноразовий прототип на читабельність тексту, окремий застосунок на тому ж ядрі.
+### Headsets from other manufacturers
+- The architecture is neutral to the platform: a headset is any OpenXR headset, Quest is only the first implementation; the core decides only by `Caps`, manufacturer names only in the `platform/` modules; the headset core builds without Android.
+- All families except Apple Vision Pro, as native as possible: one Android shell with a module per manufacturer (`pico`, `htc`, `android_xr`, like `meta`), a table of controller profiles, an own build and purchase check per store; generic OpenXR as a fallback.
+- CI builds an APK for each headset that works in theory (Quest 2/3/3S/Pro, Pico 4+, Vive Focus 3 and XR Elite, Android XR), for checking by the community; the site shows "checked / not checked". In 0.2.0 they are "experimental", testing through GitHub Releases and Discussions.
+- Order: the room (passthrough) on all headsets with cameras (`xrEnumerateEnvironmentBlendModes`, then `XR_FB_passthrough`, then `XR_HTC_passthrough`; on Pico do not mix `ALPHA_BLEND` and `XR_FB_passthrough`), modules by prevalence (Pico, Android XR, Vive, Play For Dream), the "OpenXR on PC" shell and Steam Frame, stores.
+- Android XR: an APK from the site (Galaxy XR installs from the browser), the Android XR manifest right away. AR glasses with Android XR: a "glasses mode" via ADDITIVE (lighter panels, without "Room" backgrounds). Display glasses without a system of their own are not supported.
+- Steam Frame: an own build for Linux ARM64 + OpenXR (not an APK), the same shell as for headsets for PC; Flatpak through Flathub or an archive from the site, without Steam.
+- Headsets for PC (Index, Vive Pro, Bigscreen Beyond, Pimax, Reverb, PS VR2, Varjo): a component of the PC program, a separate process `prostir-vr` (an OpenXR app with the headset core), frames from the service through shared graphics card memory (DMA-BUF, D3D11 shared textures), control by the same protocol locally; a separate process, because VR runtimes crash. The switch "Headsets connected to the PC" is off by default.
+- Quest on a cable stays with encoding (USB ~5 Gbit/s against ~20 Gbit/s of raw picture).
+- VR Box and Cardboard: only a one-off prototype for text readability, a separate app on the same core.
 
 ### PCVR
-- «Грати в VR»: Prostir передає шолом готовій програмі (Linux: WiVRn чи ALVR, сам знаходить, налаштовує, запускає клієнт у шоломі; Windows: SteamVR Link, ALVR) і забирає назад; на час гри ПК звільняє кодувальник і монітори. Модуль `Handoff` з інтерфейсом на кожну програму; запуск іншого застосунку в шоломі через `platform/`. Протокол лише додається (новий запит, м'яка причина `Goodbye`).
-- Власний PCVR: Prostir як рантайм OpenXR на основі Monado (BSL-1.0), однією частиною з автоматичним переходом у VR, коли на ПК стартує VR-застосунок; найпевніше 0.4+, спершу дослідження й нотатка.
+- "Play in VR": Prostir hands the headset to a ready-made program (Linux: WiVRn or ALVR, it finds, configures it and starts the client in the headset by itself; Windows: SteamVR Link, ALVR) and takes it back; for the length of the game the PC frees the encoder and monitors. A `Handoff` module with an interface per program; starting another app in the headset through `platform/`. The protocol is only added to (a new request, a soft `Goodbye` reason).
+- Own PCVR: Prostir as an OpenXR runtime based on Monado (BSL-1.0), in one piece with an automatic switch to VR when a VR app starts on the PC; most likely 0.4+, research and a note first.
 
-### Хто чим володіє
-| Що | Де | Хто міняє |
+### Who owns what
+| What | Where | Who changes it |
 |---|---|---|
-| Профілі розстановки | шолом (`profiles.txt`) | меню шолома, команди ПК (`Profile`, `RenameProfile`) |
-| Геометрія під час роботи (магніт, без перетинів) | шолом | руки, редактор на ПК через запити |
-| Бібліотека тем і сетапів | ПК (кожен має свою) | вікно налаштувань, імпорт `.prostir` |
-| Робоча копія розстановки й теми | шолом | шолом (потрібно до підключення) |
-| «Без обмежень» (бюджети тем) | шолом (`Prefs.no_limits`) | меню, команда `NoLimits` |
-| Файли мов | репозиторій (`lang/`) і тека налаштувань людини | PR, людина |
+| Arrangement profiles | headset (`profiles.txt`) | headset menu, PC commands (`Profile`, `RenameProfile`) |
+| Geometry while running (magnet, no intersections) | headset | hands, the editor on the PC through requests |
+| Library of themes and setups | PC (each has its own) | settings window, `.prostir` import |
+| Working copy of the arrangement and theme | headset | headset (needed before connecting) |
+| "No limits" (theme budgets) | headset (`Prefs.no_limits`) | menu, command `NoLimits` |
+| Language files | repository (`lang/`) and the person's settings folder | PR, the person |
 
-## Відкрито
-- Steam Frame: рантайм OpenXR і його розширення, як ставити програми не зі Steam, декодер на Linux ARM, метод кімнати. Відкрито, потрібне залізо: #303.
-- Pico: чи працює Pico Lab, умови щодо GPL і CI (умови можна прочитати без пристрою). Відкрито, потрібне залізо: #298.
-- Кімната (passthrough) на всіх шоломах: на Quest 3 працює, на інших «експериментально», доки тестувальник не підтвердить. Відкрито, потрібне залізо: #298.
+## Open
+- Steam Frame: the OpenXR runtime and its extensions, how to install programs not from Steam, the decoder on Linux ARM, the room method. Open, needs hardware: #303.
+- Pico: whether Pico Lab works, the terms regarding GPL and CI (the terms can be read without a device). Open, needs hardware: #298.
+- The room (passthrough) on all headsets: works on Quest 3, "experimental" on the others until a tester confirms. Open, needs hardware: #298.

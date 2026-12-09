@@ -1,126 +1,126 @@
-# Розстановка моніторів і місця екранів ПК
+# Arrangement of monitors and places of PC screens
 
-Стан: ряди, стільниця ПК, «Вирівняти», магніт, точний перетин вигнутих, місце екранів ПК злиті в `dev/0.2.0`. У 0.2.0 ще йдуть пресети за кутом (`rows-by-angle`), поза й «частково закритий» (`eye-pose`), редактор розстановки у вікні ПК.
+Status: rows, the PC desktop, "Line up", magnet, exact intersection of curved monitors, and the places of PC screens are merged into `dev/0.2.0`. Still coming in 0.2.0: presets by angle (`rows-by-angle`), pose and "partly covered" (`eye-pose`), the arrangement editor in the PC window.
 
-Суміжне: розмір, роздільність, «Розмір тексту» в `space-and-clarity.md`; ручки, свій вигин, «Рука для миші» в `headset-controls.md`; дім, нахил, стільниця з клавіатури, «частково закритий», підказка висоти в `eye-and-pose.md`.
+Related: size, resolution, "Text size" in `space-and-clarity.md`; handles, own bend, "Mouse hand" in `headset-controls.md`; home, tilt, desk from the keyboard, "partly covered", height hint in `eye-and-pose.md`.
 
-## Рішено
+## Decided
 
-### Хто чим володіє
-| Стан | Де | Хто міняє |
+### Who owns what
+| State | Where | Who changes it |
 |---|---|---|
-| Місця моніторів, режим, вигин, слідування, кінотеатр, замок | шолом: `World`, `Settings`, `layout.txt` | руки, меню, пресети, запити ПК через ті самі функції |
-| Профілі розстановки | шолом: `profiles.txt` | шолом; зміна з ПК чи рукою знімає позначку «активний» |
-| Ряди (хто в якому ряду, зсуви як видно) | рахує шолом, копія на ПК у `screens.txt` | `Arrange` від шолома |
-| Стільниця ПК (прямокутники виходів) | ПК, чиста функція `desk::plan` з рядів | рахується щоразу, не зберігається |
-| Набір екранів і їхні номери | ПК: `screens.txt` (лічильник `DisplayId` не повторюється) | шолом, трей, вікно, `ctl` |
-| Роздільність і масштаб | ПК: `Display.mode` | `space-and-clarity.md` |
+| Monitor places, mode, bend, following, cinema, lock | headset: `World`, `Settings`, `layout.txt` | hands, menu, presets, PC requests through the same functions |
+| Arrangement profiles | headset: `profiles.txt` | headset; a change from the PC or by hand clears the "active" mark |
+| Rows (who is in which row, offsets as seen) | computed by the headset, a copy on the PC in `screens.txt` | `Arrange` from the headset |
+| PC desktop (rectangles of the outputs) | PC, the pure function `desk::plan` from the rows | computed each time, not stored |
+| The set of screens and their numbers | PC: `screens.txt` (the `DisplayId` counter never repeats) | headset, tray, window, `ctl` |
+| Resolution and scale | PC: `Display.mode` | `space-and-clarity.md` |
 
-Геометрія спільна: крейт `prostir-layout` (лише `glam` і `libm`), той самий код у шоломі й на ПК (`Room` у шоломі, `Boxes` на ПК, обидва реалізують `View`), тож ряди й стільниця не розходяться.
+The geometry is shared: the crate `prostir-layout` (only `glam` and `libm`), the same code in the headset and on the PC (`Room` in the headset, `Boxes` on the PC, both implement `View`), so the rows and the desktop do not diverge.
 
-### Загальні правила
-- Розстановку роблять руки. Автоматика лише на запит: пресет, перший запуск, «Скинути», «Вирівняти». Місця з `layout.txt` беруться як є після перезапуску, перепідключення, зняття шолома.
-- Новий монітор (`place_new`): інші не рухаються (P1), новий нічого не закриває як видно (P2). Місце: поруч у ряду, якщо вміщається за кутом, інакше ряд вище, третій ряд; інакше монітор не показується (`Spot.flags` біт 1), а в «Монітори» рядок «Не вмістився» з діями «Зменшити всі на 10 %» і «Розставити заново». Наявні монітори через новий не зменшуються й не міняють роздільності.
-- Прибраний монітор: решта стоїть, щілину прибирає «Вирівняти» на запит.
-- Усе, що вирішує про розмір і «закриває», рахується з домашнього ока (`center.0`) в кутах; радіус лише зручність очей. Рух голови, «Перед собою», «Слідом за головою», «Радіус» місць відносно ока не міняють.
-- «Скинути» (`ResetArrangement`): пресет перед людиною в поточній позі; кожен монітор у розмірі, де його режим показано при k*.
+### General rules
+- Hands do the arranging. Automation only on request: a preset, first launch, "Reset", "Line up". Places from `layout.txt` are taken as they are after a restart, a reconnect, taking the headset off.
+- New monitor (`place_new`): the others do not move (P1), the new one covers nothing as seen (P2). Place: beside in the row if it fits by angle, otherwise a row above, a third row; otherwise the monitor is not shown (`Spot.flags` bit 1), and in "Monitors" there is a line "Did not fit" with the actions "Shrink all by 10%" and "Arrange again". Existing monitors do not shrink or change resolution because of the new one.
+- A removed monitor: the rest stay, the gap is closed by "Line up" on request.
+- Everything that decides about size and "covers" is computed from the home eye (`center.0`) in angles; the radius is only eye comfort. Head movement, "In front of me", "Follow my head", "Radius" do not change places relative to the eye.
+- "Reset" (`ResetArrangement`): a preset in front of the person in the current pose; each monitor at the size at which its mode appears at k*.
 
-### Пресети
-- «Навколо мене» (дуга): ряд вміщається, якщо сума кутів моніторів із проміжками ≤ `ARC` 210°; інакше ряди, до `MAX_ROWS` 3. Головний ряд на рівні очей (верхи на лінії з головним, `EYE_DROP` 0,08), решта над ним у межах `VIEW_CONE` 40°; кожен вищий ряд піднятий, доки його не видно на нижньому (`clear_of`). Кожен монітор тримає свій кут; радіус лишається той, що є. Три «Великі» (3 × 68° = 204°) в одному ряду, четвертий вище. `largest_scale` прибирається.
-- «Стіна»: ті самі ряди; ряд на стіні в межах ±40° від прямо, ширше ділиться на ряди (косий погляд: p = p_прямо · √cos φ).
-- «Лежачи» окремо нема: `Preset 2` і `overhead` читаються як «Навколо мене» з нахилом дому (`eye-and-pose.md`).
-- Тести: типові три 2560 з будь-яким головним, вигином і ноутбуком; шість моніторів (474° на 1,1 м) не перекриваються.
+### Presets
+- "Around me" (arc): a row fits if the sum of the monitor angles with gaps is ≤ `ARC` 210°; otherwise rows, up to `MAX_ROWS` 3. The main row is at eye level (tops on a line with the main monitor, `EYE_DROP` 0.08), the rest above it within `VIEW_CONE` 40°; each higher row is raised until it no longer shows up over the row below (`clear_of`). Each monitor keeps its own angle; the radius stays what it is. Three "Large" (3 × 68° = 204°) in one row, the fourth above. `largest_scale` is removed.
+- "Wall": the same rows; a row on the wall within ±40° of straight ahead, wider is split into rows (oblique view: p = p_straight · √cos φ).
+- "Lying down" does not exist separately: `Preset 2` and `overhead` are read as "Around me" with home tilt (`eye-and-pose.md`).
+- Tests: the typical three 2560 with any main monitor, curve and laptop; six monitors (474° at 1.1 m) do not overlap.
 
-### Ряди (`rows::rows_of`)
-- Ряд це ланцюжок найближчих взаємних сусідів збоку: ліве ребро ділить із правим ребром сусіда щонайменше половину коротшого (`JOIN` 0,5); пара сусіди збоку, лише коли розійшлася вбік не менше, ніж по вертикалі (ноутбук під монітором не сусід).
-- Гістерезис: пара з рядів, востаннє надісланих на ПК, лишається парою, поки ділить чверть (`KEEP` 0,25); тремтіння руки ряду не міняє.
-- Інваріанти R1-R6: розбиття; не залежить від порядку й повороту всього; портрет поруч з альбомним у тому самому ряду (R4); ряди не зливаються через міст (R5).
+### Rows (`rows::rows_of`)
+- A row is a chain of nearest mutual neighbours at the side: the left edge shares with the neighbour's right edge at least half of the shorter one (`JOIN` 0.5); a pair are side neighbours only when they are apart sideways by no less than vertically (a laptop under a monitor is not a neighbour).
+- Hysteresis: a pair from the rows last sent to the PC stays a pair while it shares a quarter (`KEEP` 0.25); hand tremor does not change the rows.
+- Invariants R1-R6: partition; independent of order and of rotation of everything; a portrait beside a landscape monitor in the same row (R4); rows do not merge across a bridge (R5).
 
-### Стільниця ПК (`desk::plan`)
-- Тверді правила D1-D12: без перекриттів, мінімум x і y 0, ряди згори вниз, сусіди в ряду ділять щонайменше `min(200 px, коротше ребро)`, ряди блоками впритул, усе зв'язне дотиками, детерміновано, цілі пікселі, нерухома точка, стабільність.
-- Сходинка в ряду до `STEP` 10 % коротшого ребра прибирається, більша навмисна; між рядами допуск `NOISE` 3 %; навмисний зсув ніколи не дає дотику лише кутом (C2). На шві вирівнюється середина спільного відрізка (різна щільність пікселів не дає точності по всьому шву).
-- Ряди з навмисним зсувом на пласких моніторах не можуть бути неперервні на кожному шві (до ~400 px); вигнуті на однаковій відстані мали б рівну щільність. В інтерфейсі порад про це нема; один рядок на сторінці сайту про розкладки (`site.md`).
-- `Arrange` шлеться, лише коли нічого не тримають і ряди не мінялися 0,8 с (`ARRANGE_AFTER`).
-- План стільниці рахується в пікселях `Display.mode`, а не розміру потоку.
+### PC desktop (`desk::plan`)
+- Hard rules D1-D12: no overlaps, minimum x and y are 0, rows from top to bottom, neighbours in a row share at least `min(200 px, shorter edge)`, rows as blocks flush against each other, everything connected by contacts, deterministic, whole pixels, fixed point, stability.
+- A step in a row up to `STEP` 10% of the shorter edge is removed, a larger one is deliberate; between rows the tolerance is `NOISE` 3%; a deliberate offset never gives a contact at a corner only (C2). On a seam the middle of the shared segment is aligned (different pixel density does not give accuracy along the whole seam).
+- Rows with a deliberate offset on flat monitors cannot be continuous on every seam (up to ~400 px); curved ones at an equal distance would have equal density. The interface gives no hints about this; one line on the website page about layouts (`site.md`).
+- `Arrange` is sent only when nothing is held and the rows have not changed for 0.8 s (`ARRANGE_AFTER`).
+- The desktop plan is computed in `Display.mode` pixels, not in the stream size.
 
-### «Вирівняти» (`tidy::line_up`)
-- Прибирає лише кривизну (крен, нахил одного, проміжки, сходинки); кожен ряд лишається, де був (середнє азимутів, висота лінії верхів, середин чи низів); головний ряд не рухається вздовж осі; нахил і поворот усього ряду зберігаються. Правила L1-L10.
-- Приклеєні ряди закривають шви, як видно; межа заходження `OVERLAP_MAX` 12 % висоти.
-- Порядок малювання від дальнього до ближнього з гістерезисом `DRAW_HOLD` 5 см; монітор у руці останнім.
-- Ноутбук не вирівнюється; опускається, якщо його накрив вирівняний монітор.
-- Ряд, що замкнувся б навколо людини, розводиться.
+### "Line up" (`tidy::line_up`)
+- Removes only crookedness (roll, the tilt of a single monitor, gaps, steps); each row stays where it was (the mean of the azimuths, the height of the line of tops, middles or bottoms); the main row does not move along the axis; the tilt and turn of the whole row are kept. Rules L1-L10.
+- Glued rows cover seams, as seen; overlap limit `OVERLAP_MAX` 12% of the height.
+- Draw order from farthest to nearest with hysteresis `DRAW_HOLD` 5 cm; the monitor in the hand last.
+- A laptop is not lined up; it is lowered if a lined-up monitor covers it.
+- A row that would close around the person is spread apart.
 
-### Магніт і групи
-- Магніт-сітка: місця видно під час руху, м'яке прилипання, розмір під сусіда до 15 % (`stick::MATCH_SIZE`), групи з якорем, відлипає за 10 см. Магніт тримається з ока, зокрема від екранів ПК на стіні в площині стіни.
-- Із сіткою розмірів рівні висоти дають рівні роздільності, шов точний.
+### Magnet and groups
+- Magnet grid: the places are visible during the move, soft sticking, size matched to the neighbour by up to 15% (`stick::MATCH_SIZE`), groups with an anchor, unsticks at 10 cm. The magnet works from the eye, including from PC screens on the wall, in the plane of the wall.
+- With the size grid, equal heights give equal resolutions, the seam is exact.
 
-### «Тягнути» і замок
-- «Тягнути»: Один, Ряд (група з головним), Усі разом, Заблоковано. Ручки діють на той самий набір; у «Заблоковано» і кінотеатрі ручок нема.
-- «Ряд» несе всю групу екранів ПК, коли береться один із них.
-- «Усі разом»: накладання з ока від паралаксу лишається, у просторі перетину нема.
-- У «Ряд» і «Усі разом» кути масштабують набір навколо якоря; монітори «Авто» набору дістають нові розміри одним запитом.
-- `Lock` з ПК: ПК і далі може рухати заблоковані монітори.
+### "Drag" and the lock
+- "Drag": One, Row (a group with the main monitor), All together, Locked. The handles act on the same set; in "Locked" and cinema there are no handles.
+- "Row" carries the whole group of PC screens when one of them is taken.
+- "All together": the overlap from the eye caused by parallax stays; there is no intersection in space.
+- In "Row" and "All together" the corners scale the set around the anchor; the "Auto" monitors of the set get new sizes in one request.
+- `Lock` from the PC: the PC can still move locked monitors.
 
-### Межі
-- Монітор: 0,35-6 м від ока, ширина 0,2-8 м, низ не нижче підлоги плюс 5 см, вигин не замикає (`limit::within`).
-- Кут ширини: одна межа в `Feel` за формою, для всього, що робить рука: пласкі до 90°, вигнуті до 120° дуги; ті самі межі в ручок. Загальна межа 140° (`Feel.bound_angle_deg`) прибирається; `loosened_for` лишається для того, що поставила програма (#316).
-- Вигин: кут дуги до 120°, налаштовує людина.
+### Limits
+- Monitor: 0.35-6 m from the eye, width 0.2-8 m, the bottom no lower than the floor plus 5 cm, the bend does not close (`limit::within`).
+- Width angle: one limit in `Feel` by shape, for everything the hand does: flat monitors up to 90°, curved up to 120° of arc; the handles have the same limits. The general limit of 140° (`Feel.bound_angle_deg`) is removed; `loosened_for` stays for what the program placed (#316).
+- Bend: arc angle up to 120°, set by the person.
 
-### Ніколи не перетинаються
-- У кімнаті: одна точка входу `space::cut(&Face, &Face)`; з вигнутими точно (квадратні рівняння, синусоїди, многочлен 4-го степеня на відрізку), поверхні звужені на `CUT_SLACK` 0,5 мм, дотик (зокрема краями) не перетин; пари з різними радіусами враховано. Сходинка відсікань (кулі, коробки) тримає ціну пласкої пари. Вигнутих перетинів 0 з 4432; ціль 0 пар понад 1 мм.
-- З ока: «не закриває з домашнього ока» = `seen_depth` від `center.0`, запас `GAP` 0,01 рад. Видиме з ока для вигнутих рахується по хорді: шви рядів на «Сильному» посередині розходяться з ока до 61 мрад, так задумано.
-- Після зміни вигину (загального чи одного монітора) прохід `apart_as_curved`, як після зміни розміру; вигин, що ріже сусіда, спиняється на найбільшому, що не ріже. Вигин зберігає довжину дуги: картинка не розтягується, сусідів убік не штовхає, міняється лише глибина.
-- Пари, що вже на старті були одна в одній: дальня йде далі, ближня ближче.
+### Never intersect
+- In the room: one entry point `space::cut(&Face, &Face)`; exact with curved ones (quadratic equations, sinusoids, a 4th-degree polynomial on a segment), surfaces narrowed by `CUT_SLACK` 0.5 mm, a touch (including by edges) is not an intersection; pairs with different radii are accounted for. The rejection steps (spheres, boxes) keep the cost at that of a flat pair. Curved intersections: 0 of 4432; target 0 pairs over 1 mm.
+- From the eye: "does not cover from the home eye" = `seen_depth` from `center.0`, margin `GAP` 0.01 rad. What is visible from the eye for curved monitors is computed along the chord: the row seams on "Strong" diverge in the middle as seen from the eye by up to 61 mrad, by design.
+- After a bend change (global or of one monitor) the pass `apart_as_curved` runs, as after a size change; a bend that cuts into a neighbour stops at the largest one that does not. The bend keeps the arc length: the picture is not stretched, neighbours are not pushed sideways, only the depth changes.
+- Pairs that were already inside each other at the start: the farther one goes farther, the nearer one nearer.
 
-### Екрани ПК
-- Будь-який підключений фізичний екран можна показати в шоломі; кілька ставляться так, як стоять у налаштуваннях дисплеїв ПК (наприклад, HDMI над ноутбуком), один під головним монітором. На Hyprland за замовчуванням зовнішній першим, панель закритого ноутбука ніколи.
-- Рамка групи: одна геометрія з усіх показаних екранів в одному масштабі, незалежно від того, чиї потоки вже прийшли; екран, показаний після інших (і після перемикання профілю), стає на своє місце в рамці без зміни масштабу; своє збережене місце бере, лише коли з групи не розміщено нікого.
-- Розмір: роздільність і масштаб екрана ПК не чіпаються, вільний лише кут. За замовчуванням k = k*, але не ширше 50°. Рядок стану «Текст дрібний: збільшіть екран або масштаб на ПК», коли k < 0,85.
-- Екран, чий прямокутник стільниці не торкається інших екранів ПК (щілина понад його розмір), не входить у спільну рамку й стає окремо за своїм розміром (`size-world`).
-- Розведення з ока (`clear_group`): коли нічого не в руці, не йде зміна розміру, кінотеатр і перемикання, група як одне ціле повертається навколо ока вниз на найменший кут, за якого жоден монітор не накладається на жоден екран групи з ока (`E0` і 6 очей, зміщених на 10 см) і ніщо не перетинається в кімнаті. Крок 1° і бісекція, гістерезис `Keep`/`Place`, межа роботи `CLEAR_WORK` 40 000. Пари, що стикуються ребром, без запасу. Панелі вікон, меню, клавіатура не перешкоди. Групу, поставлену рукою, автоматика не рухає (`pc_base`, `pc_by_hand`). Події, що ставлять `pc_clear_due`: `eye-and-pose.md`.
-- Нижня межа: стільниця за висотою відстеженої клавіатури, якщо її видно; інакше середина групи не нижче 60° під очима, підлога за 1,5 м нижче очей; рахується від нахиленого дому. Нижче лише щоб вийти з наявного перетину в кімнаті: до меж руки (70° або підлога), найменшим поворотом, ніколи під підлогу; вгору лише коли вниз нема нічого.
-- Нема місця: групу вбік ряду не переносити; порядок униз, другий ряд, 0,9 і 0,8, «частково закритий» (`eye-and-pose.md`). Нижче k 0,6 не зменшувати.
-- Заміри на 200 випадкових столах: закрито з ока 35, медіана 14 %, зі зміщених очей 37; решта переважно столи, де моніторів більше, ніж видно навколо.
+### PC screens
+- Any connected physical screen can be shown in the headset; several are placed as they stand in the PC's display settings (for example, HDMI above the laptop), a single one under the main monitor. On Hyprland by default the external one first, the panel of a closed laptop never.
+- Group frame: one geometry from all the shown screens at one scale, regardless of whose streams have already arrived; a screen shown after the others (and after a profile switch) takes its place in the frame without changing the scale; it takes its own saved place only when none of the group is placed.
+- Size: the resolution and scale of a PC screen are not touched, only the angle is free. By default k = k*, but not wider than 50°. The status line "Text is small: enlarge the screen or the scale on the PC" when k < 0.85.
+- A screen whose desktop rectangle does not touch the other PC screens (a gap larger than its size) is not part of the common frame and is placed on its own, at its own size (`size-world`).
+- Clearing from the eye (`clear_group`): when nothing is in the hand and no resize, cinema or switch is in progress, the group as a whole turns around the eye downward by the smallest angle at which no monitor overlaps any screen of the group as seen from the eye (`E0` and 6 eyes offset by 10 cm) and nothing intersects in the room. A step of 1° and bisection, hysteresis `Keep`/`Place`, work limit `CLEAR_WORK` 40 000. Pairs that meet along an edge have no margin. Window panels, menus and the keyboard are not obstacles. A group placed by hand is not moved by the automation (`pc_base`, `pc_by_hand`). Events that set `pc_clear_due`: `eye-and-pose.md`.
+- Lower limit: the desk at the height of the tracked keyboard, if it is visible; otherwise the middle of the group no lower than 60° below the eyes, the floor 1.5 m below the eyes; computed from the tilted home. Lower only to get out of an existing intersection in the room: down to the hand's limits (70° or the floor), by the smallest turn, never under the floor; up only when down offers nothing.
+- No room: do not move the group sideways along the row; the order is down, second row, 0.9 and 0.8, "partly covered" (`eye-and-pose.md`). Do not shrink below k 0.6.
+- Measurements on 200 random desks: covered from the eye 35, median 14%, from the offset eyes 37; the rest are mostly desks where there are more monitors than can be seen around.
 
-### «Без обмежень»
-| Межа | Звичайно | «Без обмежень» |
+### "No limits"
+| Limit | Normal | "No limits" |
 |---|---|---|
-| Віртуальні монітори | 6 | 10 |
-| Екрани ПК, показані одночасно | 2 | 4 |
-| Відкріплені вікна | 3 | більше |
+| Virtual monitors | 6 | 10 |
+| PC screens shown at once | 2 | 4 |
+| Detached windows | 3 | more |
 
-- Екрани ПК теж слухаються перемикача; попередження про ривки й заряд. Загальну межу ставить шолом (`streams_max` з декодерів і шарів), ПК понад неї відмовляє; під перемикачем рядок «На цьому шоломі разом щонайбільше N екранів».
-- Можливість ПК `NO_LIMITS` має номер 23.
+- PC screens obey the switch too; a warning about stutter and battery. The overall limit is set by the headset (`streams_max` from the decoders and layers), the PC refuses beyond it; under the switch there is the line "This headset can show at most N screens in total".
+- The PC capability `NO_LIMITS` has number 23.
 
-### Файли
-- `layout.txt` (шолом, `format 2`): `center` (око й поворот дому), `tilt` (нахил дому, ±90°), `radius`, `cinema`, рядки місця дисплеїв (ширина = ширина картинки), `keyboard`, `bend`, `by-hand` і `allowed` (група екранів ПК, поставлена рукою; «частково закритий» після перезапуску).
-- `profiles.txt` (шолом, `format 2`, до 20 профілів): `name`, `monitors WxH@scale` з `*` для головного, `auto`, `shown PcId:DisplayId`, `place i …`, `shown-place`, `frame tilt radius`, `rows`, `bend`, `fit <номери>` (монітори з роздільністю за розміром; профіль без рядка: усі фіксовані).
-- Профіль зберігає місця разом з кадром (око й поворот), колом і рядами; ставиться в поточний дім людини; ряди профілю стають історією рядів. На ПК з можливістю 25 `SetDisplays` міняє розміри наявних моніторів на місці.
-- Правило файлів: нові рядки формату не міняють; невідомі рядки й кінці рядків зберігаються; старіший формат переноситься ланцюжком; новіший не читається й не чіпається; пошкоджений іде в `*.old` (`protocol.md`).
-- ПК, `screens.txt`: `row`, `screen <номер> <розмір>[@масштаб] [at <центр> <середина>] [primary]`, лічильник `next`, `physical`, слово `fit`; номер монітора тримається між запусками (на ньому стоять місця в шоломі).
+### Files
+- `layout.txt` (headset, `format 2`): `center` (the eye and turn of home), `tilt` (home tilt, ±90°), `radius`, `cinema`, display place lines (width = picture width), `keyboard`, `bend`, `by-hand` and `allowed` (the group of PC screens placed by hand; "partly covered" after a restart).
+- `profiles.txt` (headset, `format 2`, up to 20 profiles): `name`, `monitors WxH@scale` with `*` for the main one, `auto`, `shown PcId:DisplayId`, `place i …`, `shown-place`, `frame tilt radius`, `rows`, `bend`, `fit <numbers>` (monitors with resolution by size; a profile without the line: all fixed).
+- A profile stores the places together with the frame (eye and turn), the circle and the rows; it is placed into the person's current home; the profile's rows become the row history. On a PC with capability 25 `SetDisplays` resizes existing monitors in place.
+- File rule: new lines do not change the format; unknown lines and line endings are preserved; an older format is migrated through a chain; a newer one is neither read nor touched; a damaged one goes to `*.old` (`protocol.md`).
+- PC, `screens.txt`: `row`, `screen <number> <size>[@scale] [at <center> <middle>] [primary]`, the counter `next`, `physical`, the word `fit`; the monitor number persists between launches (the places in the headset rest on it).
 
-### «Авто» масштабу
-- Шолом вибирає масштаб, ПК тримає позначку; лише для фіксованих віртуальних моніторів Prostir, власні дисплеї людини ніколи. Масштаби 100/125/150/175/200 %, зміна на місці без перестворення виходу; перерахунок лише після відпускання, коли розстановка простояла 0,8 с, з гістерезисом, не частіше разу на 3 с на монітор, відхилене значення не просити; гість не шле.
-- Склеєний ряд має один відсоток на весь ряд; ручний масштаб поруч з «Авто» лишає шов.
-- Лінія з k* (0,85 / 1,0 / 1,2); для монітора «Роздільність: Авто» масштаб завжди 100 % (`space-and-clarity.md`).
+### Scale "Auto"
+- The headset chooses the scale, the PC keeps the mark; only for fixed virtual Prostir monitors, never for the person's own displays. Scales 100/125/150/175/200%, changed in place without re-creating the output; recomputed only after release, when the arrangement has stood for 0.8 s, with hysteresis, no more than once per 3 s per monitor, a rejected value is not requested again; a guest does not send.
+- A glued row has one percentage for the whole row; a manual scale next to "Auto" leaves a seam.
+- A line from k* (0.85 / 1.0 / 1.2); for a monitor with "Resolution: Auto" the scale is always 100% (`space-and-clarity.md`).
 
-### Редактор розстановки у вікні налаштувань ПК
-- Вигляд «розгорнутий циліндр»: кут вліво-вправо від «прямо» і вгору-вниз від рівня очей, однаково градусів на точку. Шолом головний: ПК лише показує й просить, шолом застосовує ті самі правила, що для руки (межі, магніт, без перетинів, групи), і каже, куди реально поставив. Власної сітки нема, лише шари компоновника.
-- `ctl` лишається обгорткою; старих команд для сумісності не тримаємо.
-- Запити розстановки (видів `Command`): `Recenter` 50, `Profile` 51, `RenameProfile` 52, `Cinema` 53, `Preset` 54, `LineUp` 55, `Follow` 56, `ResetArrangement` 57, `Lock` 58, `Place` 59, `Curve` 60, `Radius` 61, `Shape` 62 (після 0.2.0); частина шолома `Scene` 162; коди `BUSY` 401, `STALE` 402; можливість шолома «розстановка з ПК» 80.
-- Перший набір: рух по циліндру (стрілки 1°, з Shift 5°), відстань і розмір кожного монітора, відстань усієї розстановки (`Radius`: масштаб навколо ока, видно те саме), режими, загальний вигин (`Curve`: пласкі, легкий, сильний; без вигнутих шарів `UNSUPPORTED`), «Слідом за головою», «Кінотеатр», «Заблоковано», «Вирівняти», «Перед собою», «Скинути» з підтвердженням.
-- `Place { id, seen, at, distance, width }` іде тим самим шляхом, що рука (`limit`, `troubles`, `stick_with`, `carry_along`, `release`); `distance` без `width` лишає видимий кут, `width` лишає відстань. Прапорець «попередньо» для руху наживо дописується в кінець `Place`; сам рух наживо після 0.2.0 (кожен `Place` пише `layout.txt` і перебудовує стільницю).
-- Одночасні дії: рука в шоломі виграє (`BUSY`: монітор у руці, у групі, яку тримають, зміна розміру, кінотеатр); застарілий вигляд ловить `seen` (`STALE`); кілька `Place` того самого ПК поспіль `STALE` не дають; у вікні не більше одного `Place` у дорозі, повзунки шлють на відпусканні.
-- Загальне (режим, вигин, відстань, слідування, кінотеатр) міняє будь-який ПК із сесією. З одного ПК можна рухати й монітори інших ПК: `Scene` несе їх з ідентифікаторами й назвами ПК (`Scene.pcs`: номер і назва ПК; `others` до 128 місць, `prostir-proto/src/state.rs`), `Place` приймає монітор будь-якого ПК.
-- Пласке подання (стільниця ПК) при підключеному шоломі без перетягування, з підказкою. Без шолома: остання `Scene` лише з пам'яті служби, вигляд блідий, керування вимкнене.
-- При зміні розміру повзунком редактор показує майбутню роздільність тією самою міткою, що біля ручки в шоломі («1792 × 1008»), з тієї ж чистої функції `prostir-layout` (#136).
-- Розмір у дюймах діагоналі, відстань у метрах. У кінотеатрі `Place` дає `BUSY`, а вікно ще до запиту вимикає перетягування з причиною.
-- Вигин кожного монітора задають ручки в шоломі; редактор має лише загальний `Curve`. Нахил, поворот і крен кожного монітора з ПК після 0.2.0 (поле кута в кінець `Place` і `Scene`).
-- Вертикальний монітор справжній: ПК дає вертикальну роздільність (936x1664, як клас «Вертикальний»). Повернутий горизонтальний лише для фізичних екранів. Перемикач «Зробити вертикальним» у редакторі після 0.2.0 разом із креном (#270).
-- `Scene` несе `seq`, `ask` (номер команди, на яку відповідає), `mode`, `curve`, `flags` (слідування, кінотеатр, замок, рука тримає, вигнуті шари), `radius`, `tilt`, межі `near`, `far`, `width_min`, `width_max` (повзунки ПК беруть краї звідси), місця `Spot` (кути в сотих градуса, довжини в мм, `turn`, `lean`, `bend`). Координати в рамці розстановки, тож «Перед собою» і «Слідом за головою» її не міняють. Шлеться в `Open`, після кожної застиглої зміни, під час руху рукою не частіше 5 разів на секунду, на команду ПК завжди до `Reply`. `Spot.width` це хорда, картинка лежить на дузі без розтягування.
-- Монітор «Авто» міняє роздільність слідом за новим кутом після 0,8 с спокою, хоч би хто його змінив.
-- Нових файлів нема. Локальний API: `State.scene`, запити `place`, `curve`, `distance`; `ctl curve|distance|place`.
+### Arrangement editor in the PC settings window
+- View "unrolled cylinder": the angle left-right from "straight ahead" and up-down from eye level, the same number of degrees per point. The headset is the main one: the PC only shows and asks, the headset applies the same rules as for the hand (limits, magnet, no intersections, groups), and says where it actually placed it. There is no grid of its own, only the compositor layers.
+- `ctl` stays a wrapper; old commands are not kept for compatibility.
+- Arrangement requests (kinds of `Command`): `Recenter` 50, `Profile` 51, `RenameProfile` 52, `Cinema` 53, `Preset` 54, `LineUp` 55, `Follow` 56, `ResetArrangement` 57, `Lock` 58, `Place` 59, `Curve` 60, `Radius` 61, `Shape` 62 (after 0.2.0); the headset part `Scene` 162; codes `BUSY` 401, `STALE` 402; the headset capability "arrangement from the PC" 80.
+- First set: movement along the cylinder (arrows 1°, with Shift 5°), the distance and size of each monitor, the distance of the whole arrangement (`Radius`: scaling around the eye, the view stays the same), modes, the overall curve (`Curve`: flat, gentle, strong; without curved layers `UNSUPPORTED`), "Follow my head", "Cinema", "Locked", "Line up", "In front of me", "Reset" with confirmation.
+- `Place { id, seen, at, distance, width }` takes the same path as the hand (`limit`, `troubles`, `stick_with`, `carry_along`, `release`); `distance` without `width` keeps the visible angle, `width` keeps the distance. The "preliminary" flag for live movement is appended to the end of `Place`; the live movement itself comes after 0.2.0 (each `Place` writes `layout.txt` and rebuilds the desktop).
+- Simultaneous actions: the hand in the headset wins (`BUSY`: a monitor in the hand, in a group that is being held, a resize, cinema); a stale view is caught by `seen` (`STALE`); several `Place` requests in a row from the same PC do not cause `STALE`; the window has at most one `Place` in flight, the sliders send on release.
+- General settings (mode, curve, distance, following, cinema) can be changed by any PC with a session. From one PC the monitors of other PCs can be moved too: `Scene` carries them with PC identifiers and names (`Scene.pcs`: PC number and name; `others` up to 128 places, `prostir-proto/src/state.rs`), `Place` accepts a monitor of any PC.
+- A flat view (the PC desktop) when a headset is connected, without dragging, with a hint. Without a headset: the last `Scene` only from the service's memory, the view is pale, control is disabled.
+- When resizing with a slider, the editor shows the upcoming resolution with the same label as near the handle in the headset ("1792 × 1008"), from the same pure function of `prostir-layout` (#136).
+- Size in inches of the diagonal, distance in metres. In cinema `Place` gives `BUSY`, and the window turns off dragging, with a reason, even before the request.
+- The bend of each monitor is set by the handles in the headset; the editor has only the general `Curve`. Tilt, turn and roll of each monitor from the PC come after 0.2.0 (an angle field at the end of `Place` and `Scene`).
+- A vertical monitor is real: the PC provides a vertical resolution (936x1664, like the "Vertical" class). A rotated horizontal one only for physical screens. The "Make vertical" switch in the editor comes after 0.2.0 together with roll (#270).
+- `Scene` carries `seq`, `ask` (the number of the command it answers), `mode`, `curve`, `flags` (following, cinema, lock, hand holding, curved layers), `radius`, `tilt`, the limits `near`, `far`, `width_min`, `width_max` (the PC sliders take their ends from here), the places `Spot` (angles in hundredths of a degree, lengths in mm, `turn`, `lean`, `bend`). Coordinates are in the arrangement frame, so "In front of me" and "Follow my head" do not change them. It is sent in `Open`, after every settled change, during a hand move no more than 5 times per second, and on a PC command always before `Reply`. `Spot.width` is the chord, the picture lies on the arc without stretching.
+- An "Auto" monitor changes its resolution to follow the new angle after 0.8 s of rest, whoever changed it.
+- There are no new files. Local API: `State.scene`, the requests `place`, `curve`, `distance`; `ctl curve|distance|place`.
 
-## Відкрито
-- Чи вкладається перевірка перетину вигнутої пари в 8 мс кадру на вільній машині (якщо ні, рахувати поза кадром у `settle`). Відкрито, вирішить замір: #122.
-- `LOCAL_FLOOR` (`xr::ReferenceSpaceType::LOCAL_FLOOR` з `XR_EXT_local_floor`, запас `STAGE`): чи є розширення на Quest. Відкрито, вирішить замір: #352.
+## Open
+- Whether the intersection check of a curved pair fits into the 8 ms frame on an idle machine (if not, compute it outside the frame in `settle`). Open, decided by measurement: #122.
+- `LOCAL_FLOOR` (`xr::ReferenceSpaceType::LOCAL_FLOOR` from `XR_EXT_local_floor`, fallback `STAGE`): whether the extension exists on Quest. Open, decided by measurement: #352.

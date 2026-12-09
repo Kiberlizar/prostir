@@ -1,56 +1,56 @@
-# Протокол 2: правила, номери, що додається до заморожування
+# Protocol 2: rules, numbers, what is added before the freeze
 
-Стан: протокол 2 ще не випущено; збірки розробки несуть ревізію `PROTO_REVISION`, і кожна зміна байтів піднімає її на 1. Протокол заморожується перед першим випуском. Усе, що міняє наявні повідомлення, робиться до заморожування; після випуску нове лише через можливості (`caps`), а несумісна зміна це нова `PROTOCOL_VERSION` з відмовою старим і зрозумілим повідомленням, що оновити. Опис дроту: `PROTOCOL.md` у корені.
+Status: protocol 2 is not released yet; development builds carry the revision `PROTO_REVISION`, and every change of bytes raises it by 1. The protocol is frozen before the first release. Everything that changes existing messages is done before the freeze; after the release, new things come only through capabilities (`caps`), and an incompatible change is a new `PROTOCOL_VERSION` with a refusal to old ones and a clear message about what to update. Wire description: `PROTOCOL.md` in the root.
 
-## Рішено
+## Decided
 
-### Загальні правила дроту
-- С1 хвіст невідомих полів: байти після останнього відомого поля читач пропускає (крім повідомлень, що закінчуються `str*` чи `bytes*`; заморожені `Hello`, `Welcome`, `Incompatible`, `Error` і медійні `Frame`, `Audio`, `Up`, `CursorShape` хвоста не мають). Невідомий вид `Request` чи `Command`: відповідь `UNSUPPORTED`.
-- С2 `Frame.flags:u8` замість `keyframe` (біт 0 ключовий, 1..7 пропускаються; байти наявних кадрів не міняються).
-- С3 `Audio (seq:u32, at:u64, pcm)` і `Up (up, seq:u32, at:u64, data)`: `seq` лічить і викинуті шматки, `at` номер першого відліку (48 кГц) і росте в тиші; `Audio.pcm` 4..19200 Б кратне 4, `Up.data` 2..19200 кратне 2. Для адаптивного буфера й датаграмного звуку.
-- С4 і С6 межі: повідомлення шолома в сесії 1 МіБ (разом 4 МіБ; до сесії 64 КіБ), мова 35, профілів на дроті 255 (шолом тримає 20), шлях 4096; С5 частина до 64 КіБ, великі дані окремими повідомленнями.
-- С7 релізна збірка відхиляє `Hello` з ревізією `+pN` («оновіть»), тест в обидва боки; бети мусять мати ревізію.
-- С8 невикористані камера й пози (`UpKind::Camera/Poses`, `UpFormat::Video/Poses`, право `CAMERA`) прибираються з коду, номери резервуються (ПК 63, 64; шолом 62, 63; право 131072; `UpKind` 1, 2). Нових повідомлень без готової функції не додавати.
-- С9 тест «кожне значення enum → можливість → відкат»; С10 `HostCaps` може мінятися в сесії, `HeadsetCaps` ні; С12 теги 100 і 255 зарезервовані під розширення `u16`; С13 набір Noise заморожений разом із `Hello` (гібридний ML-KEM-768, `transport-and-crypto.md`); С14 відставлені й зарезервовані номери ніколи не перевикористовуються після випуску; С15 права `UNLISTED` перелічено явно.
-- `DisplayState::Paused { error }`: екран блокування Windows, UAC, блокування на GNOME; помилки `LOCKED`, `SECURE_DESKTOP`; повертається в `Running` без нового `StreamStart`.
-- Профілі належать шолому. У 0.2.0 ПК резервної копії своєї частини не тримає, тож `Profiles` і `Profile` не міняються; копію можна додати потім через `caps`.
+### General wire rules
+- C1 tail of unknown fields: the reader skips bytes after the last known field (except messages ending in `str*` or `bytes*`; the frozen `Hello`, `Welcome`, `Incompatible`, `Error` and the media `Frame`, `Audio`, `Up`, `CursorShape` have no tail). An unknown kind of `Request` or `Command`: reply `UNSUPPORTED`.
+- C2 `Frame.flags:u8` instead of `keyframe` (bit 0 is keyframe, bits 1..7 are skipped; the bytes of existing frames do not change).
+- C3 `Audio (seq:u32, at:u64, pcm)` and `Up (up, seq:u32, at:u64, data)`: `seq` counts dropped chunks too, `at` is the number of the first sample (48 kHz) and grows in silence; `Audio.pcm` 4..19200 B, a multiple of 4, `Up.data` 2..19200, a multiple of 2. For the adaptive buffer and datagram sound.
+- C4 and C6 limits: a headset message in a session 1 MiB (4 MiB total; before a session 64 KiB), language 35, profiles on the wire 255 (the headset keeps 20), path 4096; C5 a part up to 64 KiB, big data in separate messages.
+- C7 a release build rejects `Hello` with revision `+pN` ("update"), a test in both directions; betas must have a revision.
+- C8 the unused camera and poses (`UpKind::Camera/Poses`, `UpFormat::Video/Poses`, permission `CAMERA`) are removed from the code, numbers are reserved (PC 63, 64; headset 62, 63; permission 131072; `UpKind` 1, 2). Do not add new messages without a ready function.
+- C9 test "every enum value → capability → fallback"; C10 `HostCaps` may change in a session, `HeadsetCaps` may not; C12 tags 100 and 255 are reserved for a `u16` extension; C13 the Noise suite is frozen together with `Hello` (hybrid ML-KEM-768, `transport-and-crypto.md`); C14 retired and reserved numbers are never reused after the release; C15 the `UNLISTED` permissions are listed explicitly.
+- `DisplayState::Paused { error }`: Windows lock screen, UAC, lock on GNOME; errors `LOCKED`, `SECURE_DESKTOP`; returns to `Running` without a new `StreamStart`.
+- Profiles belong to the headset. In 0.2.0 the PC keeps no backup of its part, so `Profiles` and `Profile` do not change; a copy can be added later through `caps`.
 
-### Блоки номерів
-Чотири заморожені повідомлення незмінні: `Welcome` 1, `Error` 6, `Incompatible` 17 (ПК), `Hello` 101 (шолом). Тег шолома = тег ПК тієї ж області + 100.
+### Number blocks
+Four frozen messages are unchanged: `Welcome` 1, `Error` 6, `Incompatible` 17 (PC), `Hello` 101 (headset). The headset tag = the PC tag of the same area + 100.
 
-| Область | Теги ПК | Теги шолома | Запити й команди | Коди помилок | Можливості |
+| Area | PC tags | Headset tags | Requests and commands | Error codes | Capabilities |
 |---|---|---|---|---|---|
-| Сесія й рукостискання | 1..19 | 101..119 | | 0..99 | 1..19 |
-| Дисплеї й відео | 20..39 | 120..139 | 1..19 | 100..199 | 20..39 |
-| Введення й вказівник | 40..49 | 140..149 | 20..39 | 200..299 | 40..59 |
-| Звук і мікрофон | 50..59 | 150..159 | 40..49 | 300..399 | 60..79 |
-| Розстановка й редактор | 60..69 | 160..169 | 50..79 | 400..499 | 80..99 |
-| Вікна й стільниця | 70..79 | 170..179 | 80..99 | 500..599 | 100..119 |
-| Кілька ПК і буфер | 80..94 | 180..194 | 100..129 | 600..699 | 120..139 |
-| Діагностика | 95..99 | 195..199 | 130..149 | 700..799 | 140..159 |
+| Session and handshake | 1..19 | 101..119 | | 0..99 | 1..19 |
+| Displays and video | 20..39 | 120..139 | 1..19 | 100..199 | 20..39 |
+| Input and pointer | 40..49 | 140..149 | 20..39 | 200..299 | 40..59 |
+| Sound and microphone | 50..59 | 150..159 | 40..49 | 300..399 | 60..79 |
+| Arrangement and editor | 60..69 | 160..169 | 50..79 | 400..499 | 80..99 |
+| Windows and desktop | 70..79 | 170..179 | 80..99 | 500..599 | 100..119 |
+| Several PCs and clipboard | 80..94 | 180..194 | 100..129 | 600..699 | 120..139 |
+| Diagnostics | 95..99 | 195..199 | 130..149 | 700..799 | 140..159 |
 
-- Права (`perms`): байт на область (загальні 0..7, введення 8..15, звук 16..23, кілька ПК 24..31; `CLIPBOARD` = 16777216). Слова прав у `settings.txt` і локальному API не міняються.
-- Приклади: `Snapshot` 2, `Command` 8, `Displays` 20, `StreamStart` 24, `Frame` 25, `Audio` 50, `Notice` 70; шолом `Open` 102, `Gaze` 140, `Arrange` 160, `Profiles` 161, `Scene` 162; запити `SetScale` 6, `AutoScale` 7, `Screenshot` 10; команди `Recenter` 50, `Place` 59, `Curve` 60, `Radius` 61, `Shape` 62; коди `BUSY` 401, `STALE` 402.
+- Permissions (`perms`): a byte per area (general 0..7, input 8..15, sound 16..23, several PCs 24..31; `CLIPBOARD` = 16777216). The permission words in `settings.txt` and the local API do not change.
+- Examples: `Snapshot` 2, `Command` 8, `Displays` 20, `StreamStart` 24, `Frame` 25, `Audio` 50, `Notice` 70; headset `Open` 102, `Gaze` 140, `Arrange` 160, `Profiles` 161, `Scene` 162; requests `SetScale` 6, `AutoScale` 7, `Screenshot` 10; commands `Recenter` 50, `Place` 59, `Curve` 60, `Radius` 61, `Shape` 62; codes `BUSY` 401, `STALE` 402.
 
-### Що додається до заморожування
-Усе адитивне, крім позначеного «міняє наявне».
-- Редактор розстановки (міняє наявне): `Preset`, `LineUp`, `Recenter`, `Follow`, `Cinema` лишаються видами `Command` з новими номерами; нова частина шолома `Scene`; `Place`, `Curve`, `Radius`, `Shape`; `BUSY`, `STALE` і `seen`; монітори інших ПК у `Scene`; прапорець «попередньо» в хвості `Place`. Кінотеатр відмовляє `Place`. Деталі: `layout-and-placement.md`.
-- Кілька ПК, спільна миша, буфер: ПК `InputOut` 80, `InputEvents` 81, `InputStop` 82, `InputBack` 83, `ClipOffer` 84, `ClipData` 85, `ClipWant` 86, `ClipNone` 87; шолом `Share` 180, `Borders` 181, `InputIn` 182, `InputEvents` 183, `InputEnd` 184, `InputReturn` 185, `ClipOffer` 186, `ClipAsk` 187, `ClipPiece` 188, `ClipNone` 189; можливості ПК 120..123, шолома 120, 121. `Share { streams_max }` ділить декодери між ПК. Деталі: `multi-pc.md`.
-- Керування медіа: можливість «медіа», частина «зараз грає», обкладинка окремим повідомленням (тіло частини ≤ 65535 Б), запити грати, далі, назад, перемотка; право `INPUT`.
-- Сірі перемикачі з причиною й діагностика (бітрейт, затримка, втрачені кадри в обидва боки); `Feature` «віртуальні монітори є» (Windows без драйвера).
-- Датаграми: ПК `Datagrams` 18, шолом `DatagramsReady` 118, `DatagramsOff` 119; можливості ПК 2 і шолома 2; окремий формат UDP зі своїм байтом версії (`transport-and-crypto.md`). Заморожування не блокує.
-- Розмір монітора на місці (міняє наявне): можливість ПК 25 «міняє розмір на місці»; запит 11 `SetMode { id, mode }` (`Done`; `BAD_SIZE`, `UNKNOWN_DISPLAY`, `BAD_ARGUMENT` для екрана ПК чи панелі); запит 7 `AutoScale` стає `AutoMode { changes: list<Change>(≤32) }`, `Change { id, mode }`; частина 23 `ScaleAuto` отримує в кінець `fit: list<DisplayId>(≤32)`, запит 8 `SetScaleAuto` в кінець `fit: opt<bool>`; `SetDisplays` на ПК з 25 міняє розміри на місці. Правило в `PROTOCOL.md`: `StreamStart.w/h` можуть бути меншими за `Display.mode`, `u`, `v` і `Gaze` це частки картинки, `Arrange` рахується в пікселях `Display.mode`, не потоку (шолом зараз бере розмір потоку для плану стільниці: виправити до заморожування). Тексти `ResetArrangement` («кожен у розмірі, де його режим показано при k*»), `Scene.curve`, `Spot.width` (хорда, картинка лежить на дузі). Деталі: `space-and-clarity.md`.
-- Кінотеатр: частина шолома 123 `Cinema { display: opt<DisplayId>, glow: bool }`; повідомлення ПК 27 `Glow { id, generation, pts_us, cols, rows, rgb }` (сітка до 64 клітинок, зараз 8x4, sRGB) у смузі потоку; можливість ПК 26 «каже кольори картинки, профіль фільму», шолома 22 «каже `Cinema`, бере `Glow`». ПК без 26 частину пропускає, шолом без 22 її не шле. Деталі: `cinema.md`.
-- Пози, камера, вебкамерний вид, передача файлів і тем до заморожування не додаються нічим, крім уже зарезервованих номерів (С8: ПК 63, 64; шолом 62, 63; `UpKind` 1, 2; право 131072); усе це потім адитивно через `caps` (#236).
-- Час у `Ping` додається разом із функцією: `Ping` має хвіст, тож поле дописується в кінець за С1.
-- Після 0.2.0 через `caps`: кілька шоломів на один ПК (`Access.role`, головний, `VolumeAsk` лише головному), скіни й передача файлів, обмін профілями (`.prostir`, окремий формат архіву), вікно на фізичний монітор іншого ПК, Handoff, «Грати в VR» (нова причина `Goodbye`), PCVR, телефон як монітор, аудіокодек Opus, intra refresh, AV1, HDR, час у `Ping`, крен монітора (поле кута в кінець `Place` і `Scene`), вертикальний вигин (поле в кінець `Spot`, `Curve`, друге число в `bend`), пози й камера вгору (`webcams.md`).
+### What is added before the freeze
+Everything is additive, except what is marked "changes existing".
+- Arrangement editor (changes existing): `Preset`, `LineUp`, `Recenter`, `Follow`, `Cinema` stay as kinds of `Command` with new numbers; a new headset part `Scene`; `Place`, `Curve`, `Radius`, `Shape`; `BUSY`, `STALE` and `seen`; monitors of other PCs in `Scene`; a "preliminary" flag in the tail of `Place`. The cinema refuses `Place`. Details: `layout-and-placement.md`.
+- Several PCs, shared mouse, clipboard: PC `InputOut` 80, `InputEvents` 81, `InputStop` 82, `InputBack` 83, `ClipOffer` 84, `ClipData` 85, `ClipWant` 86, `ClipNone` 87; headset `Share` 180, `Borders` 181, `InputIn` 182, `InputEvents` 183, `InputEnd` 184, `InputReturn` 185, `ClipOffer` 186, `ClipAsk` 187, `ClipPiece` 188, `ClipNone` 189; PC capabilities 120..123, headset 120, 121. `Share { streams_max }` splits decoders between PCs. Details: `multi-pc.md`.
+- Media control: capability "media", part "now playing", cover as a separate message (part body ≤ 65535 B), requests play, next, previous, seek; permission `INPUT`.
+- Greyed-out switches with a reason, and diagnostics (bitrate, latency, lost frames in both directions); `Feature` "virtual monitors are present" (Windows without the driver).
+- Datagrams: PC `Datagrams` 18, headset `DatagramsReady` 118, `DatagramsOff` 119; PC capability 2 and headset capability 2; a separate UDP format with its own version byte (`transport-and-crypto.md`). It does not block the freeze.
+- Monitor size in place (changes existing): PC capability 25 "changes size in place"; request 11 `SetMode { id, mode }` (`Done`; `BAD_SIZE`, `UNKNOWN_DISPLAY`, `BAD_ARGUMENT` for a PC screen or a panel); request 7 `AutoScale` becomes `AutoMode { changes: list<Change>(≤32) }`, `Change { id, mode }`; part 23 `ScaleAuto` gets `fit: list<DisplayId>(≤32)` at the end, request 8 `SetScaleAuto` gets `fit: opt<bool>` at the end; `SetDisplays` on a PC with 25 changes sizes in place. A rule in `PROTOCOL.md`: `StreamStart.w/h` may be smaller than `Display.mode`, `u`, `v` and `Gaze` are fractions of the picture, `Arrange` is counted in pixels of `Display.mode`, not of the stream (the headset currently takes the stream size for the desktop plan: fix before the freeze). Wording of `ResetArrangement` ("each at the size where its mode is shown at k*"), `Scene.curve`, `Spot.width` (chord, the picture lies on an arc). Details: `space-and-clarity.md`.
+- Cinema: headset part 123 `Cinema { display: opt<DisplayId>, glow: bool }`; PC message 27 `Glow { id, generation, pts_us, cols, rows, rgb }` (a grid of up to 64 cells, now 8x4, sRGB) in the stream lane; PC capability 26 "reports the picture colours, film profile", headset capability 22 "reports `Cinema`, takes `Glow`". A PC without 26 skips the part, a headset without 22 does not send it. Details: `cinema.md`.
+- Poses, camera, webcam view, file and theme transfer are not added before the freeze by anything except the already reserved numbers (C8: PC 63, 64; headset 62, 63; `UpKind` 1, 2; permission 131072); all this comes later additively through `caps` (#236).
+- Time in `Ping` is added together with the function: `Ping` has a tail, so the field is appended at the end by C1.
+- After 0.2.0 through `caps`: several headsets per PC (`Access.role`, main, `VolumeAsk` only to the main one), skins and file transfer, profile exchange (`.prostir`, a separate archive format), a window onto another PC's physical monitor, Handoff, "Play in VR" (a new `Goodbye` reason), PCVR, a phone as a monitor, the Opus audio codec, intra refresh, AV1, HDR, time in `Ping`, monitor roll (an angle field at the end of `Place` and `Scene`), vertical bend (a field at the end of `Spot`, `Curve`, a second number in `bend`), poses and camera upward (`webcams.md`).
 
-### Файли шолома
-- `format N` лише в `layout.txt`, `profiles.txt`, `keyboard.txt` (у кожного свої `now` і `oldest`); `settings.txt` без формату.
-- Нові рядки формату не міняють; старий читач пропускає й зберігає невідомі рядки та кінці рядків у тому ж місці (секції профілю, кінець файла); формат росте лише тоді, коли наявний рядок міняє зміст так, що старий прочитає хибно.
-- Старіший формат переписується ланцюжком `k → k+1 → NOW`; новіший файл не читається й не чіпається (журнал, одне повідомлення при спробі збереження); пошкоджений файл чи файл 0.1 → `*.old`. Читач терпить посилання на зниклі дисплеї.
-- Зразки `tests/samples/0.2.0/*` дістають нові рядки до заморожування й заморожуються з релізом. Нові рядки цього циклу: `bend`, `mouse-hand`, `text-size`, `cinema-seat`, `cinema-room`, `cinema-glow`, `fit`.
-- ПК: `screens.txt`, слово `fit` у рядку `screen`.
+### Headset files
+- `format N` only in `layout.txt`, `profiles.txt`, `keyboard.txt` (each has its own `now` and `oldest`); `settings.txt` has no format.
+- New lines do not change the format; an old reader skips and keeps unknown lines and line ends in the same place (profile sections, end of file); the format grows only when an existing line changes meaning so that an old reader would read it wrongly.
+- An older format is rewritten by a chain `k → k+1 → NOW`; a newer file is not read and not touched (log, one message on an attempt to save); a damaged file or a 0.1 file → `*.old`. The reader tolerates references to vanished displays.
+- Samples `tests/samples/0.2.0/*` get new lines before the freeze and are frozen with the release. New lines of this cycle: `bend`, `mouse-hand`, `text-size`, `cinema-seat`, `cinema-room`, `cinema-glow`, `fit`.
+- PC: `screens.txt`, the word `fit` in the `screen` line.
 
-## Відкрито
-- Датаграми в 0.2.0 чи 0.3.0 (`transport-and-crypto.md`). Відкрито, вирішить замір: #96.
+## Open
+- Datagrams in 0.2.0 or 0.3.0 (`transport-and-crypto.md`). Open, decided by measurement: #96.
