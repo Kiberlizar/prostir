@@ -26,7 +26,7 @@ use std::time::Duration;
 
 use log::{info, warn};
 
-use super::system::{config_home, run};
+use super::system::{DataDirs, config_home, run};
 use crate::i18n::t;
 
 /// The socket unit.
@@ -318,22 +318,10 @@ impl Places {
 fn unit_dirs() -> Vec<PathBuf> {
     let mut dirs = Vec::new();
     dirs.extend(config_home().map(|c| c.join("systemd/user")));
-    let data_home = std::env::var_os("XDG_DATA_HOME")
-        .filter(|d| !d.is_empty())
-        .map(PathBuf::from)
-        .or_else(|| std::env::var_os("HOME").map(|h| PathBuf::from(h).join(".local/share")));
-    dirs.extend(data_home.map(|d| d.join("systemd/user")));
+    let data = DataDirs::here();
+    dirs.extend(data.own.map(|d| d.join("systemd/user")));
     dirs.push("/etc/systemd/user".into());
-    let data_dirs = std::env::var("XDG_DATA_DIRS")
-        .ok()
-        .filter(|d| !d.is_empty())
-        .unwrap_or_else(|| "/usr/local/share:/usr/share".into());
-    dirs.extend(
-        data_dirs
-            .split(':')
-            .filter(|d| !d.is_empty())
-            .map(|d| Path::new(d).join("systemd/user")),
-    );
+    dirs.extend(data.system.iter().map(|d| d.join("systemd/user")));
     dirs.extend(
         ["/usr/local/lib/systemd/user", "/usr/lib/systemd/user"]
             .iter()
