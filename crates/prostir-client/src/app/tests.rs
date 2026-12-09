@@ -3361,7 +3361,7 @@ fn the_layers_go_back_to_front() {
 }
 
 /// On a headset of 25 pixels a degree (in the table) the monitors are made 1:1 and
-/// their layers only sharpened. "For
+/// their layers neither supersampled nor sharpened. "For
 /// development" (shown in the preview build only) lays them out again at another size
 /// at once, its filters change the layers' with the next frame, and "Reset" puts the
 /// monitors back; the menu hears of each (its change moves).
@@ -3379,11 +3379,7 @@ fn for_development_changes_the_sizes_and_the_filters() {
     assert_eq!(world.pixels_per_degree(), Some(25.0));
     let scale = world.shown_scale(k(1)).expect("known");
     assert!((scale - 1.0).abs() < 0.02, "{scale}");
-    let only_sharpened = Quality {
-        super_sampling: false,
-        sharpening: true,
-    };
-    assert_eq!(world.layer_quality(k(1)), only_sharpened);
+    assert_eq!(world.layer_quality(k(1)), Quality::NEITHER);
     let before = *world.placement(k(1)).expect("placed");
     let rev = sim.m.rev();
     sim.menu(Action::DevSize(MonitorSize::Standard));
@@ -3393,7 +3389,11 @@ fn for_development_changes_the_sizes_and_the_filters() {
     assert_eq!(world.dev().size, MonitorSize::Standard);
     let standard = *world.placement(k(1)).expect("placed");
     assert!(standard.width < before.width * 0.9);
-    assert_eq!(world.layer_quality(k(1)), Quality::BOTH, "shown smaller");
+    assert_eq!(
+        world.layer_quality(k(1)),
+        Quality::SUPER_SAMPLED,
+        "shown smaller"
+    );
     sim.menu(Action::DevSuperSampling(Filter::Off));
     sim.menu(Action::DevSharpening(Filter::Off));
     sim.frames(20 * MS);

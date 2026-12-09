@@ -62,7 +62,8 @@ pub fn set_display_rate(session: &xr::Session<Gfx>, hz: f32) {
 
 /// Supersampling and sharpening for a layer (`XR_FB_composition_layer_settings`), as
 /// `quality` says (see `clarity::quality`): a desktop shown smaller than the display's
-/// pixels shimmers with plain sampling; one shown about as large is only sharpened.
+/// pixels shimmers with plain sampling; sharpening only where "For development" asks
+/// for it.
 pub fn sharper(quality: Quality) -> xr::sys::CompositionLayerSettingsFB {
     type Flags = xr::sys::CompositionLayerSettingsFlagsFB;
     let mut layer_flags = Flags::EMPTY;
