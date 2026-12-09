@@ -7,19 +7,27 @@ impl Worker {
     /// The jobs of one mail, in order, after what the encoders said among them: that
     /// is news of the encoders running when the mail was taken, so it goes first, and
     /// all at once (a stream that broke twice, or whose output also closed, is put
-    /// right once: see [`Worker::check_closed`]).
+    /// right once: see [`Worker::check_closed`]; encoders that did not open together
+    /// leave each other out of the sessions held: see [`Worker::retry_unopened`]).
     pub(super) fn jobs(&mut self, jobs: Vec<Job>) {
         let mut broken = Vec::new();
+        let mut unopened = Vec::new();
         let mut rest = Vec::with_capacity(jobs.len());
         for job in jobs {
             match job {
                 Job::Encoder(id, EncoderNews::Broke(broke)) => broken.push((id, broke)),
+                Job::Encoder(id, EncoderNews::Unopened(not)) => unopened.push((id, not)),
                 job => rest.push(job),
             }
         }
         if !broken.is_empty() {
             self.begin("putting right the streams that broke");
             self.check_closed(broken);
+            self.end();
+        }
+        if !unopened.is_empty() {
+            self.begin("starting the encoders that did not open over");
+            self.retry_unopened(unopened);
             self.end();
         }
         for job in rest {

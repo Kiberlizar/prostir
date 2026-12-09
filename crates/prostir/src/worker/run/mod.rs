@@ -743,7 +743,7 @@ impl Worker {
             self.stopped_told = true;
             self.done(Done::StoppedOnPc);
         }
-        self.retry_unopened();
+        self.note_opened();
         self.check_primary();
         self.check_panels();
         self.end();

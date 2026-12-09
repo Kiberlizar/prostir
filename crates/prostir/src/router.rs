@@ -704,9 +704,6 @@ pub struct Router {
     /// A screenshot waiting for the next keyframe of stream `id` (see `screenshot`).
     pub snapshot: Ordered<Option<(ScreenId, std::sync::mpsc::SyncSender<Vec<u8>>)>>,
     inner: Ordered<RouterInner>,
-    /// Streams whose encoder did not open, with why: each goes on with the next
-    /// encoder for it (see `Displays::tick`).
-    unopened: Ordered<Vec<(ScreenId, crate::encoder::NotOpened)>>,
     /// Streams larger than every headset decodes, with their size and codec, for
     /// `Displays` to mark them failed.
     too_big: Ordered<Vec<TooBig>>,
@@ -732,7 +729,6 @@ impl Router {
                     priority: Priority::default(),
                 },
             ),
-            unopened: Ordered::new(locks::Level::RouterNote, Vec::new()),
             too_big: Ordered::new(locks::Level::RouterNote, Vec::new()),
             snapshot: Ordered::new(locks::Level::RouterNote, None),
             events: Ordered::new(locks::Level::RouterNote, None),
@@ -1245,8 +1241,6 @@ impl Router {
     /// `codec`: every headset gets it announced anew, and one that had it is told when
     /// it ends.
     pub fn add_stream(&self, id: ScreenId, codec: Codec, name: String) {
-        // What an encoder before this one said is no news of the new one.
-        self.unopened.lock().retain(|(i, _)| *i != id);
         let mut inner = self.inner.lock();
         let slot = StreamSlot {
             name,
@@ -1548,11 +1542,6 @@ impl Router {
         }
     }
 
-    /// Streams whose encoder did not open since the last call, with why.
-    pub fn take_unopened(&self) -> Vec<(ScreenId, crate::encoder::NotOpened)> {
-        std::mem::take(&mut *self.unopened.lock())
-    }
-
     /// Stream `id` stops: every headset that had it hears so.
     pub fn remove_stream(&self, id: ScreenId) {
         let mut inner = self.inner.lock();
@@ -1714,10 +1703,7 @@ impl Router {
             }
             // Said straight to the desktop's worker, which owns the encoder (see
             // `worker::run::encoders::encoder_sink`): nothing of it is the router's.
-            EncoderEvent::Failed(_) | EncoderEvent::SourceLost(_) => false,
-            // Not the end of anything: `Displays` starts the next encoder for it.
-            EncoderEvent::Unopened(reason) => {
-                self.unopened.lock().push((id, reason));
+            EncoderEvent::Failed(_) | EncoderEvent::SourceLost(_) | EncoderEvent::Unopened(_) => {
                 false
             }
             EncoderEvent::Frame {

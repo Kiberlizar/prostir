@@ -436,12 +436,12 @@ impl Worker {
         self.start(id, None);
     }
 
-    /// Streams whose encoder did not open go on with the next encoder for them, or try
-    /// the same once more when it was short of sessions the first time (see
-    /// `Catalog::did_not_open`, which learns limits from these). Streams that did not
-    /// open together are left out of each other's count of sessions held.
-    pub(super) fn retry_unopened(&mut self) {
-        let unopened = self.shared.router.take_unopened();
+    /// Streams whose encoder did not open (`unopened`, as each said) go on with the
+    /// next encoder for them, or try the same once more when it was short of sessions
+    /// the first time (see `Catalog::did_not_open`, which learns limits from these).
+    /// Streams said not to open together are left out of each other's count of
+    /// sessions held.
+    pub(super) fn retry_unopened(&mut self, unopened: Vec<(ScreenId, NotOpened)>) {
         let ids: Vec<ScreenId> = unopened.iter().map(|(id, _)| *id).collect();
         for (id, failure) in unopened {
             let Some(encoder) = self.slots.get(&id).and_then(|s| s.encoder.as_ref()) else {
@@ -455,6 +455,12 @@ impl Worker {
             }
             self.restart_same(id);
         }
+    }
+
+    /// Encoders seen holding more sessions than a limit says: it rises (see
+    /// `Catalog::seen_open`). Not while encoders are left behind, whose sessions are
+    /// not known.
+    pub(super) fn note_opened(&self) {
         if self.behind.total() > 0 {
             return;
         }
@@ -508,6 +514,8 @@ pub(super) fn encoder_sink(
                     by_source: true,
                 })
             }
+            // Not the end of anything: the worker starts the next encoder for it.
+            EncoderEvent::Unopened(not) => EncoderNews::Unopened(not),
             event => return router.on_event(id, event),
         };
         inbox.ask(Job::Encoder(id, news));

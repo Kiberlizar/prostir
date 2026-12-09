@@ -37,7 +37,7 @@ use prostir_layout::desk;
 use prostir_proto::Codec;
 use prostir_proto::state::{DeskRect, ErrorCode};
 
-use crate::encoder::{Backend, EncoderConfig};
+use crate::encoder::{Backend, EncoderConfig, NotOpened};
 use crate::events::EventSink;
 use crate::platform::{DesktopCaps, MonitorSpec, OutputKey, PhysicalDisplay, Scales, WindowList};
 use crate::router::Router;
@@ -131,13 +131,16 @@ pub enum EncoderNews {
     /// It broke: the stream is started again by itself, the others go on (see
     /// `Worker::check_closed`).
     Broke(Broke),
+    /// It did not open: the stream goes on with the next encoder for it, or tries the
+    /// same once more (see `Worker::retry_unopened`).
+    Unopened(NotOpened),
 }
 
 /// Something to do once.
 #[derive(Debug)]
 pub enum Job {
     /// The housekeeping of a live PC (about twice a second): outputs another program
-    /// resized or the desktop closed, encoders that did not open, the primary output,
+    /// resized or the desktop closed, the encoders' limits seen, the primary output,
     /// window panels whose window left, the PC's own displays.
     Tick,
     /// Which output the user works on ([`Done::Focus`]).

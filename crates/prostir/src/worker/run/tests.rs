@@ -717,6 +717,54 @@ fn an_encoder_failure_is_seen_without_the_workers_tick() {
     assert_eq!(failed, Some(id), "the worker heard of it by itself");
 }
 
+/// An encoder that says it did not open reaches the worker at once too: the stream
+/// starts over with the next encoder for it (or fails, with none left), with no look
+/// after the outputs asked for.
+#[test]
+fn an_encoder_that_did_not_open_is_seen_without_the_workers_tick() {
+    gstreamer::init().unwrap();
+    if gstreamer::ElementFactory::find("x264enc").is_none() {
+        eprintln!("skipped: no x264enc");
+        return;
+    }
+    let harness = Harness::start();
+    // A screen of its own: the catalog, shared by the tests, keeps the failure for it.
+    let id = ScreenId::saved(41);
+    let mut streamed = wanted(&[(41, 41, 640)]);
+    for (_, s) in &mut streamed.screens {
+        s.stream = true;
+    }
+    harness.settle(streamed);
+    assert_eq!(*harness.started.lock().unwrap(), [id]);
+    let sink = encoder_sink(
+        id,
+        "Prostir-41".into(),
+        Arc::clone(&harness.router),
+        Arc::clone(&harness.inbox),
+        Arc::default(),
+    );
+    assert!(!sink(EncoderEvent::Unopened(NotOpened {
+        why: "no room for one more".into(),
+        short: false,
+        resumed: false,
+    })));
+    let deadline = Instant::now() + Duration::from_secs(10);
+    let again = loop {
+        let left = deadline.saturating_duration_since(Instant::now());
+        match harness.received.recv_timeout(left) {
+            Ok(Event::Desk(_, Done::Started { id: i, .. } | Done::Failed { id: i, .. }))
+                if i == id =>
+            {
+                break true;
+            }
+            Ok(_) => {}
+            Err(_) => break false,
+        }
+    };
+    let calls = harness.end();
+    assert!(again, "the worker heard of it by itself: {calls:?}");
+}
+
 /// A retired encoder (stopped, or left behind) says nothing more: its failure does
 /// not reach the worker.
 #[test]
