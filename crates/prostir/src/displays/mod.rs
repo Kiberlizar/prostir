@@ -764,10 +764,9 @@ impl Displays {
         }
     }
 
-    /// Housekeeping, about twice a second: logs what the streams sent now and then,
-    /// starts over those a headset waits for
-    /// a picture of in vain, and has the worker look after the outputs (sizes, the
-    /// primary output, window panels, the PC's own displays).
+    /// Housekeeping, about twice a second: logs what the streams sent now and then, and
+    /// has the worker look after the outputs (sizes, the primary output, window
+    /// panels, the PC's own displays).
     pub fn tick(&mut self) {
         self.router.report();
         self.router.pending_keyframes();
@@ -784,15 +783,33 @@ impl Displays {
         if self.retry_due(Instant::now()) {
             self.push();
         }
-        // A fresh picture asked of a stream that then stood still never came.
-        let starved = self.router.starved(STARVED);
-        if self.streaming && !starved.is_empty() {
-            for id in &starved {
-                info!("{id}: no fresh picture came for a headset: starting its stream over");
-            }
-            self.desk.ask(Job::Fresh(starved.into_iter().collect()));
-        }
         self.desk.ask(Job::Tick);
+    }
+
+    /// When a headset will have waited [`STARVED`] in vain for a fresh picture (see
+    /// [`Displays::restart_starved`]): the control loop wakes then. None while the
+    /// encoders pause.
+    pub fn starved_due(&self) -> Option<Instant> {
+        self.streaming
+            .then(|| self.router.starved_due(STARVED))
+            .flatten()
+    }
+
+    /// Starts over the streams a headset waited [`STARVED`] for a fresh picture of,
+    /// while they sent nothing (a still screen: the keyframe asked for never came).
+    /// Called each pass; the control loop wakes for it at [`Displays::starved_due`].
+    pub fn restart_starved(&mut self) {
+        if !self.streaming {
+            return;
+        }
+        let starved = self.router.starved(STARVED);
+        if starved.is_empty() {
+            return;
+        }
+        for id in &starved {
+            info!("{id}: no fresh picture came for a headset: starting its stream over");
+        }
+        self.desk.ask(Job::Fresh(starved.into_iter().collect()));
     }
 
     /// Follows the settings `wanted` (as the store has them now): quality and the text
@@ -932,8 +949,8 @@ impl Displays {
     ///
     /// A stream whose picture moves and that goes to another headset already sends a
     /// keyframe with its next frame, so that headset sees no hiccup; any other starts
-    /// over to send its picture (and should a moving one stop, `tick` starts it over
-    /// all the same, see [`Router::starved`]).
+    /// over to send its picture (and should a moving one stop, it starts over all the
+    /// same at its time, see [`Displays::restart_starved`]).
     pub fn fresh_picture(&mut self, id: ScreenId) {
         if !self.streaming || !self.screens.get(&id).is_some_and(|s| s.encoding.is_some()) {
             return;

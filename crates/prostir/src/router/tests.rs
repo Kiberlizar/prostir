@@ -448,13 +448,25 @@ fn a_still_stream_starves_a_headset_that_waits_for_its_picture() {
     keyframe(&router, s);
     frame(&router, s, false);
     assert!(!router.live(s), "it goes to nobody");
+    let before = Instant::now();
     let a = attach(&router, 1, headset());
     router.publish(1, &BTreeSet::from([s]));
+    let after = Instant::now();
+    // The control loop wakes when it is due: 60 s after the headset began to wait.
+    let due = router.starved_due(Duration::from_secs(60)).unwrap();
+    assert!(
+        due >= before + Duration::from_secs(60) && due <= after + Duration::from_secs(60),
+        "{due:?}"
+    );
     assert!(
         router.starved(Duration::from_secs(60)).is_empty(),
         "not yet"
     );
     assert_eq!(router.starved(Duration::ZERO), [s]);
+    assert!(
+        router.starved_due(Duration::from_secs(60)).unwrap() > due,
+        "waits again from now"
+    );
     assert!(
         router.starved(Duration::from_secs(60)).is_empty(),
         "waits again"
@@ -463,6 +475,11 @@ fn a_still_stream_starves_a_headset_that_waits_for_its_picture() {
     keyframe(&router, s);
     assert_eq!(frames(&sent(&a)).len(), 1);
     assert!(router.starved(Duration::ZERO).is_empty());
+    assert_eq!(
+        router.starved_due(Duration::ZERO),
+        None,
+        "nothing to wake for"
+    );
     frame(&router, s, false);
     assert!(router.live(s));
     router.set_worn(1, false);

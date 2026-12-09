@@ -132,8 +132,10 @@ after an event that can have changed what it publishes
 headset's pointer positions and `FrameShown` do not, but the first position of a headset
 without the input right does: it asks the person) or when a deadline falls due. A new
 kind of event runs it unless it is named there. Without a session the loop has no
-deadline and sleeps. Nothing else carries news to an owner: no shared mailbox is read on
-a timer. An encoder that breaks or does not open says so from its own thread straight
+deadline and sleeps. What falls due with time is a deadline of the loop's own, on time
+(a still screen's keyframe, a monitor the gaze left, a stream a headset waits for a
+fresh picture of in vain: `Displays::starved_due`). Nothing else carries news to an
+owner: no shared mailbox is read on a timer. An encoder that breaks or does not open says so from its own thread straight
 into the desktop worker's inbox (`worker::Job::Encoder`, through `encoder_sink`), since the worker owns
 the encoder and puts it right at once; the control loop hears what it did (`Done`).
 

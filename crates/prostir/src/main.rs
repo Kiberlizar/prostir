@@ -254,6 +254,12 @@ impl Brain {
                     .as_ref()
                     .filter(|_| !self.sessions.is_empty())
                     .and_then(Displays::still_due),
+                // A stream a headset waits for a fresh picture of in vain starts over
+                // 3 s after, on time.
+                self.displays
+                    .as_ref()
+                    .filter(|_| !self.sessions.is_empty())
+                    .and_then(Displays::starved_due),
                 // A monitor the gaze left gets fewer frames 2 s later, on time.
                 self.displays
                     .as_ref()
@@ -587,6 +593,7 @@ impl Brain {
             s.publish(displays, &self.store, self.focus);
         }
         displays.still_keyframes();
+        displays.restart_starved();
         displays.router.priorities();
         displays.push();
         self.store.flush();

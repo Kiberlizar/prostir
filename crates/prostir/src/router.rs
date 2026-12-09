@@ -899,6 +899,33 @@ impl Router {
         })
     }
 
+    /// When a headset on the head will have waited `after` for a fresh picture of a
+    /// stream that sent nothing since it began to wait (see [`Router::starved`]): the
+    /// control loop wakes then, so the stream starts over on time, not at its next
+    /// housekeeping. None while no headset waits so.
+    pub fn starved_due(&self, after: Duration) -> Option<Instant> {
+        let inner = self.inner.lock();
+        let mut due: Option<Instant> = None;
+        for (id, slot) in &inner.streams {
+            // One that never sent a frame is starting: its first is a keyframe.
+            let Some(last) = slot.last_frames[0] else {
+                continue;
+            };
+            for r in inner.receivers.values().filter(|r| r.worn) {
+                let Some(d) = r.streams.get(id) else {
+                    continue;
+                };
+                if d.too_big || !r.published.contains(id) {
+                    continue;
+                }
+                if let Some(t) = d.fresh_since.filter(|t| last < *t) {
+                    due = Some(due.map_or(t + after, |at| at.min(t + after)));
+                }
+            }
+        }
+        due
+    }
+
     /// Streams a headset on the head has waited `after` or longer for a fresh picture
     /// of, while nothing at all came of them (a still picture: a keyframe asked for
     /// never comes); each then waits again from now. Their encoder has to start over
