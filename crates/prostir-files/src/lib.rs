@@ -5,6 +5,10 @@
 //! touches no file.
 //!
 //! The text formats themselves are `prostir_proto::secure`'s.
+//!
+//! No unsafe code, but for the one system call on Windows (`windows`).
+#![deny(unsafe_code)]
+#![warn(clippy::unwrap_used, clippy::expect_used, clippy::clone_on_ref_ptr)]
 
 use std::fmt::Write as _;
 use std::io::{self, Write};
@@ -20,29 +24,81 @@ use prostir_proto::secure::{Identity, TrustStore};
 static TEMPORARY: AtomicU64 = AtomicU64::new(0);
 
 /// Replaces a file in one step: written next to it, to a temporary file of its own
-/// (`<file>.tmp.<process>.<number>`), synced, then renamed over it, and the rename
-/// made durable (see [`sync_dir`]). A crash or a full disk mid-write leaves the old
-/// file, never a cut-off one, and once this returns a power cut does not bring the old
-/// one back. The file is readable by its owner only (keys, trusted devices,
-/// settings).
+/// (`<file>.tmp.<process>.<number>`), synced, then renamed over it. A crash or a full
+/// disk mid-write leaves the old file, never a cut-off one, and once this returns a
+/// power cut does not bring the old one back: on Unix the directory is synced after
+/// the rename (see [`sync_dir`]); on Windows the file is flushed again after the
+/// rename, which writes the file system's record of it to the disk ("to store any
+/// metadata changes to disk, the file must either be flushed or be opened with
+/// FILE_FLAG_WRITE_THROUGH", File Caching, Microsoft Learn). A reader that has the
+/// file open meanwhile keeps reading the old one, and its next open gets the new one.
+/// The file is readable by its owner only on Unix (keys, trusted devices, settings);
+/// on Windows it has the folder's permissions, which are the user's own in the
+/// application data folder.
 pub fn write_atomic(path: &Path, data: &[u8]) -> io::Result<()> {
     let mut tmp = path.as_os_str().to_owned();
     let n = TEMPORARY.fetch_add(1, Ordering::Relaxed);
     let _ = write!(tmp, ".tmp.{}.{n}", std::process::id());
     let tmp = PathBuf::from(tmp);
-    let written = write_synced(&tmp, data).and_then(|()| std::fs::rename(&tmp, path));
+    let written = write_and_rename(&tmp, path, data);
     if written.is_err() {
         // A write that failed leaves nothing behind.
         let _ = std::fs::remove_file(&tmp);
     }
-    written?;
+    written
+}
+
+/// Writes `data` to `tmp`, synced, and renames it over `path`, kept by the disk once
+/// this returns.
+#[cfg(unix)]
+fn write_and_rename(tmp: &Path, path: &Path, data: &[u8]) -> io::Result<()> {
+    use std::os::unix::fs::OpenOptionsExt;
+    let mut options = std::fs::OpenOptions::new();
+    options.write(true).create(true).truncate(true).mode(0o600);
+    let mut f = options.open(tmp)?;
+    f.write_all(data)?;
+    f.sync_all()?;
+    drop(f);
+    std::fs::rename(tmp, path)?;
     sync_dir(path)
 }
 
-/// Makes the last rename or removal of a file at `path` durable: on Unix the directory
-/// holding it is synced, without which a power cut can undo it. Windows keeps a rename
-/// with the file system's own journal, and cannot open a directory as a file (it would
-/// fail every write), so there is nothing to do there.
+/// Writes `data` to `tmp`, synced, and renames it over `path` through the same handle,
+/// then flushes that handle again: the rename is the file's metadata, and only a flush
+/// (or a file opened to write through) puts it on the disk.
+#[cfg(windows)]
+fn write_and_rename(tmp: &Path, path: &Path, data: &[u8]) -> io::Result<()> {
+    use std::os::windows::fs::OpenOptionsExt;
+    let mut options = std::fs::OpenOptions::new();
+    // Writing (and flushing, which needs it) and renaming, which needs DELETE.
+    options
+        .write(true)
+        .create(true)
+        .truncate(true)
+        .access_mode(windows::WRITE_AND_RENAME);
+    let mut f = options.open(tmp)?;
+    f.write_all(data)?;
+    f.sync_all()?;
+    windows::rename_over(&f, path)?;
+    f.sync_all()
+}
+
+/// Elsewhere: whole or not at all, but nothing is forced to the disk.
+#[cfg(not(any(unix, windows)))]
+fn write_and_rename(tmp: &Path, path: &Path, data: &[u8]) -> io::Result<()> {
+    let mut f = std::fs::File::create(tmp)?;
+    f.write_all(data)?;
+    f.sync_all()?;
+    drop(f);
+    std::fs::rename(tmp, path)
+}
+
+/// Makes the last removal of a file at `path` (or a rename to it) durable on Unix,
+/// where the directory holding it is synced: without that a power cut can undo it.
+/// Windows has no such call for a directory (one cannot be opened as a file), so there
+/// this does nothing: a removal there reaches the disk with the file system's next
+/// flush, and a power cut before that can bring the file back. A rename there is made
+/// durable by [`write_atomic`] itself.
 pub fn sync_dir(path: &Path) -> io::Result<()> {
     #[cfg(unix)]
     {
@@ -57,17 +113,99 @@ pub fn sync_dir(path: &Path) -> io::Result<()> {
     Ok(())
 }
 
-fn write_synced(path: &Path, data: &[u8]) -> io::Result<()> {
-    let mut options = std::fs::OpenOptions::new();
-    options.write(true).create(true).truncate(true);
-    #[cfg(unix)]
-    {
-        use std::os::unix::fs::OpenOptionsExt;
-        options.mode(0o600);
+/// The system calls of Windows: a rename through an open handle.
+#[cfg(windows)]
+#[allow(
+    unsafe_code,
+    reason = "renaming through a handle has no safe wrapper in the standard library"
+)]
+mod windows {
+    use std::fs::File;
+    use std::io;
+    use std::os::windows::ffi::OsStrExt;
+    use std::os::windows::io::AsRawHandle;
+    use std::path::Path;
+
+    use windows_sys::Win32::Foundation::{
+        ERROR_INVALID_PARAMETER, ERROR_NOT_SUPPORTED, GENERIC_WRITE,
+    };
+    use windows_sys::Win32::Storage::FileSystem::{
+        DELETE, FILE_RENAME_INFO, FILE_RENAME_INFO_0, FileRenameInfo, FileRenameInfoEx,
+        SetFileInformationByHandle,
+    };
+    use windows_sys::Win32::System::WindowsProgramming::{
+        FILE_RENAME_FLAG_POSIX_SEMANTICS, FILE_RENAME_FLAG_REPLACE_IF_EXISTS,
+    };
+
+    /// What the temporary file is opened for: writing and flushing (`GENERIC_WRITE`,
+    /// which `FlushFileBuffers` needs) and renaming (`DELETE`).
+    pub(super) const WRITE_AND_RENAME: u32 = GENERIC_WRITE | DELETE;
+
+    /// Renames the file open as `file` to `to`, replacing what is there. With POSIX
+    /// semantics a file at `to` is replaced even while others have it open (readers,
+    /// another write's rename): their handles go on reading the replaced file. A file
+    /// system without them (FAT) is asked for the plain replacing rename, which fails
+    /// while the file at `to` is open.
+    pub(super) fn rename_over(file: &File, to: &Path) -> io::Result<()> {
+        let name: Vec<u16> = to.as_os_str().encode_wide().collect();
+        if name.contains(&0) {
+            return Err(io::Error::new(
+                io::ErrorKind::InvalidInput,
+                "a path with a 0 in it",
+            ));
+        }
+        let posix = rename(
+            file,
+            &name,
+            FileRenameInfoEx,
+            FILE_RENAME_FLAG_POSIX_SEMANTICS,
+        );
+        match posix {
+            Err(e)
+                if e.raw_os_error().is_some_and(|code| {
+                    [ERROR_INVALID_PARAMETER, ERROR_NOT_SUPPORTED]
+                        .iter()
+                        .any(|&not_here| i64::from(code) == i64::from(not_here))
+                }) =>
+            {
+                rename(file, &name, FileRenameInfo, 0)
+            }
+            other => other,
+        }
     }
-    let mut f = options.open(path)?;
-    f.write_all(data)?;
-    f.sync_all()
+
+    /// One `SetFileInformationByHandle` rename of `file` to `name` (UTF-16, no 0 in
+    /// it), replacing, with `flags` besides.
+    fn rename(file: &File, name: &[u16], class: i32, flags: u32) -> io::Result<()> {
+        let header = std::mem::offset_of!(FILE_RENAME_INFO, FileName);
+        // The name with a 0 after it, in place of the one-unit array at the end.
+        let name_size = size_of_val(name);
+        let size = header + name_size + size_of::<u16>();
+        let bytes = u32::try_from(size).map_err(|_| io::ErrorKind::InvalidInput)?;
+        let name_bytes = u32::try_from(name_size).map_err(|_| io::ErrorKind::InvalidInput)?;
+        // A buffer of the structure's alignment (8 at most: a handle), all zeros.
+        let mut buffer = vec![0u64; size.div_ceil(size_of::<u64>())];
+        let info = buffer.as_mut_ptr().cast::<FILE_RENAME_INFO>();
+        // SAFETY: `buffer` is aligned for FILE_RENAME_INFO (8 bytes) and holds `size`
+        // bytes, the structure's header and the name with its 0; the writes stay in
+        // it. The call only reads it, for `bytes` bytes, and `file` is an open handle
+        // with DELETE access.
+        let renamed = unsafe {
+            (&raw mut (*info).Anonymous).write(FILE_RENAME_INFO_0 {
+                Flags: FILE_RENAME_FLAG_REPLACE_IF_EXISTS | flags,
+            });
+            (&raw mut (*info).RootDirectory).write(std::ptr::null_mut());
+            (&raw mut (*info).FileNameLength).write(name_bytes);
+            let to = (&raw mut (*info).FileName).cast::<u16>();
+            name.as_ptr().copy_to_nonoverlapping(to, name.len());
+            to.add(name.len()).write(0);
+            SetFileInformationByHandle(file.as_raw_handle(), class, info.cast(), bytes)
+        };
+        if renamed == 0 {
+            return Err(io::Error::last_os_error());
+        }
+        Ok(())
+    }
 }
 
 /// Removes the temporary files that writes of `path` cut short (a crash or power cut
@@ -283,6 +421,31 @@ mod tests {
         t.clear().unwrap();
         assert!(t.is_empty() && TrustFile::load(&path).is_empty());
         std::fs::remove_dir_all(&dir).unwrap();
+    }
+
+    /// A file a reader has open is replaced all the same (the PC reads `headsets.txt`
+    /// and `settings.txt` while the writer replaces them): the reader goes on reading
+    /// the old file, and the next open reads the new one.
+    #[test]
+    fn a_file_open_for_reading_is_replaced() {
+        use std::io::Read;
+        let dir = temp_dir("open-reader");
+        let path = dir.join("headsets.txt");
+        write_atomic(&path, b"old\n").unwrap();
+        let mut reader = std::fs::File::open(&path).unwrap();
+        write_atomic(&path, b"new\n").unwrap();
+        write_atomic(&path, b"newer\n").unwrap();
+        let mut held = String::new();
+        reader.read_to_string(&mut held).unwrap();
+        assert_eq!(held, "old\n");
+        assert_eq!(std::fs::read_to_string(&path).unwrap(), "newer\n");
+        drop(reader);
+        let names: Vec<_> = std::fs::read_dir(&dir)
+            .unwrap()
+            .map(|e| e.unwrap().file_name())
+            .collect();
+        assert_eq!(names, ["headsets.txt"]);
+        let _ = std::fs::remove_dir_all(dir);
     }
 
     /// Each write has a temporary file of its own, and none stays behind; leftovers of

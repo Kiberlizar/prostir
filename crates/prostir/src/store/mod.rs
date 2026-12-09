@@ -170,7 +170,8 @@ fn write_durably(path: &Path, text: &str) -> std::io::Result<()> {
     prostir_files::write_atomic(path, text.as_bytes())
 }
 
-/// Removes the file at `path`, for good: gone is gone after a power cut too.
+/// Removes the file at `path`, for good: on Unix gone is gone after a power cut too
+/// (on Windows see `prostir_files::sync_dir`).
 fn remove_durably(path: &Path) -> std::io::Result<()> {
     match std::fs::remove_file(path) {
         Ok(()) => prostir_files::sync_dir(path),

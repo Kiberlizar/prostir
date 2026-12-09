@@ -4498,6 +4498,7 @@ name = "prostir-files"
 version = "0.2.0"
 dependencies = [
  "prostir-proto",
+ "windows-sys 0.61.2",
 ]
 
 [[package]]
