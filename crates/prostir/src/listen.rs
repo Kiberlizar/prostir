@@ -45,6 +45,8 @@ pub struct Listening {
     listener: TcpListener,
     setups: Arc<AtomicUsize>,
     security: Arc<pairing::Security>,
+    /// The one timer for the setups' deadlines.
+    deadlines: Arc<pairing::Deadlines>,
     tray: Option<tray::Handle>,
     events: EventSink,
     /// Wakes the thread to stop it, which then ends.
@@ -75,6 +77,7 @@ impl Listening {
                 self.listener.try_clone()?,
                 self.setups.clone(),
                 self.security.clone(),
+                Arc::clone(&self.deadlines),
                 self.tray.clone(),
                 self.events.clone(),
             )?);
@@ -92,6 +95,7 @@ pub fn spawn(
     events: EventSink,
 ) -> Result<Listening> {
     let setups = Arc::new(AtomicUsize::new(0));
+    let deadlines = Arc::new(pairing::Deadlines::start()?);
     // A connection the light phase accepted already: set up first.
     if let Some(stream) = first
         && let Some(setup) = Setup::take(&setups)
@@ -102,6 +106,7 @@ pub fn spawn(
             from,
             setup,
             security.clone(),
+            Arc::clone(&deadlines),
             tray.clone(),
             events.clone(),
         );
@@ -110,6 +115,7 @@ pub fn spawn(
         listener.try_clone()?,
         setups.clone(),
         security.clone(),
+        Arc::clone(&deadlines),
         tray.clone(),
         events.clone(),
     )?;
@@ -117,6 +123,7 @@ pub fn spawn(
         listener,
         setups,
         security,
+        deadlines,
         tray,
         events,
         stop: Some(stop),
@@ -128,6 +135,7 @@ fn start(
     listener: TcpListener,
     setups: Arc<AtomicUsize>,
     security: Arc<pairing::Security>,
+    deadlines: Arc<pairing::Deadlines>,
     tray: Option<tray::Handle>,
     events: EventSink,
 ) -> Result<(Waker, std::thread::JoinHandle<()>)> {
@@ -173,6 +181,7 @@ fn start(
                     from,
                     setup,
                     security.clone(),
+                    Arc::clone(&deadlines),
                     tray.clone(),
                     events.clone(),
                 );
@@ -188,6 +197,7 @@ fn set_up(
     from: SocketAddr,
     setup: Setup,
     security: Arc<pairing::Security>,
+    deadlines: Arc<pairing::Deadlines>,
     tray: Option<tray::Handle>,
     events: EventSink,
 ) {
@@ -195,7 +205,7 @@ fn set_up(
         .name("setup".into())
         .spawn(move || {
             let _setup = setup;
-            match pairing::accept(stream, &security, tray.as_ref(), &events) {
+            match pairing::accept(stream, &security, &deadlines, tray.as_ref(), &events) {
                 Ok((conn, open)) => {
                     let accepted = Accepted { conn, open, from };
                     events.send(Event::Accepted(Box::new(accepted)));

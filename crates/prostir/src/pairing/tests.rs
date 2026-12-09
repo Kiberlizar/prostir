@@ -144,6 +144,7 @@ fn different_code_pairs_neither() {
 struct TestPc {
     dir: PathBuf,
     security: Security,
+    deadlines: Deadlines,
     events: crate::events::EventSink,
     told: std::sync::mpsc::Receiver<crate::events::Event>,
 }
@@ -160,6 +161,7 @@ impl TestPc {
         Self {
             dir,
             security,
+            deadlines: Deadlines::start().unwrap(),
             events,
             told,
         }
@@ -243,7 +245,7 @@ fn connect_as<T: Send + 'static>(
     let (s, _) = l.accept().unwrap();
     // The headset reads until the PC hangs up.
     // A snapshot, as the session would send it, then the PC hangs up.
-    let accepted = accept(s, &pc.security, None, &pc.events).map(|(mut conn, _)| {
+    let accepted = accept(s, &pc.security, &pc.deadlines, None, &pc.events).map(|(mut conn, _)| {
         let _ = conn.send(HostMsg::Snapshot { parts: Vec::new() });
         conn.link.closer.close();
     });
@@ -517,6 +519,7 @@ fn a_trickling_peer_is_cut_off_in_time() {
     let refused = accept_within(
         s,
         &pc.security,
+        &pc.deadlines,
         None,
         &pc.events,
         Duration::from_millis(500),

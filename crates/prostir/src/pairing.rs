@@ -36,7 +36,9 @@ const PAIRING_TIME: Duration = Duration::from_secs(300);
 /// Before the session, each message from the headset comes within this.
 const READ_TIME: Duration = Duration::from_secs(5);
 
+mod deadlines;
 mod limiter;
+pub use deadlines::Deadlines;
 #[cfg(test)]
 use limiter::FREE_FAILURES;
 use limiter::Limiter;
@@ -259,54 +261,6 @@ fn take_turn() -> Result<std::sync::MutexGuard<'static, ()>, NoTurn> {
 /// The code shown on the PC: one per pairing window, not one per attempt.
 static PC_CODE: Mutex<Option<(String, Instant)>> = Mutex::new(None);
 
-/// Closes a connection that is not through some stage in time: per-read timeouts
-/// alone let a peer that sends a byte every few seconds hold the PC forever.
-struct Deadline {
-    state: Arc<(Mutex<Instant>, std::sync::Condvar)>,
-    done: Arc<AtomicBool>,
-}
-
-impl Deadline {
-    fn new(closer: &Closer, after: Duration) -> Result<Self> {
-        let state = Arc::new((
-            Mutex::new(Instant::now() + after),
-            std::sync::Condvar::new(),
-        ));
-        let done = Arc::new(AtomicBool::new(false));
-        let watched = closer.clone();
-        let (st, dn) = (state.clone(), done.clone());
-        std::thread::Builder::new()
-            .name("deadline".into())
-            .spawn(move || {
-                let (lock, cv) = &*st;
-                let mut at = lock.lock().unwrap();
-                while !dn.load(Ordering::Relaxed) {
-                    let now = Instant::now();
-                    if now >= *at {
-                        warn!("connection setup took too long: closing it");
-                        watched.close();
-                        return;
-                    }
-                    let left = *at - now;
-                    at = cv.wait_timeout(at, left).unwrap().0;
-                }
-            })?;
-        Ok(Self { state, done })
-    }
-
-    fn extend(&self, after: Duration) {
-        *self.state.0.lock().unwrap() = Instant::now() + after;
-        self.state.1.notify_all();
-    }
-}
-
-impl Drop for Deadline {
-    fn drop(&mut self) {
-        self.done.store(true, Ordering::Relaxed);
-        self.state.1.notify_all();
-    }
-}
-
 /// The PC's key and who it trusts, shared by the connections being set up (each on a
 /// thread of its own) and the find thread. Who is trusted is the store's (the control
 /// loop's): these threads read the latest view of it, and a headset paired here goes
@@ -353,19 +307,22 @@ impl Connection {
 /// running), or an `Error` saying why it cannot.
 /// A headset paired here goes to the control loop through `events`, which trusts it
 /// from then on.
+/// `deadlines` closes it if its setup is not done in time.
 pub fn accept(
     stream: TcpStream,
     security: &Security,
+    deadlines: &Deadlines,
     tray: Option<&tray::Handle>,
     events: &crate::events::EventSink,
 ) -> Result<(Connection, Vec<Part>)> {
-    accept_within(stream, security, tray, events, SETUP_TIME)
+    accept_within(stream, security, deadlines, tray, events, SETUP_TIME)
 }
 
 /// As [`accept`], with `setup` for everything up to `Open` (but pairing).
 fn accept_within(
     stream: TcpStream,
     security: &Security,
+    deadlines: &Deadlines,
     tray: Option<&tray::Handle>,
     events: &crate::events::EventSink,
     setup: Duration,
@@ -384,7 +341,7 @@ fn accept_within(
     let closer = Closer::new(move || {
         let _ = socket.shutdown(std::net::Shutdown::Both);
     });
-    let deadline = Deadline::new(&closer, setup)?;
+    let deadline = deadlines.watch(closer, setup);
     let mut link = match NoiseTcp::accept(
         stream,
         &security.identity,
