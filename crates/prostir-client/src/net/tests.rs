@@ -11,6 +11,7 @@
     reason = "a test of the shell: its own clock, threads and files"
 )]
 
+use std::io::Write;
 use std::net::{Ipv4Addr, SocketAddr, TcpListener};
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicUsize, Ordering};
@@ -18,6 +19,8 @@ use std::sync::mpsc::{self, Receiver};
 use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant};
 
+use prostir_proto::link::tcp::{Accepted, NoiseTcp, Plain};
+use prostir_proto::secure::Identity;
 use prostir_proto::state::HeadsetState;
 use prostir_proto::{HeadsetGoodbye, HostMsg};
 use prostir_testkit::pc::{Clip, FakePc, Happened, PcConfig, trust_each_other};
@@ -510,6 +513,7 @@ fn forgetting_a_dial_the_network_thread_has_not_heard_of_leaves_it() {
             pc_shows_code: false,
             host_file: None,
             busy: Vec::new(),
+            setup_within: link::SETUP_WITHIN,
             shared: net.shared.clone(),
         };
         std::thread::spawn(move || link::dial(d))
@@ -1205,5 +1209,103 @@ fn a_pc_of_the_classic_handshake_is_to_be_updated() {
         b"",
         "nothing after the PC's answer"
     );
+    let _ = std::fs::remove_dir_all(&dir);
+}
+
+/// The headset's network thread for a dial to a PC made by hand, its files in `dir`,
+/// a PC's welcome due within `setup_within`.
+fn net_alone(dir: &Path, setup_within: Duration) -> (Net, Receiver<NetEvent>) {
+    let (tx, rx) = mpsc::channel();
+    let net = Net::start(
+        Config {
+            discovery_port: None,
+            broadcast: false,
+            setup_within,
+            ..Config::in_dir(dir, None, "Test headset")
+        },
+        tx,
+        Arc::new(FakeSource(Arc::default())),
+        HeadsetState::default(),
+    )
+    .unwrap();
+    (net, rx)
+}
+
+/// A PC that sends a byte of its handshake now and then, each well within a read's
+/// timeout, never gets to hold the dial: it ends once the time to the welcome is over.
+#[test]
+fn a_pc_that_drips_its_handshake_is_let_go() {
+    let dir = temp_dir("dripping-pc");
+    let listener = TcpListener::bind((Ipv4Addr::LOCALHOST, 0)).unwrap();
+    let addr = listener.local_addr().unwrap();
+    let pc = std::thread::spawn(move || {
+        let (mut stream, _) = listener.accept().unwrap();
+        // A frame of 65535 bytes, a byte at a time, until the headset hangs up.
+        let frame = [0xff, 0xff].into_iter().chain(std::iter::repeat(7));
+        for (sent, b) in frame.enumerate() {
+            if stream.write_all(&[b]).is_err() || sent > 200 {
+                break;
+            }
+            std::thread::sleep(Duration::from_millis(50));
+        }
+    });
+    let (mut net, rx) = net_alone(&dir, Duration::from_secs(1));
+    let began = Instant::now();
+    dial(&net, 1, addr);
+    let seen = until_ended(&rx, 1);
+    assert!(
+        began.elapsed() < Duration::from_secs(5),
+        "ended after {:?}",
+        began.elapsed()
+    );
+    assert!(matches!(
+        seen.last(),
+        Some(NetEvent::Ended { pc: None, .. })
+    ));
+    assert!(net.stop(Duration::from_secs(2)));
+    pc.join().unwrap();
+    let _ = std::fs::remove_dir_all(&dir);
+}
+
+/// A PC's version in its refusal (`Incompatible`) reaches the menu as version-like
+/// characters only, and short: the PC is not trusted yet.
+#[test]
+fn a_refusing_pcs_version_is_cleaned() {
+    use prostir_proto::handshake;
+    let dir = temp_dir("refusing-version");
+    let listener = TcpListener::bind((Ipv4Addr::LOCALHOST, 0)).unwrap();
+    let addr = listener.local_addr().unwrap();
+    let pc_dir = dir.join("pc");
+    let pc = std::thread::spawn(move || {
+        let (stream, _) = listener.accept().unwrap();
+        stream
+            .set_read_timeout(Some(Duration::from_secs(10)))
+            .unwrap();
+        let id = Identity::load_or_create(&pc_dir.join("key")).unwrap();
+        let Accepted::Link(mut link) = NoiseTcp::accept(stream, &id, Arc::new(Plain)).unwrap()
+        else {
+            panic!("the classic suite");
+        };
+        handshake::read_first(&mut *link.receiver).unwrap();
+        let app = format!("0.9.0\u{202e}<b>\n{}", "9".repeat(100));
+        handshake::send_from_pc(
+            &mut *link.sender,
+            &HostMsg::Incompatible { protocol: 9, app },
+        )
+        .unwrap();
+        link.close_gently();
+    });
+    let (mut net, rx) = net_alone(&dir.join("headset"), link::SETUP_WITHIN);
+    dial(&net, 1, addr);
+    let told: Vec<String> = until_ended(&rx, 1)
+        .into_iter()
+        .filter_map(|e| match e {
+            NetEvent::Incompatible { pc_app, .. } => Some(pc_app),
+            _ => None,
+        })
+        .collect();
+    assert_eq!(told, [format!("0.9.0b{}", "9".repeat(18))]);
+    assert!(net.stop(Duration::from_secs(2)));
+    pc.join().unwrap();
     let _ = std::fs::remove_dir_all(&dir);
 }

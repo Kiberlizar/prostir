@@ -100,7 +100,9 @@ impl Angles {
     /// within ±90°, the ranges of a [`crate::state::Spot`] (else it answers
     /// `BAD_ARGUMENT`).
     pub fn in_range(&self) -> bool {
-        self.yaw.abs() <= crate::state::MAX_YAW && self.pitch.abs() <= crate::state::MAX_PITCH
+        // `unsigned_abs`: `i32::MIN.abs()` overflows.
+        self.yaw.unsigned_abs() <= crate::state::MAX_YAW.unsigned_abs()
+            && self.pitch.unsigned_abs() <= crate::state::MAX_PITCH.unsigned_abs()
     }
 }
 
@@ -373,6 +375,21 @@ mod tests {
         };
         assert!(at.in_range());
         assert!(!Angles { yaw: 18_001, ..at }.in_range());
+        // The most negative angles, whose `abs()` overflows: out of range.
+        assert!(
+            !Angles {
+                yaw: i32::MIN,
+                ..at
+            }
+            .in_range()
+        );
+        assert!(
+            !Angles {
+                pitch: i32::MIN,
+                ..at
+            }
+            .in_range()
+        );
         assert!(
             !Angles {
                 pitch: -9_001,

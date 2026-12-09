@@ -51,7 +51,9 @@ impl Stream {
         let missing = match self.next {
             None => 0,
             Some((next_seq, next_at)) if not_behind(seq, next_seq) && at >= next_at => {
-                self.lost += u64::from(seq.wrapping_sub(next_seq));
+                self.lost = self
+                    .lost
+                    .saturating_add(u64::from(seq.wrapping_sub(next_seq)));
                 at - next_at
             }
             // Back in time, or a number again: counted on from here.
@@ -63,7 +65,9 @@ impl Stream {
                 0
             }
         };
-        self.missing += missing;
+        // The numbers come from the headset: counted up to where a `u64` ends, never
+        // past it (two jumps of `at` near 2^64 with a step back between them).
+        self.missing = self.missing.saturating_add(missing);
         self.next = Some((seq.wrapping_add(1), at.saturating_add(frames)));
         missing
     }
@@ -132,7 +136,9 @@ impl Ups {
     pub fn end(&self, up: u8) {
         let ended = self.streams.lock().unwrap().remove(&up);
         if let Some(s) = ended {
-            let missing_ms = s.missing * 1000 / u64::from(prostir_proto::AUDIO_RATE);
+            // Not `missing * 1000`, which overflows for a jump the headset's numbers
+            // can make: 48 frames a millisecond.
+            let missing_ms = s.missing / u64::from(prostir_proto::AUDIO_RATE / 1000);
             info!(
                 "the headset's microphone stopped (up stream {up}); {} pieces lost on the way, \
                  {missing_ms} ms missing between pieces",
@@ -287,6 +293,31 @@ mod tests {
         assert_eq!(w.place(u32::MAX, 480, 480), 0);
         assert_eq!(w.place(1, 3 * 480, 480), 480);
         assert_eq!(w.lost, 1);
+    }
+
+    /// Numbers far apart (a jump of `at` near 2^64, twice, with a step back between
+    /// them) are counted up to where a `u64` ends, and so is the stream's end.
+    #[test]
+    fn gaps_of_any_numbers_never_overflow() {
+        let ups = Ups::new(true, true);
+        ups.start(
+            0,
+            UpKind::Mic,
+            UpFormat::Pcm16 {
+                rate: prostir_proto::AUDIO_RATE,
+                channels: 1,
+            },
+        );
+        let mut streams = ups.streams.lock().unwrap();
+        let s = streams.get_mut(&0).unwrap();
+        s.place(0, 0, 480);
+        assert_eq!(s.place(1, u64::MAX - 1, 480), u64::MAX - 1 - 480);
+        assert_eq!(s.place(2, 0, 480), 0, "back in time");
+        s.place(3, u64::MAX - 1, 480);
+        assert_eq!(s.missing, u64::MAX);
+        s.place(1 << 30, u64::MAX, 480);
+        drop(streams);
+        ups.end(0);
     }
 
     /// A piece that is not of whole frames of its stream's channels ends the stream.
