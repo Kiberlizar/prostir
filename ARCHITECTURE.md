@@ -37,7 +37,7 @@ local API.
 
 | Crate | Owns | Must not |
 |---|---|---|
-| `prostir-proto` | The wire format (`wire.rs`: the `Wire` trait, `wire_struct!`, `wire_enum!`), the messages (`HostMsg`, `ClientMsg` in `lib.rs`), the state parts (`state.rs`), requests and replies (`request.rs`), packets and lanes (`packet.rs`), the frozen version handshake (`handshake.rs`), the transport (`link/`: `NoiseTcp`, `memory` for tests), keys, the text formats of identity and trust, and pairing (`secure.rs`), discovery (`discovery.rs`), the shared volume steps (`volume.rs`). | Know about desktops, threads of either app, or files. |
+| `prostir-proto` | The wire format (`wire.rs`: the `Wire` trait, `wire_struct!`, `wire_enum!`), the messages (`HostMsg`, `ClientMsg` in `lib.rs`), the state parts (`state.rs`), requests and replies (`request.rs`), packets and lanes (`packet.rs`), the frozen version handshake (`handshake.rs`), the transport (`link/`: `NoiseTcp`; `memory` and `shuffle` for tests; a sender names each record's lane and delivery class), keys, the text formats of identity and trust, and pairing (`secure.rs`), discovery (`discovery.rs`), the shared volume steps (`volume.rs`). | Know about desktops, threads of either app, or files. |
 | `prostir-layout` | Where monitors go, as pure functions: `space::see`, `rows::rows_of`, `desk::plan`, `circle::arrange`, `place::place_new`, `tidy::line_up`, `size::Size`; the deterministic maths in `m` (pure-Rust `libm`). The PC alone lays out its desktop with `desk`; the headset runs `desk::plan` only to preview it. | Any input or output, any OS code, any float function of the C library. |
 | `prostir-api` | The local API's JSON types: `Request`, replies, events, the whole `State`. Lenient reading of state (unknown fields ignored), strict reading of requests. | Know any transport or user interface. |
 | `prostir-lang` | Fluent loading for all three programs: the built-in files (`BUILTIN`, from `lang/`), dropped-in files per domain, fallback to English message by message. | Hold texts in code. |
@@ -269,8 +269,11 @@ piece on a lane: 0 control, 1 sound and up streams, 2 to 31 one per video stream
 Records and packets are how that is carried over TCP: after the Noise handshake the
 transport carries records (`u16` big-endian length, AES-256-GCM ciphertext), and after
 the version handshake each record is one packet (`flags`, `lane`, body). A receiver
-relies on order only within a lane, never between lanes. Over TCP any packet out of
-place ends the connection; limits are checked before anything is allocated.
+relies on order only within a lane, never between lanes: tests deliver the lanes in an
+order of their own (`link::shuffle`). The sender names each record's lane and class
+(`link::Class`: `Reliable`, `Latest`, `Droppable`); TCP ignores both, a later transport
+maps them onto its streams or datagrams. Over TCP any packet out of place ends the
+connection; limits are checked before anything is allocated.
 PROTOCOL.md section 3.
 
 **Who computes what.** A value both sides need is computed on one side and sent; the
