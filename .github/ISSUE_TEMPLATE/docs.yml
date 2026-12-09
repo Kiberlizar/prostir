@@ -1,0 +1,19 @@
+name: Documentation
+description: A page that is wrong, missing something or unclear.
+labels: [docs]
+body:
+  - type: input
+    id: page
+    attributes:
+      label: Which page
+      description: The file, or the page of the website, and the section when you can name it.
+      placeholder: README.md, Troubleshooting and FAQ
+    validations:
+      required: true
+  - type: textarea
+    id: what
+    attributes:
+      label: What is wrong or missing
+      description: What the page says now and what it should say. If you know the better wording, write it here.
+    validations:
+      required: true

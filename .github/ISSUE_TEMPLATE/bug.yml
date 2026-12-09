@@ -9,6 +9,18 @@ body:
       description: What you did, what you expected, and what happened instead.
     validations:
       required: true
+  - type: dropdown
+    id: where
+    attributes:
+      label: Where
+      description: Which side shows the problem.
+      options:
+        - PC
+        - Headset
+        - Both
+        - Not sure
+    validations:
+      required: true
   - type: input
     id: version
     attributes:
@@ -20,23 +32,23 @@ body:
   - type: input
     id: desktop
     attributes:
-      label: Desktop (KDE Plasma or Hyprland) and its version, distribution
-      description: "`plasmashell --version` on KDE Plasma, `hyprctl version` on Hyprland."
-      placeholder: Plasma 6.8, Arch Linux
+      label: Operating system and desktop, with versions
+      description: "The distribution and the desktop. `plasmashell --version` on KDE Plasma, `hyprctl version` on Hyprland, `gnome-shell --version` on GNOME, `sway --version` on Sway, `winver` on Windows."
+      placeholder: Arch Linux, Plasma 6.8
     validations:
       required: true
   - type: input
     id: gpu
     attributes:
       label: Graphics card and driver
-      description: The encoder runs on it. `vainfo | head -5` shows the driver.
+      description: The encoder runs on it. `vainfo | head -5` shows the driver on Linux.
       placeholder: Intel Arc A370M, intel-media-driver 25.2
     validations:
       required: true
   - type: dropdown
     id: headset
     attributes:
-      label: Headset
+      label: Headset model
       options:
         - Meta Quest 3
         - Meta Quest 3S

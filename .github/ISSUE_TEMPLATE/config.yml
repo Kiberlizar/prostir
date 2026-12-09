@@ -3,3 +3,9 @@ contact_links:
   - name: Troubleshooting
     url: https://github.com/prostir-app/prostir#troubleshooting-and-faq
     about: Common problems (Wi-Fi discovery, black captures, logs) and how to check them.
+  - name: Ask a question
+    url: https://github.com/prostir-app/prostir/discussions
+    about: Questions about using or building Prostir, and ideas that are not ready to be an issue.
+  - name: Report a security problem
+    url: https://github.com/prostir-app/prostir/security/advisories/new
+    about: Tell the maintainers privately. Do not open a public issue for a vulnerability.
