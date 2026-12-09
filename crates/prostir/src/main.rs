@@ -139,6 +139,9 @@ struct Brain {
     door: door::Door,
     /// The connections being set up, and accepting them.
     listening: listen::Listening,
+    /// Who pairs and who waits, the wrong codes, the code shown, where a code typed in
+    /// the settings window goes (see `pairing::PairingDesk`).
+    pairing: pairing::PairingDesk,
     /// The settings window typed a code a headset shows: answered once the pairing
     /// attempt ends.
     code_reply: Option<api::Reply>,
@@ -195,6 +198,7 @@ impl Brain {
             set_primary,
             store,
             control,
+            pairing: pairing::PairingDesk::new(events.clone()),
             events,
             displays: None,
             sessions: BTreeMap::new(),
@@ -349,6 +353,14 @@ impl Brain {
                 .filter(|_| !self.sessions.is_empty())
                 .and_then(|d| d.router.priority_due()),
             self.door.due(),
+            // A connection waiting for its turn to pair is told on time that another
+            // headset pairs.
+            self.pairing.due(),
+            // A program that leaves when idle stays while it remembers wrong pairing
+            // codes, and leaves once it may.
+            self.pairing
+                .remember_until()
+                .filter(|at| self.door.leaves() && *at > Instant::now()),
             // Looked at again now and then, by a program that leaves when idle,
             // while a Quest on USB waits for its `adb reverse` or, with nothing
             // else to do, a worker puts things back (only then).
@@ -371,13 +383,20 @@ impl Brain {
     /// Whether the program leaves now, its sockets having come from outside (see
     /// `door`).
     fn leaves_now(&mut self) -> bool {
-        let now = Instant::now();
+        self.leaves_at(Instant::now())
+    }
+
+    /// Whether the program leaves at `now` (see [`Brain::leaves_now`]).
+    fn leaves_at(&mut self, now: Instant) -> bool {
         let busy = !self.sessions.is_empty()
             || !matches!(self.phase, Phase::Idle)
             || !self.closing.is_empty()
             || self.listening.busy()
             || self.code_reply.is_some()
-            || pairing::code_shown().is_some()
+            || self.pairing.code_shown().is_some()
+            // Wrong pairing codes are not forgotten by leaving: a fresh start would let
+            // a guesser start over.
+            || self.pairing.remember_until().is_some_and(|at| now < at)
             || self.workers_busy()
             // A Quest on USB waits for its `adb reverse` (USB debugging not allowed yet,
             // say): the program it starts must not leave before it connects.
@@ -483,25 +502,10 @@ impl Brain {
             Event::Sound(sound) => self.sound(sound),
             Event::Tray(command) => self.tray(command),
             Event::Ctl(request, reply) => self.ctl(request, reply),
-            Event::Pairing => {
-                // The headset whose code the settings window typed went: its answer.
-                if pairing::code_for().is_none() {
-                    self.code_tried();
-                }
-            }
-            Event::Paired { key, name } => {
-                info!("a headset paired: the pairing window closes");
-                self.store.pair(key, &name);
-                self.door.paired(if name.is_empty() {
-                    i18n::t("pc-pairing-headset").into()
-                } else {
-                    name
-                });
-                self.code_tried();
-            }
-            Event::WrongCode => {
-                self.door.wrong_code();
-                self.code_tried();
+            Event::PairTurn { ask, reply } => self.pairing.ask(ask, reply, Instant::now()),
+            Event::PairEnded { ticket, outcome } => self.pair_ended(ticket, outcome),
+            Event::TurnedAway { app, reply } => {
+                let _ = reply.try_send(self.pairing.turned_away(&app, Instant::now()));
             }
             Event::Asked(asker) => {
                 if self.door.asked(&asker, Instant::now())
@@ -523,7 +527,10 @@ impl Brain {
                     if on { "is on" } else { "left" }
                 );
                 self.door.window(on);
-                pairing::window_types_codes(on);
+                // The headset whose code the settings window was to type: its answer.
+                if self.pairing.window(on) {
+                    self.code_tried();
+                }
             }
             Event::Desk(generation, done) => self.desk(generation, done),
             Event::SoundDevices(generation, done) => self.sound_devices(generation, done),
@@ -562,6 +569,32 @@ impl Brain {
         // person at the PC the first time.
         let asked = wants_input && self.ask_input(key);
         changed || asked
+    }
+
+    /// The pairing attempt of ticket `ticket` ended so: the next connection gets its
+    /// turn, a headset paired is kept and closes the pairing window, and the settings
+    /// window that typed the code hears how it ended.
+    fn pair_ended(&mut self, ticket: u64, outcome: pairing::Outcome) {
+        if self.pairing.ended(ticket, &outcome, Instant::now()) {
+            platform::dialogs::notify(
+                i18n::t("pc-pairing-wrong-pairing-codes"),
+                i18n::t("pc-pairing-someone-typed-wrong-codes-several"),
+            );
+        }
+        match outcome {
+            pairing::Outcome::Paired { key, name } => {
+                info!("a headset paired: the pairing window closes");
+                self.store.pair(key, &name);
+                self.door.paired(if name.is_empty() {
+                    i18n::t("pc-pairing-headset").into()
+                } else {
+                    name
+                });
+            }
+            pairing::Outcome::WrongCode => self.door.wrong_code(),
+            pairing::Outcome::Failed | pairing::Outcome::NotAttempted => {}
+        }
+        self.code_tried();
     }
 
     /// The input from the headset was not allowed or does not open: said to the
@@ -623,6 +656,7 @@ impl Brain {
             self.drop_displays();
         }
         self.door.expire(now);
+        self.pairing.expire(now);
         self.desk_answers_due(now);
         self.end_taken_off(now);
         if self.sessions.is_empty() {
@@ -1270,14 +1304,7 @@ fn full_with(
     let tray = tray::spawn(events.clone());
     // The local API: requests come in as events, what the control loop says goes out.
     let (outlet, notes) = api::channel();
-    pairing::tell_about_codes(events.clone());
-    let listening = listen::spawn(
-        sockets.tcp,
-        sockets.first,
-        security,
-        tray.clone(),
-        events.clone(),
-    )?;
+    let listening = listen::spawn(sockets.tcp, sockets.first, security, events.clone())?;
     let mut control = Control {
         tray,
         shown: None,
@@ -1285,6 +1312,7 @@ fn full_with(
         shown_battery: None,
         for_headset: VecDeque::new(),
         input_ask: None,
+        shown_code: None,
     };
     control.show(None, &store, &TrayLine::default(), 0, false, false);
     let now = Instant::now();
@@ -1421,7 +1449,7 @@ mod tests {
                 trust: store.trust(),
             });
             let listener = std::net::TcpListener::bind(("127.0.0.1", 0)).unwrap();
-            let listening = listen::spawn(listener, None, security, None, events.clone()).unwrap();
+            let listening = listen::spawn(listener, None, security, events.clone()).unwrap();
             let control = Control {
                 tray: None,
                 shown: None,
@@ -1429,6 +1457,7 @@ mod tests {
                 shown_battery: None,
                 for_headset: VecDeque::new(),
                 input_ask: None,
+                shown_code: None,
             };
             let brain = Brain::new(
                 Duration::ZERO,
@@ -1869,5 +1898,85 @@ mod tests {
         assert!(!on("zbus::object_server", Level::Info));
         assert!(!on("tracing::span", Level::Info));
         assert!(on("zbus::connection", Level::Warn));
+    }
+
+    /// The tray and the local API show the code of the pairing desk the control loop
+    /// owns, from the turn of a headset that asks for the PC's code to the end of its
+    /// attempt.
+    #[test]
+    fn the_tray_and_the_local_api_show_the_code_of_the_loops_desk() {
+        let mut the_loop = Loop::new("pairing-code");
+        let api_code = |the_loop: &Loop| {
+            the_loop
+                .brain
+                .shown
+                .as_ref()
+                .and_then(|state| state.pairing.as_ref())
+                .and_then(|pairing| pairing.pc_code.clone())
+        };
+        let (reply, answer) = std::sync::mpsc::sync_channel(1);
+        let ask = pairing::Ask {
+            headset_shows: false,
+            name: "test headset".into(),
+            typed_to: None,
+        };
+        the_loop.events.send(Event::PairTurn { ask, reply });
+        the_loop.settle();
+        let Ok(pairing::Turn::Go(ticket)) = answer.try_recv() else {
+            panic!("its turn")
+        };
+        let pairing::Code::Shown { code, .. } = ticket.code() else {
+            panic!("the PC's code")
+        };
+        let shown = Some(format!("{} {}", &code[..3], &code[3..]));
+        assert_eq!(the_loop.brain.control.shown_code, shown, "the tray");
+        assert_eq!(api_code(&the_loop), shown, "the local API");
+        assert!(ticket.end(pairing::Outcome::Failed));
+        the_loop.settle();
+        assert_eq!(the_loop.brain.control.shown_code, None, "the tray");
+        assert_eq!(api_code(&the_loop), None, "the local API");
+    }
+
+    /// A program that leaves when idle does not leave while it remembers wrong pairing
+    /// codes: started afresh for the next connection, it would forget them and let a
+    /// guesser start over. It leaves once the longest pause after the last one is over.
+    #[test]
+    fn wrong_pairing_codes_keep_the_program_until_their_pause_is_over() {
+        let mut the_loop = Loop::new("remember-codes");
+        let start = Instant::now();
+        the_loop.brain.door = door::Door::new(find::PairingOpen::default(), true, start);
+        let first_wait = Duration::from_secs(60);
+        assert!(!the_loop.brain.leaves_at(start + first_wait));
+        assert!(
+            the_loop.brain.leaves_at(start + first_wait * 2),
+            "with nothing to remember, it leaves"
+        );
+        for _ in 0..4 {
+            let (reply, answer) = std::sync::mpsc::sync_channel(1);
+            let ask = pairing::Ask {
+                headset_shows: false,
+                name: "guesser".into(),
+                typed_to: None,
+            };
+            the_loop.events.send(Event::PairTurn { ask, reply });
+            the_loop.settle();
+            let Ok(pairing::Turn::Go(ticket)) = answer.try_recv() else {
+                panic!("a turn")
+            };
+            assert!(ticket.end(pairing::Outcome::Failed));
+            the_loop.settle();
+        }
+        let failed = Instant::now();
+        let until = the_loop.brain.pairing.remember_until().unwrap();
+        let longest = Duration::from_secs(900);
+        assert!(until >= failed + longest - Duration::from_secs(1));
+        for after in [Duration::ZERO, first_wait, longest - Duration::from_secs(1)] {
+            assert!(!the_loop.brain.leaves_at(failed + after), "{after:?} after");
+        }
+        assert!(!the_loop.brain.leaves_at(until + first_wait));
+        assert!(
+            the_loop.brain.leaves_at(until + first_wait * 2),
+            "it leaves once the pause is over"
+        );
     }
 }

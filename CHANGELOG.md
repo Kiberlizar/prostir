@@ -625,6 +625,14 @@
   battery take no room there (only the newest counts), so looking around while the PC
   is busy never holds up the mouse.
 
+### Security
+
+- Wrong pairing codes are no longer forgotten when Prostir leaves while idle (started by
+  systemd or the sockets' watcher): it stays until the longest pause after the last
+  wrong code is over (15 minutes). Before, someone on the network could type four
+  wrong codes, wait the 10 seconds until Prostir left, and start over with a fresh
+  count, trying a few codes every half minute instead of one every 15 minutes.
+
 ## 0.1.3 (2026-11-20)
 
 Fixes for the PC part. The headset app is the same as in 0.1.2.

@@ -266,6 +266,7 @@ impl Brain {
             pairing,
             self.desk_unusable.is_some(),
         );
+        self.control.show_code(self.pairing.code_shown());
     }
 
     /// The session commands for the headset go to: the main one, else the first.

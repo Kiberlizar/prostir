@@ -2,6 +2,8 @@ use super::*;
 use std::io::Write;
 use std::net::TcpListener;
 use std::path::PathBuf;
+use std::sync::Mutex;
+use std::sync::mpsc::RecvTimeoutError;
 
 use prostir_proto::handshake::Answer;
 use prostir_proto::link::tcp::Plain;
@@ -140,12 +142,17 @@ fn different_code_pairs_neither() {
 }
 
 /// A PC in a test: its keys in a directory of its own, the headsets it trusts as its
-/// store would say, and what the connections tell its control loop.
+/// store would say, and a control loop of its own that serves its pairing desk (the
+/// test looks at the desk too).
 struct TestPc {
     dir: PathBuf,
     security: Security,
-    events: crate::events::EventSink,
-    told: std::sync::mpsc::Receiver<crate::events::Event>,
+    deadlines: Deadlines,
+    events: EventSink,
+    desk: Arc<Mutex<PairingDesk>>,
+    /// The keys of the headsets that paired, as the control loop was told.
+    paired: Arc<Mutex<Vec<[u8; 32]>>>,
+    serving: Option<std::thread::JoinHandle<()>>,
 }
 
 impl TestPc {
@@ -157,11 +164,30 @@ impl TestPc {
             trust: Arc::new(crate::store::Trust::new(view)),
         };
         let (events, told) = crate::events::channel();
+        let desk = Arc::new(Mutex::new(PairingDesk::new(events.clone())));
+        let paired = Arc::new(Mutex::new(Vec::new()));
+        let serving = {
+            let (desk, paired) = (Arc::clone(&desk), Arc::clone(&paired));
+            std::thread::spawn(move || serve(&told, &desk, &paired))
+        };
         Self {
             dir,
             security,
+            deadlines: Deadlines::start().unwrap(),
             events,
-            told,
+            desk,
+            paired,
+            serving: Some(serving),
+        }
+    }
+
+    /// Waits up to 5 s until `done` says so of the desk (the control loop took what
+    /// was sent to it).
+    fn settle(&self, what: &str, done: impl Fn(&PairingDesk) -> bool) {
+        let until = Instant::now() + Duration::from_secs(5);
+        while !done(&self.desk.lock().unwrap()) {
+            assert!(Instant::now() < until, "{what}");
+            std::thread::sleep(Duration::from_millis(5));
         }
     }
 
@@ -186,18 +212,61 @@ impl TestPc {
 
     /// The keys of the headsets that paired, as the control loop was told.
     fn paired(&self) -> Vec<[u8; 32]> {
-        self.told
-            .try_iter()
-            .filter_map(|e| match e {
-                crate::events::Event::Paired { key, .. } => Some(key),
-                _ => None,
-            })
-            .collect()
+        self.paired.lock().unwrap().clone()
+    }
+
+    /// Waits up to 5 s until the control loop was told of `n` headsets that paired (it
+    /// takes the end of an attempt a moment after the connection is through).
+    fn wait_paired(&self, n: usize) {
+        let until = Instant::now() + Duration::from_secs(5);
+        while self.paired().len() < n {
+            assert!(Instant::now() < until, "the control loop was not told");
+            std::thread::sleep(Duration::from_millis(5));
+        }
+    }
+}
+
+/// The test PC's control loop, as far as pairing goes: what the connections ask of the
+/// desk, until `Event::Quit`.
+fn serve(told: &Receiver<Event>, desk: &Mutex<PairingDesk>, paired: &Mutex<Vec<[u8; 32]>>) {
+    loop {
+        let due = desk.lock().unwrap().due();
+        let event = match due {
+            None => told.recv().ok(),
+            Some(at) => match told.recv_timeout(at.saturating_duration_since(Instant::now())) {
+                Ok(event) => Some(event),
+                Err(RecvTimeoutError::Timeout) => {
+                    desk.lock().unwrap().expire(Instant::now());
+                    continue;
+                }
+                Err(RecvTimeoutError::Disconnected) => None,
+            },
+        };
+        let now = Instant::now();
+        let mut desk = desk.lock().unwrap();
+        match event {
+            Some(Event::PairTurn { ask, reply }) => desk.ask(ask, reply, now),
+            Some(Event::PairEnded { ticket, outcome }) => {
+                if let Outcome::Paired { key, .. } = &outcome {
+                    paired.lock().unwrap().push(*key);
+                }
+                let _ = desk.ended(ticket, &outcome, now);
+            }
+            Some(Event::TurnedAway { app, reply }) => {
+                let _ = reply.try_send(desk.turned_away(&app, now));
+            }
+            Some(Event::Quit) | None => return,
+            Some(_) => {}
+        }
     }
 }
 
 impl Drop for TestPc {
     fn drop(&mut self) {
+        self.events.send(Event::Quit);
+        if let Some(serving) = self.serving.take() {
+            let _ = serving.join();
+        }
         let _ = std::fs::remove_dir_all(&self.dir);
     }
 }
@@ -243,7 +312,7 @@ fn connect_as<T: Send + 'static>(
     let (s, _) = l.accept().unwrap();
     // The headset reads until the PC hangs up.
     // A snapshot, as the session would send it, then the PC hangs up.
-    let accepted = accept(s, &pc.security, None, &pc.events).map(|(mut conn, _)| {
+    let accepted = accept(s, &pc.security, &pc.deadlines, &pc.events).map(|(mut conn, _)| {
         let _ = conn.send(HostMsg::Snapshot { parts: Vec::new() });
         conn.link.closer.close();
     });
@@ -464,28 +533,6 @@ fn a_trusted_classic_headset_with_this_hello_is_still_only_told_to_update() {
     assert!(pc.paired().is_empty());
 }
 
-/// The tests that show a code in the tray, one at a time (the tray's code is one).
-static TRAY_TESTS: Mutex<()> = Mutex::new(());
-
-/// A connection that ends leaves the tray's code alone unless it showed it: one
-/// trusted headset connecting does not hide the code another is pairing with.
-#[test]
-fn only_the_connection_that_showed_the_code_hides_it() {
-    let _tray = TRAY_TESTS
-        .lock()
-        .unwrap_or_else(std::sync::PoisonError::into_inner);
-    let pairing = TrayCode::new(None);
-    pairing.show("123 456".into());
-    drop(TrayCode::new(None));
-    assert!(pairing.shows(), "another connection's end hid the code");
-    let later = TrayCode::new(None);
-    later.show("654 321".into());
-    drop(pairing);
-    assert!(later.shows(), "an earlier connection hid the newer code");
-    drop(later);
-    assert_eq!(code_shown(), None);
-}
-
 #[test]
 fn a_peer_version_is_short_and_plain() {
     assert_eq!(peer_version("0.2.0-beta+1"), "0.2.0-beta+1");
@@ -494,36 +541,6 @@ fn a_peer_version_is_short_and_plain() {
         "1.031mfakelogline"
     );
     assert_eq!(peer_version(&"9".repeat(60_000)).len(), 24);
-}
-
-/// Three wrong codes are free; after that every attempt waits longer, up to 15 min.
-#[test]
-fn wrong_codes_slow_pairing_down() {
-    let mut l = Limiter {
-        failures: 0,
-        not_before: None,
-        warned: true, // no notification from tests
-    };
-    for _ in 0..FREE_FAILURES {
-        l.begin();
-        let _ = l.failed();
-        assert!(l.wait().is_none());
-    }
-    // Counted from its start: the pause holds while it runs.
-    l.begin();
-    let first = l.wait().expect("a pause after the free ones");
-    assert!(first > Duration::from_secs(25) && first <= Duration::from_secs(30));
-    // Its end does not count it again.
-    let _ = l.failed();
-    assert!(l.wait().unwrap() <= Duration::from_secs(30));
-    l.begin();
-    assert!(l.wait().unwrap() > first);
-    for _ in 0..20 {
-        l.begin();
-    }
-    assert!(l.wait().unwrap() <= Duration::from_secs(900));
-    l.succeeded();
-    assert!(l.wait().is_none());
 }
 
 /// A peer that trickles its Noise handshake (a long length, then a byte now and
@@ -547,7 +564,7 @@ fn a_trickling_peer_is_cut_off_in_time() {
     let refused = accept_within(
         s,
         &pc.security,
-        None,
+        &pc.deadlines,
         &pc.events,
         Duration::from_millis(500),
     );
@@ -598,13 +615,11 @@ fn nothing_before_open() {
 /// free for the next headset.
 #[test]
 fn a_headset_that_hangs_up_ends_the_wait_for_its_code() {
-    let _tray = TRAY_TESTS
-        .lock()
-        .unwrap_or_else(std::sync::PoisonError::into_inner);
     let pc = TestPc::new("hangup");
-    window_types_codes(true);
+    assert!(!pc.desk.lock().unwrap().window(true));
     let started = Instant::now();
-    let (accepted, ()) = connect(&pc, |h| {
+    let desk = Arc::clone(&pc.desk);
+    let (accepted, ()) = connect(&pc, move |h| {
         assert!(matches!(h.hello(PROTOCOL_VERSION), Answer::Welcome { .. }));
         h.send(ClientMsg::Open { parts: Vec::new() });
         assert_eq!(h.recv().unwrap(), HostMsg::PairingRequired);
@@ -615,7 +630,7 @@ fn a_headset_that_hangs_up_ends_the_wait_for_its_code() {
         let (_, msg) = Pairing::start("123456");
         h.send(ClientMsg::PairMsg { msg });
         let until = Instant::now() + Duration::from_secs(5);
-        while code_for().is_none() {
+        while desk.lock().unwrap().code_for().is_none() {
             assert!(
                 Instant::now() < until,
                 "the window shows no headset waiting"
@@ -624,7 +639,6 @@ fn a_headset_that_hangs_up_ends_the_wait_for_its_code() {
         }
         h.link.closer.close();
     });
-    window_types_codes(false);
     let err = format!("{:#}", accepted.unwrap_err());
     assert!(err.contains("hung up"), "{err}");
     assert!(
@@ -632,106 +646,17 @@ fn a_headset_that_hangs_up_ends_the_wait_for_its_code() {
         "{:?}",
         started.elapsed()
     );
-    assert_eq!(code_for(), None);
-    assert!(PAIRING.try_lock().is_ok(), "the pairing is free");
-}
-
-/// Headsets that wait for the pairing while another attempt runs do not slip past the
-/// pause the attempts set: after it, the first of them gets its turn (counted), and
-/// the next is told to wait.
-#[test]
-fn headsets_queued_for_the_pairing_wait_out_the_pause() {
-    let _tray = TRAY_TESTS
-        .lock()
-        .unwrap_or_else(std::sync::PoisonError::into_inner);
-    let fresh = |failures| Limiter {
-        failures,
-        not_before: None,
-        warned: true, // no notification from tests
-    };
-    *LIMITER.lock().unwrap() = fresh(FREE_FAILURES - 1);
-    let first = take_turn().ok().expect("the first headset's turn");
-    LIMITER.lock().unwrap().begin();
-    let queued: Vec<_> = (0..2)
-        .map(|_| {
-            std::thread::spawn(|| match take_turn() {
-                Ok(turn) => {
-                    LIMITER.lock().unwrap().begin();
-                    std::thread::sleep(Duration::from_millis(100));
-                    let _ = LIMITER.lock().unwrap().failed();
-                    drop(turn);
-                    "paired"
-                }
-                Err(NoTurn::Busy) => "busy",
-                Err(NoTurn::Paused(_)) => "paused",
-            })
-        })
-        .collect();
-    std::thread::sleep(Duration::from_millis(200));
-    let _ = LIMITER.lock().unwrap().failed();
-    drop(first);
-    let mut got: Vec<&str> = queued.into_iter().map(|t| t.join().unwrap()).collect();
-    got.sort_unstable();
-    *LIMITER.lock().unwrap() = fresh(0);
-    assert_eq!(got, ["paired", "paused"]);
-}
-
-/// An attempt that showed nothing (no dialog on the PC) after the free ones warns
-/// nobody; the first attempt that fails after them does, once.
-#[test]
-fn only_a_failed_attempt_warns_of_the_pause() {
-    let mut l = Limiter {
-        failures: FREE_FAILURES,
-        not_before: None,
-        warned: false,
-    };
-    l.begin();
-    l.not_attempted();
-    assert!(!l.warned, "nothing was shown");
-    assert!(l.wait().is_none());
-    l.begin();
-    assert!(l.failed(), "the first pause is told");
-    l.begin();
-    assert!(!l.failed(), "once");
-}
-
-/// A code of the PC is good while it is shown, and for its lifetime after it was made
-/// (a notification with it may stay on the screen after the connection that showed it
-/// ended), until it is used.
-#[test]
-fn a_code_of_the_pc_is_good_for_a_while() {
-    let _tray = TRAY_TESTS
-        .lock()
-        .unwrap_or_else(std::sync::PoisonError::into_inner);
-    let (code, shown) = (
-        PC_CODE.lock().unwrap().take(),
-        CODE_SHOWN_BY.lock().unwrap().take(),
-    );
-    assert!(!code_alive(), "no code");
-    *PC_CODE.lock().unwrap() = Some(("482913".to_owned(), Instant::now()));
-    assert!(code_alive(), "just made, nothing shows it");
-    if let Some(old) = Instant::now().checked_sub(CODE_LIFETIME + Duration::from_secs(1)) {
-        *PC_CODE.lock().unwrap() = Some(("482913".to_owned(), old));
-        assert!(!code_alive(), "its time is over");
-        *CODE_SHOWN_BY.lock().unwrap() = Some((1, "482 913".to_owned()));
-        assert!(code_alive(), "the tray still shows it");
-        *CODE_SHOWN_BY.lock().unwrap() = None;
-    }
-    *PC_CODE.lock().unwrap() = None;
-    assert!(!code_alive(), "used");
-    *PC_CODE.lock().unwrap() = code;
-    *CODE_SHOWN_BY.lock().unwrap() = shown;
+    pc.settle("the attempt ended", |d| !d.busy());
+    assert_eq!(pc.desk.lock().unwrap().code_for(), None);
 }
 
 /// "Code on the PC": the headset asks first, the PC makes and shows its code, the
 /// user types it in the headset, and the headset is trusted afterwards.
 #[test]
 fn code_shown_on_the_pc_pairs() {
-    let _tray = TRAY_TESTS
-        .lock()
-        .unwrap_or_else(std::sync::PoisonError::into_inner);
     let pc = TestPc::new("pcc");
-    let (accepted, (ok, opened, key)) = connect(&pc, |h| {
+    let desk = Arc::clone(&pc.desk);
+    let (accepted, (ok, opened, key)) = connect(&pc, move |h| {
         assert!(matches!(h.hello(PROTOCOL_VERSION), Answer::Welcome { .. }));
         h.send(ClientMsg::Open { parts: Vec::new() });
         assert_eq!(h.recv().unwrap(), HostMsg::PairingRequired);
@@ -743,7 +668,7 @@ fn code_shown_on_the_pc_pairs() {
             panic!("expected PairMsg")
         };
         // What the user reads in the tray and types in the headset.
-        let code = PC_CODE.lock().unwrap().clone().unwrap().0;
+        let code = desk.lock().unwrap().code_shown().unwrap().replace(' ', "");
         let (p, msg) = Pairing::start(&code);
         h.send(ClientMsg::PairMsg { msg });
         let key = p.finish(&theirs).unwrap();
@@ -772,7 +697,9 @@ fn code_shown_on_the_pc_pairs() {
     });
     assert_eq!(opened, HostMsg::Snapshot { parts: Vec::new() });
     assert!(again.is_ok());
+    pc.wait_paired(1);
     assert_eq!(pc.paired().len(), 1, "the control loop is told");
+    assert_eq!(pc.desk.lock().unwrap().code_shown(), None, "used");
 }
 
 /// A headset forgotten while its connection is being set up is not trusted by it any
@@ -795,4 +722,192 @@ fn a_forget_reaches_a_connection_being_set_up() {
     });
     assert_eq!(answer.unwrap(), HostMsg::PairingRequired);
     assert!(refused.is_err(), "no session");
+}
+
+/// Says hello, opens the session and hears that pairing is needed, as a headset that
+/// does not know the PC does.
+fn hello_unknown(h: &mut Headset) {
+    assert!(matches!(h.hello(PROTOCOL_VERSION), Answer::Welcome { .. }));
+    h.send(ClientMsg::Open { parts: Vec::new() });
+    assert_eq!(h.recv().unwrap(), HostMsg::PairingRequired);
+}
+
+/// The headset asks for the code the PC shows and types the one `typed` gives: whether
+/// the codes matched, or the PC's words when it refused to pair.
+fn try_code(h: &mut Headset, typed: impl FnOnce() -> String) -> Result<bool, String> {
+    h.send(ClientMsg::PairBegin {
+        headset_shows: false,
+        name: "test headset".into(),
+    });
+    let theirs = match h.recv().unwrap() {
+        HostMsg::PairMsg { msg } => msg,
+        HostMsg::Error { text } => {
+            assert!(matches!(
+                h.recv().unwrap(),
+                HostMsg::PairResult { tag: None }
+            ));
+            return Err(text);
+        }
+        other => panic!("unexpected {other:?}"),
+    };
+    let (p, msg) = Pairing::start(&typed());
+    h.send(ClientMsg::PairMsg { msg });
+    let key = p.finish(&theirs).unwrap();
+    let peer = h.link.peer.clone();
+    h.send(ClientMsg::PairConfirm {
+        tag: confirmation(&key, "headset", &peer, &h.id.public),
+    });
+    let HostMsg::PairResult { tag } = h.recv().unwrap() else {
+        panic!("expected PairResult")
+    };
+    Ok(tag.is_some())
+}
+
+/// A code that is not the PC's (one in a million is).
+fn wrong() -> String {
+    "000000".into()
+}
+
+/// Two PCs in one process, each with its own pairing: while another headset pairs with
+/// the first, a headset is told so there, and one pairs with the second meanwhile,
+/// with the code the second shows.
+#[test]
+fn two_pcs_pair_apart() {
+    let first = TestPc::new("two-first");
+    let second = TestPc::new("two-second");
+    let (reply, answer) = std::sync::mpsc::sync_channel(1);
+    let other = Ask {
+        headset_shows: true,
+        name: "other headset".into(),
+        typed_to: None,
+    };
+    first.desk.lock().unwrap().ask(other, reply, Instant::now());
+    let Ok(Turn::Go(_other)) = answer.try_recv() else {
+        panic!("the other headset's turn")
+    };
+    let (refused, said) = connect(&first, |h| {
+        hello_unknown(h);
+        try_code(h, wrong)
+    });
+    assert!(said.is_err(), "another headset pairs with the first PC");
+    assert!(refused.is_err());
+
+    let desk = Arc::clone(&second.desk);
+    let (accepted, paired) = connect(&second, move |h| {
+        hello_unknown(h);
+        let paired = try_code(h, || {
+            desk.lock().unwrap().code_shown().unwrap().replace(' ', "")
+        });
+        h.send(ClientMsg::Open { parts: Vec::new() });
+        let _ = h.recv();
+        paired
+    });
+    assert_eq!(paired, Ok(true));
+    assert!(accepted.is_ok());
+    second.wait_paired(1);
+    assert_eq!(second.paired().len(), 1);
+    assert!(first.paired().is_empty());
+    assert!(
+        first.desk.lock().unwrap().busy(),
+        "the other headset pairs still"
+    );
+}
+
+/// Wrong codes slow pairing down for the PC, not for a connection: the headset that
+/// dials again after them, and its next attempts, wait out the pause.
+#[test]
+fn a_pause_holds_for_a_headset_dialling_again() {
+    let pc = TestPc::new("pause");
+    let (_, free) = connect(&pc, |h| {
+        hello_unknown(h);
+        (0..MAX_ATTEMPTS)
+            .map(|_| try_code(h, wrong))
+            .collect::<Vec<_>>()
+    });
+    assert_eq!(free, [Ok(false), Ok(false), Ok(false)], "the free ones");
+    let (refused, (paused_after, again)) = connect(&pc, |h| {
+        hello_unknown(h);
+        (try_code(h, wrong), try_code(h, wrong))
+    });
+    assert_eq!(paused_after, Ok(false), "its turn, and a pause from then");
+    assert!(again.is_err(), "paused: {again:?}");
+    assert!(refused.is_err());
+    for _ in 0..2 {
+        let (refused, paused) = connect(&pc, |h| {
+            hello_unknown(h);
+            try_code(h, wrong)
+        });
+        assert!(paused.is_err(), "dialling again: {paused:?}");
+        assert!(refused.is_err());
+    }
+    assert!(pc.paired().is_empty());
+}
+
+/// A connection that ends while it pairs takes its turn with it: the code is not shown
+/// any more, and the next headset may pair.
+#[test]
+fn a_turn_goes_with_its_connection() {
+    let pc = TestPc::new("turn-gone");
+    let desk = Arc::clone(&pc.desk);
+    let (refused, shown) = connect(&pc, move |h| {
+        hello_unknown(h);
+        h.send(ClientMsg::PairBegin {
+            headset_shows: false,
+            name: "test headset".into(),
+        });
+        assert!(matches!(h.recv().unwrap(), HostMsg::PairMsg { .. }));
+        let shown = desk.lock().unwrap().code_shown();
+        h.link.closer.close();
+        shown
+    });
+    assert!(shown.is_some(), "shown while it pairs");
+    assert!(refused.is_err());
+    pc.settle("the turn is free", |d| !d.busy());
+    assert_eq!(pc.desk.lock().unwrap().code_shown(), None);
+}
+
+/// The settings window on the bus: the code a headset shows is typed there, reaches
+/// the connection waiting for it, and pairs.
+#[test]
+fn a_code_typed_in_the_window_pairs() {
+    let pc = TestPc::new("window-code");
+    assert!(!pc.desk.lock().unwrap().window(true));
+    let desk = Arc::clone(&pc.desk);
+    let (accepted, (paired, opened)) = connect(&pc, move |h| {
+        hello_unknown(h);
+        h.send(ClientMsg::PairBegin {
+            headset_shows: true,
+            name: "test headset".into(),
+        });
+        let (p, msg) = Pairing::start("314159");
+        h.send(ClientMsg::PairMsg { msg });
+        let until = Instant::now() + Duration::from_secs(5);
+        while desk.lock().unwrap().code_for().is_none() {
+            assert!(
+                Instant::now() < until,
+                "the window shows no headset waiting"
+            );
+            std::thread::sleep(Duration::from_millis(5));
+        }
+        assert!(desk.lock().unwrap().type_code("314159".into()));
+        let HostMsg::PairMsg { msg: theirs } = h.recv().unwrap() else {
+            panic!("expected PairMsg")
+        };
+        let key = p.finish(&theirs).unwrap();
+        let peer = h.link.peer.clone();
+        h.send(ClientMsg::PairConfirm {
+            tag: confirmation(&key, "headset", &peer, &h.id.public),
+        });
+        let HostMsg::PairResult { tag } = h.recv().unwrap() else {
+            panic!("expected PairResult")
+        };
+        h.send(ClientMsg::Open { parts: Vec::new() });
+        (tag.is_some(), h.recv().unwrap())
+    });
+    assert!(paired, "the codes must match");
+    assert_eq!(opened, HostMsg::Snapshot { parts: Vec::new() });
+    assert!(accepted.is_ok());
+    pc.wait_paired(1);
+    assert_eq!(pc.paired().len(), 1);
+    pc.settle("the attempt ended", |d| d.code_for().is_none());
 }

@@ -23,7 +23,7 @@ use crate::i18n::t;
 use crate::platform::{self, MonitorSpec};
 use crate::screen::ScreenId;
 use crate::worker::JobId;
-use crate::{Brain, brain, errors, pairing, publish, requests};
+use crate::{Brain, brain, errors, publish, requests};
 
 /// The command for the headset a request is, if it is one.
 fn command_of(request: &Request) -> Option<Command> {
@@ -472,7 +472,7 @@ impl Brain {
             let text = t("pc-local-the-code-six-digits");
             return self.answer(reply, CtlReply::failed(ApiError::BadArgument, text));
         }
-        if self.code_reply.is_some() || !pairing::type_code(digits) {
+        if self.code_reply.is_some() || !self.pairing.type_code(digits) {
             let text = t("pc-local-no-headset-is-waiting-for-a");
             return self.answer(reply, CtlReply::failed(ApiError::NotAllowed, text));
         }
@@ -492,7 +492,7 @@ impl Brain {
     /// `no_pairing_code`: not while a pairing code is good, and not after one came
     /// meanwhile either (a picture of the desktop may show it).
     fn screenshot(&mut self, n: u32, no_pairing_code: bool, reply: Reply) {
-        if no_pairing_code && pairing::code_alive() {
+        if no_pairing_code && self.pairing.code_alive(Instant::now()) {
             return self.answer(reply, code_in_the_way());
         }
         let Some(displays) = self.displays.as_mut() else {
@@ -526,7 +526,8 @@ impl Brain {
         let Some((reply, no_pairing_code)) = self.shots.take(generation, job) else {
             return false;
         };
-        let result = shot_result(result, answer, no_pairing_code, pairing::code_alive());
+        let alive = self.pairing.code_alive(Instant::now());
+        let result = shot_result(result, answer, no_pairing_code, alive);
         self.answer(reply, result);
         true
     }
@@ -1341,8 +1342,8 @@ impl Brain {
             },
             pairing: self.door.pairing_state(
                 Instant::now(),
-                pairing::code_shown(),
-                pairing::code_for(),
+                self.pairing.code_shown(),
+                self.pairing.code_for(),
             ),
             nearby: self.door.nearby(),
             counting: crate::usage::possible().then_some(wanted.count),

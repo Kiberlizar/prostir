@@ -14,7 +14,7 @@
 //! that leaves).
 
 use std::net::SocketAddr;
-use std::sync::mpsc::{self, Receiver, Sender};
+use std::sync::mpsc::{self, Receiver, Sender, SyncSender};
 use std::sync::{Arc, Condvar};
 use std::time::{Duration, Instant};
 
@@ -58,14 +58,24 @@ pub enum Event {
     /// A request of the local API (`prostir ctl`, the settings window, D-Bus), and
     /// where its reply goes.
     Ctl(Request, Reply),
-    /// The PC began or stopped showing a pairing code, or a headset began or stopped
-    /// waiting for its code to be typed in the settings window.
-    Pairing,
-    /// The headset with key `key` paired, named so (empty: no name given): trusted
-    /// from now on, and the pairing window closes.
-    Paired { key: [u8; 32], name: String },
-    /// A pairing attempt failed: the codes did not match.
-    WrongCode,
+    /// A connection being set up asks for its turn to pair (see `pairing::PairingDesk`):
+    /// the answer goes to `reply`, which has room for it.
+    PairTurn {
+        ask: pairing::Ask,
+        reply: SyncSender<pairing::Turn>,
+    },
+    /// The pairing attempt of ticket `ticket` ended so (`Outcome::Paired`: the headset
+    /// is trusted from now on, and the pairing window closes).
+    PairEnded {
+        ticket: u64,
+        outcome: pairing::Outcome,
+    },
+    /// A headset of version `app` was turned away for its version: whether the person
+    /// at the PC is to be told goes to `reply`, which has room for it.
+    TurnedAway {
+        app: String,
+        reply: SyncSender<bool>,
+    },
     /// A headset that is not one of this PC's asked for it (`crate::find`).
     Asked(crate::find::Asker),
     /// The notice of a new headset nearby: its button was pressed (`true`), or it is
@@ -114,6 +124,8 @@ impl Event {
     /// - `InputWish`: it changes what is published only when the person at the PC is
     ///   asked now, the first time, which the loop sees from `Brain::ask_input` (see
     ///   `Brain::handle`).
+    /// - `TurnedAway`, which an old headset that is not paired may cause every few
+    ///   hundred milliseconds for minutes: only its answer changes.
     ///
     /// Everything else keeps its pass, also a button, the wheel and a touch should one
     /// come here.
@@ -126,6 +138,7 @@ impl Event {
                 ClientMsg::MouseTo { .. } | ClientMsg::FrameShown { .. },
                 _
             ) | Event::InputWish(_)
+                | Event::TurnedAway { .. }
         )
     }
 }
@@ -352,10 +365,20 @@ mod tests {
             assert!(of_headset(msg).may_change_published_state(), "{name}");
         }
         assert!(!Event::InputWish(1).may_change_published_state());
+        let (reply, _) = mpsc::sync_channel(1);
+        assert!(
+            !Event::TurnedAway {
+                app: "0.1.1".into(),
+                reply,
+            }
+            .may_change_published_state()
+        );
         for event in [
             Event::Window(true),
-            Event::Pairing,
-            Event::WrongCode,
+            Event::PairEnded {
+                ticket: 1,
+                outcome: pairing::Outcome::WrongCode,
+            },
             Event::Notice(true),
             Event::Quit,
         ] {
