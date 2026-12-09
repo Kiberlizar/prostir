@@ -298,12 +298,12 @@ impl Outbox {
     }
 }
 
-/// Takes the queue's lock, also after a thread panicked while it held it: State has
-/// no rule between its fields that a change cut short breaks, so what a panic leaves
-/// is still a queue (at worst a ping or a message is lost), and the frame loop must
-/// not end because the writer did.
-fn lock(state: &Mutex<State>) -> MutexGuard<'_, State> {
-    state.lock().unwrap_or_else(PoisonError::into_inner)
+/// Takes a lock, also after a thread panicked while it held it. This is for the queue's
+/// `State`, which has no rule between its fields that a change cut short breaks: what
+/// a panic leaves is still a queue (at worst a ping or a message is lost), and the
+/// frame loop must not end because the writer did.
+fn lock<T>(m: &Mutex<T>) -> MutexGuard<'_, T> {
+    m.lock().unwrap_or_else(PoisonError::into_inner)
 }
 
 impl State {
@@ -604,12 +604,9 @@ mod tests {
         assert_eq!(o.next(&mut Lanes::default()), None, "done, without waiting");
     }
 
-    /// A thread that panics while it holds the queue (the writer, say) leaves its lock
-    /// poisoned: the frame loop still queues, the writer's next one still takes, and
-    /// the session still closes, instead of each panicking in turn.
-    #[test]
-    fn a_panic_while_the_queue_is_held_ends_nothing_else() {
-        let o = Outbox::default();
+    /// Leaves the queue's lock poisoned, as a writer that panics while it holds the queue
+    /// does.
+    fn poison(o: &Outbox) {
         let held = std::thread::scope(|s| {
             s.spawn(|| {
                 let _held = o.state.lock();
@@ -619,6 +616,15 @@ mod tests {
         });
         assert!(held.is_err());
         assert!(o.state.is_poisoned());
+    }
+
+    /// A thread that panics while it holds the queue (the writer, say) leaves its lock
+    /// poisoned: the frame loop still queues, the writer's next one still takes, and
+    /// the session still closes, instead of each panicking in turn.
+    #[test]
+    fn a_panic_while_the_queue_is_held_ends_nothing_else() {
+        let o = Outbox::default();
+        poison(&o);
 
         o.push(worn(true)).unwrap();
         o.start_pings();
@@ -635,6 +641,45 @@ mod tests {
         o.close();
         o.wait_closed(Duration::ZERO);
         assert_eq!(o.next(&mut lanes), None);
+    }
+
+    /// The writer's normal state is waiting in `next` with nothing queued and no pings.
+    /// When a message wakes it, the wait hands back the poison error of a lock that
+    /// another thread poisoned meanwhile, and the writer must go on with the message.
+    /// The writer starts first (it says so before it calls `next`), so that its wait
+    /// comes before the message; a message already queued would be taken with no wait.
+    #[test]
+    fn a_writer_waiting_on_a_poisoned_queue_wakes_for_a_message() {
+        let o = Outbox::default();
+        poison(&o);
+        let (running, started) = std::sync::mpsc::channel();
+        let picked = std::thread::scope(|s| {
+            let writer = s.spawn(|| {
+                running.send(()).unwrap();
+                o.next(&mut Lanes::default())
+            });
+            started.recv().unwrap();
+            o.push(worn(true)).unwrap();
+            writer.join()
+        });
+        assert_eq!(picked.unwrap(), Some(Pick::Control));
+    }
+
+    /// The same for the wait that ends by itself when the next ping is due.
+    #[test]
+    fn a_writer_waiting_for_a_ping_on_a_poisoned_queue_goes_on() {
+        let o = Outbox::default();
+        poison(&o);
+        o.start_pings();
+        let mut lanes = Lanes::default();
+        // The first ping is due at once.
+        assert_eq!(o.next(&mut lanes), Some(Pick::Control));
+        let (mut headset, _pc) = memory::pair(4096);
+        let done = lanes.send(Pick::Control, &mut *headset.sender).unwrap();
+        o.sent(done.expect("one packet"));
+        // The next one is a second away: the writer waits for it, and the wait ends on
+        // the poisoned lock.
+        assert_eq!(o.next(&mut lanes), Some(Pick::Control));
     }
 
     #[test]
