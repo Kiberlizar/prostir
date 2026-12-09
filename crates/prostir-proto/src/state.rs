@@ -1331,13 +1331,61 @@ impl PcState {
         Ok(crate::HostMsg::Snapshot { parts })
     }
 
-    /// Takes the part `msg`; gives back a message that is not one. A part that names
-    /// a display the state does not list is the PC's bug: an error.
-    pub fn apply(&mut self, msg: crate::HostMsg) -> Result<Option<crate::HostMsg>, WireError> {
+    /// Checks the part `msg` and keeps its own copy of it: `true`. `false`: `msg` is
+    /// not a part, and nothing of it is copied, so a reader that keeps the message
+    /// itself for something else (the headset's network thread, which hands the part
+    /// on) copies only what the state keeps. A part that names a display the state
+    /// does not list is the PC's bug: an error, and nothing changes.
+    pub fn apply(&mut self, msg: &crate::HostMsg) -> Result<bool, WireError> {
+        let part = self.check(msg)?;
+        if part {
+            self.keep(msg.clone());
+        }
+        Ok(part)
+    }
+
+    /// As [`PcState::apply`], the part moved into the state rather than copied: gives
+    /// back a message that is not a part.
+    pub fn take(&mut self, msg: crate::HostMsg) -> Result<Option<crate::HostMsg>, WireError> {
+        if self.check(&msg)? {
+            self.keep(msg);
+            Ok(None)
+        } else {
+            Ok(Some(msg))
+        }
+    }
+
+    /// Whether `msg` is a part, and an error for a part that names a display the state
+    /// does not list.
+    fn check(&self, msg: &crate::HostMsg) -> Result<bool, WireError> {
         use crate::HostMsg as M;
-        let known = |id: Option<DisplayId>, displays: &Option<Displays>| {
-            displays.as_ref().is_none_or(|d| d.knows(id))
-        };
+        let known = |id: Option<DisplayId>| self.displays.as_ref().is_none_or(|d| d.knows(id));
+        match msg {
+            M::Focus { part } if !known(part.display) => {
+                Err(WireError::Invalid("a display that is not listed"))
+            }
+            M::SoundFrom { part } if !known(part.display) => {
+                Err(WireError::Invalid("a display that is not listed"))
+            }
+            M::Displays { .. }
+            | M::PcInfo { .. }
+            | M::HostCaps { .. }
+            | M::Access { .. }
+            | M::Limits { .. }
+            | M::ScaleAuto { .. }
+            | M::Encoding { .. }
+            | M::Sound { .. }
+            | M::UpWanted { .. }
+            | M::Focus { .. }
+            | M::SoundFrom { .. } => Ok(true),
+            _ => Ok(false),
+        }
+    }
+
+    /// Keeps the part `msg`, checked (see [`PcState::check`]); a message that is not
+    /// one is dropped.
+    fn keep(&mut self, msg: crate::HostMsg) {
+        use crate::HostMsg as M;
         match msg {
             M::Displays { part } => self.displays = Some(part),
             M::PcInfo { part } => self.info = Some(part),
@@ -1350,16 +1398,10 @@ impl PcState {
             M::UpWanted { part } => {
                 self.up_wanted.insert(part.kind, part);
             }
-            M::Focus { part } if known(part.display, &self.displays) => self.focus = Some(part),
-            M::SoundFrom { part } if known(part.display, &self.displays) => {
-                self.sound_from = Some(part);
-            }
-            M::Focus { .. } | M::SoundFrom { .. } => {
-                return Err(WireError::Invalid("a display that is not listed"));
-            }
-            other => return Ok(Some(other)),
+            M::Focus { part } => self.focus = Some(part),
+            M::SoundFrom { part } => self.sound_from = Some(part),
+            _ => {}
         }
-        Ok(None)
     }
 
     /// The state a `Snapshot`'s parts hold. A part this build does not know is skipped;
@@ -1378,7 +1420,7 @@ impl PcState {
                 return Err(WireError::Invalid("a part twice in one snapshot"));
             }
             seen.push((part.tag, kind));
-            state.apply(msg)?;
+            state.take(msg)?;
         }
         Ok(state)
     }

@@ -1029,31 +1029,21 @@ fn session(conn: &mut Conn, wire: &mut Wire, language: Option<Lang>) -> io::Resu
             gaps.restart();
             media_bytes = 0;
         }
-        // A part of the PC's state: kept, checked, and told to the app. Pictures,
-        // sound and the pointer, most of what comes, are never parts: they go on as
-        // they are, not copied.
-        let msg = if matches!(
-            msg,
-            HostMsg::Frame { .. }
-                | HostMsg::Audio { .. }
-                | HostMsg::CursorShape { .. }
-                | HostMsg::CursorAt { .. }
-        ) {
-            Some(msg)
-        } else {
-            match state.apply(msg.clone()) {
-                Ok(None) => {
-                    if let HostMsg::Sound { part } = &msg
-                        && !part.to_headset
-                    {
-                        media.silence();
-                    }
-                    shared.tell(NetEvent::Part(pc, msg));
-                    None
+        // A part of the PC's state: checked, kept, and told to the app. Only the part
+        // the state keeps is copied: anything else (pictures, sound, the pointer, most
+        // of what comes) goes on as it came.
+        let msg = match state.apply(&msg) {
+            Ok(true) => {
+                if let HostMsg::Sound { part } = &msg
+                    && !part.to_headset
+                {
+                    media.silence();
                 }
-                Ok(Some(msg)) => Some(msg),
-                Err(e) => break Err(e.into()),
+                shared.tell(NetEvent::Part(pc, msg));
+                None
             }
+            Ok(false) => Some(msg),
+            Err(e) => break Err(e.into()),
         };
         let record = state
             .up_wanted

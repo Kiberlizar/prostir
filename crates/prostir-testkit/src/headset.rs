@@ -288,7 +288,7 @@ impl View {
     fn apply(&mut self, arrived: &Arrived) {
         self.messages += 1;
         let msg = arrived.msg.clone();
-        let msg = match self.pc.apply(msg) {
+        let msg = match self.pc.take(msg) {
             Ok(None) => {
                 self.part(&arrived.msg);
                 self.round_trips.extend(arrived.round_trip);

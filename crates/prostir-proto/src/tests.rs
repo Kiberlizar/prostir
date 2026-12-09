@@ -1584,7 +1584,7 @@ fn a_snapshot_is_the_parts_together() {
     let mut one_by_one = PcState::default();
     for msg in state.parts() {
         let bytes = host_bytes(&msg);
-        assert_eq!(one_by_one.apply(read_host(&bytes).unwrap()), Ok(None));
+        assert_eq!(one_by_one.apply(&read_host(&bytes).unwrap()), Ok(true));
     }
     assert_eq!(one_by_one, state);
     // Read back through the wire, whole.
@@ -1643,6 +1643,30 @@ fn open_is_the_headsets_parts_together() {
         panic!("not Open")
     };
     assert!(HeadsetState::from_open(&parts).is_err());
+}
+
+/// A part is checked and kept by reference, the message left to its reader; a
+/// message that is not a part is left whole, and a part the state refuses changes
+/// nothing.
+#[test]
+fn a_part_is_kept_from_a_reference() {
+    let full = pc_state();
+    let mut state = PcState::default();
+    for msg in full.parts() {
+        assert_eq!(state.apply(&msg), Ok(true));
+    }
+    assert_eq!(state, full);
+    let ping = HostMsg::Ping { seq: 7 };
+    assert_eq!(state.apply(&ping), Ok(false));
+    assert_eq!(state.take(ping.clone()), Ok(Some(ping)));
+    let stray = HostMsg::Focus {
+        part: Focus {
+            display: Some(DisplayId(55)),
+        },
+    };
+    assert!(state.apply(&stray).is_err());
+    assert!(state.take(stray).is_err());
+    assert_eq!(state, full);
 }
 
 /// What the other side says is checked: breaking the protocol's rules ends the
@@ -1791,7 +1815,7 @@ fn auto_scale_is_additive() {
     assert_eq!(bytes[0], 23);
     assert_eq!(read_host(&bytes).unwrap(), part);
     let mut state = PcState::default();
-    assert_eq!(state.apply(part).unwrap(), None);
+    assert_eq!(state.take(part).unwrap(), None);
     assert!(state.scale_auto.as_ref().unwrap().has(DisplayId(9)));
     assert!(!state.scale_auto.unwrap().has(DisplayId(4)));
     for (asked, kind) in [
