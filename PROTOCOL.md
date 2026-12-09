@@ -417,10 +417,29 @@ removed, and the remaining ASCII digits are the SPAKE2 password. A code made by 
 host is reused for 5 minutes, across attempts and connections, so the code on screen
 does not change while the user types it.
 
-**SPAKE2.** Ed25519 group, *symmetric* mode, identity string `prostir pairing v1`, as
-implemented by the Rust crate `spake2` 0.4 (compatible with `python-spake2`). Each
-side's message is 33 bytes (`0x53` followed by a 32-byte point); the derived key is 32
-bytes. With different codes the keys differ, which shows up in the confirmation step.
+**SPAKE2.** Ed25519 group, *symmetric* mode, identity string `prostir pairing v1`. This
+is what the Rust crate `spake2` 0.4 does (and `python-spake2`), but the definition
+below is the protocol, not the crate: a later version of the crate that makes other
+bytes (one closer to RFC 9382, say) cannot pair with this one and would need a new
+protocol revision. Each side's message is 33 bytes; the derived key is 32 bytes. With
+different codes the keys differ, which shows up in the confirmation step.
+
+- The group is Ed25519: base point `B`, order
+  `L = 2^252 + 27742317777372353535851937790883648493`. A point is written as 32 bytes
+  in the encoding of RFC 8032 (compressed Edwards `y`, with the sign of `x` in the top
+  bit).
+- `S` is the point `6f00dae87c1be1a73b5922ef431cd8f57879569c222d22b1cd71e8546ab8e6f1`.
+- `pw` is the password (the code's ASCII digits), `id` the identity string.
+- `w = OS2IP(HKDF-SHA256(salt = empty, IKM = pw, info = "SPAKE2 pw", length = 48)) mod L`:
+  the 48 bytes read as a big-endian number.
+- Each side picks a random scalar `x` in `[0, L)` and sends `0x53 || X` with
+  `X = x·B + w·S`.
+- On the other side's message `0x53 || Y` it computes `K = x·(Y − w·S)`. A message that
+  is not 33 bytes, does not start with `0x53` or whose point does not decode fails the
+  pairing.
+- `key = SHA-256(SHA-256(pw) || SHA-256(id) || min(X, Y) || max(X, Y) || K)`, where `X`,
+  `Y` and `K` are the 32-byte encodings (the messages without their `0x53`) and
+  `min` and `max` compare them bytewise, so both sides put them in the same order.
 
 **Confirmation tags.** Each side proves it holds the same key, bound to this
 connection:
@@ -446,6 +465,7 @@ them.
 
 ```
 code (both sides)   123456  (the headset shows "123 456")
+w                   3d17a42167cf8525d81ee63183cc75a985a8729dd8be3a5203467b13d4ba9204
 PC scalar           7a3c6282f02d37a05023b60d5428e6cc5961d4c31221937adae0b574e4d07205
 headset scalar      c96df00be8c42e58f4e1d8f2726694899b090dffc7e136634fc67427b85daf0b
 PC PairMsg          53af2dac35655f40f511bc2ac6b4261f8dc9e60ddd4cf3d8aa5e4d4c259b1d0ace
