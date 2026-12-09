@@ -52,6 +52,7 @@ jobs:
       - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
       - run: cargo fmt -p prostir-client --check
       - run: cargo clippy -p prostir-client --all-targets --locked -- -D warnings
+      - run: cargo clippy -p prostir-client --all-targets --features preview --locked -- -D warnings
       - run: cargo test -p prostir-client --locked
       - run: cargo test -p prostir-client --locked --features preview
       - run: cargo test -p prostir-lang --locked --test files
