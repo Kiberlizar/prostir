@@ -1241,13 +1241,11 @@ fn a_pc_that_drips_its_handshake_is_let_go() {
     let pc = std::thread::spawn(move || {
         let (mut stream, _) = listener.accept().unwrap();
         // A frame of 65535 bytes, a byte at a time, until the headset hangs up.
-        let mut sent = 0;
-        let mut frame = [0xff, 0xff].into_iter().chain(std::iter::repeat(7));
-        while let Some(b) = frame.next() {
+        let frame = [0xff, 0xff].into_iter().chain(std::iter::repeat(7));
+        for (sent, b) in frame.enumerate() {
             if stream.write_all(&[b]).is_err() || sent > 200 {
                 break;
             }
-            sent += 1;
             std::thread::sleep(Duration::from_millis(50));
         }
     });

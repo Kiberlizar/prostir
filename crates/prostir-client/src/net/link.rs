@@ -218,7 +218,8 @@ fn connection(d: Dial, stream: TcpStream) {
             });
             // The rest in a thread of the PC's own (its name: the first bytes of its
             // number, as long as the system shows).
-            let name = format!("link-{}", &pc.to_string()[..10]);
+            let id = pc.to_string();
+            let name = format!("link-{}", id.get(..10).unwrap_or(&id));
             let started = std::thread::Builder::new().name(name).spawn(move || {
                 let mut wire = wire;
                 let outcome = session(&mut conn, &mut wire, language);
@@ -505,6 +506,14 @@ fn peer_version(app: &str) -> String {
         .collect()
 }
 
+/// A pairing code as it is shown: its first three digits apart (`123 456`).
+fn spaced(code: &str) -> String {
+    match code.split_at_checked(3) {
+        Some((a, b)) if !b.is_empty() => format!("{a} {b}"),
+        _ => code.to_owned(),
+    }
+}
+
 /// A message from a PC not trusted yet, short, for the log.
 fn brief(msg: &HostMsg) -> String {
     format!("{msg:?}").chars().take(80).collect()
@@ -583,7 +592,7 @@ fn pair(conn: &mut Conn, wire: &mut Wire) -> io::Result<bool> {
                 step,
                 key,
                 addr,
-                code: Some(format!("{} {}", &code[..3], &code[3..])),
+                code: Some(spaced(&code)),
             });
             code
         };

@@ -12,6 +12,9 @@
 //! (AAudio on the headset, a fake in tests), so this code builds and is tested on any
 //! system, against the testkit's fake PC and the PC app with its fake desktop.
 
+// What a peer that is not trusted yet sends is read here: no index or slice that can
+// panic (`get` and the like instead), as in prostir-proto. The tests index freely.
+#![cfg_attr(not(test), warn(clippy::indexing_slicing))]
 #![expect(
     clippy::disallowed_methods,
     reason = "the network thread is part of the shell: its sockets, files and clock are its own"
