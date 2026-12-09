@@ -48,7 +48,7 @@ pub struct Ui {
 /// by force (`force`); the app, opened by the person, asks as macOS 14 wants.
 pub fn activate(app: &NSApplication, force: bool) {
     if force || !app.respondsToSelector(sel!(activate)) {
-        #[allow(
+        #[expect(
             deprecated,
             reason = "the only call that brings a program started from Terminal to the \
                       front, and the only one before macOS 14"

@@ -441,7 +441,6 @@ impl<K: Key> Apart<K> {
     /// the other hand; each curved as `curve` says (the radius of the cylinder it is
     /// drawn on, see `space::Face::shown`), a new curve as a new size. Whether anything
     /// changed.
-    #[allow(clippy::too_many_arguments)]
     pub fn sync(
         &mut self,
         placements: &BTreeMap<K, Placement>,

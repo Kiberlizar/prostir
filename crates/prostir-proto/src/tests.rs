@@ -64,7 +64,7 @@ fn wire_error(e: &io::Error) -> Option<&WireError> {
 
 /// Reading failed with exactly `expected`.
 #[track_caller]
-#[allow(
+#[expect(
     clippy::needless_pass_by_value,
     reason = "called with a fresh error each time"
 )]

@@ -174,3 +174,6 @@ trait_duplication_in_bounds = "warn"
 type_repetition_in_bounds = "warn"
 # An ignored test says why.
 ignore_without_reason = "warn"
+# A silenced lint says why, and with `#[expect]` speaks up once it is no longer needed.
+allow_attributes = "warn"
+allow_attributes_without_reason = "warn"

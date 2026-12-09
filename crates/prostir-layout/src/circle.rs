@@ -13,8 +13,10 @@
 //! when the sum of its angles is at most [`ARC`]. Every `a` falls as `R` grows, so the
 //! smallest radius that fits is unique and found by bisection.
 
-// Rows are ranges of the monitors in order; a single row is a list of one range.
-#![allow(clippy::single_range_in_vec_init)]
+#![expect(
+    clippy::single_range_in_vec_init,
+    reason = "rows are ranges of the monitors in order, so a single row is a list of one range"
+)]
 
 use std::collections::BTreeMap;
 use std::ops::Range;

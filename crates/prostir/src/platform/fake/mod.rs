@@ -904,7 +904,7 @@ pub mod tray {
     }
 
     /// What the tray would show, in the log for the tests.
-    #[allow(
+    #[expect(
         clippy::needless_pass_by_value,
         reason = "the same signature as the real tray's, which keeps the status"
     )]

@@ -201,7 +201,6 @@ impl Controls {
         head: Vec3,
         forward: Vec3,
     ) {
-        #[allow(clippy::needless_range_loop)] // `hand` indexes several per-side arrays
         for hand in 0..2 {
             self.joints_seen[hand] = joints[hand].is_some();
             let use_joints = !self.tracked_hands[hand] && joints[hand].is_some();

@@ -80,7 +80,7 @@ impl Presented {
         }
     }
 
-    #[cfg_attr(not(unix), allow(dead_code, reason = "asked over the session bus"))]
+    #[cfg_attr(not(unix), expect(dead_code, reason = "asked over the session bus"))]
     fn ask(&self, token: &str) {
         *lock(&self.token) = (!token.is_empty()).then(|| token.to_owned());
         self.asked.store(true, Ordering::Relaxed);

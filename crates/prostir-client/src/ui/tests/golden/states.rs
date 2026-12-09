@@ -9,7 +9,6 @@ type Variety = (&'static str, Tab, fn(&mut UiState));
 /// The pages of a `sample_state` with one thing changed on each: the choices of the
 /// pages, what they offer where the headset or the PC cannot, the other kinds of
 /// a monitor's picture and place, a long list. (The page, what to change.)
-#[allow(clippy::too_many_lines)]
 fn variety() -> Vec<Variety> {
     let (look, controls, sound) = (
         Tab::Settings(Section::Look),
@@ -365,7 +364,13 @@ fn preview_variety() -> Vec<Variety> {
 /// of [`variety`] in both languages.
 pub(super) fn golden_states() -> Vec<(String, UiState)> {
     let mut states = overflow_states();
-    #[allow(unused_mut)]
+    #[cfg_attr(
+        not(feature = "preview"),
+        expect(
+            unused_mut,
+            reason = "only the preview build adds its pages to the table"
+        )
+    )]
     let mut table = variety();
     #[cfg(feature = "preview")]
     table.extend(preview_variety());

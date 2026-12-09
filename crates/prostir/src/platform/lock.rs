@@ -33,7 +33,7 @@ impl std::fmt::Display for Held {
 impl std::error::Error for Held {}
 
 /// Whether `e` says Prostir runs already (its lock is held by another process).
-#[allow(
+#[expect(
     clippy::redundant_closure_for_method_calls,
     reason = "the method of a trait object reads worse as a path"
 )]

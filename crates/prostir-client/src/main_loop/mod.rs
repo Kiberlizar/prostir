@@ -98,7 +98,7 @@ struct Kept {
 }
 
 #[unsafe(no_mangle)]
-#[allow(
+#[expect(
     clippy::needless_pass_by_value,
     reason = "the signature android-activity calls"
 )]

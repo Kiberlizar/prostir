@@ -22,10 +22,6 @@ impl Service {
 }
 
 /// Offers the API: not yet.
-#[allow(
-    clippy::needless_pass_by_value,
-    reason = "the same signature as Linux's, which keeps them"
-)]
 pub fn serve(_events: EventSink, _outlet: Outlet, _notes: Receiver<Note>) -> Option<Service> {
     log::warn!("{NO_TRANSPORT}");
     None

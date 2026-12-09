@@ -73,8 +73,8 @@ pub fn look() -> Option<WifiLink> {
 /// The interface of the default route in `/proc/net/route` (the one with the lowest
 /// metric).
 #[cfg_attr(
-    any(feature = "fake-desktop", not(target_os = "linux")),
-    allow(
+    all(not(test), any(feature = "fake-desktop", not(target_os = "linux"))),
+    expect(
         dead_code,
         reason = "only Linux reads the kernel's tables (the fake desktop has its Wi-Fi \
                   from the environment)"
@@ -97,8 +97,8 @@ fn default_route(table: &str) -> Option<String> {
 /// Attributes of a netlink message, as (type, payload), from `bytes` (after the
 /// headers).
 #[cfg_attr(
-    any(feature = "fake-desktop", not(target_os = "linux")),
-    allow(
+    all(not(test), any(feature = "fake-desktop", not(target_os = "linux"))),
+    expect(
         dead_code,
         reason = "only Linux reads the kernel's tables (the fake desktop has its Wi-Fi \
                   from the environment)"
@@ -121,8 +121,8 @@ fn attributes(mut bytes: &[u8]) -> Vec<(u16, &[u8])> {
 
 /// A `u32` or `u16` attribute's value.
 #[cfg_attr(
-    any(feature = "fake-desktop", not(target_os = "linux")),
-    allow(
+    all(not(test), any(feature = "fake-desktop", not(target_os = "linux"))),
+    expect(
         dead_code,
         reason = "only Linux reads the kernel's tables (the fake desktop has its Wi-Fi \
                   from the environment)"
@@ -138,8 +138,8 @@ fn number(payload: &[u8]) -> Option<u32> {
 
 /// An nl80211 channel width as MHz.
 #[cfg_attr(
-    any(feature = "fake-desktop", not(target_os = "linux")),
-    allow(
+    all(not(test), any(feature = "fake-desktop", not(target_os = "linux"))),
+    expect(
         dead_code,
         reason = "only Linux reads the kernel's tables (the fake desktop has its Wi-Fi \
                   from the environment)"

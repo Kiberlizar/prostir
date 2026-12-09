@@ -369,7 +369,10 @@ pub fn line_up<K: Key>(
 /// `prostir_layout::tidy::line_up_keeping`): pairs [`glued_pairs`] gave before the
 /// monitors were carried away from the eye. The pairs it keeps glued go into `kept`.
 /// `curve`: the radius of the cylinder the monitors are drawn on (none flat).
-#[allow(clippy::too_many_arguments)]
+#[expect(
+    clippy::too_many_arguments,
+    reason = "`line_up`'s inputs, then the pairs to keep glued, where the kept ones go and the curve: things the caller holds apart"
+)]
 pub fn line_up_keeping<K: Key>(
     placements: &BTreeMap<K, Placement>,
     monitors: &[(K, u32, u32)],
@@ -412,7 +415,10 @@ pub fn glued_pairs<K: Key>(
 /// the bottom one only when no row has room; covering nothing (see
 /// `prostir_layout::place`). The first one goes straight ahead on `circle` (a radius,
 /// or one with the size new monitors are made). `previous`: the rows the PC has.
-#[allow(clippy::too_many_arguments)]
+#[expect(
+    clippy::too_many_arguments,
+    reason = "the room's placements and monitors, the new monitor's size, the frame's centre and tilt, the gaze, the PC's rows and the circle: the world holds each in a field of its own"
+)]
 pub fn place_new<K: Key>(
     placements: &BTreeMap<K, Placement>,
     monitors: &[(K, u32, u32)],
@@ -447,7 +453,10 @@ pub fn place_new<K: Key>(
 /// under a row on a wider circle (see [`FAR_ONE`]) where that is in view. In view
 /// nowhere clear of every other: in view where it is seen over or behind another by
 /// [`SLIVER`] at most; only with no such place either, where [`place_new`] put it.
-#[allow(clippy::too_many_arguments)]
+#[expect(
+    clippy::too_many_arguments,
+    reason = "`place_new`'s inputs and whether any monitor may go into the main row"
+)]
 pub fn place_in_view<K: Key>(
     placements: &BTreeMap<K, Placement>,
     monitors: &[(K, u32, u32)],
@@ -578,7 +587,10 @@ fn back_into_view<K: Key>(
 /// (it covers nothing there either); else at `into`, carried away from the eye (see
 /// [`further`]) until it goes through none of them, seen where it will be, behind its
 /// neighbours. The other arguments are those of [`place_in_view`].
-#[allow(clippy::too_many_arguments)]
+#[expect(
+    clippy::too_many_arguments,
+    reason = "`place_in_view`'s inputs, with the place the monitor will take in the main row in place of `any`"
+)]
 pub fn place_waiting<K: Key>(
     placements: &BTreeMap<K, Placement>,
     monitors: &[(K, u32, u32)],

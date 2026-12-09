@@ -3,7 +3,10 @@
 //! invariant of `plans/layout-math.md`, the continuity measure, and a shrinker that
 //! turns a failing case into a smallest one.
 
-#![allow(dead_code)]
+#![allow(
+    dead_code,
+    reason = "each test binary that includes this module uses only some of its helpers"
+)]
 
 use std::collections::BTreeMap;
 use std::fmt::Write as _;

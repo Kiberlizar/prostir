@@ -319,7 +319,7 @@ pub(super) fn tuning(ui: &mut Ui, v: &mut View<'_, '_>, st: &Standing<'_>, key: 
 
 /// A slider with its title on the line over it, the value written at the other end of
 /// that line, and what the slider is for under the title where there is a word on it.
-#[allow(
+#[expect(
     clippy::too_many_arguments,
     reason = "a slider is its title, its note, its value as text and as a number, its span and whether it works"
 )]
