@@ -520,6 +520,10 @@
   A USB setup left behind after Prostir quit no longer stops the headset from finding
   the PC on Wi-Fi, and Prostir takes its USB setup away when it quits. The PC notices a
   headset plugged in at once, with no check every few seconds.
+- When the PC runs another version of Prostir, the headset's page that says which side
+  to update also offers "Change PC" and lists the other PCs found, with "Type IP", so
+  another PC can be picked meanwhile. After "Change PC" the headset does not dial that
+  PC again over the USB cable until you pick one.
 - A PC picked in the menu, or paired with over USB, no longer holds the headset to
   that address: once its session is open, the headset finds the PC again over Wi-Fi
   when the cable is pulled, or at its new address when it gets one.
