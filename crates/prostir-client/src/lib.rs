@@ -34,10 +34,6 @@ pub mod layout;
 pub mod metrics;
 pub mod model;
 #[expect(
-    clippy::clone_on_ref_ptr,
-    reason = "the network threads still write `x.clone()` for their `Arc`s; remove this once they are cleaned up"
-)]
-#[expect(
     clippy::disallowed_types,
     reason = "the network threads are the shell: they key their tables by what the PC sends and nothing there is replayed from a seed"
 )]

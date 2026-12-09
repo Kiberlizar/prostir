@@ -64,7 +64,7 @@ struct FakeSource(Arc<Played>);
 
 impl MediaSource for FakeSource {
     fn open(&self) -> Box<dyn Media> {
-        Box::new(FakeMedia(self.0.clone()))
+        Box::new(FakeMedia(Arc::clone(&self.0)))
     }
 }
 
@@ -149,7 +149,7 @@ fn start_with(
             ..Config::in_dir(&headset_dir, None, "Test headset")
         },
         tx,
-        Arc::new(FakeSource(played.clone())),
+        Arc::new(FakeSource(Arc::clone(&played))),
         capable_headset(),
     )
     .unwrap();
@@ -641,7 +641,7 @@ fn forgetting_a_dial_the_network_thread_has_not_heard_of_leaves_it() {
             host_file: None,
             busy: Vec::new(),
             setup_within: link::SETUP_WITHIN,
-            shared: net.shared.clone(),
+            shared: Arc::clone(&net.shared),
         };
         std::thread::spawn(move || link::dial(d))
     };

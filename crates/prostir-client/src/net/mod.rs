@@ -76,8 +76,8 @@ impl Feedback {
         shared: &Shared,
     ) -> io::Result<Self> {
         let outbox = Arc::new(Outbox::default());
-        let queued = outbox.clone();
-        let media = shared.media.clone();
+        let queued = Arc::clone(&outbox);
+        let media = Arc::clone(&shared.media);
         let writer = std::thread::Builder::new()
             .name("net-writer".into())
             .spawn(move || {
@@ -90,7 +90,7 @@ impl Feedback {
                         self.0.close();
                     }
                 }
-                let _close = Close(closer, queued.clone());
+                let _close = Close(closer, Arc::clone(&queued));
                 let mut lanes = Lanes::default();
                 while let Some(pick) = queued.next(&mut lanes) {
                     match lanes.send(pick, &mut *sender) {
@@ -383,7 +383,7 @@ impl Net {
             quitting: std::sync::atomic::AtomicBool::new(false),
         });
         #[cfg(test)]
-        let for_tests = shared.clone();
+        let for_tests = Arc::clone(&shared);
         let thread = std::thread::Builder::new()
             .name("net".into())
             .spawn(move || run(&config, &shared, &rx))?;
@@ -693,7 +693,12 @@ fn run(config: &Config, shared: &Arc<Shared>, inbox: &Receiver<Inbox>) {
         broadcasts: discovery::interface_broadcasts,
         host_file: config.host_file.clone(),
     };
-    let mut finder = discovery::Finder::start(targets, shared.clone(), known.clone(), &mut threads);
+    let mut finder = discovery::Finder::start(
+        targets,
+        Arc::clone(shared),
+        Arc::clone(&known),
+        &mut threads,
+    );
     let net = Here {
         config,
         shared,
@@ -857,7 +862,7 @@ impl Here<'_> {
                     host_file: config.host_file.clone(),
                     busy: conns.iter().map(|c| c.addr).collect(),
                     setup_within: config.setup_within,
-                    shared: shared.clone(),
+                    shared: Arc::clone(shared),
                 };
                 spawn(threads, "net-dial", move || link::dial(dial));
             }

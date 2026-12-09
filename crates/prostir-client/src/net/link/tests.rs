@@ -93,7 +93,7 @@ impl Rig {
         // is still read.
         let shut = Arc::new(AtomicBool::new(false));
         let closer = {
-            let shut = shut.clone();
+            let shut = Arc::clone(&shut);
             Closer::new(move || shut.store(true, Ordering::SeqCst))
         };
         let wire = Wire {
@@ -119,7 +119,7 @@ impl Rig {
                 host_file: None,
                 busy: Vec::new(),
                 setup_within: SETUP_WITHIN,
-                shared: shared.clone(),
+                shared: Arc::clone(&shared),
             },
             addr,
             current: Arc::new(Current::new(closer)),

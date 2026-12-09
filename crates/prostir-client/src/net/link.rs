@@ -209,7 +209,7 @@ fn connection(d: Dial, stream: TcpStream) {
     d.shared.note(Inbox::Opened {
         step: d.step,
         addr,
-        current: current.clone(),
+        current: Arc::clone(&current),
     });
     d.shared.tell(NetEvent::Dialed { step: d.step, addr });
     let mut conn = Conn {
@@ -226,7 +226,7 @@ fn connection(d: Dial, stream: TcpStream) {
         Ok(Some((wire, language))) => {
             let pc = PcId::of(&wire.peer.key);
             conn.pc = Some(pc);
-            let shared = conn.d.shared.clone();
+            let shared = Arc::clone(&conn.d.shared);
             shared.tell(NetEvent::Reached {
                 step: conn.d.step,
                 pc,
@@ -300,7 +300,7 @@ impl Deadline {
     fn start(closer: Closer, within: Duration) -> Self {
         let (off, wait) = mpsc::channel::<()>();
         let passed = Arc::new(AtomicBool::new(false));
-        let mark = passed.clone();
+        let mark = Arc::clone(&passed);
         let watch = move || {
             if wait.recv_timeout(within) == Err(mpsc::RecvTimeoutError::Timeout) {
                 warn!("the PC did not welcome this headset in time: closing the connection");
@@ -332,7 +332,7 @@ fn until_welcome(
     stream: TcpStream,
 ) -> io::Result<Option<(Wire, Option<Lang>, bool)>> {
     stream.set_read_timeout(Some(Duration::from_secs(10)))?;
-    let shared = conn.d.shared.clone();
+    let shared = Arc::clone(&conn.d.shared);
     let Link {
         mut sender,
         mut receiver,
@@ -602,7 +602,7 @@ fn pairing_name(addr: SocketAddr) -> String {
 
 /// Pairs with the PC: up to [`PAIR_ATTEMPTS`] codes, then asks the user again.
 fn pair(conn: &mut Conn, wire: &mut Wire) -> io::Result<bool> {
-    let shared = conn.d.shared.clone();
+    let shared = Arc::clone(&conn.d.shared);
     let (step, addr, key) = (conn.d.step, conn.addr, wire.peer.key);
     // The user needs time to read and type the code.
     wire.receiver.set_idle_limit(Some(CODE_WITHIN));
@@ -848,7 +848,7 @@ fn ask_lost(
 /// A trusted PC's session: `Open`, its snapshot, then everything it sends until the
 /// connection ends.
 fn session(conn: &mut Conn, wire: &mut Wire, language: Option<Lang>) -> io::Result<()> {
-    let shared = conn.d.shared.clone();
+    let shared = Arc::clone(&conn.d.shared);
     let addr = conn.addr;
     let pc = PcId::of(&wire.peer.key);
     let opened_with = shared.headset();
@@ -1118,7 +1118,7 @@ fn session(conn: &mut Conn, wire: &mut Wire, language: Option<Lang>) -> io::Resu
                     id,
                     StreamSlot {
                         generation,
-                        queue: queue.clone(),
+                        queue: Arc::clone(&queue),
                         keyframe,
                     },
                 );
