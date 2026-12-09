@@ -699,3 +699,155 @@ fn a_pc_that_streams_without_a_snapshot_is_let_go() {
     });
     assert!(began.elapsed() < Duration::from_secs(2));
 }
+
+/// What a session's media was told to record, in order.
+#[derive(Clone, Default)]
+struct Taped(Arc<Mutex<Vec<bool>>>);
+
+impl Media for Taped {
+    fn play(&mut self, _pcm: Vec<u8>) {}
+
+    fn played(&mut self) -> Option<Vec<u8>> {
+        None
+    }
+
+    fn silence(&mut self) {}
+
+    fn record(&mut self, on: bool, _up: &Feedback) {
+        self.0.lock().unwrap().push(on);
+    }
+
+    fn mic_allowed(&self) -> bool {
+        true
+    }
+}
+
+/// The session of `rig` as its thread runs it once the snapshot is in, with `media`.
+fn live(rig: &mut Rig, media: Box<dyn Media>) -> Live<'_> {
+    let core = LinkCore::new(
+        PC_KEY,
+        rig.conn.addr,
+        PcState::default(),
+        HeadsetCaps::default(),
+        rig.wire.feedback.clone(),
+    );
+    Live {
+        core,
+        out: Vec::new(),
+        shared: &rig.shared,
+        media,
+        feedback: rig.wire.feedback.clone(),
+        wire: &mut rig.wire,
+        ended: &mut rig.conn.ended,
+        over: false,
+    }
+}
+
+/// The starts, ends and too-large streams the app was told of, in order.
+fn streams_told(events: &Receiver<NetEvent>) -> Vec<String> {
+    events
+        .try_iter()
+        .filter_map(|e| match e {
+            NetEvent::StreamStart { id, .. } => Some(format!("start {}", id.0)),
+            NetEvent::StreamEnd { id, .. } => Some(format!("end {}", id.0)),
+            NetEvent::TooBig { .. } => Some("too big".into()),
+            _ => None,
+        })
+        .collect()
+}
+
+/// A panic after the core ended a running stream for a new start of its display (one
+/// too large to decode here) still tells the app that the stream ended: the core's
+/// table no longer has it, so only what the core said before the panic tells it.
+#[test]
+fn a_panic_after_a_stream_was_replaced_still_tells_its_end() {
+    let mut rig = Rig::new("panic-replaced");
+    let now = Instant::now();
+    let panicked = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
+        let mut live = live(&mut rig, Box::new(Silent));
+        assert!(
+            live.core
+                .on_msg(now, start(1), &mut live.out)
+                .unwrap()
+                .is_continue()
+        );
+        live.carry(now).unwrap();
+        let huge = HostMsg::StreamStart {
+            id: DisplayId(1),
+            generation: Gen(2),
+            w: 640,
+            h: 360,
+            codec: prostir_proto::Codec::H265,
+        };
+        assert!(
+            live.core
+                .on_msg(now, huge, &mut live.out)
+                .unwrap()
+                .is_continue()
+        );
+        panic!("a bug before what the core said is carried out");
+    }));
+    assert!(panicked.is_err());
+    assert_eq!(streams_told(&rig.events), ["start 1", "end 1", "too big"]);
+}
+
+/// Once a message to the PC cannot be queued, the session is over: what the app must
+/// hear and the microphone stopping are still carried out, but no stream starts and
+/// the microphone does not start.
+#[test]
+fn after_a_failed_send_only_ends_are_carried_out() {
+    let mut rig = Rig::new("send-failed");
+    rig.wire.feedback.close();
+    let taped = Taped::default();
+    let now = Instant::now();
+    let mut live = live(&mut rig, Box::new(taped.clone()));
+    let queue = Arc::new(FrameQueue::default());
+    let feedback = live.feedback.clone();
+    live.out.extend([
+        LinkOut::Send(ClientMsg::Pong { seq: 1 }),
+        LinkOut::Tell(NetEvent::StreamStart {
+            pc: PcId::of(&PC_KEY),
+            id: DisplayId(2),
+            generation: Gen(1),
+            width: 640,
+            height: 360,
+            codec: prostir_proto::Codec::H264,
+            frames: queue.frames(),
+            feedback,
+        }),
+        LinkOut::Record(true),
+        LinkOut::Tell(NetEvent::StreamEnd {
+            pc: PcId::of(&PC_KEY),
+            id: DisplayId(1),
+        }),
+        LinkOut::Record(false),
+    ]);
+    assert!(live.carry(now).is_err());
+    assert!(live.out.is_empty());
+    drop(live);
+    assert_eq!(streams_told(&rig.events), ["end 1"]);
+    assert_eq!(*taped.0.lock().unwrap(), [false]);
+}
+
+/// The PC's refusal is kept for the end of the connection as it comes, so a panic
+/// after it does not lose it.
+#[test]
+fn a_refusal_is_kept_through_a_panic() {
+    let mut rig = Rig::new("panic-refused");
+    let now = Instant::now();
+    let panicked = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
+        let mut live = live(&mut rig, Box::new(Silent));
+        let refusal = HostMsg::Error {
+            text: "no encoder".into(),
+        };
+        assert!(
+            live.core
+                .on_msg(now, refusal, &mut live.out)
+                .unwrap()
+                .is_continue()
+        );
+        panic!("a bug before the session returns");
+    }));
+    assert!(panicked.is_err());
+    assert_eq!(rig.conn.ended.refused, Some(now));
+}

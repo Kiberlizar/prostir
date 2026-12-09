@@ -743,6 +743,26 @@ pub(super) enum LinkOut {
     Pong(u32),
 }
 
+impl LinkOut {
+    /// Whether this is still done once the session is over (a send failed, or a panic):
+    /// what the app and the network thread must hear, but a stream's start, and the
+    /// microphone stopping. The core then ends each stream it still has, so a stream
+    /// whose start is dropped here is told ended all the same.
+    fn after_the_end(&self) -> bool {
+        match self {
+            LinkOut::Tell(NetEvent::StreamStart { .. }) => false,
+            LinkOut::Tell(_) | LinkOut::Note(_) | LinkOut::Record(false) => true,
+            LinkOut::Send(_)
+            | LinkOut::Push { .. }
+            | LinkOut::Play(_)
+            | LinkOut::Recycle(_)
+            | LinkOut::Silence
+            | LinkOut::Record(true)
+            | LinkOut::Pong(_) => false,
+        }
+    }
+}
+
 /// A trusted PC's session once its snapshot is in: what to do with each message,
 /// without the socket, the clock or the threads, which the session's thread keeps
 /// (see `session`). It keeps the PC's state, checked part by part, and the table of
@@ -1325,14 +1345,10 @@ fn session(conn: &mut Conn, wire: &mut Wire, language: Option<Lang>) -> io::Resu
         media: shared.media.open(),
         feedback,
         wire,
+        ended: &mut conn.ended,
+        over: false,
     };
     let result = live.run(&mut early);
-    if let Some(reason) = live.core.goodbye() {
-        conn.ended.goodbye = Some(reason);
-    }
-    if let Some(at) = live.core.refused() {
-        conn.ended.refused = Some(at);
-    }
     // The microphone stops and every stream left ends here (see `Live`), before the
     // connection does.
     drop(live);
@@ -1403,14 +1419,23 @@ struct Live<'a> {
     media: Box<dyn Media>,
     feedback: Feedback,
     wire: &'a mut Wire,
+    /// How the connection ended, for the core and the network thread: the PC's
+    /// refusal and goodbye are put here as they come, so a panic after them keeps them.
+    ended: &'a mut Ended,
+    /// The session is over: only what still holds after its end is carried out (see
+    /// [`LinkOut::after_the_end`]).
+    over: bool,
 }
 
 impl Drop for Live<'_> {
     fn drop(&mut self) {
-        // What a panic left undone is dropped: only the ends are carried out.
-        self.out.clear();
+        // What the core said and a panic left undone is carried out as far as it holds
+        // after the end (a stream it ended, say, which the table no longer has), then
+        // the core ends what is left.
+        self.over = true;
         self.core.end(&mut self.out);
         let _ = self.carry(Instant::now());
+        self.note_ended();
     }
 }
 
@@ -1465,6 +1490,7 @@ impl Live<'_> {
             self.core
                 .media(self.shared.has_media(pc), self.media.mic_allowed());
             let flow = self.core.on_msg(now, msg, &mut self.out);
+            self.note_ended();
             // A send that fails (the outbox closed, or the goodbye said) ends the
             // session, after the ends the core gave are told.
             let carried = self.carry(now);
@@ -1475,20 +1501,33 @@ impl Live<'_> {
         }
     }
 
+    /// The PC's refusal and goodbye, as the core has them, go where the connection's
+    /// end is told from.
+    fn note_ended(&mut self) {
+        if let Some(reason) = self.core.goodbye() {
+            self.ended.goodbye = Some(reason);
+        }
+        if let Some(at) = self.core.refused() {
+            self.ended.refused = Some(at);
+        }
+    }
+
     /// Does what the core said, in order, and empties the list. Once a message to the
-    /// PC cannot be queued the session is over: what is left for the PC, the decoders
-    /// and the speaker is dropped, what the app and the network thread must hear is
-    /// still told, and the error is returned.
+    /// PC cannot be queued, or the session is over, only what holds after the end is
+    /// done ([`LinkOut::after_the_end`]); a failed send's error is returned. A panic
+    /// while carrying out drops what was left of the list.
     fn carry(&mut self, now: Instant) -> io::Result<()> {
         let mut sent = Ok(());
         loop {
             let mut behind = None;
             for out in self.out.drain(..) {
+                if (self.over || sent.is_err()) && !out.after_the_end() {
+                    continue;
+                }
                 match out {
                     LinkOut::Tell(event) => self.shared.tell(event),
                     LinkOut::Note(news) => self.shared.note(news),
                     LinkOut::Record(on) => self.media.record(on, &self.feedback),
-                    _ if sent.is_err() => {}
                     LinkOut::Send(msg) => sent = self.feedback.send(msg),
                     LinkOut::Push { id, frame } => {
                         if self
