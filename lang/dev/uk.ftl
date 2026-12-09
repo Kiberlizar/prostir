@@ -28,7 +28,7 @@ headset-dev-metrics-rate = { $rate } Мбіт/с
 # $size (Number): kilobytes
 headset-dev-metrics-keyframe = ключовий кадр { $size } КБ
 
-## Налаштування: руки, спроба кроку 8
+## Налаштування: руки, спроба керування руками (дотик і щипок до моніторів)
 
 headset-section-dev-hands = Руки (спроба)
 headset-dev-monitors = Монітори
@@ -45,7 +45,7 @@ headset-dev-move-sphere = Сфера, p = { $power }
 headset-dev-hand-look = Вигляд рук
 headset-dev-hand-standard = Стандартні
 # $percent (Number): наскільки непрозорі, у відсотках
-headset-dev-hand-percent = { $percent } %
+headset-dev-hand-percent = { $percent } %
 headset-dev-hand-tips = Кінчики пальців
 headset-dev-models = Руки й контролери
 headset-dev-models-runtime = Моделі системи

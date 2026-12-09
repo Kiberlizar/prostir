@@ -283,8 +283,8 @@ pub(super) fn build_monitor_options(
         &mut y,
         l.t("headset-follow-head"),
         vec![
-            (l.t("headset-no"), Action::Follow(false), !st.follow, true),
-            (l.t("headset-yes"), Action::Follow(true), st.follow, true),
+            (l.t("headset-off"), Action::Follow(false), !st.follow, true),
+            (l.t("headset-on"), Action::Follow(true), st.follow, true),
         ],
     );
     segmented(
@@ -294,8 +294,8 @@ pub(super) fn build_monitor_options(
         &mut y2,
         l.t("headset-magnet"),
         vec![
-            (l.t("headset-no"), Action::Magnet(false), !st.magnet, true),
-            (l.t("headset-yes"), Action::Magnet(true), st.magnet, true),
+            (l.t("headset-off"), Action::Magnet(false), !st.magnet, true),
+            (l.t("headset-on"), Action::Magnet(true), st.magnet, true),
         ],
     );
     y = y.max(y2);

@@ -163,7 +163,7 @@ pc-ctl-error-expected = Expected { $what ->
 pc-ctl-error-unexpected = Unexpected { $word }
 pc-ctl-error-no-command = No command { $word }
 pc-ctl-error-twice = { $word } is given twice
-pc-ctl-error-flags = --cpu goes with codec, --all with forget
+pc-ctl-error-flags = --cpu works only with codec, --all only with forget
 # The help of `prostir ctl`: what each command does, beside the command, which stays as it is.
 pc-ctl-help-status = what Prostir is doing
 pc-ctl-help-watch = what happens, a line each, until Ctrl+C
@@ -593,7 +593,7 @@ window-ov-counting-desc = Once a day one request that says only that Prostir was
 ## The question about counting, until it is answered
 
 window-count-ask-title = Count this PC among Prostir's users?
-window-count-ask-body = Prostir is free and has no ads. The number of PCs it runs on is the only way to know whether it is worth developing further. Only the date is sent, once a day (and once, that Prostir was installed), with nothing about you.
+window-count-ask-body = Prostir is free and has no ads. The number of PCs it runs on is the only way to know whether it is worth developing further. Once a day it sends the date and nothing else; the first time, it also says that Prostir was installed. Nothing about you is sent.
 window-count-ask-later = Sent through GoatCounter. Nothing is sent unless you answer Yes. The answer can be changed at any time on the Overview page or in the tray.
 window-count-ask-yes = Yes
 window-count-ask-no = No
@@ -709,7 +709,7 @@ window-mon-pc-screen = PC screen
 window-mon-add = Add a monitor
 window-mon-add-desc = A new monitor appears next to the others.
 window-mon-placing = { $name }: being placed…
-window-mon-add-full = No more monitors fit: { $max } are in the headset already.
+window-mon-add-full = The limit is reached. Monitors in the headset: { $max }.
 window-mon-add-offline = The monitor appears in the headset when it connects.
 window-mon-failed = Not added: { $reason }
 window-mon-kept = Waiting for the headset
@@ -895,8 +895,6 @@ window-notice-close = Close the message
 
 headset-off = Off
 headset-on = On
-headset-no = Off
-headset-yes = On
 headset-show = Show
 headset-hide = Hide
 headset-cancel = Cancel
@@ -906,7 +904,7 @@ headset-focus = Focus
 headset-cinema = Cinema
 headset-line-up = Line up
 # $value (Number): a percentage, 40 to 100
-headset-percent = { $value } %
+headset-percent = { $value }%
 
 ## The header and the tabs
 
@@ -927,9 +925,9 @@ headset-wrist-in-front = In front
 headset-wrist-mouse = Mouse?
 headset-wrist-screenshot = Screenshot
 # $percent (Number): the headset's battery, 0 to 100
-headset-battery-level = { $percent } %
+headset-battery-level = { $percent }%
 # $percent (Number): the headset's battery, 0 to 100
-headset-battery-charging = { $percent } % · charging
+headset-battery-charging = { $percent }% · charging
 
 ## Before a PC: the welcome and the PCs found
 
@@ -940,8 +938,8 @@ headset-welcome-install = Install Prostir on the PC
 headset-welcome-start = Start it
 headset-welcome-start-note = The Prostir icon appears in the tray.
 headset-welcome-finds = The headset finds the PC
-headset-welcome-finds-wifi = On the same Wi‑Fi network.
-headset-welcome-finds-wifi-usb = On the same Wi‑Fi network, or over a USB cable.
+headset-welcome-finds-wifi = On the same Wi-Fi network.
+headset-welcome-finds-wifi-usb = On the same Wi-Fi network, or over a USB cable.
 headset-connect-searching = Looking for PCs on the network…
 headset-connect-found = Found
 headset-found-cable = cable
@@ -1284,7 +1282,7 @@ headset-video-not-shown = Not shown: { $reason }
 # $name (String): the monitor, as the menu names it ("Monitor 2"); $reason (String): why, one of the lines above
 headset-video-failed = { $name } is not shown: { $reason }
 # $typed (String): what was typed
-headset-error-not-ip = «{ $typed }»: is not an IP address
+headset-error-not-ip = «{ $typed }» is not an IP address
 # $error (String): what went wrong, as the system says it
 headset-error-save-settings = Could not save the settings: { $error }
 # $error (String): what went wrong, as the system says it

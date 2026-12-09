@@ -14,8 +14,8 @@ headset-background-dimmed 350040a43852c516 0794eedb004d5de3
 headset-background-own 76f722e24df4e418 1c9636366389794c
 headset-background-own-where 76da9eee536c8c13 f02fc62de57997b0
 headset-background-room fea13c011dbada10 1954fbf4afa80326
-headset-battery-charging cfb878392c39827e 1c4f60153b582afe
-headset-battery-level c26e446f4ec567ed c26e446f4ec567ed
+headset-battery-charging 8933e442343b592c 07ad5515b4778cde
+headset-battery-level 8302929b9f0b5a09 12fa89dea663bc1b
 headset-brightness f5840f4bd8afaf45 ab9bc4fd6426ae22
 headset-bye-forgotten c3b6a1aa72051dd8 865e5ed8d0744067
 headset-bye-pc-ended fe9cf54b6c679879 c542aaf4c228bec3
@@ -63,7 +63,7 @@ headset-error-cameras cf8213e31ad69a6c 4915e1f5f15c8ee8
 headset-error-cameras-lost 979ecc900cfc4b49 cbed6aa1152bf75c
 headset-error-keyboard-window ea68f313d5e410c8 04a16d37f0436146
 headset-error-not-connected c0a7da57bd865cb8 2c620126eb98470e
-headset-error-not-ip 9bbd9a6cab407630 7d6a8df4501af857
+headset-error-not-ip d45074dd797881e8 ba9258b2ff38107d
 headset-error-save-desk 50f2711f23574471 516f2b7096805437
 headset-error-save-files e695976fb0bd952e fb7c85548d884476
 headset-error-save-keyboard 1eeebe751233ad76 49a984c0a5999bf5
@@ -165,7 +165,6 @@ headset-month-6 8787d03859eebfa5 06b2ddead60019f2
 headset-month-7 749c0479196b4124 c3059791c917450a
 headset-month-8 7c90f72629adfb1a c26cc6c98178ce64
 headset-month-9 7dd93900e3d7959d 75c3919e81b840c4
-headset-no c18b54860b4998b9 618b66e896a370ae
 headset-no-limits b94eaf1e7c79e03a b2fb8fc2f0c188d3
 headset-no-limits-note 9893ec5137a8a724 159b0aef5808fb3f
 headset-note-display-hidden 769c7d1592336f11 09a4cf0447f7cc9c
@@ -251,7 +250,7 @@ headset-pc-quality-normal ca391113c509f273 a4ac2bd3949326cb
 headset-pc-sharp bead26995f449655 425ef868131dcaa0
 headset-pc-sound 25d9e5e8cb461950 933ff82dae4050a2
 headset-pc-usb c314d463bff7b5e7 8a53e4dbdbcbfe2d
-headset-percent f0d49d91241d1c32 f0d49d91241d1c32
+headset-percent 371042fe917a6fd0 77703ddebfcdca52
 headset-picture-no-room cabc6eaafd947a34 283725628d1d6146
 headset-place-above ef57802193c50961 18215f3657623e77
 headset-place-below 412d69a5b6c4f9c9 c656492bc3e3f9a7
@@ -354,8 +353,8 @@ headset-weekday-4 fe308c36eff3a04f 55bcf3d73e3f1a0c
 headset-weekday-5 227b3e7cdab04e2e a595640d4f181523
 headset-weekday-6 c8085f046e5dcb78 18fc3c434e2179a4
 headset-welcome-finds 98cc3cb79c1aa6b9 463d203da3e716a6
-headset-welcome-finds-wifi a5bf682f9856c84c 907c73377eb097f8
-headset-welcome-finds-wifi-usb 4ebbbdc4a3af382c 658728c84f53d510
+headset-welcome-finds-wifi b62f9c907c74c3ae 64ca40379ee78efa
+headset-welcome-finds-wifi-usb f35a6e70f5ef1a3e 124fd3bdf3c0ebca
 headset-welcome-install 497b0b325872b7e0 720f5ab94e8a05c7
 headset-welcome-pc-app 7686313a979b9106 6df3471ef194733f
 headset-welcome-start 43f73dc06f96c203 b576831e952ac356
@@ -365,7 +364,6 @@ headset-window-n 770f1fa6c1d0b768 35f43cee811bd91e
 headset-wrist-in-front 1e7319dccdbabf4a 3f837217bed2bea0
 headset-wrist-mouse 927b4940b61b3878 23716b4f72326977
 headset-wrist-screenshot 8adc3f64f05547bf f0aaf8ac963085b8
-headset-yes 77c0e19795eb0e79 945410347a23dde6
 language-name ce143373cf36f0dc 1949df48d24d25bc
 pc-audio-prostir-headset 3459d16d43969f9a 5c781b49d7c3d866
 pc-audio-prostir-headset-microphone 61908e1f70664dd5 fda87a382ba0adf7
@@ -388,7 +386,7 @@ pc-ctl-connected-taken-off 6847ddd34eb06c21 37302b52a106ad61
 pc-ctl-display-state 14b331e93cde177b 691e58558b40272e
 pc-ctl-done 9c63cfaf1d9fd902 f5950f98b271429c
 pc-ctl-error-expected 20cd63f2f93c6c29 924a99c311344866
-pc-ctl-error-flags 8e3bffcd1f8272bc e170b0e0a7d66533
+pc-ctl-error-flags 671b95ef288f994e a25026fc70f47083
 pc-ctl-error-no-command 6507175ab5603620 89619b7529df895e
 pc-ctl-error-twice 9a079f9a94dbc2fa da0447960b501ebf
 pc-ctl-error-unexpected 941602c6f4c3c22b 6ae218c987dc5ff2
@@ -455,7 +453,7 @@ pc-errors-the-encoder-did-not-start ec85569d55f33138 be891be05935259d
 pc-errors-the-last-monitor-cannot-be-removed c676a065a3cae315 562b926c83401739
 pc-errors-the-mouse-is-on-none-of 27ca439283e33b77 45554c997b522b2f
 pc-errors-the-pc-cannot-do-this d404a9a13b594344 f2d497ead0c60a66
-pc-errors-the-pc-does-not-make-a fcb7aabc51d2f1e2 2120f9816763d889
+pc-errors-the-pc-does-not-make-a fcb7aabc51d2f1e2 37fa5e547f79649b
 pc-errors-the-pc-s-desktop-did-not 4b95d739a23c0948 269a4ab041033147
 pc-errors-the-pc-s-screen-is-locked 02ffe75041024e66 b851ac25c4a19e4a
 pc-errors-the-picture-could-not-be-taken 210702e7fb778509 a95ba638e046533b
@@ -539,7 +537,7 @@ pc-pairing-update-prostir-in-the-headset 4bfc1fced9651157 4104c042bd93e891
 pc-pairing-update-prostir-on-the-pc cc1682ac9eead4cb cde9194b53fd5fbf
 pc-pairing-wrong-pairing-codes 6bafebf7495cc90f 0163f7f31c5522e1
 pc-quality-custom 0688c2b4c9cc6a6c 610d3962cb8bdbc1
-pc-session-headset-battery 077dfa4fbc2c8c84 a7e5ba913f0577b9
+pc-session-headset-battery 077dfa4fbc2c8c84 c3c1c3bca1871863
 pc-session-the-desktop-does-not-respond 4cb65b5d7f9ef03d 2517b2da0ad818be
 pc-session-the-headset-battery-is-low b5097d6618731c33 67d57eef039a0a8e
 pc-session-the-headset-disconnected 03ddb26ff6c71295 c4e515d44595d031
@@ -558,8 +556,8 @@ pc-tray-allow-input 66397096e81c675b 9b2c074d56070271
 pc-tray-bring-the-monitors-in-front af042e0758fab773 84876b3ba5b3d56b
 pc-tray-count-this-pc-among-users de3333c145f77f3b 08eefb7b3e9d2652
 pc-tray-forget-paired-headsets 75ca1a90da04459b 9d9cc6ed289e674c
-pc-tray-headset-battery 4dda37ebd9eb7da4 3b31942e98da32f7
-pc-tray-headset-battery-charging 481bcb20c7b2927d 2abb110715279d12
+pc-tray-headset-battery 4dda37ebd9eb7da4 4bb51fd2f5002655
+pc-tray-headset-battery-charging 481bcb20c7b2927d 1839870652f96eb4
 pc-tray-headset-connected adb31bcfa4f6cf9f 72525afa97543029
 pc-tray-headset-microphone-no-permission 2649014e86fde7f8 f4cf11ed2f3c6c75
 pc-tray-headset-taken-off-streaming-paused 0077eedd00d46b69 e69dbd564b8918e3
@@ -612,7 +610,7 @@ window-ago-now d2635aa706650c63 2f9a1fb307145617
 window-close-note 0599d88221ed12f9 178f4558a8de74f4
 window-close-note-title f1e985d516a0e33d 98bea456f130ea95
 window-contrast-line e8d760c2d7849162 5c983d2badeacdb4
-window-count-ask-body c330e4a2976bd7de dee279dab85f41f8
+window-count-ask-body 7fb398dac4e8f32d 69f46d8c3380aca7
 window-count-ask-later 358de15ebf7a2f5f db236fec0fed5395
 window-count-ask-no 67e3dc80509a4115 c316e1936e49b63c
 window-count-ask-no-name 87d45933ff201159 20e803defd8e9042
@@ -704,7 +702,7 @@ window-look-theme 51dee99e20f583e9 28180afa329433c5
 window-look-title 502ef5a54d25be60 76570282c312383f
 window-mon-add 6b7c0e3e6305662d ef8d761d7ce047a8
 window-mon-add-desc 8a16348d7e407440 7293f21e90f02441
-window-mon-add-full 1a991f1fb73ab3b5 e5356cb7c65034d4
+window-mon-add-full 0c1940933ae0e266 af787306599ca8ac
 window-mon-add-offline 86feed2742599624 b9dc1fc8d8798325
 window-mon-ahead 7ff27172767292a2 929398c2295abb35
 window-mon-arc 1590c6101d6f8fcc 152efba1178fe7f0
@@ -760,13 +758,13 @@ window-mon-reset c5440d95ae630756 ad354d4c051b0816
 window-mon-reset-ask 6d1966dd45c95bd1 6f9402b9be43e3cc
 window-mon-scale 5a94a23ff7c8b4ca ab84f21d3b9623c9
 window-mon-scale-auto 9240450013f21113 0f6cb99cbad351e7
-window-mon-scale-auto-at de72b2e81f4c61b6 82f5901b74c30438
+window-mon-scale-auto-at de72b2e81f4c61b6 16630900ffb43210
 window-mon-scale-auto-desc 14287b4311e623f4 eeca59132ff8be94
 window-mon-scale-percent 1ca26b34a80cf94b dd105373fcdb366a
 window-mon-selected e48012f647c72274 c9787d43ba3f9c9d
 window-mon-shown 26d0a70cbab45cea 0c8fe244f31e8cd4
 window-mon-size 26d9bda92fe8e5d8 26d9bda92fe8e5d8
-window-mon-size-at-scale 668aae06a8fcc4e9 54f93b5134b6cccd
+window-mon-size-at-scale 668aae06a8fcc4e9 5c8a6dc905bb683b
 window-mon-size-scaled c5da205d939bd1ce 5860e74c09a7137d
 window-mon-sub 6d3d7eeaa36a7633 1e49305b83750e53
 window-mon-sub-around 837c9ba0ace29a0a 56a52cf9c9871ffd

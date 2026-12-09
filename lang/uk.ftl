@@ -150,7 +150,7 @@ pc-ctl-error-expected = Очікується { $what ->
 pc-ctl-error-unexpected = Несподіване { $word }
 pc-ctl-error-no-command = Немає команди { $word }
 pc-ctl-error-twice = { $word } указано двічі
-pc-ctl-error-flags = --cpu вживається з codec, --all з forget
+pc-ctl-error-flags = --cpu працює лише з codec, --all лише з forget
 # The help of `prostir ctl`: what each command does, beside the command, which stays as it is.
 pc-ctl-help-status = що зараз робить Prostir
 pc-ctl-help-watch = що відбувається, по рядку на подію, до Ctrl+C
@@ -220,8 +220,8 @@ pc-tray-the-desktop-does-not-respond = Стільниця не відповід�
 pc-tray-no-access-to-the-desktop = Немає доступу до стільниці: дивіться вікно налаштувань
 pc-tray-headset-microphone-no-permission = Мікрофон шолома: немає дозволу
 # $percent (Number): 0 to 100
-pc-tray-headset-battery = Заряд шолома: { $percent }%
-pc-tray-headset-battery-charging = Заряд шолома: { $percent }%, заряджається
+pc-tray-headset-battery = Заряд шолома: { $percent } %
+pc-tray-headset-battery-charging = Заряд шолома: { $percent } %, заряджається
 pc-tray-bring-the-monitors-in-front = Монітори перед собою
 pc-tray-no-limits = Без обмежень
 pc-tray-video-quality = Якість відео
@@ -378,7 +378,7 @@ pc-sessions-another-headset-is-already-connected = До ПК уже підклю
 ## src/session/mod.rs
 
 # $percent (Number): 0 to 100
-pc-session-headset-battery = Заряд шолома: { $percent }%.
+pc-session-headset-battery = Заряд шолома: { $percent } %.
 pc-session-the-headset-battery-is-low = Шолом скоро розрядиться
 pc-session-the-headset-takes-no-commands = Шолом не виконує команд
 pc-session-the-headset-does-not-answer = Шолом не відповідає
@@ -409,7 +409,7 @@ pc-errors-the-pc-cannot-do-this = ПК цього не вміє
 pc-errors-this-headset-is-not-allowed-to = Цьому шолому це не дозволено
 pc-errors-no-such-display = Такого екрана немає
 # $w, $h (Number): the size in pixels, $scale (Number): the scale in percent
-pc-errors-the-pc-does-not-make-a = ПК не створює монітор { $w }x{ $h } { $scale }%
+pc-errors-the-pc-does-not-make-a = ПК не створює монітор { $w }x{ $h } { $scale } %
 pc-errors-the-last-monitor-cannot-be-removed = Останній монітор прибрати не можна
 pc-errors-no-active-window-on-the-pc = Немає активного вікна на ПК
 pc-errors-the-pc-s-desktop-did-not = Стільниця ПК цього не зробила
@@ -584,7 +584,7 @@ window-ov-counting-desc = Раз на день один запит, що каж�
 ## Питання про підрахунок, поки немає відповіді
 
 window-count-ask-title = Рахувати цей ПК серед користувачів Prostir?
-window-count-ask-body = Prostir безкоштовний і без реклами. Число ПК, на яких він працює, це єдиний спосіб зрозуміти, чи варто розвивати його далі. Надсилається лише дата, раз на день (і один раз, що Prostir встановлено), без жодних даних про вас.
+window-count-ask-body = Prostir безкоштовний і без реклами. Число ПК, на яких він працює, це єдиний спосіб зрозуміти, чи варто розвивати його далі. Раз на день надсилається лише дата і більше нічого; перший раз ще й повідомлення, що Prostir встановлено. Нічого про вас не надсилається.
 window-count-ask-later = Через сервіс GoatCounter. Без відповіді «Так» нічого не надсилається. Змінити відповідь можна будь-коли на сторінці «Огляд» або в треї.
 window-count-ask-yes = Так
 window-count-ask-no = Ні
@@ -681,12 +681,12 @@ window-mon-selected = Вибраний монітор
 window-mon-none = Виберіть монітор на карті.
 window-mon-size = { $w } × { $h }
 window-mon-size-scaled = { $w } × { $h }, масштаб { $scale } %
-window-mon-size-at-scale = { $w } × { $h } · { $scale } %
+window-mon-size-at-scale = { $w } × { $h } · { $scale } %
 window-mon-scale = Масштаб
 window-mon-scale-auto-desc = Поки шолом підключено, він обирає масштаб за тим, наскільки великим показує монітор.
 window-mon-scale-percent = Масштаб, %
 window-mon-scale-auto = Авто
-window-mon-scale-auto-at = Авто, { $scale } %
+window-mon-scale-auto-at = Авто, { $scale } %
 window-mon-main = Головний монітор
 window-mon-main-desc = Тут панель і нові вікна.
 window-mon-remove = Прибрати монітор
@@ -699,7 +699,7 @@ window-mon-pc-screen = Екран ПК
 window-mon-add = Додати монітор
 window-mon-add-desc = Новий монітор з'явиться поруч з іншими.
 window-mon-placing = { $name }: розставляється…
-window-mon-add-full = Більше моніторів не вміщається: у шоломі вже { $max }.
+window-mon-add-full = Досягнуто ліміту. Моніторів у шоломі: { $max }.
 window-mon-add-offline = Монітор з'явиться в шоломі, коли той підключиться.
 window-mon-failed = Не додано: { $reason }
 window-mon-kept = Чекають на шолом
@@ -888,8 +888,6 @@ window-notice-close = Закрити повідомлення
 
 headset-off = Вимкнено
 headset-on = Увімкнено
-headset-no = Ні
-headset-yes = Так
 headset-show = Показувати
 headset-hide = Сховати
 headset-cancel = Скасувати
@@ -898,7 +896,7 @@ headset-menu = Меню
 headset-focus = Фокус
 headset-cinema = Кінотеатр
 headset-line-up = Вирівняти
-headset-percent = { $value } %
+headset-percent = { $value } %
 
 ## Заголовок і вкладки
 
@@ -917,8 +915,8 @@ headset-tab-settings = Налаштування
 headset-wrist-in-front = Перед собою
 headset-wrist-mouse = Де миша?
 headset-wrist-screenshot = Знімок
-headset-battery-level = { $percent } %
-headset-battery-charging = { $percent } % · заряджається
+headset-battery-level = { $percent } %
+headset-battery-charging = { $percent } % · заряджається
 
 ## До ПК: привітання і знайдені ПК
 
@@ -928,8 +926,8 @@ headset-welcome-install = Встановіть Prostir на ПК
 headset-welcome-start = Запустіть його
 headset-welcome-start-note = У треї з'явиться іконка Prostir.
 headset-welcome-finds = Шолом знайде ПК сам
-headset-welcome-finds-wifi = У тій самій мережі Wi‑Fi.
-headset-welcome-finds-wifi-usb = У тій самій мережі Wi‑Fi або через кабель USB.
+headset-welcome-finds-wifi = У тій самій мережі Wi-Fi.
+headset-welcome-finds-wifi-usb = У тій самій мережі Wi-Fi або через кабель USB.
 headset-connect-searching = Шукаю ПК у мережі…
 headset-connect-found = Знайдено
 headset-found-cable = кабель
@@ -1250,7 +1248,7 @@ headset-video-stopped = декодер відео зупинився
 headset-video-undecodable = шолом не зміг декодувати цю картинку
 headset-video-not-shown = Не показано: { $reason }
 headset-video-failed = { $name } не показано: { $reason }
-headset-error-not-ip = «{ $typed }»: не IP-адреса
+headset-error-not-ip = «{ $typed }» не є IP-адресою
 headset-error-save-settings = Не вдалося зберегти налаштування: { $error }
 headset-error-save-desk = Не вдалося зберегти розстановку: { $error }
 headset-error-save-profiles = Не вдалося зберегти профілі: { $error }
