@@ -18,7 +18,8 @@
 //!   (they are tried again with the next change): `settings.txt` loses the `access`
 //!   lines of an earlier build only once `headsets.txt` holds them, and a forgotten
 //!   headset's secret changes only once it is forgotten on disk. Nothing of it is
-//!   written on the control loop's thread.
+//!   written on the control loop's thread (unless the writer thread could not be
+//!   started).
 //! - The first start of this version moves the settings of 0.1 over from
 //!   `monitors.txt` (and the counter switch from `count`), which stay as they are for
 //!   a downgrade to read; 0.1's `count-notice`, and `count` unless it is off, go once
