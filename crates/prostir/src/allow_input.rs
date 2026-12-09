@@ -62,12 +62,14 @@ impl Asks {
 
 impl Brain {
     /// Headset `key` tried to use the mouse without the right: the person at the PC
-    /// is asked, once (see the module).
-    pub(crate) fn ask_input(&mut self, key: [u8; 32]) {
+    /// is asked, once (see the module). Whether it was asked now, which the tray and
+    /// the settings window show: not when it was asked before, as for every message
+    /// after the first of such a headset.
+    pub(crate) fn ask_input(&mut self, key: [u8; 32]) -> bool {
         // Asked already: no need to look at the settings (this comes with every message
         // of a headset without the right).
         if self.input_asks.asked(&key) || self.store.wanted().access_of(&key).may(perms::INPUT) {
-            return;
+            return false;
         }
         self.input_asks.ask(key);
         info!(
@@ -75,11 +77,17 @@ impl Brain {
             prostir_proto::secure::fingerprint(&key)
         );
         self.show_input_notice(key);
+        true
     }
 
     /// The notification with "Allow" and "Not now" for headset `key`, and a thread that
     /// hears the answer and sends it as `Event::InputAnswer`.
     fn show_input_notice(&self, key: [u8; 32]) {
+        // A test of the control loop asks too, and must not put a notification on the
+        // screen of whoever runs it.
+        if cfg!(test) {
+            return;
+        }
         let name = self.headset_label(&key);
         let named = [("name", name.as_str().into())];
         let body = i18n::f("pc-input-ask", &named);

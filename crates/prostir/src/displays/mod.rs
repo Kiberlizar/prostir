@@ -295,6 +295,26 @@ impl Displays {
         )
     }
 
+    /// No screens and no desktop, for tests of the control loop: the workers do nothing
+    /// (the input thread has no devices until the desktop connects), so nothing of the
+    /// real desktop is touched.
+    #[cfg(test)]
+    pub(crate) fn idle(events: &EventSink) -> Self {
+        let router = Arc::new(Router::new());
+        Self::with_workers(
+            &SavedScreens::default(),
+            &Settings::default(),
+            false,
+            events,
+            Workers {
+                router,
+                sound: Sound::idle(),
+                input: crate::input::Input::start(|_| {}, |_| {}),
+                desk: Desk::idle(),
+            },
+        )
+    }
+
     /// The screens as [`Displays::create`] makes them, with the workers it started.
     fn with_workers(
         set: &SavedScreens,

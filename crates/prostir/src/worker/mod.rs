@@ -399,6 +399,25 @@ pub struct Mark {
     posted: u64,
 }
 
+#[cfg(test)]
+impl Desk {
+    /// A worker that does nothing, for tests of the control loop: nothing connects to
+    /// the desktop, and what is handed over stays in its inbox.
+    pub(crate) fn idle() -> Self {
+        Self {
+            inbox: Arc::default(),
+            steps: Arc::default(),
+            gone: Arc::default(),
+            dog: Watchdog::default(),
+            sent: None,
+            last_job: 0,
+            generation: 0,
+            posted: 0,
+            done: 0,
+        }
+    }
+}
+
 impl Desk {
     /// A worker of its own: it connects to the desktop (once the one before it is
     /// gone), says [`Done::Connected`] or [`Done::NoDesktop`] to `events`, and waits
