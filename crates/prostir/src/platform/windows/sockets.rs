@@ -80,11 +80,15 @@ pub fn connection_or_wake(_listener: &TcpListener, _woken: &Woken) -> io::Result
     Ok(false)
 }
 
-/// Never reached: no [`Woken`] is ever made.
+/// Never reached: no [`Woken`] is ever made. Should one be, the wait it is for ends
+/// at once (no code typed) instead of looking again and again.
 pub fn hang_up_or_wake(
     _socket: &TcpStream,
     _woken: &Woken,
     _timeout: std::time::Duration,
 ) -> io::Result<bool> {
-    Ok(false)
+    Err(io::Error::new(
+        io::ErrorKind::Unsupported,
+        "waiting for a hang-up is not there on Windows yet",
+    ))
 }
