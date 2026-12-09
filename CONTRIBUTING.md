@@ -67,8 +67,10 @@ All code is Rust, in a Cargo workspace (`crates/`):
 
 Outside `crates/`:
 
-- `lang/`: every text a person reads, one Fluent file per language (`en.ftl`, `uk.ftl`),
-  plus `lang/dev/` for the headset's "For development" menu.
+- `lang/`: every text a person reads, one Fluent file per language (`en.ftl`, `uk.ftl`,
+  and any language added since: a new `lang/<code>.ftl` is all a language needs, no Rust),
+  plus `lang/dev/` for the headset's "For development" menu. To add or improve a
+  language, read [TRANSLATING.md](TRANSLATING.md); `cargo lang` shows where each stands.
 - `scripts/`: `build-apk.sh`, `install.sh`, `install-kde-shortcut.sh`,
   `package-release.sh`, `third-party-licenses.py`, `selftest-headset.sh`,
   `selftest-clips.sh`, `e2e-link.sh`, `check-gnome.sh`, `check-sway.sh`.
@@ -381,9 +383,18 @@ you touch, and keep a cleanup out of an unrelated pull request.
   as "ours", "as requested", "exactly like that" belongs to a conversation, not to a
   button. Prefer a neutral, self-explanatory label: "Default", "Standard", "Reset".
   The headset's texts name no desktop, store or headset either (`the_texts_name_no_desktop_store_or_headset`).
-- `lang/dev/` holds the texts of the headset's "For development" menu, one file per
-  language, built in only for the preview build.
-- The README explains how to add a language ([Translations](README.md#translations)).
+- `lang/dev/` holds the texts of the headset's "For development" menu, a file for each
+  language that has one, built in only for the preview build.
+- **A language is one file, `lang/<code>.ftl`, and no Rust.** `prostir-lang` lists the
+  built-in languages from the files in `lang/`. [TRANSLATING.md](TRANSLATING.md) is the guide
+  for translators (how to start, plurals, tone, glossary, trying a file without building,
+  sending it, credit). `cargo lang` prints where each language stands (translated, missing,
+  changed in English since translated, ready) and what is wrong in its file, with the same
+  checks `cargo test -p prostir-lang` runs for every language file: parses, has
+  `language-name`, only English's messages with English's placeholders, terms and
+  attributes, the plural forms its language needs, only characters the headset's font has
+  (Latin, Cyrillic, Greek), no long dash. A partial file passes; the rest is English. When you
+  change an English text, `cargo lang` lists the translations that are now older than it.
 
 ## Licence and other people's code
 

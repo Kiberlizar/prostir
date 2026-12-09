@@ -2,6 +2,25 @@
 
 ## 0.2.0 (not released yet)
 
+### Languages
+
+- A new language is one file, `lang/<code>.ftl`, and no code: the programs list their
+  built-in languages from the files there are, so it appears in the language lists of the
+  PC app, the settings window and the headset. `TRANSLATING.md` is the guide for
+  translators (start, plurals, tone, glossary, trying a file without building, sending it,
+  credit).
+- `cargo lang` prints where each language stands: how many messages are translated, which
+  are missing, which changed in English since they were translated, and whether the
+  language is ready (it has the menus a person sees first). `cargo test -p prostir-lang`
+  runs the same checks on every language file and says what to change: a line that does
+  not parse, a missing `language-name`, a message English does not have, a changed
+  placeholder, a plural form the language needs (Polish: one, few, many), a character the
+  headset's font cannot draw (a script other than Latin, Cyrillic and Greek is refused with
+  a clear message), a long dash. A file with some messages missing passes: the rest is in
+  English. The headset's menu tests and the PC's text tests run in every built-in language.
+- Translators are named in a `# Translators: ...` comment at the top of the language file;
+  the headset's Help page and the Look page of the settings window show them.
+
 ### Clearer text
 
 - Sharper text is on by default for every monitor, 2560×1440 and larger too (with
