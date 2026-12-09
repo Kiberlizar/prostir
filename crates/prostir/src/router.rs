@@ -926,6 +926,25 @@ impl Router {
         due
     }
 
+    /// Stream `id`'s last frames, and since when the headset of `session` waits for a
+    /// fresh picture of it, `ago` earlier than they were: for tests of a long wait.
+    #[cfg(test)]
+    pub fn earlier_by(&self, session: SessionId, id: ScreenId, ago: Duration) {
+        let mut inner = self.inner.lock();
+        if let Some(slot) = inner.streams.get_mut(&id) {
+            for t in slot.last_frames.iter_mut().flatten() {
+                *t -= ago;
+            }
+        }
+        if let Some(d) = inner
+            .receivers
+            .get_mut(&session)
+            .and_then(|r| r.streams.get_mut(&id))
+        {
+            d.fresh_since = d.fresh_since.map(|t| t - ago);
+        }
+    }
+
     /// Streams a headset on the head has waited `after` or longer for a fresh picture
     /// of, while nothing at all came of them (a still picture: a keyframe asked for
     /// never comes); each then waits again from now. Their encoder has to start over

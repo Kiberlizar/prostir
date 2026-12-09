@@ -1437,6 +1437,76 @@ mod tests {
         }
     }
 
+    /// A headset on the head waits for a fresh picture of a still stream: the loop
+    /// wakes when its time is up (`Displays::starved_due` among its deadlines), and the
+    /// pass then starts the stream over (`Displays::restart_starved`), after which the
+    /// headset waits anew from then.
+    #[test]
+    fn the_loop_wakes_for_a_stream_a_headset_waits_for_in_vain() {
+        use prostir_proto::Codec;
+        use prostir_proto::state::{Decoder, HeadsetCaps};
+
+        use crate::encoder::EncoderEvent;
+        use crate::screen::ScreenId;
+
+        let mut the_loop = Loop::with_session("starved", 0);
+        let displays = the_loop.brain.displays.as_mut().unwrap();
+        displays.set_streaming(true);
+        let router = Arc::clone(&displays.router);
+        let s = ScreenId::saved(3);
+        router.add_stream(s, Codec::H264, "test".into());
+        router.on_event(
+            s,
+            EncoderEvent::Size {
+                width: 64,
+                height: 32,
+                kbps: 30_000,
+                sharpens: false,
+            },
+        );
+        router.on_event(
+            s,
+            EncoderEvent::Frame {
+                pts_us: 0,
+                keyframe: true,
+                data: vec![0],
+                timing: None,
+            },
+        );
+        let caps = HeadsetCaps {
+            decoders: vec![Decoder {
+                codec: 0,
+                max_w: 7680,
+                max_h: 4320,
+            }],
+            ..HeadsetCaps::default()
+        };
+        // Its stream sent its keyframe before the headset came: it waits for one.
+        std::thread::sleep(Duration::from_millis(2));
+        // A headset of the router's own: the loop's session lists no displays (the
+        // desktop has none), and each pass says so to the router for it.
+        let _ = router.attach(2, Arc::new(crate::outbox::Outbox::default()), caps, true);
+        router.publish(2, &std::collections::BTreeSet::from([s]));
+        let starved = the_loop.brain.displays.as_ref().unwrap().starved_due();
+        assert!(starved.is_some());
+        assert_eq!(
+            the_loop.brain.next_deadline(),
+            starved,
+            "the loop wakes then"
+        );
+
+        // Its time is up: the loop wakes, and the pass starts the stream over.
+        router.earlier_by(2, s, Duration::from_secs(10));
+        let due = the_loop.brain.next_deadline();
+        assert!(due.is_some_and(|at| at <= Instant::now()), "{due:?}");
+        assert!(the_loop.brain.turn(None, &the_loop.received, due));
+        let anew = the_loop.brain.displays.as_ref().unwrap().starved_due();
+        assert!(
+            anew.is_some_and(|at| at > Instant::now() + Duration::from_secs(2)),
+            "it waits anew from the pass: {anew:?}"
+        );
+    }
+
     fn pointer() -> ClientMsg {
         ClientMsg::MouseTo {
             id: DisplayId(1),
