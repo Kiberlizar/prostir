@@ -840,7 +840,10 @@ impl World {
     /// desk arrangement too, which cinema keeps aside; what a hand held of it is let
     /// go. Streams that came before the list said what they are are placed now, and
     /// monitors without a place get one. `head`: where it is and where it looks. The
-    /// displays gone, whose streams the app ends.
+    /// displays gone. Their streams stay until each one's end comes: the list and the
+    /// streams come in lanes of their own, so a list that left a display out may come
+    /// after the display came back and its stream started anew, and only the stream's
+    /// own lane says when it is over.
     pub fn listed(
         &mut self,
         pc: PcId,
@@ -928,7 +931,6 @@ impl World {
         }
         for id in &self.gone {
             self.placements.remove(id);
-            self.streams.remove(id);
             for h in &mut self.held {
                 if *h == Some(Thing::Display(*id)) {
                     *h = None;
