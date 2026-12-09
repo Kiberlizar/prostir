@@ -132,8 +132,9 @@ headset's pointer positions and `FrameShown` do not, but the first position of a
 without the input right does: it asks the person) or when a deadline falls due. A new
 kind of event runs it unless it is named there. Without a session the loop has no
 deadline and sleeps. Nothing else carries news to an owner: no shared mailbox is read on
-a timer, and an encoder's failure reaches the control loop and the desktop's worker as
-events.
+a timer. An encoder that breaks says so from its own thread straight into the desktop
+worker's inbox (`worker::Job::Encoder`, through `encoder_sink`), since the worker owns
+the encoder and puts it right at once; the control loop hears what it did (`Done`).
 
 **Pure rules apart from the loop.** The rules of the loop live in modules with no
 threads, files or clock: `brain.rs` (`Phase::Idle`, `Live`, `Lingering`, clocks, who may

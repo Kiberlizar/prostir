@@ -114,6 +114,25 @@ pub struct Wanted {
 #[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash)]
 pub struct JobId(pub u64);
 
+/// How a stream broke: why, and whether its source lost its stream (the desktop's)
+/// rather than its encoder failing.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Broke {
+    pub why: String,
+    pub by_source: bool,
+}
+
+/// What an encoder says of itself that the worker, its owner, puts right. The
+/// encoder's own thread hands it straight to the worker's inbox (see
+/// `run::encoders::encoder_sink`), so the worker hears of it at once, not at its next
+/// look after the outputs.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum EncoderNews {
+    /// It broke: the stream is started again by itself, the others go on (see
+    /// `Worker::check_closed`).
+    Broke(Broke),
+}
+
 /// Something to do once.
 #[derive(Debug)]
 pub enum Job {
@@ -146,6 +165,10 @@ pub enum Job {
         id: ScreenId,
         until: Instant,
     },
+    /// What the encoder of a screen said of itself. Never joins another: each is news
+    /// of its own, dropped when the screen's encoder starts anew before the worker
+    /// takes it.
+    Encoder(ScreenId, EncoderNews),
 }
 
 impl Job {

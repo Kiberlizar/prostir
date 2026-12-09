@@ -15,11 +15,12 @@ use prostir_proto::{Codec, HostMsg};
 use super::inbox::Inbox;
 use super::watch::Steps;
 use super::{
-    Connected, Done, Encoding, Gone, Job, JobId, JobOk, Primary, Start, Wanted, What, timed,
+    Broke, Connected, Done, EncoderNews, Encoding, Gone, Job, JobId, JobOk, Primary, Start, Wanted,
+    What, timed,
 };
 use crate::encoder::{
-    Backend, Choice, Encoder, EncoderConfig, GpuDevices, Kind, Next, NotOpened, SourceFailed,
-    Wanted as Asked,
+    Backend, Choice, Encoder, EncoderConfig, EncoderEvent, GpuDevices, Kind, Next, NotOpened,
+    SourceFailed, Wanted as Asked,
 };
 use crate::errors::{UserError, code_of};
 use crate::events::{Event, EventSink};
@@ -438,9 +439,7 @@ impl Worker {
             if let Some(w) = mail.wanted {
                 self.take(w);
             }
-            for job in mail.jobs {
-                self.job(job);
-            }
+            self.jobs(mail.jobs);
             if !self.work() {
                 break;
             }
@@ -570,9 +569,7 @@ impl Worker {
             if let Some(w) = newer {
                 self.take(w);
             }
-            for job in jobs {
-                self.job(job);
-            }
+            self.jobs(jobs);
             let Some(step) = self.next_step() else {
                 break;
             };
@@ -739,7 +736,7 @@ impl Worker {
         self.begin("looking after the outputs");
         self.check_sizes();
         self.check_scales();
-        self.check_closed();
+        self.check_closed(Vec::new());
         self.check_paused();
         if !self.stopped_told && self.desktop.stopped_on_pc() {
             warn!("the person stopped Prostir's use of the screen on the PC");

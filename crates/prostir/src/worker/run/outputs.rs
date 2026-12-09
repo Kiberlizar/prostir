@@ -288,14 +288,14 @@ impl Worker {
         }
     }
 
-    /// Each screen whose stream broke or whose output the desktop closed is put right
-    /// by itself, the others go on: a display of the PC rests and is shown again; a
+    /// Each screen whose stream broke (`broken`, as its encoder said) or whose output
+    /// the desktop closed is put right by itself, the others go on: a display of the PC rests and is shown again; a
     /// monitor whose encoder broke keeps its output and its encoder starts again; one
     /// the desktop closed, or whose source lost its stream, is made again; each after
     /// its pause (see [`Worker::encoder_broke`] and [`Worker::failed`]); a window
     /// panel closes, its window back where it was. One failure is one: a monitor
     /// whose output closed, and whose stream broke with it, counts once, as closed.
-    pub(super) fn check_closed(&mut self) {
+    pub(super) fn check_closed(&mut self, broken: Vec<(ScreenId, Broke)>) {
         let mut stopped = Vec::new();
         // `None`: closed, or its source lost its stream (made again); else its
         // encoder broke, why.
@@ -312,7 +312,7 @@ impl Worker {
                 }
             };
         let mut broke_paused = Vec::new();
-        for (id, broke) in self.shared.router.take_broken() {
+        for (id, broke) in broken {
             match self.slots.get(&id) {
                 // The output comes back by itself (GNOME makes it again after the lock
                 // screen, its old stream gone): nothing is made anew meanwhile.

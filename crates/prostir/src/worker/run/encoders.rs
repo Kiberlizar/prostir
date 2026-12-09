@@ -220,26 +220,32 @@ impl Worker {
             self.shared
                 .router
                 .add_stream(id, choice.codec, name.to_owned());
+            // What an encoder before this one said and the worker did not take yet is
+            // no news of the new one.
+            self.shared
+                .inbox
+                .cancel(|j| matches!(j, Job::Encoder(i, _) if *i == id));
             self.shared
                 .router
                 .set_stream_output(id, output.key().clone(), panel);
-            let router = self.shared.router.clone();
             let (input, gpu) = (source.input.clone(), self.gpu.clone());
             // Left behind after its time, a late encoder sends nothing; nor does one
             // let go.
             let retired = Arc::new(AtomicBool::new(false));
-            let late = retired.clone();
+            let sink = encoder_sink(
+                id,
+                name.to_owned(),
+                Arc::clone(&self.shared.router),
+                Arc::clone(&self.shared.inbox),
+                Arc::clone(&retired),
+            );
             let started = timed::call_counted(
                 &self.behind,
                 kind,
                 "encoder-start",
                 &format!("starting the encoder of {name}"),
                 ENCODER_START,
-                move || {
-                    Encoder::start(&input, &cfg, choice.adapter, &gpu, move |ev| {
-                        !late.load(Ordering::Relaxed) && router.on_event(id, ev)
-                    })
-                },
+                move || Encoder::start(&input, &cfg, choice.adapter, &gpu, sink),
             )
             .unwrap_or_else(|e| {
                 retired.store(true, Ordering::Relaxed);
@@ -465,6 +471,47 @@ impl Worker {
                 catalog.seen_open(kind, n);
             }
         }
+    }
+}
+
+/// Where the encoder of screen `id` (output `name`) says what it does, from its own
+/// threads; nothing once it is `retired`. Its frames and size go to the router, which
+/// fans them out (the router's answer, whether to make a keyframe, is the encoder's);
+/// what it says of itself going wrong goes straight to the worker's inbox, since the
+/// worker owns the encoder and puts it right, at once rather than at its next look
+/// after the outputs.
+pub(super) fn encoder_sink(
+    id: ScreenId,
+    name: String,
+    router: Arc<Router>,
+    inbox: Arc<Inbox<Wanted, Job>>,
+    retired: Arc<AtomicBool>,
+) -> impl Fn(EncoderEvent) -> bool + Send + Sync + 'static {
+    move |event| {
+        if retired.load(Ordering::Relaxed) {
+            return false;
+        }
+        let news = match event {
+            // Not the end of anything: the worker starts this stream again by itself,
+            // after a pause (see `Worker::check_closed`), and the others go on.
+            EncoderEvent::Failed(why) => {
+                error!("{name}: {why}");
+                EncoderNews::Broke(Broke {
+                    why,
+                    by_source: false,
+                })
+            }
+            EncoderEvent::SourceLost(why) => {
+                warn!("{name}: its source is gone: {why}");
+                EncoderNews::Broke(Broke {
+                    why,
+                    by_source: true,
+                })
+            }
+            event => return router.on_event(id, event),
+        };
+        inbox.ask(Job::Encoder(id, news));
+        false
     }
 }
 

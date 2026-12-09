@@ -1,5 +1,5 @@
 use super::super::WantedScreen;
-use super::encoders::kept_note;
+use super::encoders::{encoder_sink, kept_note};
 use super::place::{follow_rescaled, origin_at};
 use super::*;
 use crate::encoder::Input;
@@ -410,7 +410,7 @@ fn a_monitor_that_cannot_be_made_again_ends_its_stream() {
     router.add_stream(id, Codec::H264, "Prostir-1".into());
     router.on_event(
         id,
-        crate::encoder::EncoderEvent::Size {
+        EncoderEvent::Size {
             width: 64,
             height: 32,
             kbps: 30_000,
@@ -419,7 +419,7 @@ fn a_monitor_that_cannot_be_made_again_ends_its_stream() {
     );
     router.on_event(
         id,
-        crate::encoder::EncoderEvent::Frame {
+        EncoderEvent::Frame {
             pts_us: 0,
             keyframe: true,
             data: vec![0],
@@ -562,6 +562,17 @@ impl Harness {
         }
     }
 
+    /// The encoder of screen `id` says it broke (`by_source`: its source lost its
+    /// stream), as `encoder_sink` hands it over, waited for.
+    fn broke(&self, id: ScreenId, by_source: bool) {
+        let why = "a test broke it".to_owned();
+        let upto = self.inbox.ask(Job::Encoder(
+            id,
+            EncoderNews::Broke(Broke { why, by_source }),
+        ));
+        self.until(upto);
+    }
+
     fn end(self) -> Vec<String> {
         self.inbox.quit();
         self.thread.join().unwrap();
@@ -663,9 +674,9 @@ fn a_stream_broken_while_paused_waits_for_its_output() {
     let harness = Harness::start();
     harness.settle(wanted(&[(1, 1, 640)]));
     harness.paused.store(true, Ordering::Relaxed);
-    harness.router.broke(ScreenId::saved(1), true);
+    harness.broke(ScreenId::saved(1), true);
     harness.tick();
-    harness.router.broke(ScreenId::saved(1), false);
+    harness.broke(ScreenId::saved(1), false);
     harness.tick();
     harness.paused.store(false, Ordering::Relaxed);
     harness.tick();
@@ -675,6 +686,51 @@ fn a_stream_broken_while_paused_waits_for_its_output() {
     let made = calls.iter().filter(|c| *c == "make Prostir-1").count();
     assert_eq!(made, 1, "{calls:?}");
     assert!(!calls.iter().any(|c| c == "remove Prostir-1"), "{calls:?}");
+}
+
+/// An encoder that says it lost its source reaches the worker at once, from the
+/// encoder's own thread through `encoder_sink`: the screen is put right (here: it
+/// fails, to be made again) with no look after the outputs (`Job::Tick`) asked for.
+#[test]
+fn an_encoder_failure_is_seen_without_the_workers_tick() {
+    let harness = Harness::start();
+    harness.settle(wanted(&[(1, 1, 640)]));
+    let id = ScreenId::saved(1);
+    let sink = encoder_sink(
+        id,
+        "Prostir-1".into(),
+        Arc::clone(&harness.router),
+        Arc::clone(&harness.inbox),
+        Arc::default(),
+    );
+    assert!(!sink(EncoderEvent::SourceLost("the node is gone".into())));
+    let deadline = Instant::now() + Duration::from_secs(5);
+    let failed = loop {
+        let left = deadline.saturating_duration_since(Instant::now());
+        match harness.received.recv_timeout(left) {
+            Ok(Event::Desk(_, Done::Failed { id: failed, .. })) => break Some(failed),
+            Ok(_) => {}
+            Err(_) => break None,
+        }
+    };
+    harness.end();
+    assert_eq!(failed, Some(id), "the worker heard of it by itself");
+}
+
+/// A retired encoder (stopped, or left behind) says nothing more: its failure does
+/// not reach the worker.
+#[test]
+fn a_retired_encoder_says_nothing() {
+    let inbox: Arc<Inbox<Wanted, Job>> = Arc::default();
+    let sink = encoder_sink(
+        ScreenId::saved(1),
+        "Prostir-1".into(),
+        Arc::new(Router::new()),
+        Arc::clone(&inbox),
+        Arc::new(AtomicBool::new(true)),
+    );
+    assert!(!sink(EncoderEvent::Failed("late".into())));
+    assert!(inbox.peek_newer().1.is_empty());
 }
 
 /// A monitor the desktop cannot make just now (GNOME telling a closing apart) is no
@@ -750,7 +806,7 @@ fn a_stream_broken_while_paused_starts_over_once_back() {
     let id = ScreenId::saved(1);
     assert_eq!(*harness.started.lock().unwrap(), [id]);
     harness.paused.store(true, Ordering::Relaxed);
-    harness.router.broke(id, true);
+    harness.broke(id, true);
     harness.tick();
     harness.tick();
     assert_eq!(*harness.started.lock().unwrap(), [id], "not while paused");
@@ -809,11 +865,10 @@ fn a_stream_broken_while_paused_starts_over_when_back_within_the_look() {
         not_yet: Arc::default(),
     };
     let (events, received) = crate::events::channel();
-    let router = Arc::new(Router::new());
     let shared = Shared {
         inbox: Arc::default(),
         steps: Arc::default(),
-        router: router.clone(),
+        router: Arc::new(Router::new()),
         events,
         generation: 1,
     };
@@ -834,8 +889,14 @@ fn a_stream_broken_while_paused_starts_over_when_back_within_the_look() {
     };
     assert_eq!(started(), 1);
     paused.store(true, Ordering::Relaxed);
-    router.broke(id, true);
-    worker.check_closed();
+    let why = "a test broke it".to_owned();
+    worker.check_closed(vec![(
+        id,
+        Broke {
+            why,
+            by_source: true,
+        },
+    )]);
     paused.store(false, Ordering::Relaxed);
     worker.check_paused();
     assert_eq!(started(), 1, "started over");

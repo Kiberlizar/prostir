@@ -21,7 +21,7 @@ use std::sync::Arc;
 use std::sync::atomic::{AtomicU32, Ordering};
 use std::time::{Duration, Instant};
 
-use log::{debug, error, info, warn};
+use log::{debug, info, warn};
 use prostir_proto::state::{self, Gen};
 use prostir_proto::stats::{Histogram, Period};
 use prostir_proto::{AUDIO_CHANNELS, Codec, HostMsg, MAX_SOUND_PIECE};
@@ -687,14 +687,6 @@ impl RouterInner {
     }
 }
 
-/// How a stream broke: why, and whether its source lost its stream (the desktop's)
-/// rather than its encoder failing.
-#[derive(Debug, Clone, PartialEq, Eq)]
-pub struct Broke {
-    pub why: String,
-    pub by_source: bool,
-}
-
 /// A stream larger than every headset decodes: its display, size and codec.
 pub type TooBig = (ScreenId, (u32, u32), Codec);
 
@@ -712,9 +704,6 @@ pub struct Router {
     /// A screenshot waiting for the next keyframe of stream `id` (see `screenshot`).
     pub snapshot: Ordered<Option<(ScreenId, std::sync::mpsc::SyncSender<Vec<u8>>)>>,
     inner: Ordered<RouterInner>,
-    /// Streams whose encoder broke, with why: each is started again by itself (see
-    /// `Worker::check_closed`), the others go on.
-    broken: Ordered<Vec<(ScreenId, Broke)>>,
     /// Streams whose encoder did not open, with why: each goes on with the next
     /// encoder for it (see `Displays::tick`).
     unopened: Ordered<Vec<(ScreenId, crate::encoder::NotOpened)>>,
@@ -743,7 +732,6 @@ impl Router {
                     priority: Priority::default(),
                 },
             ),
-            broken: Ordered::new(locks::Level::RouterNote, Vec::new()),
             unopened: Ordered::new(locks::Level::RouterNote, Vec::new()),
             too_big: Ordered::new(locks::Level::RouterNote, Vec::new()),
             snapshot: Ordered::new(locks::Level::RouterNote, None),
@@ -1259,7 +1247,6 @@ impl Router {
     pub fn add_stream(&self, id: ScreenId, codec: Codec, name: String) {
         // What an encoder before this one said is no news of the new one.
         self.unopened.lock().retain(|(i, _)| *i != id);
-        self.broken.lock().retain(|(i, _)| *i != id);
         let mut inner = self.inner.lock();
         let slot = StreamSlot {
             name,
@@ -1561,18 +1548,6 @@ impl Router {
         }
     }
 
-    /// Stream `id` broke, as its encoder would say it.
-    #[cfg(test)]
-    pub fn broke(&self, id: ScreenId, by_source: bool) {
-        let why = "a test broke it".to_owned();
-        self.broken.lock().push((id, Broke { why, by_source }));
-    }
-
-    /// Streams whose encoder broke since the last call, with why.
-    pub fn take_broken(&self) -> Vec<(ScreenId, Broke)> {
-        std::mem::take(&mut *self.broken.lock())
-    }
-
     /// Streams whose encoder did not open since the last call, with why.
     pub fn take_unopened(&self) -> Vec<(ScreenId, crate::encoder::NotOpened)> {
         std::mem::take(&mut *self.unopened.lock())
@@ -1737,27 +1712,9 @@ impl Router {
                 inner.tell_cursor(None);
                 !too_big
             }
-            // Not the end of anything either: the desktop's worker starts this stream
-            // again by itself, after a pause (see `Worker::check_closed`), and the
-            // others go on.
-            EncoderEvent::Failed(why) => {
-                error!("{}: {why}", slot.name);
-                let broke = Broke {
-                    why,
-                    by_source: false,
-                };
-                self.broken.lock().push((id, broke));
-                false
-            }
-            EncoderEvent::SourceLost(why) => {
-                warn!("{}: its source is gone: {why}", slot.name);
-                let broke = Broke {
-                    why,
-                    by_source: true,
-                };
-                self.broken.lock().push((id, broke));
-                false
-            }
+            // Said straight to the desktop's worker, which owns the encoder (see
+            // `worker::run::encoders::encoder_sink`): nothing of it is the router's.
+            EncoderEvent::Failed(_) | EncoderEvent::SourceLost(_) => false,
             // Not the end of anything: `Displays` starts the next encoder for it.
             EncoderEvent::Unopened(reason) => {
                 self.unopened.lock().push((id, reason));
