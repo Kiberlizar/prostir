@@ -150,21 +150,27 @@ fn start_with(
         },
         tx,
         Arc::new(FakeSource(played.clone())),
-        HeadsetState {
-            caps: Some(
-                crate::caps::Caps::without_extensions(
-                    "Test headset".into(),
-                    crate::caps::DECODERS_UNSAID.to_vec(),
-                    crate::caps::STREAMS_UNSAID,
-                    None,
-                )
-                .headset_caps(),
-            ),
-            ..HeadsetState::default()
-        },
+        capable_headset(),
     )
     .unwrap();
     (pc, net, rx, played)
+}
+
+/// What the headset's `Open` says in these tests: a headset that decodes what the fake
+/// PC streams (without its capabilities, `Open` cannot be made).
+fn capable_headset() -> HeadsetState {
+    HeadsetState {
+        caps: Some(
+            crate::caps::Caps::without_extensions(
+                "Test headset".into(),
+                crate::caps::DECODERS_UNSAID.to_vec(),
+                crate::caps::STREAMS_UNSAID,
+                None,
+            )
+            .headset_caps(),
+        ),
+        ..HeadsetState::default()
+    }
 }
 
 /// The fake PC's find secret.
@@ -757,36 +763,115 @@ fn a_pairing_that_began_before_a_forget_does_not_bring_the_pc_back() {
     let _ = std::fs::remove_dir_all(&dir);
 }
 
-/// A dial takes its PC before it looks up whether the PC is trusted: Forget makes the
-/// PC untrusted first and then looks for the connection that has it, so a dial that
-/// still found the PC trusted is found and left. Looking up first, a dial could find
-/// the PC trusted, a Forget that came meanwhile find no connection to leave, and the
-/// session open with a PC forgotten.
+/// Many PCs, each dialed and forgotten within 30 ms of each other (for most the dial
+/// first, for some the Forget), so that the Forget of a PC meets a connection in each
+/// of its stages: taking the PC, in its handshake, with its session open. A fake PC
+/// streams until it is left, so a session that the Forget missed never ends, and a
+/// connection that stays claimed makes the next dial of its PC close at once.
 ///
-/// The test holds the lock of the trusted keys, which the look-up waits for: the PC is
-/// the dial's by then only if the dial took it first.
+/// Nothing is stuck afterwards: every dial ended, no PC is trusted (the list, the file)
+/// or has a connection, and dialed again each is a stranger offered to the user.
 #[test]
-fn a_dial_takes_its_pc_before_it_looks_up_whether_it_is_trusted() {
-    let dir = temp_dir("claim-first");
-    let (pc, mut net, rx, _) = start(&dir, false, false);
-    let id = PcId::of(&pc.key());
-    wait(&rx, |e| matches!(e, NetEvent::Paired(_)).then_some(()));
-    let look_up = lock(&net.shared.trusted);
-    dial(&net, 1, pc.addr());
-    let until = Instant::now() + Duration::from_secs(10);
-    while net.shared.holder(id).is_none() {
-        assert!(
-            Instant::now() < until,
-            "the dial did not take its PC before it looked up whether it is trusted"
-        );
-        std::thread::sleep(Duration::from_millis(5));
+fn many_forgets_and_dials_leave_nothing_stuck() {
+    const PCS: usize = 24;
+    let dir = temp_dir("forget-storm");
+    let headset_dir = dir.join("headset");
+    let mut pcs = Vec::new();
+    for i in 0..PCS {
+        let identity = dir.join(format!("pc-{i}"));
+        let (headset, _) = trust_each_other(&headset_dir, &identity, &format!("Fake {i}")).unwrap();
+        let pc = FakePc::start(PcConfig {
+            identity,
+            trusted: vec![headset],
+            clips: clips(),
+            monitors: 1,
+            name: format!("Fake {i}"),
+            find_secret: SECRET,
+            tail: Vec::new(),
+            shuffle: None,
+        })
+        .unwrap();
+        pcs.push(pc);
     }
-    drop(look_up);
-    wait(&rx, |e| {
-        matches!(e, NetEvent::Connected { .. }).then_some(())
+    let (tx, rx) = mpsc::channel();
+    let mut net = Net::start(
+        Config {
+            discovery_port: None,
+            broadcast: false,
+            ..Config::in_dir(&headset_dir, None, "Test headset")
+        },
+        tx,
+        Arc::new(FakeSource(Arc::default())),
+        capable_headset(),
+    )
+    .unwrap();
+    let kept = wait(&rx, |e| match e {
+        NetEvent::Paired(list) => Some(list.len()),
+        _ => None,
     });
-    assert!(net.stop(Duration::from_secs(2)));
-    pc.stop();
+    assert_eq!(kept, PCS, "every PC is trusted at the start");
+    // Until every dial from step `first_step` ended (and, with `forgets`, the list of
+    // trusted PCs came empty), within 30 s of the last command: how many PCs were
+    // offered to the user meanwhile.
+    let settle = |first_step: u32, forgets: bool| {
+        let until = Instant::now() + Duration::from_secs(30);
+        let (mut ended, mut offered, mut emptied) = (0, 0, !forgets);
+        while ended < PCS || !emptied {
+            let left = until.saturating_duration_since(Instant::now());
+            match rx.recv_timeout(left).expect(
+                "a dial did not end (a session the Forget missed, or a PC left claimed), or a PC stays trusted",
+            ) {
+                NetEvent::Ended { step, .. } if step.0 >= first_step => ended += 1,
+                NetEvent::PairOffer { .. } => offered += 1,
+                NetEvent::Paired(list) if list.is_empty() => emptied = true,
+                _ => {}
+            }
+        }
+        offered
+    };
+    let targets: Vec<(PcId, SocketAddr)> = pcs
+        .iter()
+        .map(|pc| (PcId::of(&pc.key()), pc.addr()))
+        .collect();
+    std::thread::scope(|scope| {
+        for (i, &(id, addr)) in targets.iter().enumerate() {
+            let net = &net;
+            scope.spawn(move || {
+                let step = u32::try_from(i + 1).unwrap();
+                let apart = Duration::from_micros(((i as u64 + 1) * 1237) % 30_000);
+                if i % 4 != 3 {
+                    dial(net, step, addr);
+                    std::thread::sleep(apart);
+                    net.send(NetCmd::Forget(id));
+                } else {
+                    net.send(NetCmd::Forget(id));
+                    std::thread::sleep(apart);
+                    dial(net, step, addr);
+                }
+            });
+        }
+    });
+    settle(1, true);
+    let file = std::fs::read_to_string(headset_dir.join("paired_hosts")).unwrap();
+    assert!(file.trim().is_empty(), "{file:?}");
+    for &(id, _) in &targets {
+        assert!(
+            net.shared.holder(id).is_none(),
+            "a connection is left claimed"
+        );
+    }
+    for (i, &(_, addr)) in targets.iter().enumerate() {
+        dial(&net, u32::try_from(1000 + i).unwrap(), addr);
+    }
+    assert_eq!(
+        settle(1000, false),
+        PCS,
+        "each PC is a stranger offered to the user"
+    );
+    assert!(net.stop(Duration::from_secs(5)));
+    for pc in pcs {
+        pc.stop();
+    }
     let _ = std::fs::remove_dir_all(&dir);
 }
 

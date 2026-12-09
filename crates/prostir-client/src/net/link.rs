@@ -369,20 +369,19 @@ fn until_welcome(
         noise_closer.close();
         return Ok(None);
     }
-    if !shared.claim(pc, &conn.current) {
+    let Some(trusted) = shared.claim(&peer.key, &conn.current) else {
         info!(
             "PC {pc} at {} has a connection already: this one closes",
             conn.addr
         );
         noise_closer.close();
         return Ok(None);
-    }
+    };
     conn.claimed = Some(pc);
-    // Trusted as the network thread's file has it now, not as it was when the dial
-    // began: a PC forgotten meanwhile is a stranger. Looked up only after the claim
-    // above: a Forget that comes after this look finds this connection by its claim
-    // and leaves it, even before the network thread has heard of it.
-    let trusted = shared.trusts(&peer.key);
+    // Whether the PC is trusted is known as of the claim, not as it was when the dial
+    // began: a PC forgotten meanwhile is a stranger, and a Forget that comes after the
+    // claim finds this connection and leaves it, even before the network thread has
+    // heard of it.
     // Versions first, before pairing: this exchange is the same in every version, so
     // a PC of any version says which side to update.
     let app = prostir_proto::app_version(env!("CARGO_PKG_VERSION"));

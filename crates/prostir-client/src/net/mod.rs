@@ -22,6 +22,7 @@
 
 pub mod discovery;
 mod link;
+mod registry;
 #[cfg(test)]
 mod tests;
 
@@ -48,6 +49,7 @@ use crate::outbox::{Lanes, Outbox};
 pub use crate::session::{Disconnect, FoundHost};
 use crate::session::{NetCmd, PairedPc, StepId};
 use crate::ui::OfferWhy;
+use registry::Registry;
 
 /// After a goodbye, how long the PC has to read it and close the connection before
 /// this side does.
@@ -377,9 +379,7 @@ impl Net {
             media,
             inbox: tx.clone(),
             events,
-            linked: Mutex::default(),
-            trusted: Mutex::default(),
-            forgets: Mutex::default(),
+            registry: Mutex::default(),
             quitting: std::sync::atomic::AtomicBool::new(false),
         });
         #[cfg(test)]
@@ -509,21 +509,10 @@ pub(crate) struct Shared {
     /// it without a lock of its own.
     inbox: Sender<Inbox>,
     events: Sender<NetEvent>,
-    /// The PCs a connection has, by key, each with that connection: never a second one
-    /// to the same PC (the PC would take it for the headset coming back, and drop the
-    /// first). Leaving or forgetting a PC leaves the connection kept here, not only one
-    /// the network thread has heard of: a dial's news may still be queued behind the
-    /// command (see `holder`).
-    linked: Mutex<std::collections::BTreeMap<PcId, Arc<Current>>>,
-    /// The keys of the trusted PCs, as the network thread's file has them now: a
-    /// connection looks its PC up once it knows it (a PC forgotten while its dial was
-    /// on the way is not trusted any more).
-    trusted: Mutex<std::collections::BTreeSet<[u8; 32]>>,
-    /// How many times each PC was forgotten, as the network thread did it. A pairing
-    /// takes its PC's count when it begins and carries it in its news (`Inbox::Trusted`):
-    /// one that ends in the same moment as a Forget, with its news queued behind it,
-    /// must not bring the PC back.
-    forgets: Mutex<std::collections::BTreeMap<PcId, u32>>,
+    /// The trusted PCs, and the connection each PC has: one lock for both, so that
+    /// whoever reads or changes them sees a PC trusted with its connection or not
+    /// (see [`registry`]). Never held while calling into a connection.
+    registry: Mutex<Registry>,
     /// The app is closing: no connection starts a session any more.
     quitting: std::sync::atomic::AtomicBool,
 }
@@ -546,53 +535,40 @@ impl Shared {
         *lock(&self.media_to) == Some(pc)
     }
 
-    /// Takes PC `pc` for the connection of `current`: `false` when another one has it.
-    fn claim(&self, pc: PcId, current: &Arc<Current>) -> bool {
-        match lock(&self.linked).entry(pc) {
-            std::collections::btree_map::Entry::Occupied(_) => false,
-            std::collections::btree_map::Entry::Vacant(v) => {
-                v.insert(current.clone());
-                true
-            }
-        }
+    /// Takes the PC of `key` for the connection of `current` and says whether the PC is
+    /// trusted now: `None` when another connection has it. Both in one step, so a
+    /// Forget that comes after finds this connection, and one before it makes the PC a
+    /// stranger.
+    fn claim(&self, key: &[u8; 32], current: &Arc<Current>) -> Option<bool> {
+        lock(&self.registry).claim(key, current)
     }
 
     fn release(&self, pc: PcId) {
-        lock(&self.linked).remove(&pc);
+        lock(&self.registry).release(pc);
     }
 
     /// The connection that has PC `pc` now, from the moment its dial took it: also one
     /// the network thread has not heard of yet (its `Inbox::Opened` still queued behind
     /// the command being done).
-    ///
-    /// A dial takes its PC before it looks up whether the PC is trusted, and Forget
-    /// makes the PC untrusted (`trusted_now`) before it looks here, each under its
-    /// lock: whatever the order of the threads, a dial that still found the PC trusted
-    /// is found here and left, and one that looks later finds the PC a stranger.
     fn holder(&self, pc: PcId) -> Option<Arc<Current>> {
-        lock(&self.linked).get(&pc).cloned()
-    }
-
-    /// Whether the PC of `key` is trusted now.
-    fn trusts(&self, key: &[u8; 32]) -> bool {
-        lock(&self.trusted).contains(key)
+        lock(&self.registry).holder(pc)
     }
 
     /// The trusted PCs are those of `store` from now on.
     fn trusted_now(&self, store: &TrustStore) {
-        *lock(&self.trusted) = store.entries().iter().map(|(k, _)| *k).collect();
+        lock(&self.registry).set_trusted(store.entries().iter().map(|(k, _)| *k));
     }
 
     /// How many times PC `pc` was forgotten so far.
     fn forgets(&self, pc: PcId) -> u32 {
-        lock(&self.forgets).get(&pc).copied().unwrap_or(0)
+        lock(&self.registry).forgets(pc)
     }
 
-    /// PC `pc` is being forgotten: what pairing with it began before this is stale.
-    fn forgot(&self, pc: PcId) {
-        let mut forgets = lock(&self.forgets);
-        let n = forgets.entry(pc).or_insert(0);
-        *n = n.wrapping_add(1);
+    /// PC `pc` is forgotten and `store` is the file now: the PC is untrusted and what
+    /// pairing with it began before is stale, in one step. The connection that has it
+    /// is returned, to be left once the registry is let go.
+    fn forget(&self, pc: PcId, store: &TrustStore) -> Option<Arc<Current>> {
+        lock(&self.registry).forget(pc, store.entries().iter().map(|(k, _)| *k))
     }
 
     fn quitting(&self) -> bool {
@@ -893,9 +869,6 @@ impl Here<'_> {
                 }
             }
             NetCmd::Forget(pc) => {
-                // First: pairing news of this PC that is still queued behind this is
-                // from before the Forget (see `Inbox::Trusted`).
-                shared.forgot(pc);
                 let keys: Vec<[u8; 32]> = trusted
                     .entries()
                     .iter()
@@ -916,26 +889,32 @@ impl Here<'_> {
                         }
                     }
                 }
-                if removed || keys.is_empty() {
-                    // First, so a connection that looks its PC up from now on finds it
-                    // gone; one that took it already is left below.
-                    shared.trusted_now(trusted);
-                    shared.tell(NetEvent::Paired(paired(trusted)));
-                }
                 if let Some(why) = failed {
                     // Still trusted: its session goes on, and the menu says why.
+                    if removed {
+                        shared.trusted_now(trusted);
+                        shared.tell(NetEvent::Paired(paired(trusted)));
+                    }
                     shared.tell(NetEvent::ForgetFailed { pc, why });
                     return;
                 }
+                // The PC is untrusted from this step, and the connection that has it
+                // found in the same one (by its key, not its name: two PCs may share
+                // one): a connection that took the PC before is returned here and left
+                // below, one that takes it later finds a stranger. Pairing news of this
+                // PC that is still queued behind this is from before the Forget (see
+                // `Inbox::Trusted`).
+                let holder = shared.forget(pc, trusted);
+                shared.tell(NetEvent::Paired(paired(trusted)));
                 // Its find secret and last address: not asked for, nor dialed, again.
                 let mut known = lock(self.known);
                 for key in &keys {
                     known.forget(key);
                 }
                 drop(known);
-                // Connected to it (by its key, not its name: two PCs may share one):
-                // left, telling it so (after the new list, which the core hears first).
-                if let Some(current) = shared.holder(pc) {
+                // Connected to it: left, telling it so (after the new list, which the
+                // core hears first).
+                if let Some(current) = holder {
                     current.leave(HeadsetGoodbye::Forgotten);
                 }
             }

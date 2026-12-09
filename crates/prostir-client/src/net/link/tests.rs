@@ -18,7 +18,7 @@ use prostir_proto::secure::{Identity, Pairing, confirmation};
 use prostir_proto::state::{HeadsetState, PcInfo, PcState};
 
 use super::*;
-use crate::net::{Media, MediaSource};
+use crate::net::{Media, MediaSource, lock};
 
 /// No sound and no microphone: these sessions play nothing.
 struct Silent;
@@ -84,9 +84,7 @@ impl Rig {
             media: Arc::new(SilentSource),
             inbox: inbox_tx,
             events: events_tx,
-            linked: Mutex::default(),
-            trusted: Mutex::default(),
-            forgets: Mutex::default(),
+            registry: Mutex::default(),
             quitting: AtomicBool::new(false),
         });
         let _ = std::fs::remove_dir_all(&dir);
@@ -315,7 +313,7 @@ fn pairing_news_carries_the_forgets_counted_when_the_pairing_began() {
         confirmed.recv_timeout(Duration::from_secs(10)).unwrap();
         if forget {
             // As the network thread does it for the Forget command.
-            shared.forgot(pc);
+            let _ = lock(&shared.registry).forget(pc, []);
         }
         go.send(()).unwrap();
         let (paired, _conn, _wire) = pairing.join().unwrap();
