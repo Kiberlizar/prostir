@@ -583,14 +583,15 @@ impl RouterInner {
 
     /// The streams larger than every headset decodes (none without a headset): their
     /// display stands failed, since nobody could show it.
-    fn too_big_for_all(&self) -> Vec<TooBig> {
+    fn too_big_for_all(&self) -> Vec<ScreenId> {
         if self.receivers.is_empty() {
             return Vec::new();
         }
         self.streams
             .iter()
             .filter(|(_, s)| self.receivers.values().all(|r| r.too_big(s)))
-            .filter_map(|(id, s)| Some((*id, s.size?, s.codec)))
+            .filter(|(_, s)| s.size.is_some())
+            .map(|(id, _)| *id)
             .collect()
     }
 
@@ -687,9 +688,6 @@ impl RouterInner {
     }
 }
 
-/// A stream larger than every headset decodes: its display, size and codec.
-pub type TooBig = (ScreenId, (u32, u32), Codec);
-
 /// A frame to queue for one headset.
 struct Out {
     session: SessionId,
@@ -704,11 +702,10 @@ pub struct Router {
     /// A screenshot waiting for the next keyframe of stream `id` (see `screenshot`).
     pub snapshot: Ordered<Option<(ScreenId, std::sync::mpsc::SyncSender<Vec<u8>>)>>,
     inner: Ordered<RouterInner>,
-    /// Streams larger than every headset decodes, with their size and codec, for
-    /// `Displays` to mark them failed.
-    too_big: Ordered<Vec<TooBig>>,
     /// The control loop, told when a keyframe is asked of a still screen (its source
-    /// then has to send a picture: see [`Router::keyframe_asked`]).
+    /// then has to send a picture: see [`Router::keyframe_asked`]) and when a stream is
+    /// larger than every headset decodes (`Event::TooBig`: its display is to stand
+    /// failed, which is the control loop's to say).
     events: Ordered<Option<crate::events::EventSink>>,
 }
 
@@ -729,7 +726,6 @@ impl Router {
                     priority: Priority::default(),
                 },
             ),
-            too_big: Ordered::new(locks::Level::RouterNote, Vec::new()),
             snapshot: Ordered::new(locks::Level::RouterNote, None),
             events: Ordered::new(locks::Level::RouterNote, None),
         }
@@ -740,14 +736,16 @@ impl Router {
     /// it decodes. One larger never starts there (no `StreamStart`): its `Displays`
     /// says it failed instead (see `Displays::displays_part`), and one larger than
     /// every headset decodes [`crate::displays::Displays`] marks failed for all, so
-    /// one display too big is not the end of anyone's session.
+    /// one display too big is not the end of anyone's session: those are returned,
+    /// for the caller to mark before the headset hears of them.
+    #[must_use]
     pub fn attach(
         &self,
         session: SessionId,
         tx: Arc<Outbox>,
         headset: state::HeadsetCaps,
         worn: bool,
-    ) {
+    ) -> Vec<ScreenId> {
         let mut inner = self.inner.lock();
         if inner.receivers.is_empty() {
             inner.report = Period::new(REPORT_EVERY);
@@ -786,21 +784,22 @@ impl Router {
         inner.priority.attach(session, worn, tells);
         inner.set_levels(now);
         inner.receivers.insert(session, receiver);
-        // What was found for the headsets before is looked at again with this one.
-        *self.too_big.lock() = inner.too_big_for_all();
         // Its snapshot is queued: the pointer as it is now comes right after it.
         inner.cursor_follow_headsets();
         inner.tell_cursor(Some(session));
+        // What was found for the headsets before is looked at again with this one.
+        inner.too_big_for_all()
     }
 
     /// The session ended: nothing more goes to its headset. A stream only it decoded
-    /// is now larger than every headset left decodes, and found so.
+    /// is now larger than every headset left decodes, and the control loop hears so
+    /// (`Event::TooBig`).
     pub fn detach(&self, session: SessionId) {
         let mut inner = self.inner.lock();
         inner.receivers.remove(&session);
         inner.priority.detach(session);
         inner.set_levels(Instant::now());
-        *self.too_big.lock() = inner.too_big_for_all();
+        self.tell_too_big(&inner);
         inner.cursor_follow_headsets();
     }
 
@@ -938,9 +937,19 @@ impl Router {
         starved
     }
 
-    /// Streams found larger than every headset decodes since the last call.
-    pub fn take_too_big(&self) -> Vec<TooBig> {
-        std::mem::take(&mut *self.too_big.lock())
+    /// Tells the control loop of every stream larger than every headset with a session
+    /// decodes now, as `inner` has them (a headset left).
+    fn tell_too_big(&self, inner: &RouterInner) {
+        for id in inner.too_big_for_all() {
+            self.tell(crate::events::Event::TooBig(id));
+        }
+    }
+
+    /// Sends `event` to the control loop, once it listens.
+    fn tell(&self, event: crate::events::Event) {
+        if let Some(events) = &*self.events.lock() {
+            events.send(event);
+        }
     }
 
     /// The headset of `session` was told about these displays (`Displays` is queued):
@@ -1373,9 +1382,7 @@ impl Router {
         if let Some(k) = keyframer {
             k.picture_again();
         }
-        if let Some(events) = &*self.events.lock() {
-            events.send(crate::events::Event::StillPicture(id));
-        }
+        self.tell(crate::events::Event::StillPicture(id));
     }
 
     /// A headset asks for a keyframe of stream `id` (from its reader, without the
@@ -1690,7 +1697,7 @@ impl Router {
                         "{}: {width}x{height} in {:?} is larger than the headset decodes: not sent",
                         slot.name, slot.codec
                     );
-                    self.too_big.lock().push((id, (width, height), slot.codec));
+                    self.tell(crate::events::Event::TooBig(id));
                 } else if receivers.values().any(|r| r.too_big(slot)) {
                     info!(
                         "{}: {width}x{height} in {:?} is larger than one headset decodes: not sent to it",

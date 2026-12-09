@@ -180,7 +180,7 @@ pub struct Displays {
     /// The monitors whose scale the main headset chooses ("Auto"): only virtual
     /// monitors, never a display of the PC or a window panel.
     auto: std::collections::BTreeSet<ScreenId>,
-    /// Displays larger than the headset decodes (see [`Displays::stop_too_big`]): the
+    /// Displays larger than the headset decodes (see [`Displays::too_big`]): the
     /// size and codec they did not fit in, until a headset or codec they fit.
     too_big: BTreeMap<ScreenId, ((u32, u32), Codec)>,
     /// The settings as last applied from the store (see [`Displays::apply`]).
@@ -765,7 +765,7 @@ impl Displays {
     }
 
     /// Housekeeping, about twice a second: logs what the streams sent now and then,
-    /// stops streams too big for every headset, starts over those a headset waits for
+    /// starts over those a headset waits for
     /// a picture of in vain, and has the worker look after the outputs (sizes, the
     /// primary output, window panels, the PC's own displays).
     pub fn tick(&mut self) {
@@ -778,7 +778,6 @@ impl Displays {
             self.recheck += 1;
             self.sync_audio();
         }
-        self.stop_too_big();
         if self.some_stream() {
             self.streamed_at = Instant::now();
         }

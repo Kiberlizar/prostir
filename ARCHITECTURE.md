@@ -121,7 +121,8 @@ else changes these.
 **One event channel.** Every other thread sends an `events::Event` through an
 `EventSink`: the listener (`Event::Accepted`), each session's reader (`Event::Headset`,
 `Event::SessionEnded`), the tray, the local API (`Event::Ctl` with its `Reply`), the
-signals, the desktop's worker (`Event::Desk`), the encoders (`Event::Encoder`), the
+signals, the desktop's worker (`Event::Desk`), the router on an encoder's thread
+(`Event::TooBig`: a stream larger than every headset decodes; `Event::StillPicture`), the
 sound worker (`Event::SoundDevices`), the input thread (`Event::Input`), the sound
 watcher (`Event::Sound`). The control loop waits for the next event or its next deadline
 (`brain::earliest`), handles events for at most `TAKE_AT_ONCE`, and logs a pass longer

@@ -487,6 +487,11 @@ impl Brain {
                     d.fresh_picture(id);
                 }
             }
+            Event::TooBig(id) => {
+                if let Some(d) = &mut self.displays {
+                    d.too_big(id);
+                }
+            }
             Event::Quit => {
                 self.quit = true;
                 self.quit_signaled = true;

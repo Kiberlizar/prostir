@@ -75,9 +75,37 @@ fn keyframe(router: &Router, id: ScreenId) {
 
 /// A session's outbox, attached to `router` as session `session` and worn.
 fn attach(router: &Router, session: SessionId, caps: state::HeadsetCaps) -> Arc<Outbox> {
+    attach_too_big(router, session, caps).0
+}
+
+/// The same, and the streams the router found too big for every headset with it.
+fn attach_too_big(
+    router: &Router,
+    session: SessionId,
+    caps: state::HeadsetCaps,
+) -> (Arc<Outbox>, Vec<ScreenId>) {
     let outbox = Arc::new(Outbox::default());
-    router.attach(session, outbox.clone(), caps, true);
-    outbox
+    let too_big = router.attach(session, outbox.clone(), caps, true);
+    (outbox, too_big)
+}
+
+/// A router that tells its events: where they come.
+fn telling() -> (Router, std::sync::mpsc::Receiver<crate::events::Event>) {
+    let router = Router::new();
+    let (sink, events) = crate::events::channel();
+    router.send_events_to(sink);
+    (router, events)
+}
+
+/// The streams `events` said are too big for every headset, since the last look.
+fn told_too_big(events: &std::sync::mpsc::Receiver<crate::events::Event>) -> Vec<ScreenId> {
+    events
+        .try_iter()
+        .filter_map(|e| match e {
+            crate::events::Event::TooBig(id) => Some(id),
+            _ => None,
+        })
+        .collect()
 }
 
 /// The frames in `msgs`: their generation and number.
@@ -188,23 +216,26 @@ fn a_shown_frame_is_timed_from_when_it_was_sent() {
 }
 
 /// A stream larger than the headset decodes in its codec never starts: no
-/// `StreamStart`, no frames, and `Displays` hears of it to mark it failed.
+/// `StreamStart`, no frames, and the control loop hears of it at once, from the
+/// encoder's thread as it says its size (not at the next housekeeping), to mark it
+/// failed; a headset that comes finds it too big at once too.
 #[test]
 fn a_stream_too_big_for_the_headset_never_starts() {
-    let router = Router::new();
+    let (router, events) = telling();
     let outbox = attach(&router, 1, small());
     let s = id(5);
     router.publish(1, &BTreeSet::from([s]));
     router.add_stream(s, Codec::H264, "test".into());
     keyframe(&router, s);
+    assert_eq!(told_too_big(&events), [s], "told as its size was said");
     assert!(sent(&outbox).is_empty(), "nothing of it goes");
     assert!(router.still_too_big(s));
-    // What was found for a headset that left is let go.
+    // Nothing is too big for nobody.
     router.detach(1);
-    assert!(router.take_too_big().is_empty());
+    assert!(told_too_big(&events).is_empty());
     assert!(!router.still_too_big(s), "nobody to be too big for");
-    let outbox = attach(&router, 2, small());
-    assert_eq!(router.take_too_big(), [(s, (64, 32), Codec::H264)]);
+    let (outbox, too_big) = attach_too_big(&router, 2, small());
+    assert_eq!(too_big, [s]);
     // A stream started over is not too big until its encoder says its size.
     router.add_stream(s, Codec::H264, "test".into());
     assert!(!router.still_too_big(s));
@@ -214,7 +245,7 @@ fn a_stream_too_big_for_the_headset_never_starts() {
     router.publish(3, &BTreeSet::from([s]));
     keyframe(&router, s);
     assert!(matches!(sent(&outbox_3)[0], HostMsg::StreamStart { .. }));
-    assert!(router.take_too_big().is_empty());
+    assert!(told_too_big(&events).is_empty());
     assert!(sent(&outbox).is_empty());
 }
 
@@ -281,7 +312,7 @@ fn a_stream_fans_out_to_every_headset() {
 /// once the one that decodes it leaves.
 #[test]
 fn a_stream_too_big_for_one_headset_goes_to_the_other() {
-    let router = Router::new();
+    let (router, events) = telling();
     let s = id(2);
     let big = attach(&router, 1, headset());
     let little = attach(&router, 2, small());
@@ -292,11 +323,11 @@ fn a_stream_too_big_for_one_headset_goes_to_the_other() {
     keyframe(&router, s);
     assert_eq!(frames(&sent(&big)).len(), 1);
     assert!(sent(&little).is_empty(), "nothing of it to the small one");
-    assert!(router.take_too_big().is_empty(), "not failed for all");
+    assert!(told_too_big(&events).is_empty(), "not failed for all");
     assert!(!router.still_too_big(s));
     assert!(router.fits(Codec::H264, (64, 32)));
     router.detach(1);
-    assert_eq!(router.take_too_big(), [(s, (64, 32), Codec::H264)]);
+    assert_eq!(told_too_big(&events), [s], "told as the other left");
     assert!(router.still_too_big(s));
     assert!(!router.fits(Codec::H264, (64, 32)));
 }
