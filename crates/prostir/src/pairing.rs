@@ -7,12 +7,11 @@
 use crate::i18n::t;
 use std::io;
 use std::net::TcpStream;
-use std::path::PathBuf;
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex, TryLockError};
 use std::time::{Duration, Instant};
 
-use anyhow::{Context, Result, bail};
+use anyhow::{Result, bail};
 use log::{debug, info, warn};
 use prostir_proto::handshake::{self, First};
 use prostir_proto::link::tcp::{Accepted, LegacyLink, NoiseTcp};
@@ -367,44 +366,14 @@ impl Drop for Deadline {
     }
 }
 
-pub fn config_dir() -> PathBuf {
-    crate::platform::config_home()
-        .unwrap_or_else(|| PathBuf::from("."))
-        .join("prostir")
-}
-
 /// The PC's key and who it trusts, shared by the connections being set up (each on a
 /// thread of its own) and the find thread. Who is trusted is the store's (the control
 /// loop's): these threads read the latest view of it, and a headset paired here goes
 /// to the control loop as [`crate::events::Event::Paired`].
+/// Both are the store's: see `Store::identity` and `Store::trust`.
 pub struct Security {
-    pub identity: Identity,
+    pub identity: Arc<Identity>,
     pub trust: Arc<crate::store::Trust>,
-}
-
-#[cfg(test)]
-impl Security {
-    /// A PC's keys kept in `dir`, for the tests of the control loop.
-    pub(crate) fn in_dir(dir: &std::path::Path) -> Self {
-        Self {
-            identity: Identity::load_or_create(&dir.join("identity")).unwrap(),
-            trusted: Mutex::new(TrustStore::load(&dir.join("paired_headsets"))),
-            find: Mutex::new(FindSecrets::default()),
-            find_file: find_secret_file(dir),
-        }
-    }
-}
-
-impl Security {
-    /// The PC's key (made on first use), and `trust`, the store's.
-    pub fn load(trust: Arc<crate::store::Trust>) -> Result<Self> {
-        let path = config_dir().join("identity");
-        // A write cut short leaves its temporary file; the real one is whole.
-        prostir_files::remove_leftovers(&path);
-        let identity = prostir_files::identity(&path).context("cannot load the PC's key")?;
-        info!("PC key {}", secure::fingerprint(&identity.public));
-        Ok(Self { identity, trust })
-    }
 }
 
 /// A connection in packets: the link, and the headset's packets put together so far.
@@ -550,12 +519,9 @@ fn accept_within(
         app: headset_app,
     };
     let mut attempts = 0;
-    // Paired on this connection: trusted, though the control loop may not have said
-    // so yet (it gets the pairing before this connection).
-    let mut paired_here = false;
     loop {
         match conn.recv()? {
-            ClientMsg::Open { parts } if paired_here || security.trust.now().trusts(&peer.key) => {
+            ClientMsg::Open { parts } if security.trust.now().trusts(&peer.key) => {
                 conn.link.receiver.set_idle_limit(None);
                 drop(deadline);
                 return Ok((conn, parts));
@@ -669,8 +635,9 @@ fn accept_within(
                                 &[("name", label.into())],
                             ),
                         );
-                        // Trusted from now on: the control loop keeps it.
-                        paired_here = true;
+                        // Trusted from now on, by this connection and any other of this
+                        // headset at once; the control loop keeps it.
+                        security.trust.paired(peer.key);
                         if !events.send(crate::events::Event::Paired {
                             key: peer.key,
                             name,

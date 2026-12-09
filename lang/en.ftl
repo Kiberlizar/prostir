@@ -335,7 +335,8 @@ pc-local-this-headset-s-volume-is-not = This headset's volume is not changed fro
 # $which: the key or name that was asked for
 pc-local-no-paired-headset = No paired headset: { $which }
 pc-local-several-headsets-have-this-name-give = Several headsets have this name: give its key
-pc-local-access-line-mistyped = This headset's access line in settings.txt has a mistake: correct it first
+pc-local-access-line-mistyped = This headset's access line in headsets.txt has a mistake: correct it first
+pc-local-forgetting-not-saved = The headset is forgotten until Prostir quits, but this could not be saved: it would be trusted again at the next start. Check the disk and forget it again
 pc-local-the-headset-s-system-does-not = The headset's system does not let it record its microphone
 # $pid (Number): the program's process number
 pc-local-prostir-is-already-running-pid = Prostir is already running (process { $pid }), but not on this session bus: its window opens from the session it was started in

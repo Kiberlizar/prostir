@@ -1,6 +1,7 @@
 use super::*;
 use std::io::Write;
 use std::net::TcpListener;
+use std::path::PathBuf;
 
 use prostir_proto::handshake::Answer;
 use prostir_proto::link::tcp::Plain;
@@ -152,7 +153,7 @@ impl TestPc {
         let dir = std::env::temp_dir().join(format!("prostir-{name}-p-{}", std::process::id()));
         let view = crate::store::TrustView::of(&crate::store::Peers::default(), [5; 32]);
         let security = Security {
-            identity: prostir_files::identity(&dir.join("key")).unwrap(),
+            identity: Arc::new(prostir_files::identity(&dir.join("key")).unwrap()),
             trust: Arc::new(crate::store::Trust::new(view)),
         };
         let (events, told) = crate::events::channel();
@@ -165,11 +166,22 @@ impl TestPc {
     }
 
     /// Trusts the headset with key `key`, as the store does once it paired.
-    fn trust(&mut self, key: [u8; 32]) {
+    fn trust(&self, key: [u8; 32]) {
         let mut peers = crate::store::Peers::default();
         peers.pair(key, "test headset");
         let view = crate::store::TrustView::of(&peers, [5; 32]);
-        self.security.trust = Arc::new(crate::store::Trust::new(view));
+        self.security.trust.replace(view);
+    }
+
+    /// The headset's key file `connect` loads (and removes once it is done).
+    fn headset_key(&self) -> PathBuf {
+        let name = self
+            .dir
+            .file_name()
+            .unwrap()
+            .to_string_lossy()
+            .replace("-p-", "-h-");
+        std::env::temp_dir().join(name).join("key")
     }
 
     /// The keys of the headsets that paired, as the control loop was told.
@@ -426,7 +438,7 @@ fn a_classic_headset_asking_to_pair_is_told_to_update() {
 /// pair and to open its session: no welcome, no pairing, no session.
 #[test]
 fn a_trusted_classic_headset_with_this_hello_is_still_only_told_to_update() {
-    let mut pc = TestPc::new("classic-trusted");
+    let pc = TestPc::new("classic-trusted");
     let old = ClassicHeadset::new();
     pc.trust(old.public);
     let (refused, msgs) = connect_as(&pc, Some(old), |h| {
@@ -552,7 +564,7 @@ fn a_trickling_peer_is_cut_off_in_time() {
 /// `Open` ends the connection, and nothing starts.
 #[test]
 fn nothing_before_open() {
-    let mut pc = TestPc::new("early");
+    let pc = TestPc::new("early");
     // The headset's key, made before it connects, so the PC can trust it.
     let name = pc
         .dir
@@ -719,7 +731,7 @@ fn code_shown_on_the_pc_pairs() {
         .lock()
         .unwrap_or_else(std::sync::PoisonError::into_inner);
     let pc = TestPc::new("pcc");
-    let (accepted, (ok, opened)) = connect(&pc, |h| {
+    let (accepted, (ok, opened, key)) = connect(&pc, |h| {
         assert!(matches!(h.hello(PROTOCOL_VERSION), Answer::Welcome { .. }));
         h.send(ClientMsg::Open { parts: Vec::new() });
         assert_eq!(h.recv().unwrap(), HostMsg::PairingRequired);
@@ -743,10 +755,44 @@ fn code_shown_on_the_pc_pairs() {
             panic!("expected PairResult")
         };
         h.send(ClientMsg::Open { parts: Vec::new() });
-        (tag.is_some(), h.recv().unwrap())
+        (tag.is_some(), h.recv().unwrap(), h.id.to_text())
     });
     assert!(ok, "the codes must match");
     assert_eq!(opened, HostMsg::Snapshot { parts: Vec::new() });
     assert!(accepted.is_ok());
+    // The same headset connects again before the control loop took the pairing in
+    // (here it never does): trusted all the same, no pairing asked for.
+    let file = pc.headset_key();
+    std::fs::create_dir_all(file.parent().unwrap()).unwrap();
+    std::fs::write(&file, key).unwrap();
+    let (again, opened) = connect(&pc, |h| {
+        assert!(matches!(h.hello(PROTOCOL_VERSION), Answer::Welcome { .. }));
+        h.send(ClientMsg::Open { parts: Vec::new() });
+        h.recv().unwrap()
+    });
+    assert_eq!(opened, HostMsg::Snapshot { parts: Vec::new() });
+    assert!(again.is_ok());
     assert_eq!(pc.paired().len(), 1, "the control loop is told");
+}
+
+/// A headset forgotten while its connection is being set up is not trusted by it any
+/// more: its `Open` gets `PairingRequired`, the view being the store's latest.
+#[test]
+fn a_forget_reaches_a_connection_being_set_up() {
+    let pc = TestPc::new("forgot-meanwhile");
+    let file = pc.headset_key();
+    let key = prostir_files::identity(&file).unwrap().public;
+    pc.trust(key);
+    let trust = Arc::clone(&pc.security.trust);
+    let (refused, answer) = connect(&pc, move |h| {
+        assert!(matches!(h.hello(PROTOCOL_VERSION), Answer::Welcome { .. }));
+        trust.replace(crate::store::TrustView::of(
+            &crate::store::Peers::default(),
+            [5; 32],
+        ));
+        h.send(ClientMsg::Open { parts: Vec::new() });
+        h.recv()
+    });
+    assert_eq!(answer.unwrap(), HostMsg::PairingRequired);
+    assert!(refused.is_err(), "no session");
 }

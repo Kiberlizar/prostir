@@ -10,9 +10,35 @@ use anyhow::{Result, bail};
 
 use crate::i18n::t;
 
-/// Where per-user settings go (`%APPDATA%\Prostir` later): nowhere yet.
+/// Where per-user settings go: the user's roaming application data (`%APPDATA%`), as
+/// the system's known folder says (not the environment, which a parent may change).
+/// None if the system has none for this user.
 pub fn config_home() -> Option<PathBuf> {
-    None
+    use std::ffi::OsString;
+    use std::os::windows::ffi::OsStringExt;
+
+    use windows_sys::Win32::System::Com::CoTaskMemFree;
+    use windows_sys::Win32::UI::Shell::{FOLDERID_RoamingAppData, SHGetKnownFolderPath};
+
+    let mut path: *mut u16 = std::ptr::null_mut();
+    // SAFETY: the folder's id is a constant the call only reads; flags 0 are the
+    // defaults and no token means the current user; `path` is where it puts a string
+    // it allocates (or null), freed below whatever the result.
+    let result = unsafe {
+        SHGetKnownFolderPath(&FOLDERID_RoamingAppData, 0, std::ptr::null_mut(), &mut path)
+    };
+    let dir = (result >= 0 && !path.is_null()).then(|| {
+        // SAFETY: on success `path` is a string of UTF-16 units ending in a 0, so each
+        // unit up to that 0 can be read.
+        let len = (0..).take_while(|&i| unsafe { *path.add(i) } != 0).count();
+        // SAFETY: those `len` units are initialised and stay allocated until freed
+        // below, after the copy into the `OsString`.
+        let wide = unsafe { std::slice::from_raw_parts(path, len) };
+        PathBuf::from(OsString::from_wide(wide))
+    });
+    // SAFETY: frees the string the call allocated; freeing null does nothing.
+    unsafe { CoTaskMemFree(path.cast()) };
+    dir
 }
 
 /// Where caches go (`%LOCALAPPDATA%\Prostir` later): nowhere yet.

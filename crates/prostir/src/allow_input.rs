@@ -3,7 +3,7 @@
 //! for the first time such a headset tries to move the mouse or click, once for each
 //! headset while Prostir runs: a desktop notification with "Allow" and "Not now",
 //! and, until answered, the tray and the settings window. "Allow" writes the right
-//! into the headset's line in `settings.txt`; "Not now" leaves it off, and nothing asks
+//! into the headset's line in `headsets.txt`; "Not now" leaves it off, and nothing asks
 //! again until Prostir starts again. The settings window, `prostir ctl input` and the
 //! local API give or take the right at any time; the headset is told at once (its
 //! `Access`, and `caps::pc::INPUT` named or not).
@@ -145,9 +145,9 @@ impl Brain {
     }
 
     /// Gives headset `key` the input right or takes it, as the person at the PC
-    /// chose: kept in `settings.txt`, and its session has it at once (what it holds
+    /// chose: kept in `headsets.txt`, and its session has it at once (what it holds
     /// pressed is let go without it). Whatever was asked of it is answered. `None`
-    /// where its line in `settings.txt` is mistyped (it stays as it is); else whether
+    /// where its line in `headsets.txt` is mistyped (it stays as it is); else whether
     /// the right changed.
     pub(crate) fn set_input(&mut self, key: &[u8; 32], on: bool) -> Option<bool> {
         self.input_asks.done(key);

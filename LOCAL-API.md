@@ -175,7 +175,7 @@ ignored.
 Answered when the headset answers (30 s at most). Arguments the headset protocol
 cannot carry (a profile's name over 64 bytes) are refused with `BadArgument` before
 anything goes to the headset. They go to the **main** headset. A
-headset whose line in `settings.txt` makes it a guest is someone else's headset: while
+headset whose line in `headsets.txt` makes it a guest is someone else's headset: while
 only guests are connected, commands are refused with `NotAllowed`. Without a headset:
 `NotConnected`. A headset that does not take commands: `Unsupported`.
 
@@ -263,9 +263,9 @@ exist, monitor requests change the set kept for the next headset (its monitors s
 | `stop_pairing` | | closes it |
 | `pairing_code` | `code` (six digits, spaces allowed) | the code a headset shows, typed in the settings window: while the window is on the bus, a headset that shows its code waits for it here (`pairing.code_for`) instead of a dialog. Answered once that attempt ended, with the state showing how (`pairing.last`, or the headset among `headsets`); `NotAllowed` when no headset waits for a code, `BadArgument` for anything but six digits |
 | `window_look` | `theme` (`system`, `light`, `dark`), `palette` (a word: `ink`, `graphite`), `language` (a code or `null`) | the settings window's look, kept in `settings.txt` |
-| `forget_headset` | `headset`: its `key`, its whole key (64 hex digits) or its name | its session ends |
+| `forget_headset` | `headset`: its `key`, its whole key (64 hex digits) or its name | its session ends; done once `headsets.txt` says so, `Other` when that could not be saved (the headset stays forgotten until Prostir quits) |
 | `forget_all` | | every paired headset |
-| `set_input` | `headset` (as `forget_headset`), `on` | the input right of that headset (its clicks, the wheel, touches, the mouse following its gaze, a window moved to a monitor), as the person at the PC chooses: kept in its `access` line in `settings.txt` (one is written with the rights it had, where it had none), and its session has it at once. A headset without an `access` line has no input right; the first time it tries to use the mouse, the PC asks the person (a notification with "Allow" and "Not now", the tray, the settings window, `headsets[].asks_input`), once while Prostir runs: off also answers "Not now". `BadArgument` for a headset whose `access` line is mistyped (it stays as it is) |
+| `set_input` | `headset` (as `forget_headset`), `on` | the input right of that headset (its clicks, the wheel, touches, the mouse following its gaze, a window moved to a monitor), as the person at the PC chooses: kept in its `access` line in `headsets.txt` (one is written with the rights it had, where it had none), and its session has it at once. A headset without an `access` line has no input right; the first time it tries to use the mouse, the PC asks the person (a notification with "Allow" and "Not now", the tray, the settings window, `headsets[].asks_input`), once while Prostir runs: off also answers "Not now". `BadArgument` for a headset whose `access` line is mistyped (it stays as it is) |
 | `show_settings` | | starts the settings window, `prostir window`, a process of its own (it keeps one window per user itself) |
 | `quit` | | Prostir quits after answering, as the tray's "Quit": nothing waits for the headset afterwards (the sockets' watcher quits too; under systemd the socket stops until the next login) |
 
@@ -394,7 +394,7 @@ change older clients would misread.
 | `headsets[].model` | what it says it is, while connected |
 | `headsets[].app` | its Prostir app's version as it last connected (`0.2.0`), empty where not known: two apps on one headset (a release and a test build) are two headsets, each with its own key |
 | `headsets[].last_seen` | when it last connected or left, Unix seconds; `null` where not known (it has not connected since the PC began to keep this) |
-| `headsets[].role`, `rights` | from its line in `settings.txt` (without one: `main`, with `mic`, `changes` and `private`); rights: `input`, `mic`, `clipboard`, `changes`, `private` |
+| `headsets[].role`, `rights` | from its `access` line in `headsets.txt` (without one: `main`, with `mic`, `changes` and `private`); rights: `input`, `mic`, `clipboard`, `changes`, `private` |
 | `headsets[].asks_input` | it tried to use the mouse without the input right, and the PC asks the person whether it may, until `set_input` answers or its session ends |
 | `headsets[].session` | while connected: `via` (`wifi`, `usb`; from 127.0.0.1 counts as USB), `worn`, `battery`, `profiles` (the profiles saved in the headset, in its menu's order: the name each was given, empty for one called by its number; empty where the headset does not say), `profile` (the one in use: its name, else its number; `null`: none, or not said), `mic_allowed` (whether the headset's system lets it record; `null`: not known), `mic_on` (its switch), `main` (the main headset now: its arrangement is the desktop's, commands go to it), `commands` (it takes commands), `no_limits` (where it takes commands) |
 | `connecting` | a headset being connected now, by name (not yet) |

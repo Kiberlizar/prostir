@@ -982,6 +982,13 @@ impl Brain {
             api::Reason::Forgotten,
             Ok(()),
         );
+        // Said done only once it is on disk: a headset said forgotten (a stolen one)
+        // must not be trusted again at the next start. Not saved, it stays forgotten
+        // while Prostir runs, and the writer tries again with the next change.
+        if !self.store.headsets_saved() {
+            warn!("forgetting the headset was not saved");
+            return CtlReply::failed(ApiError::Other, t("pc-local-forgetting-not-saved"));
+        }
         done()
     }
 

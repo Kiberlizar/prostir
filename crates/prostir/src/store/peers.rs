@@ -40,7 +40,7 @@
 use std::fmt::Write as _;
 use std::io;
 use std::path::Path;
-use std::sync::{Arc, Mutex, PoisonError};
+use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
 
 use anyhow::Result;
 use log::{debug, warn};
@@ -536,27 +536,63 @@ impl TrustView {
 
 /// The latest [`TrustView`], replaced whole by the store and read by other threads:
 /// the lock is held only to take or put the pointer, never while the view is looked
-/// at.
+/// at. A connection that paired a headset adds it at once ([`Trust::paired`]), so
+/// that its next connection is trusted before the control loop has taken the pairing
+/// in; the store's next view keeps it until it has.
 #[derive(Debug)]
-pub struct Trust(Mutex<Arc<TrustView>>);
+pub struct Trust(Mutex<Latest>);
+
+/// The view now, and the headsets paired on a connection that the store has not
+/// taken in yet.
+#[derive(Debug)]
+struct Latest {
+    view: Arc<TrustView>,
+    just_paired: Vec<[u8; 32]>,
+}
 
 impl Trust {
     pub fn new(view: TrustView) -> Self {
-        Self(Mutex::new(Arc::new(view)))
+        Self(Mutex::new(Latest {
+            view: Arc::new(view),
+            just_paired: Vec::new(),
+        }))
+    }
+
+    fn latest(&self) -> MutexGuard<'_, Latest> {
+        self.0.lock().unwrap_or_else(PoisonError::into_inner)
     }
 
     /// The view now.
     pub fn now(&self) -> Arc<TrustView> {
-        Arc::clone(&self.0.lock().unwrap_or_else(PoisonError::into_inner))
+        Arc::clone(&self.latest().view)
     }
 
-    pub(super) fn replace(&self, view: TrustView) {
-        let view = Arc::new(view);
+    /// The store's view, replacing the one before whole; a headset paired on a
+    /// connection and not in it yet (the control loop has not taken the pairing in)
+    /// stays trusted.
+    pub(crate) fn replace(&self, mut view: TrustView) {
+        let mut latest = self.latest();
+        latest.just_paired.retain(|key| !view.trusts(key));
+        view.keys.extend_from_slice(&latest.just_paired);
+        let old = std::mem::replace(&mut latest.view, Arc::new(view));
+        drop(latest);
         // The old view is dropped after the lock is let go.
-        let _old = std::mem::replace(
-            &mut *self.0.lock().unwrap_or_else(PoisonError::into_inner),
-            view,
-        );
+        drop(old);
+    }
+
+    /// Headset `key` paired on a connection: trusted from now on, by every connection
+    /// (its own next one too), before the control loop, told so, keeps it.
+    pub fn paired(&self, key: [u8; 32]) {
+        let mut latest = self.latest();
+        if latest.view.trusts(&key) {
+            return;
+        }
+        latest.just_paired.push(key);
+        let mut view = TrustView::clone(&latest.view);
+        view.keys.push(key);
+        let old = std::mem::replace(&mut latest.view, Arc::new(view));
+        drop(latest);
+        drop(old);
     }
 }
 
@@ -593,7 +629,6 @@ fn read(path: &Path) -> io::Result<Option<String>> {
 pub fn load(dir: &Path) -> Result<Loaded> {
     let text = read(&dir.join(FILE))?;
     let mut lines = text.as_deref().map(Lines::read).unwrap_or_default();
-    let mut old_files = Vec::new();
     if lines.kept.version == 0 {
         // The trusted headsets came first in the old file, the order they paired.
         if let Some(old) = read(&dir.join(OLD_TRUST))? {
@@ -606,7 +641,6 @@ pub fn load(dir: &Path) -> Result<Loaded> {
                 .collect();
             paired.append(&mut lines.paired);
             lines.paired = paired;
-            old_files.push(OLD_TRUST);
         }
         // Lenient, as it was: a file that does not read owes nothing.
         match std::fs::read_to_string(dir.join(OLD_OWED)) {
@@ -616,10 +650,13 @@ pub fn load(dir: &Path) -> Result<Loaded> {
             Err(e) if e.kind() == io::ErrorKind::NotFound => {}
             Err(e) => warn!("cannot read {OLD_OWED}: {e}"),
         }
-        if dir.join(OLD_OWED).exists() {
-            old_files.push(OLD_OWED);
-        }
     }
+    // Gone once `headsets.txt` holds what they did, also when they outlived its first
+    // write (a crash right after it): 0.1, run again, would trust what they say.
+    let old_files: Vec<&'static str> = [OLD_TRUST, OLD_OWED]
+        .into_iter()
+        .filter(|name| dir.join(name).exists())
+        .collect();
     let write = lines.kept.version == 0 && (text.is_some() || !old_files.is_empty());
     Ok(Loaded {
         peers: lines.peers(),

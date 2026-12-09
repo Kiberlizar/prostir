@@ -1069,3 +1069,104 @@ fn when_each_headset_was_seen_is_kept() {
     assert!(!text.contains(&"b2".repeat(32)), "{text}");
     let _ = std::fs::remove_dir_all(dir);
 }
+
+/// Forgetting is said done only once `headsets.txt` is on disk: not when it cannot be
+/// written (the headset would be trusted again at the next start), and so once it can.
+#[test]
+fn forgetting_is_said_done_only_once_on_disk() {
+    let dir = with_samples("forget-said-done");
+    let mut store = Store::open(Some(dir.clone()), Run::default()).unwrap();
+    std::fs::remove_file(dir.join("headsets.txt")).unwrap();
+    std::fs::create_dir_all(dir.join("headsets.txt/in")).unwrap();
+    assert!(store.forget(&[0x5c; 32], |_| false).is_some());
+    assert!(!store.headsets_saved(), "not on disk");
+    assert!(
+        !store.trust().now().trusts(&[0x5c; 32]),
+        "forgotten all the same"
+    );
+    std::fs::remove_dir_all(dir.join("headsets.txt")).unwrap();
+    assert!(store.headsets_saved(), "written once it could be");
+    assert!(!read(&dir, "headsets.txt").contains(&"5c".repeat(32)));
+    store.close();
+    let _ = std::fs::remove_dir_all(dir);
+}
+
+/// A `headsets.txt` that cannot be written holds back only what must come after it
+/// (the new find secret): the settings and the screens are saved all the same.
+#[test]
+fn a_broken_headsets_txt_holds_back_only_what_waits_for_it() {
+    let dir = with_samples("headsets-broken");
+    let mut store = Store::open(Some(dir.clone()), Run::default()).unwrap();
+    std::fs::remove_file(dir.join("headsets.txt")).unwrap();
+    std::fs::create_dir_all(dir.join("headsets.txt/in")).unwrap();
+    assert!(store.forget(&[0x5c; 32], |_| false).is_some());
+    store.change(|s| s.bitrate = 40);
+    let mut moved = full_screens();
+    moved.rows[0][0].center = Some(-1200);
+    store.set_screens(moved, true);
+    store.close();
+    assert_eq!(
+        read(&dir, "settings.txt"),
+        SETTINGS_0_2_0.replacen("bitrate 60\n", "bitrate 40\n", 1)
+    );
+    assert_eq!(
+        read(&dir, "screens.txt"),
+        SCREENS_0_2_0.replacen("at -1300 200", "at -1200 200", 1)
+    );
+    assert_eq!(read(&dir, "find_secret"), format!("{}\n", "f5".repeat(32)));
+    let _ = std::fs::remove_dir_all(dir);
+}
+
+/// A crash right after the first start of this version wrote `headsets.txt` (before
+/// `settings.txt` lost its `access` lines and the old files went): the next start
+/// loses nothing, takes no line twice, and finishes the move.
+#[test]
+fn a_move_cut_short_after_headsets_txt_is_finished() {
+    let dir = with_samples("move-cut-short");
+    let key = |b: &str| b.repeat(32);
+    let access = format!(
+        "access {} main input mic clipboard changes private\naccess {} guest mic\n\
+         access {} main input clipboard\n",
+        key("0a"),
+        key("5c"),
+        key("f1"),
+    );
+    std::fs::write(
+        dir.join("settings.txt"),
+        format!("{SETTINGS_0_2_0}{access}"),
+    )
+    .unwrap();
+    std::fs::write(dir.join("paired_headsets"), format!("{} gone\n", key("99"))).unwrap();
+    std::fs::write(dir.join("find_secret_owed"), "").unwrap();
+    let store = Store::open(Some(dir.clone()), Run::default()).unwrap();
+    assert_eq!(store.peers(), &full_peers());
+    assert!(
+        !store.peers().contains(&[0x99; 32]),
+        "the old file is not read again"
+    );
+    store.close();
+    assert_eq!(read(&dir, "headsets.txt"), HEADSETS_0_2_0);
+    assert_eq!(read(&dir, "settings.txt"), SETTINGS_0_2_0);
+    assert!(!dir.join("paired_headsets").exists(), "0.1 would trust it");
+    assert!(!dir.join("find_secret_owed").exists());
+    let _ = std::fs::remove_dir_all(dir);
+}
+
+/// A block of screen numbers that did not reach the disk is not taken as reserved:
+/// the next number reserves it again.
+#[test]
+fn an_unsaved_block_of_numbers_is_reserved_again() {
+    let dir = temp_dir("ids-unsaved");
+    let mut store = Store::open(Some(dir.clone()), Run::default()).unwrap();
+    std::fs::create_dir_all(dir.join("screens.txt/in")).unwrap();
+    let first = store.new_id();
+    std::fs::remove_dir_all(dir.join("screens.txt")).unwrap();
+    let second = store.new_id();
+    let (_, _, counter) = parse_screens(&read(&dir, "screens.txt"));
+    assert!(
+        counter.is_some_and(|n| n > second.number() && n > first.number()),
+        "{counter:?}"
+    );
+    store.close();
+    let _ = std::fs::remove_dir_all(dir);
+}

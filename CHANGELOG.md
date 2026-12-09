@@ -575,8 +575,9 @@
   its key and name, its rights, when it was last seen and the find secret it is still
   owed. Forgetting a headset is one write of it, so a crash or a full disk leaves the
   headset paired or forgotten, never trusted without its rights or with rights left
-  over for the next pairing; the control loop no longer waits for the disk. The first
-  start moves `paired_headsets`, `find_secret_owed` and the `access` lines of
+  over for the next pairing. `prostir ctl forget` says done only once that is on disk,
+  and otherwise that it was not saved; every other write is made off the control loop.
+  The first start moves `paired_headsets`, `find_secret_owed` and the `access` lines of
   `settings.txt` of earlier builds into it, and removes the old files.
 - The connection is also protected against quantum computers of the future: its keys
   come from both X25519 and ML-KEM-768 (FIPS 203), so a connection recorded today stays

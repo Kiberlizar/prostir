@@ -460,12 +460,14 @@ is told in their language.
 
 ## 9. Persistence, texts and neutrality
 
-**Files on the PC** (`store/`, `~/.config/prostir/`): `settings.txt`, `screens.txt`,
-`headsets.txt`, plain `key value` lines, one owner (`Store`). Lines a version does not
-know are kept and written back. What is kept is what the person chose, not what came out
-of it. Command-line options hold for the run only. The identity and the paired headsets
-(key, name, rights, find secret owed) are kept by the `Store`; `prostir_proto::secure`
-gives only their text formats and the keys.
+**Files on the PC** (`store/`, `store::config_dir()`: `~/.config/prostir/`,
+`%APPDATA%\prostir\`): `settings.txt`, `screens.txt`, `headsets.txt`, plain `key value`
+lines, one owner (`Store`). Lines a version does not know are kept and written back. What
+is kept is what the person chose, not what came out of it. Command-line options hold for
+the run only. The identity (`Store::identity`), the find secret and the paired headsets
+(key, name, rights, find secret owed) are kept by the `Store`, which hands the setup and
+find threads the key and a `TrustView` (`Store::trust`); `prostir_proto::secure` gives
+only their text formats and the keys, `prostir-files` the atomic writes.
 
 **Files on the headset** (`persist.rs`, `persist/disk.rs`): `settings.txt`,
 `layout.txt`, `profiles.txt`, `keyboard.txt`. Each file has its own `format N`. New

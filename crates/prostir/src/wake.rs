@@ -104,10 +104,10 @@ pub fn new_headset_notice() -> Option<Notice> {
 /// the full program: this is how a sleeping PC wakes for its headset.
 pub struct Sorter {
     responder: Responder,
-    /// The PC's settings directory: who is trusted and the find secrets are read
-    /// from its files (the full program changes them when it pairs or forgets a
-    /// headset).
-    dir: PathBuf,
+    /// The PC's settings directory, the store's: who is trusted and the find secrets
+    /// are read from its files (the full program changes them when it pairs or forgets
+    /// a headset). None: nothing is kept, so no headset is paired.
+    dir: Option<PathBuf>,
     /// Who may get an answer, as the files said lately: read again after
     /// [`OPEN_KEPT_FOR`], so a stream of queries does not read the files for each.
     open: Option<(Instant, find::Open)>,
@@ -120,9 +120,11 @@ const OPEN_KEPT_FOR: Duration = Duration::from_secs(1);
 
 impl Sorter {
     pub fn new(port: u16) -> Result<Self> {
-        let dir = crate::pairing::config_dir();
+        let dir = crate::store::config_dir();
         // Made here on the first start, as the full program would.
-        crate::store::peers::load_find_secret(&dir.join(crate::store::peers::FIND_SECRET))?;
+        if let Some(dir) = &dir {
+            crate::store::peers::load_find_secret(&dir.join(crate::store::peers::FIND_SECRET))?;
+        }
         Ok(Self {
             responder: Responder::new(port, crate::platform::hostname()),
             dir,
@@ -133,7 +135,14 @@ impl Sorter {
 
     /// Who may get an answer now. An unreadable file closes the door rather than
     /// opening it: everyone answered would be the wrong way to fail.
-    fn open(dir: &std::path::Path) -> find::Open {
+    fn open(dir: Option<&std::path::Path>) -> find::Open {
+        let Some(dir) = dir else {
+            return find::Open {
+                paired: false,
+                pairing: false,
+                secrets: find::Secrets::new(prostir_proto::discovery::new_secret()),
+            };
+        };
         match crate::store::peers::read_trust(dir) {
             Ok(trust) => find::Open {
                 paired: trust.paired(),
@@ -163,7 +172,7 @@ impl Sorter {
             match *kept {
                 Some((at, open)) if now.saturating_duration_since(at) < OPEN_KEPT_FOR => open,
                 _ => {
-                    let open = Self::open(dir);
+                    let open = Self::open(dir.as_deref());
                     *kept = Some((now, open));
                     open
                 }
