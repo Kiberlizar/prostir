@@ -108,7 +108,7 @@ impl Rig {
             },
         };
         let addr: SocketAddr = (Ipv4Addr::LOCALHOST, 4000).into();
-        let conn = Conn {
+        let mut conn = Conn {
             d: Dial {
                 step: StepId(1),
                 to: Dest::Addr(addr),
@@ -129,6 +129,10 @@ impl Rig {
             claimed: None,
             told: false,
         };
+        // The connection has taken its PC, as `until_welcome` does before anything else
+        // is asked of it.
+        assert_eq!(shared.claim(&PC_KEY, &conn.current), Some(false));
+        conn.claimed = Some(PcId::of(&PC_KEY));
         Self {
             conn,
             wire,
@@ -254,8 +258,9 @@ fn a_just_paired_pcs_session_names_it_by_a_rename() {
 
 /// Pairing that ends in the same moment as a Forget of its PC (the Forget handled
 /// after the PC's confirmation came): the connection had the PC when it was forgotten,
-/// so the registry keeps nothing of the pairing, and no news of it goes to the network
-/// thread. Without a Forget the PC is trusted and the news goes.
+/// so the registry keeps nothing of the pairing, no news of it goes to the network
+/// thread, and the connection ends there (`false`) instead of going on to a session.
+/// Without a Forget the PC is trusted, the news goes and the pairing is done (`true`).
 #[test]
 fn a_pairing_that_ends_after_a_forget_of_its_pc_is_not_kept() {
     for forget in [false, true] {
@@ -269,8 +274,6 @@ fn a_pairing_that_ends_after_a_forget_of_its_pc_is_not_kept() {
         } = Rig::new(&format!("pairing-{forget}"));
         let pc = PcId::of(&PC_KEY);
         let own = shared.identity.public;
-        // As `until_welcome` took the PC before pairing.
-        assert_eq!(shared.claim(&PC_KEY, &conn.current), Some(false));
         let (confirmed_tx, confirmed) = mpsc::channel();
         let (go, go_rx) = mpsc::channel::<()>();
         // The PC, as the PC app pairs: its end of the code, then its confirmation once
@@ -318,8 +321,12 @@ fn a_pairing_that_ends_after_a_forget_of_its_pc_is_not_kept() {
             let _ = shared.forget(pc);
         }
         go.send(()).unwrap();
-        let (paired, _conn, _wire) = pairing.join().unwrap();
-        assert!(paired.unwrap(), "paired");
+        let (paired, conn, _wire) = pairing.join().unwrap();
+        assert_eq!(paired.unwrap(), !forget, "paired (forgot: {forget})");
+        assert_eq!(
+            conn.ended.paired, !forget,
+            "counted as paired (forgot: {forget})"
+        );
         let _link = script.join().unwrap();
         let news: Vec<Inbox> = inbox
             .try_iter()

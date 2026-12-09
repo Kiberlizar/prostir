@@ -662,22 +662,23 @@ fn pair(conn: &mut Conn, wire: &mut Wire) -> io::Result<bool> {
                 if tags_match(&tag, &confirmation(&secret, "pc", &wire.peer, own)) =>
             {
                 info!("paired with {addr} ({})", secure::fingerprint(&key));
-                // Named by its address for now; by its own name once its session says
-                // it (see `session`).
                 // Trusted in the registry from this moment, unless the PC was forgotten
                 // while this connection had it: that Forget stands, whenever the
-                // pairing ended.
-                if shared.paired(&key, &conn.current) {
-                    shared.note(Inbox::Trusted {
-                        key,
-                        name: pairing_name(addr),
-                    });
-                } else {
+                // pairing ended, and the connection ends here instead of opening a
+                // session with a PC the headset no longer knows.
+                if !shared.paired(&key, &conn.current) {
                     info!(
                         "PC {} was forgotten while pairing: not kept",
                         PcId::of(&key)
                     );
+                    return Ok(false);
                 }
+                // Named by its address for now; by its own name once its session says
+                // it (see `session`).
+                shared.note(Inbox::Trusted {
+                    key,
+                    name: pairing_name(addr),
+                });
                 conn.ended.paired = true;
                 wire.receiver.set_idle_limit(Some(Duration::from_secs(10)));
                 return Ok(true);
