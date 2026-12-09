@@ -55,6 +55,9 @@ const PAIR_ATTEMPTS: u32 = 3;
 /// After the PC's words of refusal, how long its answer that ends the attempt is
 /// waited for.
 const REFUSAL_ENDS_WITHIN: Duration = Duration::from_secs(2);
+/// The most texts (and messages of a newer PC) a refusal to pair takes before its
+/// `PairResult`: the PC sends one.
+const REFUSAL_MESSAGES: usize = 4;
 /// The version said of a PC that answered with an older handshake, which says none.
 const OLDER_PC: &str = "0.1.x";
 /// From the connection to the PC's welcome, whatever the PC sends meanwhile (a byte
@@ -529,17 +532,44 @@ fn short_text(text: &str) -> String {
 /// refusal, and the user is asked again (not a wrong code, and no new request on
 /// its own, which the PC would only refuse again).
 fn pc_refused(conn: &mut Conn, wire: &mut Wire, pc_shows: bool) -> io::Result<bool> {
-    // What it said, up to its answer (a moment for it: the PC sends both together).
+    // What it said, up to its answer (a moment for it: the PC sends both together):
+    // a few texts at most, and messages of a newer PC among them, then the
+    // connection ends, so a PC cannot keep the menu showing its texts.
     wire.receiver.set_idle_limit(Some(REFUSAL_ENDS_WITHIN));
+    let mut skipped = 0;
     loop {
-        match read(wire) {
-            Ok(HostMsg::PairResult { .. }) => break,
-            Ok(HostMsg::Error { text }) => {
-                conn.d.shared.tell(NetEvent::HostError(short_text(&text)));
+        let msg = match wire.pending.pop_front() {
+            Some(msg) => Some(Some(msg)),
+            None => match wire.receiver.recv() {
+                Ok(record) => match wire.packets.push(record).map_err(io::Error::from)? {
+                    Some(m) => Some(HostMsg::from_message(m)?),
+                    // A packet of a message still coming.
+                    None => None,
+                },
+                Err(e) if e.kind() == io::ErrorKind::TimedOut => break,
+                Err(e) => return Err(e),
+            },
+        };
+        match msg {
+            None => {}
+            Some(Some(HostMsg::PairResult { .. })) => break,
+            Some(msg @ (Some(HostMsg::Error { .. }) | None)) => {
+                skipped += 1;
+                if skipped > REFUSAL_MESSAGES {
+                    return Err(io::Error::new(
+                        io::ErrorKind::InvalidData,
+                        format!(
+                            "more than {REFUSAL_MESSAGES} messages from the PC before its answer"
+                        ),
+                    ));
+                }
+                if let Some(HostMsg::Error { text }) = msg {
+                    conn.d.shared.tell(NetEvent::HostError(short_text(&text)));
+                }
             }
-            Ok(other) => return Err(io::Error::other(format!("unexpected {other:?}"))),
-            Err(e) if e.kind() == io::ErrorKind::TimedOut => break,
-            Err(e) => return Err(e),
+            Some(Some(other)) => {
+                return Err(io::Error::other(format!("unexpected {}", brief(&other))));
+            }
         }
     }
     info!("pairing with {}: the PC did not take part", conn.addr);

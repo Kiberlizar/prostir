@@ -358,3 +358,22 @@ fn waiting_for_the_code_keeps_only_pairing_messages() {
         Typed::PcGaveUp
     ));
 }
+
+/// A refusal to pair is a few texts and its result: a PC that sends more texts before
+/// the result is cut off, so it cannot keep the menu showing them.
+#[test]
+fn a_refusal_takes_a_few_texts_at_most() {
+    for (texts, refused) in [
+        (1, true),
+        (REFUSAL_MESSAGES, true),
+        (REFUSAL_MESSAGES + 2, false),
+    ] {
+        let mut rig = Rig::new(&format!("refusal-{texts}"));
+        for _ in 0..texts {
+            rig.pc_says(HostMsg::Error { text: "No".into() });
+        }
+        rig.pc_says(HostMsg::PairResult { tag: None });
+        let said = pc_refused(&mut rig.conn, &mut rig.wire, true);
+        assert_eq!(said.is_ok(), refused, "{texts} texts: {said:?}");
+    }
+}
