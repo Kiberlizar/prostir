@@ -249,9 +249,10 @@ The way of working that keeps this project reliable. Follow it even for small ch
    after serious fixes.
 8. **CI is green only when every job is green.** Linux, Windows x64, Windows ARM64 and the
    headset build. Do not call a change done after the first job passes.
-9. **Platform results can differ.** Layout maths goes through `prostir_layout::m` (libm) so
-   results are bit-identical across C libraries; float results may still differ between x86
-   and ARM in a few `glam` operations. Do not make tests depend on bits that are not pinned.
+9. **Platform results can differ.** Layout maths goes through `prostir_layout::m` (libm) and
+   `glam` is built with `scalar-math`, so results are bit-identical across C libraries and
+   between x86 and ARM. Float code outside them (the system's `f32::sin`, other crates'
+   SIMD) can still differ. Do not make tests depend on bits that are not pinned.
 10. **Clean up after yourself.** Remove temporary worktrees, branches and build directories
     once a branch is merged. Never stop or modify a running Prostir that you did not start.
 11. **Report plainly.** Say what was done, what was checked and how, what failed and what

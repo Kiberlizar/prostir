@@ -1,5 +1,5 @@
-//! Float functions that give the same bits on every C library and operating system, for
-//! one CPU architecture. `f32::sin` and the like call the C library of the system the
+//! Float functions that give the same bits on every C library, operating system and CPU
+//! architecture. `f32::sin` and the like call the C library of the system the
 //! program runs on (glibc, Bionic, musl), and those differ in the last bits between
 //! versions: glibc 2.43 rounds `atan2f`, `asinf` and `acosf` correctly, 2.39 does not.
 //! One rounding of a number at a near tie goes another way, and the random desks of
@@ -8,13 +8,14 @@
 //! `glam` is built with its `libm` feature for the same reason
 //! (`Quat::from_axis_angle`).
 //!
-//! What this does not make equal is one CPU architecture against another: `glam`'s
-//! SSE2 (x86) and NEON (ARM) backends still differ in `Quat::normalize`, `dot`,
-//! `length`, `lerp` and `slerp` (each backend has its own polynomial sine), and since
-//! `glam` 0.33.8 in `Quat * Quat`, `Quat * Vec3` and `cross` (NEON fuses the multiply
-//! and add, SSE2 without the `fma` target feature does not), so ARM (the headset,
-//! Windows on ARM) and x86 can differ in the last bits of those.
-//! `glam`'s `scalar-math` feature, which would make them one code, is not used.
+//! One CPU architecture against another is made equal by `glam`'s `scalar-math`
+//! feature: its SSE2 (x86) and NEON (ARM) backends differ in `Quat::normalize`, `dot`,
+//! `length`, `lerp` and `slerp`, and since `glam` 0.33.8 NEON (and x86 built with the
+//! `fma` target feature) fuses the multiply and add of `Quat * Quat`, `Quat * Vec3` and
+//! `cross`. With `scalar-math` every type is plain `f32` fields and every operation
+//! rounds each multiplication and addition on its own; Rust never fuses them unasked
+//! (`mul_add` does, the same everywhere), so a build for another CPU, or with
+//! `-C target-cpu=native`, gives the same bits.
 //!
 //! The functions are free functions, not methods: a method of a trait would lose to
 //! `f32::sin`, which a type always has, and clippy's `disallowed_methods` (the
