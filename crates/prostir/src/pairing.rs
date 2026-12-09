@@ -22,6 +22,7 @@ use prostir_proto::state::Part;
 use prostir_proto::{ClientMsg, HostMsg, PROTOCOL_VERSION};
 
 use crate::platform::dialogs::{ask_code, notify};
+use crate::platform::sockets::{self, Waker, Woken};
 use crate::platform::{NoCode, tray};
 
 /// Wrong codes allowed per connection before giving up.
@@ -81,8 +82,11 @@ fn tell(event: crate::events::Event) {
 static WINDOW_TYPES: AtomicBool = AtomicBool::new(false);
 
 /// A headset waiting for its code to be typed in the settings window: its connection's
-/// number, its name, and where the code goes.
-static CODE_FOR: Mutex<Option<(u64, String, std::sync::mpsc::Sender<String>)>> = Mutex::new(None);
+/// number, its name, where the code goes, and what wakes its connection's thread
+/// (dropped, it wakes it too).
+#[expect(clippy::type_complexity, reason = "the pieces of one waiting headset")]
+static CODE_FOR: Mutex<Option<(u64, String, std::sync::mpsc::Sender<String>, Waker)>> =
+    Mutex::new(None);
 
 /// Whether the settings window is on the bus (codes are typed there). Once it leaves,
 /// a headset waiting for its code there is told no code was typed.
@@ -99,7 +103,7 @@ pub fn code_for() -> Option<String> {
         .lock()
         .unwrap()
         .as_ref()
-        .map(|(_, name, _)| name.clone())
+        .map(|(_, name, _, _)| name.clone())
 }
 
 /// The code a headset shows, typed in the settings window: `false` when no headset
@@ -108,8 +112,12 @@ pub fn type_code(code: String) -> bool {
     CODE_FOR
         .lock()
         .unwrap()
-        .as_ref()
-        .is_some_and(|(_, _, to)| to.send(code).is_ok())
+        .as_mut()
+        .is_some_and(|(_, _, to, waker)| {
+            let sent = to.send(code).is_ok();
+            waker.wake();
+            sent
+        })
 }
 
 /// The pairing code the PC shows now, if any.
@@ -170,7 +178,7 @@ impl<'a> TrayCode<'a> {
         let mut waiting = CODE_FOR.lock().unwrap();
         if waiting
             .as_ref()
-            .is_some_and(|(by, _, _)| *by == self.connection)
+            .is_some_and(|(by, _, _, _)| *by == self.connection)
         {
             *waiting = None;
             drop(waiting);
@@ -217,10 +225,6 @@ static PAIRING: Mutex<()> = Mutex::new(());
 /// to end before it is told to wait: a headset that hung up and dials again (the
 /// other way round) finds its earlier attempt ending as it comes.
 const PAIRING_HANDOVER: Duration = Duration::from_secs(1);
-
-/// How often a code typed in the settings window is waited for before the connection
-/// is looked at again: a headset that hung up meanwhile ends the attempt.
-const LOOK_AT_THE_CONNECTION: Duration = Duration::from_millis(100);
 
 /// The pairing taken for this connection, once no other connection pairs (within
 /// [`PAIRING_HANDOVER`]); `None` while another one still does.
@@ -333,7 +337,7 @@ fn accept_within(
     // Looked at while the person at the PC is asked for a code: a headset that hung
     // up meanwhile ends the attempt (and lets go of the pairing at once).
     let watched = stream.try_clone()?;
-    let gone = || crate::platform::sockets::hung_up(&watched);
+    let gone = || sockets::hung_up(&watched);
     // The deadline covers the Noise handshake too: a peer that sends a byte now and
     // then, each within the read timeout, must not hold the PC for hours. Until the
     // link exists, the deadline closes the socket itself.
@@ -477,7 +481,7 @@ fn accept_within(
                 // `None`: no attempt (the dialog was cancelled or there is none), which
                 // is not a wrong code.
                 let mut shown = true;
-                let paired = match obtain_code(headset_shows, &name, &tray_code, &gone) {
+                let paired = match obtain_code(headset_shows, &name, &tray_code, &watched, &gone) {
                     Ok(code) => pair(&mut conn, &security.identity, &peer, &code).map(Some),
                     // Its pairing is let go of as this returns, for the headset dialling
                     // again (the other way round, say).
@@ -558,11 +562,13 @@ fn accept_within(
 
 /// The code for this attempt: typed on the PC (the headset shows it), or generated
 /// here and shown in the tray and a notification (the headset asks for it). While it
-/// is typed, `gone` says whether the headset hung up, which ends the wait.
+/// is typed, a hang-up of the headset on `socket` (which `gone` says in a dialog) ends
+/// the wait.
 fn obtain_code(
     headset_shows: bool,
     name: &str,
     tray: &TrayCode<'_>,
+    socket: &TcpStream,
     gone: &dyn Fn() -> bool,
 ) -> Result<String, NoCode> {
     if headset_shows {
@@ -570,32 +576,23 @@ fn obtain_code(
             return ask_code(gone);
         }
         // The settings window is open: the code is typed there.
-        let (to, code) = std::sync::mpsc::channel();
+        let (waker, woken) = match sockets::waker() {
+            Ok(waker) => waker,
+            Err(e) => {
+                warn!("cannot wait for a code typed in the settings window: {e}");
+                return ask_code(gone);
+            }
+        };
+        let (to, typed) = std::sync::mpsc::channel();
         let name = if name.is_empty() {
             t("pc-pairing-headset").to_owned()
         } else {
             name.to_owned()
         };
-        *CODE_FOR.lock().unwrap() = Some((tray.connection, name, to));
+        *CODE_FOR.lock().unwrap() = Some((tray.connection, name, to, waker));
         code_changed();
         // The window shows the headset waiting until the attempt ends (`code_done`).
-        let until = Instant::now() + PAIRING_TIME;
-        loop {
-            let left = until.saturating_duration_since(Instant::now());
-            match code.recv_timeout(left.min(LOOK_AT_THE_CONNECTION)) {
-                Ok(code) => return Ok(code),
-                Err(std::sync::mpsc::RecvTimeoutError::Disconnected) => {
-                    return Err(NoCode::Cancelled);
-                }
-                Err(std::sync::mpsc::RecvTimeoutError::Timeout) if gone() => {
-                    return Err(NoCode::Gone);
-                }
-                Err(std::sync::mpsc::RecvTimeoutError::Timeout) if left.is_zero() => {
-                    return Err(NoCode::Cancelled);
-                }
-                Err(std::sync::mpsc::RecvTimeoutError::Timeout) => {}
-            }
-        }
+        return typed_in_window(&typed, &woken, socket);
     }
     let mut current = PC_CODE.lock().unwrap();
     let (code, new) = match &*current {
@@ -625,6 +622,38 @@ fn obtain_code(
         );
     }
     Ok(code)
+}
+
+/// The code a headset shows, typed in the settings window: it comes on `typed`, and
+/// `woken` wakes the wait when it came or none will come (the window left). Asleep in
+/// the kernel meanwhile, until then, the headset hanging up on `socket` (the attempt
+/// ends at once) or [`PAIRING_TIME`] passing.
+fn typed_in_window(
+    typed: &std::sync::mpsc::Receiver<String>,
+    woken: &Woken,
+    socket: &TcpStream,
+) -> Result<String, NoCode> {
+    use std::sync::mpsc::TryRecvError;
+    let until = Instant::now() + PAIRING_TIME;
+    loop {
+        match typed.try_recv() {
+            Ok(code) => return Ok(code),
+            Err(TryRecvError::Disconnected) => return Err(NoCode::Cancelled),
+            Err(TryRecvError::Empty) => {}
+        }
+        let left = until.saturating_duration_since(Instant::now());
+        if left.is_zero() {
+            return Err(NoCode::Cancelled);
+        }
+        match sockets::hang_up_or_wake(socket, woken, left) {
+            Ok(true) => return Err(NoCode::Gone),
+            Ok(false) => {}
+            Err(e) => {
+                warn!("waiting for the code typed in the settings window failed: {e}");
+                return Err(NoCode::Cancelled);
+            }
+        }
+    }
 }
 
 /// A headset turned away for its version again: a 0.1 headset that is not paired yet

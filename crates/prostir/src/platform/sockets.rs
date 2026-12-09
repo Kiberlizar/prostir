@@ -258,6 +258,44 @@ pub fn hung_up(socket: &std::net::TcpStream) -> bool {
     n > 0 && polled.revents & (libc::POLLRDHUP | libc::POLLHUP | libc::POLLERR) != 0
 }
 
+/// Sleeps in the kernel until the peer of `socket` closes its end or the connection
+/// breaks (`true`), or `woken`'s [`Waker`] wakes it or is dropped, or `timeout` passes
+/// (`false`), without reading what the peer sent: what a connection waiting for
+/// something from the PC (a code typed in the settings window) does meanwhile.
+pub fn hang_up_or_wake(
+    socket: &std::net::TcpStream,
+    woken: &Woken,
+    timeout: Duration,
+) -> io::Result<bool> {
+    let mut polled = [
+        libc::pollfd {
+            fd: socket.as_raw_fd(),
+            events: libc::POLLRDHUP,
+            revents: 0,
+        },
+        libc::pollfd {
+            fd: woken.0.as_raw_fd(),
+            events: libc::POLLIN,
+            revents: 0,
+        },
+    ];
+    // Rounded up: a wait cut short would only come back to wait again.
+    let ms = timeout.as_micros().div_ceil(1000).min(i32::MAX as u128) as libc::c_int;
+    loop {
+        // SAFETY: a valid array of pollfd of the length given.
+        let n = unsafe { libc::poll(polled.as_mut_ptr(), polled.len() as libc::nfds_t, ms) };
+        if n >= 0 {
+            break;
+        }
+        let e = io::Error::last_os_error();
+        if e.kind() != io::ErrorKind::Interrupted {
+            return Err(e);
+        }
+    }
+    let [socket, _] = polled;
+    Ok(socket.revents & (libc::POLLRDHUP | libc::POLLHUP | libc::POLLERR) != 0)
+}
+
 /// Starts the program `exe` with `args`, passing it `sockets` in systemd's way (the
 /// TCP socket as descriptor 3, the UDP one as 4, `LISTEN_FDS`, `LISTEN_PID`): what the
 /// sockets' watcher does to start the full program. The environment is this
@@ -419,5 +457,39 @@ mod tests {
         a.send_to(b"x", b.local_addr().unwrap()).unwrap();
         let ready = readable(&[a.as_raw_fd(), b.as_raw_fd()], None).unwrap();
         assert_eq!(ready, [false, true]);
+    }
+
+    /// A connection waiting for the PC sleeps until its peer hangs up or it is woken,
+    /// not for what the peer sends meanwhile; with neither, it waits out its time.
+    #[test]
+    fn waiting_for_a_hang_up_or_a_wake() {
+        use std::io::Write;
+        let listener = TcpListener::bind((Ipv4Addr::LOCALHOST, 0)).unwrap();
+        let mut peer = std::net::TcpStream::connect(listener.local_addr().unwrap()).unwrap();
+        let (socket, _) = listener.accept().unwrap();
+        let short = Duration::from_millis(50);
+
+        let (mut wakes, woken) = waker().unwrap();
+        peer.write_all(b"its half of the exchange").unwrap();
+        let started = Instant::now();
+        assert!(!hang_up_or_wake(&socket, &woken, short).unwrap());
+        assert!(
+            started.elapsed() >= short,
+            "what the peer sent wakes nothing"
+        );
+        wakes.wake();
+        let long = Duration::from_secs(10);
+        assert!(!hang_up_or_wake(&socket, &woken, long).unwrap(), "woken");
+        assert!(started.elapsed() < long);
+
+        let (wakes, woken) = waker().unwrap();
+        drop(wakes);
+        assert!(!hang_up_or_wake(&socket, &woken, long).unwrap(), "dropped");
+        assert!(started.elapsed() < long);
+
+        let (_wakes, woken) = waker().unwrap();
+        drop(peer);
+        assert!(hang_up_or_wake(&socket, &woken, long).unwrap(), "hung up");
+        assert!(started.elapsed() < long);
     }
 }

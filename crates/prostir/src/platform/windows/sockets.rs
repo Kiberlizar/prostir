@@ -79,3 +79,12 @@ impl Waker {
 pub fn connection_or_wake(_listener: &TcpListener, _woken: &Woken) -> io::Result<bool> {
     Ok(false)
 }
+
+/// Never reached: no [`Woken`] is ever made.
+pub fn hang_up_or_wake(
+    _socket: &TcpStream,
+    _woken: &Woken,
+    _timeout: std::time::Duration,
+) -> io::Result<bool> {
+    Ok(false)
+}

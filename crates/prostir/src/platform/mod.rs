@@ -58,9 +58,10 @@
 //!   login), `wake_watcher` (the sleeping watcher opens the window), `start_detached`
 //!   (a program apart from this terminal).
 //! - `sockets` (`Sockets`, `take`, `open`, `hung_up`, and `waker` with
-//!   `connection_or_wake` for the listening thread): the sockets passed from outside
-//!   or opened here. Windows passes inherited sockets in `PROSTIR_SOCKETS` instead of
-//!   `LISTEN_FDS`.
+//!   `connection_or_wake` for the listening thread and `hang_up_or_wake` for a
+//!   connection waiting for a code typed in the settings window): the sockets passed
+//!   from outside or opened here. Windows passes inherited sockets in
+//!   `PROSTIR_SOCKETS` instead of `LISTEN_FDS`.
 //! - `watcher` (`watch`, `sort`): the sockets' watcher, which sleeps on the sockets
 //!   and starts the full program with them (without `fork` on Windows); when it
 //!   starts it and what it answers meanwhile are `crate::wake`'s rules.
