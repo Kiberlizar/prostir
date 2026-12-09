@@ -28,7 +28,7 @@ use std::time::{Duration, Instant};
 
 use log::warn;
 use prostir_proto::link::{Class, RecordSender};
-use prostir_proto::packet::{Encoded, FRAGMENT, Outgoing, lane};
+use prostir_proto::packet::{CURSOR_KIND, Encoded, FRAGMENT, Outgoing, lane};
 use prostir_proto::state::DisplayId;
 use prostir_proto::stats::{Histogram, Pings, per_minute};
 use prostir_proto::{HostMsg, PcGoodbye};
@@ -557,7 +557,11 @@ impl State {
         }
         // The control lane is free and nothing waits for it: the pointer, whole.
         if let Some(msg) = self.cursor.take() {
-            lanes.control = Some(Outgoing::new(lane::CONTROL, Class::Latest, msg));
+            lanes.control = Some(Outgoing::new(
+                lane::CONTROL,
+                Class::Latest(CURSOR_KIND),
+                msg,
+            ));
             return Some(Pick::Control);
         }
         if lanes.sound.is_none()

@@ -23,7 +23,7 @@ use prostir_proto::discovery::{Answer, FindSecret, MAX_ANSWER, MAX_QUERY, QueryR
 use prostir_proto::handshake::{self, First};
 use prostir_proto::link::tcp::{Accepted, NoiseTcp, Plain};
 use prostir_proto::link::{Class, Closer, Link, RecordReceiver, RecordSender, shuffle};
-use prostir_proto::packet::{self, FRAGMENT, lane};
+use prostir_proto::packet::{self, CURSOR_KIND, FRAGMENT, lane};
 use prostir_proto::request::Outcome;
 use prostir_proto::secure::{Identity, TrustStore};
 use prostir_proto::state::{
@@ -794,7 +794,7 @@ fn send(tx: &mut dyn RecordSender, lane: u8, msg: HostMsg) -> std::io::Result<()
 fn class_of(msg: &HostMsg) -> Class {
     match msg {
         HostMsg::Frame { .. } | HostMsg::Audio { .. } => Class::Droppable,
-        HostMsg::CursorAt { .. } => Class::Latest,
+        HostMsg::CursorAt { .. } => Class::Latest(CURSOR_KIND),
         _ => Class::Reliable,
     }
 }

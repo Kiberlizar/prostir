@@ -64,7 +64,9 @@ fn is_input(msg: &ClientMsg) -> bool {
 fn class(msg: &ClientMsg) -> Class {
     match msg {
         ClientMsg::Up { .. } => Class::Droppable,
-        ClientMsg::FrameShown { .. } => Class::Latest,
+        // One kind for each display: a newer acknowledgement of another display does
+        // not make this one useless.
+        ClientMsg::FrameShown { id, .. } => Class::Latest(id.0),
         _ => Class::Reliable,
     }
 }
@@ -513,7 +515,8 @@ mod tests {
 
     /// The writer tells the transport what each message may go through: control (the
     /// input among it) and the start and end of an up stream must arrive, only the
-    /// newest acknowledgement counts, the microphone's sound may be lost.
+    /// newest acknowledgement of each display counts, the microphone's sound may be
+    /// lost.
     #[test]
     fn each_message_goes_in_its_class() {
         let o = Outbox::default();
@@ -542,7 +545,15 @@ mod tests {
                     generation: Gen(1),
                     seq: 5,
                 },
-                Class::Latest,
+                Class::Latest(0),
+            ),
+            (
+                ClientMsg::FrameShown {
+                    id: DisplayId(7),
+                    generation: Gen(1),
+                    seq: 9,
+                },
+                Class::Latest(7),
             ),
             (ClientMsg::UpEnd { up: 0 }, Class::Reliable),
             (worn(true), Class::Reliable),
@@ -571,7 +582,7 @@ mod tests {
         }
         // Control first.
         let mut want = msgs.to_vec();
-        want.rotate_left(4);
+        want.rotate_left(5);
         assert_eq!(got, want);
     }
 

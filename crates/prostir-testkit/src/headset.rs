@@ -1533,7 +1533,7 @@ fn lane_of(msg: &ClientMsg) -> u8 {
 fn class_of(msg: &ClientMsg) -> Class {
     match msg {
         ClientMsg::Up { .. } => Class::Droppable,
-        ClientMsg::FrameShown { .. } => Class::Latest,
+        ClientMsg::FrameShown { id, .. } => Class::Latest(id.0),
         _ => Class::Reliable,
     }
 }

@@ -146,7 +146,7 @@ fn each_message_goes_in_its_class() {
         [
             ("start", Class::Reliable),
             ("control", Class::Reliable),
-            ("pointer", Class::Latest),
+            ("pointer", Class::Latest(CURSOR_KIND)),
             ("sound", Class::Droppable),
             ("frame", Class::Droppable),
             ("end", Class::Reliable),

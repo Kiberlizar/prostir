@@ -35,14 +35,23 @@ pub const HANDSHAKE_LANE: u8 = 0;
 /// What a record's message may go through on the way, as its sender says. TCP takes
 /// every record the same way and ignores it; a transport with streams or datagrams
 /// (QUIC, say) picks by it how a record travels. No byte on the wire says it.
+///
+/// A class never loosens the order of a lane: whatever of a lane arrives, arrives in
+/// the order sent, so a message that may be missing still never comes before one sent
+/// ahead of it in its lane, nor after one sent behind it. Only whether it arrives
+/// depends on the class. The messages of a lane that may be missing are cut into
+/// packets of their own like any other; a transport that drops one drops all of its
+/// packets.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Class {
     /// Must arrive: control messages, requests and replies, the start and end of a
     /// stream.
     Reliable,
-    /// Only the newest one counts: a newer one of its kind makes it useless (where the
-    /// mouse pointer is, which frame was shown).
-    Latest,
+    /// Only the newest of its kind counts: the messages of one lane with the same key
+    /// are of one kind (where the mouse pointer is: one key; which frame of a display
+    /// was shown: the display's number as the key). One may be missing only if a newer
+    /// one of its kind arrives after it, and the newest one sent arrives.
+    Latest(u32),
     /// May be lost: the receiver sees the gap and goes on (a slice of sound, a video
     /// frame, after which it waits for a keyframe).
     Droppable,

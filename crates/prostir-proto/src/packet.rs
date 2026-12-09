@@ -44,6 +44,10 @@ pub const MAX_HEAD: usize = 32;
 const FIRST: u8 = 1;
 const LAST: u8 = 2;
 
+/// The kind of `CursorAt` as [`Class::Latest`] in the control lane: one pointer, so
+/// one kind. (`FrameShown`, in the headset's lane `1`, takes its display's number.)
+pub const CURSOR_KIND: u32 = 0;
+
 /// Lanes of the current apps.
 pub mod lane {
     /// Control messages, in order.
