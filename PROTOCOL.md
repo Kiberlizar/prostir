@@ -417,10 +417,29 @@ removed, and the remaining ASCII digits are the SPAKE2 password. A code made by 
 host is reused for 5 minutes, across attempts and connections, so the code on screen
 does not change while the user types it.
 
-**SPAKE2.** Ed25519 group, *symmetric* mode, identity string `prostir pairing v1`, as
-implemented by the Rust crate `spake2` 0.4 (compatible with `python-spake2`). Each
-side's message is 33 bytes (`0x53` followed by a 32-byte point); the derived key is 32
-bytes. With different codes the keys differ, which shows up in the confirmation step.
+**SPAKE2.** Ed25519 group, *symmetric* mode, identity string `prostir pairing v1`. This
+is what the Rust crate `spake2` 0.4 does (and `python-spake2`), but the definition
+below is the protocol, not the crate: a later version of the crate that makes other
+bytes (one closer to RFC 9382, say) cannot pair with this one and would need a new
+protocol revision. Each side's message is 33 bytes; the derived key is 32 bytes. With
+different codes the keys differ, which shows up in the confirmation step.
+
+- The group is Ed25519: base point `B`, order
+  `L = 2^252 + 27742317777372353535851937790883648493`. A point is written as 32 bytes
+  in the encoding of RFC 8032 (compressed Edwards `y`, with the sign of `x` in the top
+  bit).
+- `S` is the point `6f00dae87c1be1a73b5922ef431cd8f57879569c222d22b1cd71e8546ab8e6f1`.
+- `pw` is the password (the code's ASCII digits), `id` the identity string.
+- `w = OS2IP(HKDF-SHA256(salt = empty, IKM = pw, info = "SPAKE2 pw", length = 48)) mod L`:
+  the 48 bytes read as a big-endian number.
+- Each side picks a random scalar `x` in `[0, L)` and sends `0x53 || X` with
+  `X = x·B + w·S`.
+- On the other side's message `0x53 || Y` it computes `K = x·(Y − w·S)`. A message that
+  is not 33 bytes, does not start with `0x53` or whose point does not decode fails the
+  pairing.
+- `key = SHA-256(SHA-256(pw) || SHA-256(id) || min(X, Y) || max(X, Y) || K)`, where `X`,
+  `Y` and `K` are the 32-byte encodings (the messages without their `0x53`) and
+  `min` and `max` compare them bytewise, so both sides put them in the same order.
 
 **Confirmation tags.** Each side proves it holds the same key, bound to this
 connection:
@@ -438,6 +457,31 @@ tag(role) = HMAC-SHA256(key = SPAKE2 key,
 
 Because the tag covers the handshake hash and both static keys, a man in the middle
 who runs two separate handshakes cannot relay a valid confirmation.
+
+**Test vectors.** One pairing with fixed random scalars, all values in hex. An
+implementation that makes other bytes from the same inputs cannot pair with this one.
+`crates/prostir-proto/src/secure.rs` (`a_pairing_is_the_same_in_every_build`) checks
+them.
+
+```
+code (both sides)   123456  (the headset shows "123 456")
+w                   3d17a42167cf8525d81ee63183cc75a985a8729dd8be3a5203467b13d4ba9204
+PC scalar           7a3c6282f02d37a05023b60d5428e6cc5961d4c31221937adae0b574e4d07205
+headset scalar      c96df00be8c42e58f4e1d8f2726694899b090dffc7e136634fc67427b85daf0b
+PC PairMsg          53af2dac35655f40f511bc2ac6b4261f8dc9e60ddd4cf3d8aa5e4d4c259b1d0ace
+headset PairMsg     531e2cd860ff8408050b8a35dceb14ac1abd0b94f0fe1392126ea4f827f2b473b5
+SPAKE2 key          5e5facc988da3b07f4c0a982babde224cdbef25f5a1f6051d87f5ec1c30e7592
+handshake_hash      04 repeated 32 times
+PC static key       01 repeated 32 times
+headset static key  02 repeated 32 times
+tag("headset")      5cad7c5cc68bb70c78155b70512a8caf7a7213c701d72a1da48fe718393cafd5
+tag("pc")           f0ecbfec058ffa304fb7c76c7b36e2b3b08dcae836e47b6d8a0c25204be3bc55
+```
+
+A scalar is written as 32 bytes, little-endian. In the test each one is drawn from 64
+fixed bytes (`00 01 .. 3f` for the PC, `40 41 .. 7f` for the headset), read as a
+little-endian number and reduced modulo the order of the Ed25519 group, which is how
+the `spake2` crate turns its 64 random bytes into a scalar.
 
 **Message sequence** (after `Hello` and `Welcome`, before the session is open; the
 client starts it when it does not trust the host, or when the host answered `Open`
