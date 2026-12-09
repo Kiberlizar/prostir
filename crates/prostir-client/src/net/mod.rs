@@ -314,6 +314,9 @@ pub struct Config {
     /// The code the headset shows when it pairs: a new random one each time, but in
     /// tests (against a PC whose person types a code given beforehand).
     pub pairing_code: fn() -> String,
+    /// From a connection to the PC's welcome at most ([`link::SETUP_WITHIN`]; less in
+    /// tests).
+    pub setup_within: Duration,
 }
 
 impl Config {
@@ -334,6 +337,7 @@ impl Config {
             broadcast: headset,
             name: name.to_owned(),
             pairing_code: secure::pairing_code,
+            setup_within: link::SETUP_WITHIN,
         }
     }
 }
@@ -857,6 +861,7 @@ impl Here<'_> {
                     pc_shows_code,
                     host_file: config.host_file.clone(),
                     busy: conns.iter().map(|c| c.addr).collect(),
+                    setup_within: config.setup_within,
                     shared: shared.clone(),
                 };
                 spawn(threads, "net-dial", move || link::dial(dial));

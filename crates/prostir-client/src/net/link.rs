@@ -14,7 +14,8 @@ use std::collections::{HashMap, VecDeque};
 use std::io;
 use std::net::{Ipv4Addr, Shutdown, SocketAddr, TcpStream};
 use std::path::PathBuf;
-use std::sync::Arc;
+use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::{Arc, mpsc};
 use std::time::{Duration, Instant};
 
 use log::{info, warn};
@@ -56,6 +57,11 @@ const PAIR_ATTEMPTS: u32 = 3;
 const REFUSAL_ENDS_WITHIN: Duration = Duration::from_secs(2);
 /// The version said of a PC that answered with an older handshake, which says none.
 const OLDER_PC: &str = "0.1.x";
+/// From the connection to the PC's welcome, whatever the PC sends meanwhile (a byte
+/// of the handshake now and then, records with nothing in them): as long as the PC
+/// gives a headset (its `SETUP_TIME`). Each read alone waits at most 10 s, so without
+/// it a PC could hold the dial for ever.
+pub const SETUP_WITHIN: Duration = Duration::from_secs(10);
 
 /// A dial the core asked for, with what the network thread knew then.
 pub(super) struct Dial {
@@ -72,6 +78,8 @@ pub(super) struct Dial {
     /// The addresses of the connections already open: never dialed twice (a second
     /// connection from this headset would replace the first on the PC).
     pub busy: Vec<SocketAddr>,
+    /// From the connection to the PC's welcome (see [`SETUP_WITHIN`]).
+    pub setup_within: Duration,
     pub shared: Arc<Shared>,
 }
 
@@ -180,6 +188,7 @@ fn connection(d: Dial, stream: TcpStream) {
         }),
         Err(_) => return d.shared.tell(NetEvent::Missed { step: d.step }),
     };
+    let deadline = Deadline::start(closer.clone(), d.setup_within);
     let current = Arc::new(Current::new(closer));
     d.shared.note(Inbox::Opened {
         step: d.step,
@@ -197,7 +206,7 @@ fn connection(d: Dial, stream: TcpStream) {
         claimed: None,
         told: false,
     };
-    match before_trust(&mut conn, stream) {
+    match before_trust(&mut conn, stream, deadline) {
         Ok(Some((wire, language))) => {
             let pc = PcId::of(&wire.peer.key);
             conn.pc = Some(pc);
@@ -231,7 +240,80 @@ fn connection(d: Dial, stream: TcpStream) {
 /// The encrypted link and the versions, then pairing if the PC is not trusted and the
 /// user agreed: the link, once the PC is trusted (`None`: it is not, or the versions
 /// differ).
-fn before_trust(conn: &mut Conn, stream: TcpStream) -> io::Result<Option<(Wire, Option<Lang>)>> {
+fn before_trust(
+    conn: &mut Conn,
+    stream: TcpStream,
+    deadline: Deadline,
+) -> io::Result<Option<(Wire, Option<Lang>)>> {
+    let welcomed = until_welcome(conn, stream);
+    match welcomed {
+        // The welcome came: pairing has times of its own.
+        Ok(Some(_)) => drop(deadline),
+        Err(_) if deadline.passed() => {
+            return Err(io::Error::new(
+                io::ErrorKind::TimedOut,
+                format!(
+                    "the PC did not welcome this headset within {} s",
+                    conn.d.setup_within.as_secs()
+                ),
+            ));
+        }
+        _ => {}
+    }
+    let Some((mut wire, language, trusted)) = welcomed? else {
+        return Ok(None);
+    };
+    // A PC we have never paired with: pair only once the user said so in the menu,
+    // and never on our own (a hostile PC on the network could keep guessing codes).
+    if !trusted && !pair_if_approved(conn, &mut wire, OfferWhy::New)? {
+        return Ok(None);
+    }
+    Ok(Some((wire, language)))
+}
+
+/// Closes the connection unless dropped within `within` of its start (see
+/// [`SETUP_WITHIN`]).
+struct Deadline {
+    /// Dropped: the deadline is off.
+    _off: mpsc::Sender<()>,
+    passed: Arc<AtomicBool>,
+}
+
+impl Deadline {
+    fn start(closer: Closer, within: Duration) -> Self {
+        let (off, wait) = mpsc::channel::<()>();
+        let passed = Arc::new(AtomicBool::new(false));
+        let mark = passed.clone();
+        let watch = move || {
+            if wait.recv_timeout(within) == Err(mpsc::RecvTimeoutError::Timeout) {
+                warn!("the PC did not welcome this headset in time: closing the connection");
+                mark.store(true, Ordering::SeqCst);
+                closer.close();
+            }
+        };
+        // Without a thread of its own, each read's timeout is all there is.
+        if let Err(e) = std::thread::Builder::new()
+            .name("net-setup".into())
+            .spawn(watch)
+        {
+            warn!("no deadline for the connection's setup: {e}");
+        }
+        Self { _off: off, passed }
+    }
+
+    /// Whether it passed and closed the connection.
+    fn passed(&self) -> bool {
+        self.passed.load(Ordering::SeqCst)
+    }
+}
+
+/// The encrypted link and the versions: the link, the PC's language and whether the
+/// PC is trusted, once it welcomed this headset (`None`: the versions differ, or it
+/// is not a PC to talk to).
+fn until_welcome(
+    conn: &mut Conn,
+    stream: TcpStream,
+) -> io::Result<Option<(Wire, Option<Lang>, bool)>> {
     stream.set_read_timeout(Some(Duration::from_secs(10)))?;
     let shared = conn.d.shared.clone();
     let Link {
@@ -293,7 +375,7 @@ fn before_trust(conn: &mut Conn, stream: TcpStream) -> io::Result<Option<(Wire, 
         Answer::Incompatible { protocol, app } => {
             shared.tell(NetEvent::Incompatible {
                 pc_newer: prostir_proto::peer_is_newer(protocol, &app),
-                pc_app: app,
+                pc_app: peer_version(&app),
             });
             conn.ended.incompatible = true;
             noise_closer.close();
@@ -302,19 +384,14 @@ fn before_trust(conn: &mut Conn, stream: TcpStream) -> io::Result<Option<(Wire, 
     };
     // From here on, packets.
     let feedback = Feedback::start(sender, noise_closer, &shared)?;
-    let mut wire = Wire {
+    let wire = Wire {
         receiver,
         packets: HostMsg::assembler(),
         pending: VecDeque::new(),
         feedback,
         peer,
     };
-    // A PC we have never paired with: pair only once the user said so in the menu,
-    // and never on our own (a hostile PC on the network could keep guessing codes).
-    if !trusted && !pair_if_approved(conn, &mut wire, OfferWhy::New)? {
-        return Ok(None);
-    }
-    Ok(Some((wire, language)))
+    Ok(Some((wire, language, trusted)))
 }
 
 /// Pairs if the user agreed to (`true` once paired); otherwise asks them (saying
@@ -343,17 +420,37 @@ fn read(wire: &mut Wire) -> io::Result<HostMsg> {
     }
 }
 
-/// Whether the PC is still there, looking at the connection for a moment: what
-/// arrives meanwhile is kept for [`read`].
+/// Whether the PC is still there, looking at the connection for a moment while the
+/// user types its code: what arrives meanwhile is kept for [`read`]. Only what a PC
+/// sends while it pairs is kept: its SPAKE2 message (once), or a refusal (`Error`,
+/// `PairResult`), which ends the wait. Anything else from a PC not trusted yet is the
+/// end of the connection, so it cannot fill the memory in the minutes the code takes.
 fn alive(wire: &mut Wire) -> bool {
     wire.receiver.set_idle_limit(Some(LOOK_EVERY));
     let alive = match wire.receiver.recv() {
         Ok(record) => match wire.packets.push(record).map_err(io::Error::from) {
             Ok(Some(m)) => match HostMsg::from_message(m) {
-                Ok(msg) => {
-                    wire.pending.extend(msg);
-                    true
+                Ok(Some(msg)) => {
+                    let pairs = match &msg {
+                        HostMsg::PairMsg { .. } => !wire
+                            .pending
+                            .iter()
+                            .any(|m| matches!(m, HostMsg::PairMsg { .. })),
+                        HostMsg::PairResult { .. } | HostMsg::Error { .. } => true,
+                        _ => false,
+                    };
+                    if pairs {
+                        wire.pending.push_back(msg);
+                    } else {
+                        warn!(
+                            "the PC sent {} while pairing: the connection ends",
+                            brief(&msg)
+                        );
+                    }
+                    pairs
                 }
+                // A message of a newer PC, skipped.
+                Ok(None) => true,
                 Err(_) => false,
             },
             Ok(None) => true,
@@ -397,6 +494,20 @@ fn wait_code(conn: &Conn, wire: &mut Wire) -> Typed {
             return Typed::PcGaveUp;
         }
     }
+}
+
+/// The app version a PC that is not trusted yet says it has, as the menu shows it:
+/// version-like characters only, and short (as the PC keeps a headset's).
+fn peer_version(app: &str) -> String {
+    app.chars()
+        .filter(|c| c.is_ascii_alphanumeric() || ".+-".contains(*c))
+        .take(24)
+        .collect()
+}
+
+/// A message from a PC not trusted yet, short, for the log.
+fn brief(msg: &HostMsg) -> String {
+    format!("{msg:?}").chars().take(80).collect()
 }
 
 /// A line of the PC's before trust, as the menu shows it: short plain text.
