@@ -772,6 +772,44 @@ impl Session {
     }
 }
 
+#[cfg(test)]
+impl Session {
+    /// A session that is open on no connection, with `access`, for tests of the
+    /// control loop: the headset is worn, nothing is sent anywhere, and no watcher
+    /// of the PC's notifications or sound runs.
+    pub(crate) fn idle(id: SessionId, access: Access) -> Self {
+        Session {
+            id,
+            publisher: publish::Publisher::new(HeadsetState::default(), access),
+            configured: access,
+            standing: Standing::default(),
+            outbox: Arc::new(outbox::Outbox::default()),
+            closer: Closer::new(|| {}),
+            writer: None,
+            via: "test",
+            taken_off_at: None,
+            asleep: false,
+            fresh: Vec::new(),
+            shares_volume: false,
+            notifications: None,
+            sound_source: None,
+            sound_from: None,
+            battery_warned: false,
+            mic_denied: false,
+            replies: Vec::new(),
+            waiting: Vec::new(),
+            commands: BTreeMap::new(),
+            answers: Answers::default(),
+            last_command: 0,
+            volume: None,
+            ups: Arc::new(ups::Ups::new(false, false)),
+            wants_input: false,
+            no_input_said: false,
+            arranged: arranged::Arranged::default(),
+        }
+    }
+}
+
 /// What the headset and the person at the PC are told while the desktop does not
 /// respond.
 pub fn desktop_not_responding() -> String {

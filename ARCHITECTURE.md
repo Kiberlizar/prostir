@@ -125,9 +125,15 @@ signals, the desktop's worker (`Event::Desk`), the encoders (`Event::Encoder`), 
 sound worker (`Event::SoundDevices`), the input thread (`Event::Input`), the sound
 watcher (`Event::Sound`). The control loop waits for the next event or its next deadline
 (`brain::earliest`), handles events for at most `TAKE_AT_ONCE`, and logs a pass longer
-than `BUSY`. Without a session it has no deadline and sleeps. Nothing else carries news
-to an owner: no shared mailbox is read on a timer, and an encoder's failure reaches the
-control loop and the desktop's worker as events.
+than `BUSY`. The pass builds every part of the state for comparison, so it runs only
+after an event that can have changed what it publishes
+(`Event::may_change_published_state`, decided by the event's kind in that one place: the
+headset's pointer positions and `FrameShown` do not, but the first position of a headset
+without the input right does: it asks the person) or when a deadline falls due. A new
+kind of event runs it unless it is named there. Without a session the loop has no
+deadline and sleeps. Nothing else carries news to an owner: no shared mailbox is read on
+a timer, and an encoder's failure reaches the control loop and the desktop's worker as
+events.
 
 **Pure rules apart from the loop.** The rules of the loop live in modules with no
 threads, files or clock: `brain.rs` (`Phase::Idle`, `Live`, `Lingering`, clocks, who may

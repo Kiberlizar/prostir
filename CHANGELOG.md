@@ -574,6 +574,10 @@
 - The encryption keys of a connection change every 1048576 records in each direction,
   well within what AES-GCM allows one key, so a session that streams for a whole day
   stays safe. Both sides change them by the count alone, with nothing sent for it.
+- The PC no longer goes through a full pass of its control loop for each position of the
+  headset's pointer (up to once a frame, 72 to 120 a second): it built every part of its
+  state and compared it with the last one for nothing, so a pass that came late made the
+  mouse late. Clicks, the wheel, touches and everything else are handled as before.
 
 ## 0.1.3 (2026-11-20)
 

@@ -168,9 +168,68 @@ struct Brain {
     scene_epoch: local::SceneEpoch,
     /// The headsets asked for the input right while Prostir runs (see `allow_input`).
     input_asks: allow_input::Asks,
+    /// How the person at the PC is asked (see `allow_input`).
+    input_question: allow_input::InputQuestion,
 }
 
 impl Brain {
+    /// A control loop with no session and no monitors, from what is made apart from it
+    /// (the files, the tray, the listening socket, the local API's outlet).
+    #[expect(
+        clippy::too_many_arguments,
+        reason = "what the loop starts from, each from its own owner"
+    )]
+    fn new(
+        linger: Duration,
+        set_primary: bool,
+        store: Store,
+        control: Control,
+        security: Arc<pairing::Security>,
+        events: EventSink,
+        api: api::Outlet,
+        door: door::Door,
+        listening: listen::Listening,
+        input_question: allow_input::InputQuestion,
+    ) -> Self {
+        Self {
+            linger,
+            set_primary,
+            store,
+            control,
+            security,
+            events,
+            displays: None,
+            sessions: BTreeMap::new(),
+            roles: brain::Roles::NONE,
+            arrivals: brain::Arrivals::default(),
+            closing: Vec::new(),
+            phase: Phase::Idle,
+            last_id: 0,
+            focus: None,
+            quit: false,
+            api,
+            shown: None,
+            revision: 0,
+            answers: api::Answers::default(),
+            worn_told: BTreeMap::new(),
+            door,
+            listening,
+            code_reply: None,
+            shots: local::Shots::default(),
+            quit_asked: false,
+            quit_signaled: false,
+            waiting_desk: Vec::new(),
+            desk_gave_up: false,
+            desk_unusable: None,
+            retiring: Vec::new(),
+            wifi: None,
+            kept_scene: None,
+            scene_epoch: local::SceneEpoch::default(),
+            input_asks: allow_input::Asks::default(),
+            input_question,
+        }
+    }
+
     /// Waits for events and deadlines until asked to quit (or, with sockets from
     /// outside, until nothing needs it), then ends every session with a goodbye and
     /// puts everything back. Whether the program is to end at once with an error (the
@@ -215,23 +274,13 @@ impl Brain {
                     .recv_timeout(at.saturating_duration_since(Instant::now()))
                     .ok(),
             };
-            if let Some(event) = first {
-                self.handle(event);
-                // Every event waiting is taken before the next pass, for a short while
-                // at most.
-                let until = Instant::now() + TAKE_AT_ONCE;
-                while !self.quit && Instant::now() < until {
-                    match events.try_recv() {
-                        Ok(event) => self.handle(event),
-                        Err(_) => break,
-                    }
-                }
-            }
+            let passed = self.turn(first, events, next);
             if self.quit {
                 break;
             }
-            self.pass();
-            if self.leaves_now() {
+            // Nothing that makes the program leave changed unless the pass ran: its
+            // time is a deadline of its own (`door.due`).
+            if passed && self.leaves_now() {
                 // Nothing may slip in as it leaves: a connection accepted meanwhile,
                 // or an event already sent, keeps it.
                 self.listening.stop();
@@ -249,6 +298,7 @@ impl Brain {
                     self.quit = true;
                 }
                 if let Ok(event) = event {
+                    // The pass below follows whatever the event is.
                     self.handle(event);
                 }
                 if self.quit {
@@ -260,6 +310,44 @@ impl Brain {
         let asked = self.quit_asked;
         let for_good = quits_for_good(asked, self.quit_signaled, self.desk_gave_up);
         (self.shut_down(events), asked, for_good)
+    }
+
+    /// One turn of the loop after it woke: `first` is the event it woke for (none: a
+    /// deadline fell due), the events waiting after it are taken too, for a short while
+    /// at most, and then the pass runs, unless every event was one that cannot change
+    /// what the pass publishes (see [`Event::may_change_published_state`]) and no
+    /// deadline fell due: `next` is the earliest deadline the loop waited for. Whether
+    /// the pass ran.
+    ///
+    /// The pass builds the state of every part for comparison, so a headset's pointer
+    /// positions (up to a hundred a second) must not each cost one.
+    fn turn(
+        &mut self,
+        first: Option<Event>,
+        events: &Receiver<Event>,
+        next: Option<Instant>,
+    ) -> bool {
+        let mut due = first.is_none();
+        if let Some(event) = first {
+            due |= self.handle(event);
+            let until = Instant::now() + TAKE_AT_ONCE;
+            while !self.quit && Instant::now() < until {
+                match events.try_recv() {
+                    Ok(event) => due |= self.handle(event),
+                    Err(_) => break,
+                }
+            }
+        }
+        if self.quit {
+            return false;
+        }
+        // A stream of events that change nothing must not hold back a deadline that
+        // fell due while it was taken: the loop waits for events first.
+        due |= next.is_some_and(|at| at <= Instant::now());
+        if due {
+            self.pass();
+        }
+        due
     }
 
     /// Whether the desktop's worker or the sound thread still has work: a session
@@ -288,14 +376,17 @@ impl Brain {
         self.door.leave_at(now, busy).is_some_and(|at| now >= at)
     }
 
-    /// One event.
-    fn handle(&mut self, event: Event) {
+    /// One event. Whether it could have changed what the pass publishes: by its kind
+    /// ([`Event::may_change_published_state`], decided before the event is taken
+    /// apart), and for a message of a headset also by what its session answered.
+    fn handle(&mut self, event: Event) -> bool {
+        let mut may_change = event.may_change_published_state();
         match event {
             Event::Accepted(accepted) => self.accepted(*accepted),
             Event::Headset(id, came, msg) => {
                 let Some(key) = self.key_of(id) else {
                     // From a session that said goodbye or gave way: read and dropped.
-                    return;
+                    return may_change;
                 };
                 if let ClientMsg::Goodbye { reason } = msg {
                     info!("{}", session::headset_left(reason));
@@ -304,29 +395,34 @@ impl Brain {
                         prostir_proto::HeadsetGoodbye::Forgotten => api::Reason::Forgotten,
                         _ => api::Reason::Other,
                     };
-                    return self.end_session(key, None, why, Ok(()));
+                    self.end_session(key, None, why, Ok(()));
+                    return may_change;
                 }
                 let (Some(session), Some(displays)) =
                     (self.sessions.get_mut(&key), self.displays.as_mut())
                 else {
-                    return;
+                    return may_change;
                 };
                 let changed = session.handle(msg, came, displays, &mut self.store);
                 let wants_input = session.take_input_wish();
                 if changed {
                     self.headsets_changed();
                 }
-                if wants_input {
-                    self.ask_input(key);
-                }
+                // A pointer position from a headset without the input right asks the
+                // person at the PC the first time (the tray and the settings window
+                // show it), though a pointer position, by its kind, changes nothing.
+                // Asked before, it changes nothing either.
+                let asked = wants_input && self.ask_input(key);
+                may_change |= changed || asked;
             }
             Event::SessionEnded(id, e) => {
                 if let Some(i) = self.closing.iter().position(|c| c.id == id) {
                     // The headset read the goodbye and closed.
-                    return self.closing.swap_remove(i).done();
+                    self.closing.swap_remove(i).done();
+                    return may_change;
                 }
                 let Some(key) = self.key_of(id) else {
-                    return;
+                    return may_change;
                 };
                 let why = match e.kind() {
                     ErrorKind::TimedOut => api::Reason::Silence,
@@ -395,6 +491,7 @@ impl Brain {
                 self.quit_signaled = true;
             }
         }
+        may_change
     }
 
     /// The input from the headset was not allowed or does not open: said to the
@@ -1121,42 +1218,19 @@ fn full_with(
         door.open_pairing(now, door::pairing_time());
         info!("pairing a new headset: from the notice");
     }
-    let mut brain = Brain {
-        linger: Duration::from_secs(args.linger),
-        set_primary: !args.keep_primary,
+    let input_question = allow_input::notice_question(events.clone());
+    let mut brain = Brain::new(
+        Duration::from_secs(args.linger),
+        !args.keep_primary,
         store,
         control,
         security,
         events,
-        displays: None,
-        sessions: BTreeMap::new(),
-        roles: brain::Roles::NONE,
-        arrivals: brain::Arrivals::default(),
-        closing: Vec::new(),
-        phase: Phase::Idle,
-        last_id: 0,
-        focus: None,
-        quit: false,
-        api: outlet,
-        shown: None,
-        revision: 0,
-        answers: api::Answers::default(),
-        worn_told: BTreeMap::new(),
+        outlet,
         door,
         listening,
-        code_reply: None,
-        shots: local::Shots::default(),
-        quit_asked: false,
-        quit_signaled: false,
-        waiting_desk: Vec::new(),
-        desk_gave_up: false,
-        desk_unusable: None,
-        retiring: Vec::new(),
-        wifi: None,
-        kept_scene: None,
-        scene_epoch: local::SceneEpoch::default(),
-        input_asks: allow_input::Asks::default(),
-    };
+        input_question,
+    );
 
     // The local API has a state to give from the moment it is on the bus.
     brain.publish_api();
@@ -1215,9 +1289,257 @@ fn full_with(
 
 #[cfg(test)]
 mod tests {
-    use log::{Level, Log, Metadata};
+    use std::cell::RefCell;
+    use std::collections::VecDeque;
+    use std::rc::Rc;
+    use std::sync::Arc;
+    use std::sync::mpsc::Receiver;
+    use std::time::{Duration, Instant};
 
-    use super::{Cli, Sub};
+    use log::{Level, Log, Metadata};
+    use prostir_proto::ClientMsg;
+    use prostir_proto::input::Button;
+    use prostir_proto::state::{Access, DisplayId, perms, role};
+
+    use super::{
+        Brain, Cli, Control, Displays, Event, EventSink, Session, Sub, api, door, events, find,
+        listen, local, pairing, store,
+    };
+
+    /// The control loop of a PC with no desktop, run in the test's own thread, so the
+    /// times the state of the local API was built (what every pass does, whatever came
+    /// before it) are counted by `local::STATES_BUILT`.
+    struct Loop {
+        brain: Brain,
+        events: EventSink,
+        received: Receiver<Event>,
+        /// The PC's keys, made for the test.
+        dir: std::path::PathBuf,
+        /// The headsets the person at the PC was asked about, and the name each had.
+        asked: Asked,
+    }
+
+    /// The headsets the person at the PC was asked about, with the name each had.
+    type Asked = Rc<RefCell<Vec<([u8; 32], String)>>>;
+
+    /// The headset of the session `Loop::with_session` opens.
+    const HEADSET: [u8; 32] = [7; 32];
+
+    impl Loop {
+        /// With no headset: what a message of session 1 does is to be dropped, as for
+        /// one of a session that ended.
+        fn new(name: &str) -> Self {
+            let dir =
+                std::env::temp_dir().join(format!("prostir-loop-{name}-{}", std::process::id()));
+            let (events, received) = events::channel();
+            let asked = Asked::default();
+            let security = Arc::new(pairing::Security::in_dir(&dir));
+            let listener = std::net::TcpListener::bind(("127.0.0.1", 0)).unwrap();
+            let listening =
+                listen::spawn(listener, None, Arc::clone(&security), None, events.clone()).unwrap();
+            let run = store::Run {
+                bitrate: None,
+                codec: None,
+                software: None,
+                screens: None,
+            };
+            let control = Control {
+                tray: None,
+                shown: None,
+                shown_settings: None,
+                shown_battery: None,
+                for_headset: VecDeque::new(),
+                input_ask: None,
+            };
+            let brain = Brain::new(
+                Duration::ZERO,
+                false,
+                store::Store::open(None, run),
+                control,
+                security,
+                events.clone(),
+                api::channel().0,
+                door::Door::new(find::PairingOpen::default(), false, Instant::now()),
+                listening,
+                {
+                    let asked = Rc::clone(&asked);
+                    Box::new(move |key, name| asked.borrow_mut().push((key, name.to_owned())))
+                },
+            );
+            Self {
+                brain,
+                events,
+                received,
+                dir,
+                asked,
+            }
+        }
+
+        /// With session 1, of a headset on the head that has the rights `perms`
+        /// (`perms::INPUT` for the mouse), on a desktop with no screens: its messages
+        /// reach `Session::handle`.
+        fn with_session(name: &str, perms: u32) -> Self {
+            let mut the_loop = Self::new(name);
+            let access = Access {
+                role: role::GUEST,
+                perms,
+            };
+            the_loop.brain.displays = Some(Displays::idle(&the_loop.events));
+            the_loop
+                .brain
+                .sessions
+                .insert(HEADSET, Session::idle(1, access));
+            the_loop
+        }
+
+        /// A message of the headset of session 1.
+        fn say(&self, msg: ClientMsg) {
+            self.events.send(Event::Headset(1, Instant::now(), msg));
+        }
+
+        /// Takes the events sent, each turn as `Brain::run` makes it when an event woke
+        /// it: how many passes ran, and how many times the state was built.
+        fn settle(&mut self) -> (u32, u32) {
+            let built = local::STATES_BUILT.with(std::cell::Cell::get);
+            let mut passes = 0;
+            while let Ok(first) = self.received.try_recv() {
+                passes += u32::from(self.brain.turn(Some(first), &self.received, None));
+            }
+            (
+                passes,
+                local::STATES_BUILT.with(std::cell::Cell::get) - built,
+            )
+        }
+    }
+
+    impl Drop for Loop {
+        fn drop(&mut self) {
+            self.brain.listening.stop();
+            let _ = std::fs::remove_dir_all(&self.dir);
+        }
+    }
+
+    fn pointer() -> ClientMsg {
+        ClientMsg::MouseTo {
+            id: DisplayId(1),
+            u: 30_000,
+            v: 20_000,
+        }
+    }
+
+    /// The headset sends its pointer up to once a frame, and each used to cost a pass,
+    /// which builds the whole state of the local API only to find it the same: now
+    /// none of a thousand does. The pass still runs for a click, and for an event that
+    /// is not a headset's message at all, and builds the state once each.
+    #[test]
+    fn pointer_positions_do_not_build_the_state() {
+        let mut the_loop = Loop::new("pointer");
+        the_loop.say(ClientMsg::Asleep);
+        assert_eq!(the_loop.settle(), (1, 1), "a message of another kind");
+
+        for _ in 0..1000 {
+            the_loop.say(pointer());
+        }
+        assert_eq!(the_loop.settle(), (0, 0), "1000 pointer positions");
+
+        the_loop.say(ClientMsg::MouseButton {
+            id: DisplayId(1),
+            u: 30_000,
+            v: 20_000,
+            button: Button::Left,
+            down: true,
+        });
+        assert_eq!(the_loop.settle(), (1, 1), "a click");
+
+        // The notice about a new headset going away is an event of another thread: it
+        // leaves the state as it is here, but its pass runs.
+        the_loop.events.send(Event::Notice(false));
+        assert_eq!(the_loop.settle(), (1, 1), "an event of another thread");
+    }
+
+    /// A click among the pointer positions still gets its pass, and the positions
+    /// taken in the same turn do not take it away.
+    #[test]
+    fn a_click_among_pointer_positions_publishes() {
+        let mut the_loop = Loop::new("among");
+        for _ in 0..10 {
+            the_loop.say(pointer());
+        }
+        the_loop.say(ClientMsg::MouseButton {
+            id: DisplayId(1),
+            u: 0,
+            v: 0,
+            button: Button::Right,
+            down: false,
+        });
+        for _ in 0..10 {
+            the_loop.say(pointer());
+        }
+        assert_eq!(the_loop.settle(), (1, 1));
+    }
+
+    /// A deadline that falls due while only pointer positions come is not held back
+    /// until they stop (the loop waits for an event first): the pass runs once after
+    /// them, and a deadline that has not fallen due costs nothing.
+    #[test]
+    fn a_stream_of_pointer_positions_does_not_hold_back_a_deadline() {
+        let mut the_loop = Loop::new("deadline");
+        let now = Instant::now();
+        let hour = Duration::from_secs(3600);
+        the_loop.say(pointer());
+        let first = the_loop.received.try_recv().ok();
+        assert!(
+            !the_loop
+                .brain
+                .turn(first, &the_loop.received, Some(now + hour))
+        );
+        the_loop.say(pointer());
+        let first = the_loop.received.try_recv().ok();
+        assert!(the_loop.brain.turn(first, &the_loop.received, Some(now)));
+        // Woken by a deadline, with no event: the pass is what it is for.
+        assert!(the_loop.brain.turn(None, &the_loop.received, Some(now)));
+    }
+
+    /// With a headset that has the input right and is on the head, a pointer position
+    /// goes through `Session::handle` and leaves nothing for the pass: a thousand of
+    /// them build the state 0 times. A click from it still gets its pass.
+    #[test]
+    fn pointer_positions_of_a_headset_with_the_right_build_no_state() {
+        let mut the_loop = Loop::with_session("right", perms::INPUT);
+        for _ in 0..1000 {
+            the_loop.say(pointer());
+        }
+        assert_eq!(the_loop.settle(), (0, 0), "1000 pointer positions");
+        assert!(!the_loop.brain.input_asks.asked(&HEADSET));
+        assert!(the_loop.asked.borrow().is_empty(), "nobody was asked");
+        the_loop.say(ClientMsg::MouseButton {
+            id: DisplayId(1),
+            u: 0,
+            v: 0,
+            button: Button::Left,
+            down: true,
+        });
+        assert_eq!(the_loop.settle(), (1, 1), "a click");
+    }
+
+    /// A headset without the input right that moves its pointer asks the person at the
+    /// PC, which the tray and the settings window show: its first position gets a pass
+    /// (and one build of the state, which now says the headset asks). The ones after it
+    /// ask nothing more, so they cost none.
+    #[test]
+    fn the_first_pointer_position_of_a_headset_without_the_right_publishes() {
+        let mut the_loop = Loop::with_session("no-right", 0);
+        the_loop.say(pointer());
+        assert_eq!(the_loop.settle(), (1, 1), "the first");
+        assert!(the_loop.brain.input_asks.waits(&HEADSET), "asked");
+        for _ in 0..1000 {
+            the_loop.say(pointer());
+        }
+        assert_eq!(the_loop.settle(), (0, 0), "the next 1000");
+        let asked = the_loop.asked.borrow();
+        assert_eq!(asked.len(), 1, "the person was asked once: {asked:?}");
+        assert_eq!(asked[0].0, HEADSET);
+    }
 
     fn read(args: &[&str]) -> Result<Cli, clap::Error> {
         Cli::read_from(std::iter::once("prostir").chain(args.iter().copied()))

@@ -75,6 +75,42 @@ pub enum Event {
     Quit,
 }
 
+impl Event {
+    /// Whether an event of this kind can change what the control loop's pass publishes
+    /// (the state for the headsets, the desktop, the tray and the local API). The pass
+    /// builds and compares all of it, so it runs only after an event for which this is
+    /// true, or when a deadline falls due.
+    ///
+    /// Decided by the kind alone, here: a kind that is not named is taken to change
+    /// something, so a new event never goes unpublished by accident. Only these do not:
+    ///
+    /// - `MouseTo`, which the headset sends up to once a frame: it moves the pointer
+    ///   through the input thread and changes nothing the pass looks at (where the
+    ///   pointer is, is read from the desktop on the control loop's own clock).
+    /// - `FrameShown`, the headset's note of a frame it showed: the session's reader
+    ///   takes it for the router and it never reaches the loop, so it only costs a pass
+    ///   if a future path sends it here.
+    ///
+    /// Everything else keeps its pass, also a button, the wheel and a touch: they are
+    /// the rare, deliberate input (a click can focus another window, and a headset
+    /// without the input right asks the person at the PC when it presses), and only
+    /// the stream of pointer positions is the cost worth saving.
+    ///
+    /// A `MouseTo` from a headset without the input right asks the person at the PC
+    /// too, which the tray and the settings window show; the loop sees that from the
+    /// session's answer (see `Brain::handle`).
+    pub fn may_change_published_state(&self) -> bool {
+        !matches!(
+            self,
+            Event::Headset(
+                _,
+                _,
+                ClientMsg::MouseTo { .. } | ClientMsg::FrameShown { .. }
+            )
+        )
+    }
+}
+
 /// A connection ready for its session.
 pub struct Accepted {
     pub conn: pairing::Connection,
@@ -103,4 +139,75 @@ impl EventSink {
 pub fn channel() -> (EventSink, Receiver<Event>) {
     let (tx, rx) = mpsc::channel();
     (EventSink(tx), rx)
+}
+
+#[cfg(test)]
+mod tests {
+    use prostir_proto::input::{Button, TouchPhase};
+    use prostir_proto::state::{DisplayId, Gen};
+
+    use super::*;
+
+    fn of_headset(msg: ClientMsg) -> Event {
+        Event::Headset(1, Instant::now(), msg)
+    }
+
+    /// The pass is skipped for the pointer's positions and the notes of shown frames
+    /// and for nothing else: not for the input that looks the same (a click, the
+    /// wheel, a finger), not for the rest of a headset's messages, not for any other
+    /// kind of event.
+    #[test]
+    fn only_pointer_positions_and_shown_frames_skip_the_pass() {
+        let id = DisplayId(1);
+        for msg in [
+            ClientMsg::MouseTo { id, u: 1, v: 2 },
+            ClientMsg::FrameShown {
+                id,
+                generation: Gen(3),
+                seq: 7,
+            },
+        ] {
+            assert!(!of_headset(msg).may_change_published_state());
+        }
+        for msg in [
+            ClientMsg::MouseButton {
+                id,
+                u: 1,
+                v: 2,
+                button: Button::Left,
+                down: true,
+            },
+            ClientMsg::MouseScroll { id, dx: 0, dy: 120 },
+            ClientMsg::Touch {
+                id,
+                slot: 0,
+                u: 1,
+                v: 2,
+                phase: TouchPhase::Down,
+            },
+            ClientMsg::Gaze {
+                display: Some(id),
+                u: 1,
+                v: 2,
+            },
+            ClientMsg::RequestKeyframe {
+                id,
+                generation: Gen(3),
+            },
+            ClientMsg::Asleep,
+            ClientMsg::Goodbye { reason: 0 },
+        ] {
+            let name = format!("{msg:?}");
+            assert!(of_headset(msg).may_change_published_state(), "{name}");
+        }
+        for event in [
+            Event::Window(true),
+            Event::Pairing,
+            Event::WrongCode,
+            Event::Notice(true),
+            Event::Quit,
+        ] {
+            assert!(event.may_change_published_state());
+        }
+    }
 }

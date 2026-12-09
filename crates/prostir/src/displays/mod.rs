@@ -240,6 +240,14 @@ pub struct Displays {
     desk: Desk,
 }
 
+/// What [`Displays`] hands the work of the desktop, the sound and the input to.
+struct Workers {
+    router: Arc<Router>,
+    sound: Sound,
+    input: crate::input::Input,
+    desk: Desk,
+}
+
 impl Displays {
     /// The screens of `set`, each with its own number; sound, microphone and the
     /// laptop screen as `settings` say. The desktop's worker starts connecting; the
@@ -273,6 +281,54 @@ impl Displays {
                 move |p| router.pointing(p),
             )
         };
+        Self::with_workers(
+            set,
+            settings,
+            manage_primary,
+            events,
+            Workers {
+                router,
+                sound,
+                input,
+                desk,
+            },
+        )
+    }
+
+    /// No screens and no desktop, for tests of the control loop: the workers do nothing
+    /// (the input thread has no devices until the desktop connects), so nothing of the
+    /// real desktop is touched.
+    #[cfg(test)]
+    pub(crate) fn idle(events: &EventSink) -> Self {
+        let router = Arc::new(Router::new());
+        Self::with_workers(
+            &SavedScreens::default(),
+            &Settings::default(),
+            false,
+            events,
+            Workers {
+                router,
+                sound: Sound::idle(),
+                input: crate::input::Input::start(|_| {}, |_| {}),
+                desk: Desk::idle(),
+            },
+        )
+    }
+
+    /// The screens as [`Displays::create`] makes them, with the workers it started.
+    fn with_workers(
+        set: &SavedScreens,
+        settings: &Settings,
+        manage_primary: bool,
+        events: &EventSink,
+        workers: Workers,
+    ) -> Self {
+        let Workers {
+            router,
+            sound,
+            input,
+            desk,
+        } = workers;
         let mut displays = Self {
             screens: BTreeMap::new(),
             detaching: BTreeMap::new(),

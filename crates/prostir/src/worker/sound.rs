@@ -148,6 +148,17 @@ pub struct Sound {
     sent: Option<SoundWanted>,
 }
 
+#[cfg(test)]
+impl Sound {
+    /// A sound thread that is not there, for tests of the control loop.
+    pub(crate) fn idle() -> Self {
+        Self {
+            inbox: Arc::default(),
+            sent: None,
+        }
+    }
+}
+
 impl Sound {
     /// A sound thread of its own: what it does goes to `events` as `generation`'s;
     /// the PC's sound goes to the headsets through `router`.

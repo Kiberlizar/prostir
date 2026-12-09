@@ -14,7 +14,7 @@ use std::time::Instant;
 use log::{info, warn};
 use prostir_proto::state::perms;
 
-use crate::events::Event;
+use crate::events::{Event, EventSink};
 use crate::i18n::{self, t};
 use crate::platform::{self, Said};
 use crate::{Brain, door};
@@ -60,22 +60,17 @@ impl Asks {
     }
 }
 
-impl Brain {
-    /// Headset `key` tried to use the mouse without the right: the person at the PC
-    /// is asked, once (see the module).
-    pub(crate) fn ask_input(&mut self, key: [u8; 32]) {
-        // Asked already: no need to look at the settings (this comes with every message
-        // of a headset without the right).
-        if self.input_asks.asked(&key) || self.store.wanted().access_of(&key).may(perms::INPUT) {
-            return;
-        }
-        self.input_asks.ask(key);
-        let name = self.headset_label(&key);
-        info!(
-            "headset {} would use the mouse and keyboard: asking the person at the PC",
-            prostir_proto::secure::fingerprint(&key)
-        );
-        let named = [("name", name.as_str().into())];
+/// How the person at the PC is asked whether headset `key`, called `name`, may use the
+/// mouse and keyboard: shows the question and sees to it that the answer comes back as
+/// an `Event::InputAnswer`. The control loop holds one, so that a test of it records
+/// the question instead of putting a notification on the screen.
+pub type InputQuestion = Box<dyn Fn([u8; 32], &str)>;
+
+/// The question as a desktop notification with "Allow" and "Not now", and a thread that
+/// hears the answer and sends it to `events`.
+pub fn notice_question(events: EventSink) -> InputQuestion {
+    Box::new(move |key, name| {
+        let named = [("name", name.into())];
         let body = i18n::f("pc-input-ask", &named);
         let plain = i18n::f("pc-input-ask-plain", &named);
         let buttons = [t("pc-input-ask-allow"), t("pc-input-ask-later")];
@@ -85,7 +80,7 @@ impl Brain {
             return;
         };
         let until = Instant::now() + door::NOTICE_TIME;
-        let events = self.events.clone();
+        let events = events.clone();
         let spawned = std::thread::Builder::new()
             .name("input-ask".into())
             .spawn(move || {
@@ -110,6 +105,28 @@ impl Brain {
         if let Err(e) = spawned {
             warn!("no notice asking for the mouse and keyboard: {e}");
         }
+    })
+}
+
+impl Brain {
+    /// Headset `key` tried to use the mouse without the right: the person at the PC
+    /// is asked, once (see the module). Whether it was asked now, which the tray and
+    /// the settings window show: not when it was asked before, as for every message
+    /// after the first of such a headset.
+    pub(crate) fn ask_input(&mut self, key: [u8; 32]) -> bool {
+        // Asked already: no need to look at the settings (this comes with every message
+        // of a headset without the right).
+        if self.input_asks.asked(&key) || self.store.wanted().access_of(&key).may(perms::INPUT) {
+            return false;
+        }
+        self.input_asks.ask(key);
+        info!(
+            "headset {} would use the mouse and keyboard: asking the person at the PC",
+            prostir_proto::secure::fingerprint(&key)
+        );
+        let name = self.headset_label(&key);
+        (self.input_question)(key, &name);
+        true
     }
 
     /// What the notice asking for the input right came to (see [`Event::InputAnswer`]).
