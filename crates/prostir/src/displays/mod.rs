@@ -240,6 +240,14 @@ pub struct Displays {
     desk: Desk,
 }
 
+/// What [`Displays`] hands the work of the desktop, the sound and the input to.
+struct Workers {
+    router: Arc<Router>,
+    sound: Sound,
+    input: crate::input::Input,
+    desk: Desk,
+}
+
 impl Displays {
     /// The screens of `set`, each with its own number; sound, microphone and the
     /// laptop screen as `settings` say. The desktop's worker starts connecting; the
@@ -273,6 +281,34 @@ impl Displays {
                 move |p| router.pointing(p),
             )
         };
+        Self::with_workers(
+            set,
+            settings,
+            manage_primary,
+            events,
+            Workers {
+                router,
+                sound,
+                input,
+                desk,
+            },
+        )
+    }
+
+    /// The screens as [`Displays::create`] makes them, with the workers it started.
+    fn with_workers(
+        set: &SavedScreens,
+        settings: &Settings,
+        manage_primary: bool,
+        events: &EventSink,
+        workers: Workers,
+    ) -> Self {
+        let Workers {
+            router,
+            sound,
+            input,
+            desk,
+        } = workers;
         let mut displays = Self {
             screens: BTreeMap::new(),
             detaching: BTreeMap::new(),

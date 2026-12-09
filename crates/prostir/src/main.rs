@@ -171,6 +171,61 @@ struct Brain {
 }
 
 impl Brain {
+    /// A control loop with no session and no monitors, from what is made apart from it
+    /// (the files, the tray, the listening socket, the local API's outlet).
+    #[expect(
+        clippy::too_many_arguments,
+        reason = "what the loop starts from, each from its own owner"
+    )]
+    fn new(
+        linger: Duration,
+        set_primary: bool,
+        store: Store,
+        control: Control,
+        security: Arc<pairing::Security>,
+        events: EventSink,
+        api: api::Outlet,
+        door: door::Door,
+        listening: listen::Listening,
+    ) -> Self {
+        Self {
+            linger,
+            set_primary,
+            store,
+            control,
+            security,
+            events,
+            displays: None,
+            sessions: BTreeMap::new(),
+            roles: brain::Roles::NONE,
+            arrivals: brain::Arrivals::default(),
+            closing: Vec::new(),
+            phase: Phase::Idle,
+            last_id: 0,
+            focus: None,
+            quit: false,
+            api,
+            shown: None,
+            revision: 0,
+            answers: api::Answers::default(),
+            worn_told: BTreeMap::new(),
+            door,
+            listening,
+            code_reply: None,
+            shots: local::Shots::default(),
+            quit_asked: false,
+            quit_signaled: false,
+            waiting_desk: Vec::new(),
+            desk_gave_up: false,
+            desk_unusable: None,
+            retiring: Vec::new(),
+            wifi: None,
+            kept_scene: None,
+            scene_epoch: local::SceneEpoch::default(),
+            input_asks: allow_input::Asks::default(),
+        }
+    }
+
     /// Waits for events and deadlines until asked to quit (or, with sockets from
     /// outside, until nothing needs it), then ends every session with a goodbye and
     /// puts everything back. Whether the program is to end at once with an error (the
@@ -1160,42 +1215,17 @@ fn full_with(
         door.open_pairing(now, door::pairing_time());
         info!("pairing a new headset: from the notice");
     }
-    let mut brain = Brain {
-        linger: Duration::from_secs(args.linger),
-        set_primary: !args.keep_primary,
+    let mut brain = Brain::new(
+        Duration::from_secs(args.linger),
+        !args.keep_primary,
         store,
         control,
         security,
         events,
-        displays: None,
-        sessions: BTreeMap::new(),
-        roles: brain::Roles::NONE,
-        arrivals: brain::Arrivals::default(),
-        closing: Vec::new(),
-        phase: Phase::Idle,
-        last_id: 0,
-        focus: None,
-        quit: false,
-        api: outlet,
-        shown: None,
-        revision: 0,
-        answers: api::Answers::default(),
-        worn_told: BTreeMap::new(),
+        outlet,
         door,
         listening,
-        code_reply: None,
-        shots: local::Shots::default(),
-        quit_asked: false,
-        quit_signaled: false,
-        waiting_desk: Vec::new(),
-        desk_gave_up: false,
-        desk_unusable: None,
-        retiring: Vec::new(),
-        wifi: None,
-        kept_scene: None,
-        scene_epoch: local::SceneEpoch::default(),
-        input_asks: allow_input::Asks::default(),
-    };
+    );
 
     // The local API has a state to give from the moment it is on the bus.
     brain.publish_api();

@@ -70,11 +70,17 @@ impl Brain {
             return;
         }
         self.input_asks.ask(key);
-        let name = self.headset_label(&key);
         info!(
             "headset {} would use the mouse and keyboard: asking the person at the PC",
             prostir_proto::secure::fingerprint(&key)
         );
+        self.show_input_notice(key);
+    }
+
+    /// The notification with "Allow" and "Not now" for headset `key`, and a thread that
+    /// hears the answer and sends it as `Event::InputAnswer`.
+    fn show_input_notice(&self, key: [u8; 32]) {
+        let name = self.headset_label(&key);
         let named = [("name", name.as_str().into())];
         let body = i18n::f("pc-input-ask", &named);
         let plain = i18n::f("pc-input-ask-plain", &named);
