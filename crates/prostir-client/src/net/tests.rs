@@ -1423,7 +1423,12 @@ fn the_last_address_of_earlier_builds_is_kept() {
     let (pc, mut net, rx, _) = start(&dir, false, false);
     let pc_hex = secure::to_hex(&pc.key());
     wait_file(&headset, "last_hosts", &format!("{pc_hex} 127.0.0.1:1"));
-    assert!(!headset.join("last_host").exists());
+    // The old file goes right after the new one is written: wait for that too.
+    let until = Instant::now() + Duration::from_secs(10);
+    while headset.join("last_host").exists() {
+        assert!(Instant::now() < until, "last_host is still there");
+        std::thread::sleep(Duration::from_millis(20));
+    }
     // Its session at its real address replaces it.
     dial(&net, 1, pc.addr());
     wait(&rx, |e| {
