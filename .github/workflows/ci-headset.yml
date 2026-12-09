@@ -15,6 +15,7 @@ on:
       - ".cargo/**"
       - "Cargo.toml"
       - "Cargo.lock"
+      - "fuzz/**"
       - ".github/workflows/ci-headset.yml"
   pull_request:
     paths:
@@ -26,6 +27,7 @@ on:
       - ".cargo/**"
       - "Cargo.toml"
       - "Cargo.lock"
+      - "fuzz/**"
       - ".github/workflows/ci-headset.yml"
   workflow_dispatch:
 
@@ -53,6 +55,11 @@ jobs:
       - run: cargo fmt -p prostir-client --check
       - run: cargo clippy -p prostir-client --all-targets --locked -- -D warnings
       - run: cargo clippy -p prostir-client --all-targets --features preview --locked -- -D warnings
+      # The fuzz targets read the protocol's types (fuzz/, a workspace of its own that no
+      # other build reaches): type-checked here on the pinned stable Rust, so a change of
+      # those types that breaks them fails at once. Running them needs nightly and
+      # cargo-fuzz, by hand (see fuzz/Cargo.toml).
+      - run: cargo check --manifest-path fuzz/Cargo.toml --bins --locked
       - run: cargo test -p prostir-client --locked
       - run: cargo test -p prostir-client --locked --features preview
       - run: cargo test -p prostir-lang --locked --test files
