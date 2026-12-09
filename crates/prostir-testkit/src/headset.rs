@@ -10,7 +10,7 @@ use anyhow::{Context, Result, anyhow, bail};
 use prostir_proto::discovery::FindSecret;
 use prostir_proto::handshake::{self, Answer};
 use prostir_proto::link::tcp::{NoiseTcp, Plain, SocketOptions};
-use prostir_proto::link::{Class, Closer, Link, PeerInfo, RecordReceiver, RecordSender, shuffle};
+use prostir_proto::link::{Class, Closer, Link, PeerInfo, RecordReceiver, RecordSender};
 use prostir_proto::packet::{self, Assembler, FRAGMENT, lane};
 use prostir_proto::request::{Asked, Command, Outcome, Request};
 use prostir_proto::secure::{Identity, Pairing, TrustStore, confirmation, tags_match};
@@ -1111,9 +1111,7 @@ impl FakeHeadset {
         };
         // Packets from here on: lanes to shuffle.
         if let Some(seed) = shuffled {
-            sender = shuffle::sender(sender, seed);
-            receiver = shuffle::receiver(receiver, seed.rotate_left(32));
-            receiver.set_idle_limit(Some(REPLY));
+            (sender, receiver) = crate::shuffled(sender, receiver, seed, REPLY)?;
         }
         let mut packets = HostMsg::assembler();
         let mut ends = Ends {

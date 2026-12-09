@@ -15,6 +15,10 @@ description = "Wire protocol between the Prostir host (KDE Plasma 6 or Hyprland)
 # short session crosses the limit many times. Never in releases: such a build says so in
 # its app version (`+p7r64`), and other development builds turn it away at `Hello`.
 rekey-often = []
+# For tests only (the testkit's `shuffle` feature, which the tests of the apps turn
+# on): `link::shuffle`, which delivers the lanes of a link in an order of their own.
+# Not in the apps' builds.
+test-support = []
 
 [dependencies]
 getrandom = "0.3"

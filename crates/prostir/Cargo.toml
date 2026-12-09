@@ -103,7 +103,8 @@ wayland-protocols-misc = { version = "0.3", features = ["client"], optional = tr
 reis = { version = "0.7", optional = true }
 
 [dev-dependencies]
-prostir-testkit.workspace = true
+# The fake headset, with the lanes of its connection shuffled when a test asks.
+prostir-testkit = { workspace = true, features = ["shuffle"] }
 # The headset app's network code, run against the PC app in the end-to-end tests.
 headset = { package = "prostir-client", path = "../prostir-client" }
 # The width of a text counted in the letters a person sees (the texts' tests).

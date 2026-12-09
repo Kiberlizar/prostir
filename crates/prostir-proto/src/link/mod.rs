@@ -9,8 +9,8 @@
 //!   Noise `XX` handshake and ML-KEM-768 ([`kem`]) together. One stream: every record
 //!   in the order sent, lane and class ignored.
 //! * [`memory`]: a pair of linked ends in one process, for tests.
-//! * [`shuffle`]: for tests, records of different lanes in an order of their own,
-//!   as a transport with a stream per lane may deliver them.
+//! * `shuffle` (feature `test-support`): for tests, records of different lanes in an
+//!   order of their own, as a transport with a stream per lane may deliver them.
 //!
 //! Everything blocks (no async runtime): each half lives on a thread of its own.
 //! Accepting connections stays outside: a transport is built from a connection that
@@ -18,6 +18,7 @@
 
 pub mod kem;
 pub mod memory;
+#[cfg(any(test, feature = "test-support"))]
 pub mod shuffle;
 pub mod tcp;
 

@@ -22,7 +22,7 @@ use anyhow::{Context, Result, anyhow, bail};
 use prostir_proto::discovery::{Answer, FindSecret, MAX_ANSWER, MAX_QUERY, QueryRef, flags};
 use prostir_proto::handshake::{self, First};
 use prostir_proto::link::tcp::{Accepted, NoiseTcp, Plain};
-use prostir_proto::link::{Class, Closer, Link, RecordReceiver, RecordSender, shuffle};
+use prostir_proto::link::{Class, Closer, Link, RecordReceiver, RecordSender};
 use prostir_proto::packet::{self, CURSOR_KIND, FRAGMENT, lane};
 use prostir_proto::request::Outcome;
 use prostir_proto::secure::{Identity, TrustStore};
@@ -643,9 +643,7 @@ fn session(
     )?;
     // Packets from here on: lanes to shuffle.
     if let Some(seed) = config.shuffle {
-        sender = shuffle::sender(sender, seed);
-        receiver = shuffle::receiver(receiver, seed.rotate_left(32));
-        receiver.set_idle_limit(Some(Duration::from_secs(10)));
+        (sender, receiver) = crate::shuffled(sender, receiver, seed, Duration::from_secs(10))?;
     }
     let mut packets = ClientMsg::assembler();
     let parts = match ClientMsg::recv(&mut *receiver, &mut packets)? {
