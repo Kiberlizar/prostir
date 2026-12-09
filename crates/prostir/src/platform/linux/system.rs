@@ -1,8 +1,9 @@
 //! Linux system bits that do not depend on the desktop: files, the single instance,
 //! memory; programs run with a time limit (shared, in `platform/process.rs`).
 
+use std::ffi::OsStr;
 use std::net::Ipv4Addr;
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
 
 use anyhow::{Context, Result};
 
@@ -34,6 +35,51 @@ pub fn runtime_dir() -> PathBuf {
     use std::os::unix::fs::PermissionsExt;
     let _ = std::fs::set_permissions(&dir, std::fs::Permissions::from_mode(0o700));
     dir
+}
+
+/// The XDG data directories (the XDG base directory spec): the user's own, then the
+/// system's, the most important first. Relative paths in the variables are not taken,
+/// as the spec says.
+pub struct DataDirs {
+    /// `$XDG_DATA_HOME`, else `~/.local/share`.
+    pub own: Option<PathBuf>,
+    /// Each entry of `$XDG_DATA_DIRS`, else `/usr/local/share` and `/usr/share`. A
+    /// package outside them (Nix) is found only through this variable.
+    pub system: Vec<PathBuf>,
+}
+
+impl DataDirs {
+    /// As this process's environment gives them.
+    pub fn here() -> Self {
+        Self::of(
+            std::env::var_os("HOME").as_deref(),
+            std::env::var_os("XDG_DATA_HOME").as_deref(),
+            std::env::var_os("XDG_DATA_DIRS").as_deref(),
+        )
+    }
+
+    /// As `HOME`, `XDG_DATA_HOME` and `XDG_DATA_DIRS` give them.
+    pub fn of(home: Option<&OsStr>, data_home: Option<&OsStr>, data_dirs: Option<&OsStr>) -> Self {
+        let own = data_home
+            .map(PathBuf::from)
+            .filter(|d| d.is_absolute())
+            .or_else(|| home.map(|h| PathBuf::from(h).join(".local/share")));
+        let system = match data_dirs.filter(|d| !d.is_empty()) {
+            Some(dirs) => std::env::split_paths(dirs)
+                .filter(|d| d.is_absolute())
+                .collect(),
+            None => vec![
+                PathBuf::from("/usr/local/share"),
+                PathBuf::from("/usr/share"),
+            ],
+        };
+        Self { own, system }
+    }
+
+    /// All of them, the user's own first.
+    pub fn all(&self) -> impl Iterator<Item = &Path> {
+        self.own.iter().chain(&self.system).map(PathBuf::as_path)
+    }
 }
 
 /// Where per-user settings go: `$XDG_CONFIG_HOME`, else `~/.config`.

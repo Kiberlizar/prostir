@@ -357,6 +357,10 @@
 - The PC, its window and the headset take their texts from one file per language, and
   a language can be added with a file of your own (see the README); it then shows in the
   language choice.
+- The tray shows Prostir's own icon also when the icon is installed outside `/usr/share`
+  and `~/.local/share` (the Nix package), or not at all: Prostir looks for it in every
+  XDG data directory and sends the picture itself with the tray item, where it used to
+  show a stock monitor icon.
 - The PC's tray, its notices and what it tells the headset follow the language chosen in
   the settings window at once, with no restart, and a language added with a file works
   there too. `prostir ctl`, its help and `prostir --help` speak the language of the

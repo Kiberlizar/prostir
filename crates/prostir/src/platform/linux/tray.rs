@@ -3,6 +3,7 @@
 
 use crate::i18n::t;
 use std::path::PathBuf;
+use std::sync::LazyLock;
 
 use ksni::blocking::TrayMethods;
 use ksni::menu::{CheckmarkItem, RadioGroup, RadioItem, StandardItem, SubMenu};
@@ -11,6 +12,7 @@ use log::warn;
 
 use crate::events::EventSink;
 use crate::platform::linux::autostart;
+use crate::platform::linux::system::DataDirs;
 use crate::platform::{TrayCommand as Command, TrayStatus as Status};
 use prostir_proto::request::{Asked, Command as HeadsetCommand};
 
@@ -52,6 +54,9 @@ pub struct Tray {
     counting: bool,
     /// The headset's battery: percent, charging.
     battery: Option<(u8, bool)>,
+    /// The `icons` directory the app's icon was found under when the tray started
+    /// (see [`icons_dir`]).
+    icons: Option<PathBuf>,
     commands: EventSink,
 }
 
@@ -69,6 +74,7 @@ pub fn spawn(commands: EventSink) -> Option<Handle> {
         sharp: false,
         counting: false,
         battery: None,
+        icons: icons_dir(&DataDirs::here()),
         commands,
     };
     tray.spawn()
@@ -128,21 +134,39 @@ fn pairing_code_line(code: &str) -> String {
     crate::i18n::f("pc-tray-pairing-code", &[("code", code.into())])
 }
 
-/// The app icon when installed (see `scripts/install.sh`), otherwise a stock one.
-fn icon() -> String {
-    let installed = std::env::var_os("HOME").is_some_and(|h| {
-        PathBuf::from(h)
-            .join(".local/share/icons/hicolor/scalable/apps/prostir.svg")
-            .exists()
-    }) || PathBuf::from("/usr/share/icons/hicolor/scalable/apps/prostir.svg")
-        .exists();
-    if installed {
-        "prostir"
-    } else {
-        "video-display"
-    }
-    .into()
+/// The `icons` directory under which the app's icon is installed (see
+/// `scripts/install.sh`), the first of the XDG data directories `dirs` that has it
+/// (the Nix package puts it under its own `share`, which only `XDG_DATA_DIRS` names).
+fn icons_dir(dirs: &DataDirs) -> Option<PathBuf> {
+    dirs.all()
+        .map(|d| d.join("icons"))
+        .find(|icons| icons.join("hicolor/scalable/apps/prostir.svg").exists())
 }
+
+/// The app's icon itself, for a panel that cannot find it by its name (not installed,
+/// or installed after the session started, which reads the icon themes once): the
+/// pictures `packaging/prostir.svg` gives at 32 and 64 pixels, as ARGB in network
+/// byte order (straight alpha). Made again, for N of 32 and 64, with
+/// `rsvg-convert -w N -h N packaging/prostir.svg | magick png:- -depth 8 rgba:- |
+/// python3 -c 'import sys; d = sys.stdin.buffer.read(); sys.stdout.buffer.write(bytes(b
+/// for i in range(0, len(d), 4) for b in (d[i + 3], *d[i:i + 3])))' >
+/// crates/prostir/assets/prostir-N.argb`.
+///
+/// Made once: ksni asks for them on every update of the tray, to see whether they
+/// changed. Its trait gives them by value, so each update still copies them (20 KiB).
+static ICON_PIXMAP: LazyLock<Vec<ksni::Icon>> = LazyLock::new(|| {
+    [
+        (32, &include_bytes!("../../../assets/prostir-32.argb")[..]),
+        (64, &include_bytes!("../../../assets/prostir-64.argb")[..]),
+    ]
+    .into_iter()
+    .map(|(side, data)| ksni::Icon {
+        width: side,
+        height: side,
+        data: data.to_vec(),
+    })
+    .collect()
+});
 
 impl Tray {
     fn status_line(&self) -> String {
@@ -175,8 +199,30 @@ impl ksni::Tray for Tray {
         "Prostir".into()
     }
 
+    /// The app icon's name when it is installed; otherwise none, and the panel shows
+    /// the picture sent with it ([`ICON_PIXMAP`]).
     fn icon_name(&self) -> String {
-        icon()
+        if self.icons.is_some() {
+            "prostir".into()
+        } else {
+            String::new()
+        }
+    }
+
+    /// Where the icon was found, so a panel whose own search does not reach there
+    /// (it read the icon themes before the icon was installed, or it runs with
+    /// another `XDG_DATA_DIRS`, as Prostir started by the user's systemd may) still
+    /// finds it by its name.
+    fn icon_theme_path(&self) -> String {
+        self.icons
+            .as_deref()
+            .and_then(|d| d.to_str())
+            .unwrap_or_default()
+            .to_owned()
+    }
+
+    fn icon_pixmap(&self) -> Vec<ksni::Icon> {
+        ICON_PIXMAP.clone()
     }
 
     /// A click on the icon (a double click where the panel says so): the settings
@@ -474,6 +520,55 @@ impl ksni::Tray for Tray {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// The icon is found under `XDG_DATA_HOME` and under every entry of
+    /// `XDG_DATA_DIRS` (the Nix package puts it under its own `share`), and not where
+    /// it is not.
+    #[test]
+    fn the_icon_is_found_in_every_xdg_data_directory() {
+        let root = std::env::temp_dir().join(format!("prostir-tray-icon-{}", std::process::id()));
+        let (first, second, home) = (root.join("first"), root.join("second"), root.join("home"));
+        for d in [&first, &second, &home] {
+            std::fs::create_dir_all(d).unwrap();
+        }
+        let apps = second.join("icons/hicolor/scalable/apps");
+        std::fs::create_dir_all(&apps).unwrap();
+        std::fs::write(apps.join("prostir.svg"), "<svg/>").unwrap();
+        let dirs = std::env::join_paths([&first, &second]).unwrap();
+        let empty = std::env::join_paths([&first]).unwrap();
+
+        let found = icons_dir(&DataDirs::of(Some(home.as_os_str()), None, Some(&dirs)));
+        let own = icons_dir(&DataDirs::of(
+            Some(home.as_os_str()),
+            Some(second.as_os_str()),
+            Some(&empty),
+        ));
+        let nowhere = icons_dir(&DataDirs::of(
+            Some(home.as_os_str()),
+            Some(first.as_os_str()),
+            Some(&empty),
+        ));
+        std::fs::remove_dir_all(&root).unwrap();
+        let icons = Some(second.join("icons"));
+        assert_eq!(found, icons, "in the second of XDG_DATA_DIRS");
+        assert_eq!(own, icons, "in XDG_DATA_HOME");
+        assert_eq!(nowhere, None);
+    }
+
+    /// The pictures sent with the icon are whole: a side's square of four bytes a pixel,
+    /// and not all of them clear.
+    #[test]
+    fn the_icon_s_pictures_are_whole() {
+        assert_eq!(ICON_PIXMAP.len(), 2);
+        for i in ICON_PIXMAP.iter() {
+            assert_eq!(i.width, i.height);
+            assert_eq!(i.data.len(), (i.width * i.height * 4) as usize);
+            assert_eq!(i.data[..4], [0, 0, 0, 0], "{}: a clear corner", i.width);
+            // The icon's dark ground, opaque: alpha first.
+            let ground = [0xff, 0x16, 0x1a, 0x22];
+            assert!(i.data.chunks(4).any(|p| p == ground), "{}: ARGB", i.width);
+        }
+    }
 
     /// A quality none of the items has (set from the local API or the headset's
     /// menu) is checked as an item of its own, never as another quality.
