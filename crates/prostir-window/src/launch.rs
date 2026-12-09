@@ -134,6 +134,10 @@ pub fn start_prostir() -> io::Result<Started> {
 }
 
 #[cfg(all(test, unix))]
+#[expect(
+    clippy::unwrap_used,
+    reason = "clippy lets tests unwrap only where they are marked `cfg(test)`, not `cfg(all(test, unix))`"
+)]
 mod tests {
     use super::*;
 

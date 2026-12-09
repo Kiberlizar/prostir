@@ -22,6 +22,10 @@
 
 // egui draws it and other crates talk to the system: no unsafe code of its own.
 #![forbid(unsafe_code)]
+// No `unwrap` or `expect` outside tests (a panic is `unreachable!` or `assert!` with a
+// message, a poisoned lock is recovered by `sync::lock`), and a clone of an `Arc` or
+// `Rc` is written `Arc::clone(&x)`. Tests are exempt through `clippy.toml`.
+#![warn(clippy::unwrap_used, clippy::expect_used, clippy::clone_on_ref_ptr)]
 
 pub mod api;
 pub mod app;
@@ -38,6 +42,7 @@ pub mod pages;
 pub mod portal;
 mod run;
 pub mod snap;
+mod sync;
 pub mod theme;
 pub mod widgets;
 

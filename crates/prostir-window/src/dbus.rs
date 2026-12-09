@@ -2,6 +2,7 @@
 //! `io.github.prostir_app.Prostir1`, the `StateChanged` signal, and the name
 //! coming and going on the bus.
 
+use std::sync::Arc;
 use std::time::Duration;
 
 use zbus::blocking::{Connection, MessageIterator, Proxy};
@@ -10,6 +11,7 @@ use zbus::proxy::CacheProperties;
 use zbus::{MatchRule, Message};
 
 use crate::api::*;
+use crate::sync::lock;
 
 /// A command for the headset waits up to 30 s for the headset; the service answers
 /// within this.
@@ -153,10 +155,10 @@ impl Client for DbusClient {
     }
 
     fn watch(&self, sink: Sink) -> Result<(), ClientError> {
-        let sink = std::sync::Arc::new(sink);
+        let sink = Arc::new(sink);
         // Who owns the name now: a StateChanged from anyone else on the bus is not
         // the service's, whatever its path and interface say.
-        let owner = std::sync::Arc::new(std::sync::Mutex::new(name_owner(&self.conn)));
+        let owner = Arc::new(std::sync::Mutex::new(name_owner(&self.conn)));
         // Signals from whoever owns the name; matched by path and interface, so the
         // subscription works before the service has appeared.
         let changed = MatchRule::builder()
@@ -166,12 +168,12 @@ impl Client for DbusClient {
             .and_then(|b| b.path(OBJECT_PATH))
             .map_err(broken)?
             .build();
-        let s = sink.clone();
-        let o = owner.clone();
+        let s = Arc::clone(&sink);
+        let o = Arc::clone(&owner);
         iterate(&self.conn, changed, "api-signals", move |msg| {
             let header = msg.header();
             let from = header.sender().map(|s| s.as_str().to_owned());
-            if from.is_none() || from != *o.lock().unwrap() {
+            if from.is_none() || from != *lock(&o) {
                 log::debug!("StateChanged from {from:?}, not the service: ignored");
                 return;
             }
@@ -192,7 +194,7 @@ impl Client for DbusClient {
             let Ok((_, _, new)) = msg.body().deserialize::<(String, String, String)>() else {
                 return;
             };
-            *owner.lock().unwrap() = (!new.is_empty()).then(|| new.clone());
+            *lock(&owner) = (!new.is_empty()).then(|| new.clone());
             sink(if new.is_empty() {
                 Change::Vanished
             } else {

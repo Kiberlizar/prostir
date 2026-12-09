@@ -8,11 +8,13 @@
 //! picture is taken of exactly the state that was asked for.
 
 use std::collections::VecDeque;
+use std::io;
 use std::sync::mpsc::{self, Receiver, RecvTimeoutError, Sender};
 use std::sync::{Arc, Mutex};
 use std::time::Duration;
 
 use crate::api::{Answer, Change, Client, ClientError, Request, Sink, Snapshot};
+use crate::sync::lock;
 
 /// What the window learns.
 #[derive(Clone, Debug, PartialEq)]
@@ -136,24 +138,58 @@ pub struct Link {
 
 impl Link {
     /// The client on threads of its own; `wake` is called after every update (the
-    /// window's repaint).
+    /// window's repaint). Where the system gives no threads, the client runs on the
+    /// window's thread instead ([`Link::inline`]), slower but working.
     pub fn spawn(client: Box<dyn Client>, wake: impl Fn() + Send + Sync + 'static) -> Self {
         let client: Arc<dyn Client> = Arc::from(client);
+        match Self::threads(Arc::clone(&client), wake) {
+            Ok(link) => link,
+            Err(why) => {
+                log::error!("no threads for the local API, it runs in the window's own: {why}");
+                Self::inline_of(client)
+            }
+        }
+    }
+
+    /// The two threads: one follows the service's state, one makes the calls. The calls'
+    /// thread starts first, so that where the state's cannot be made, dropping `calls`
+    /// ends it and nothing is left running.
+    fn threads(
+        client: Arc<dyn Client>,
+        wake: impl Fn() + Send + Sync + 'static,
+    ) -> io::Result<Self> {
         let wake = Arc::new(wake);
         let (jobs, job_rx) = mpsc::channel::<Job>();
         let (calls, call_rx) = mpsc::channel::<Request>();
         let (update_tx, updates) = mpsc::channel();
 
         let send = {
-            let (tx, wake) = (update_tx.clone(), wake.clone());
+            let (tx, wake) = (update_tx.clone(), Arc::clone(&wake));
             move |out: Vec<Update>| {
                 let ok = out.into_iter().all(|u| tx.send(u).is_ok());
                 wake();
                 ok
             }
         };
+        let refresh = jobs.clone();
+        let for_calls = Arc::clone(&client);
+        std::thread::Builder::new()
+            .name("api-calls".into())
+            .spawn(move || {
+                while let Ok(request) = call_rx.recv() {
+                    let (update, gone) = call(&*for_calls, request);
+                    if update_tx.send(update).is_err() {
+                        return;
+                    }
+                    wake();
+                    if gone {
+                        let _ = refresh.send(Job::Refresh);
+                    }
+                }
+            })?;
+
         let changes = jobs.clone();
-        let mut follower = Follower::new(client.clone());
+        let mut follower = Follower::new(client);
         std::thread::Builder::new()
             .name("api-state".into())
             .spawn(move || {
@@ -177,39 +213,25 @@ impl Link {
                         return;
                     }
                 }
-            })
-            .expect("a thread for the API's state");
-
-        let refresh = jobs.clone();
-        std::thread::Builder::new()
-            .name("api-calls".into())
-            .spawn(move || {
-                while let Ok(request) = call_rx.recv() {
-                    let (update, gone) = call(&*client, request);
-                    if update_tx.send(update).is_err() {
-                        return;
-                    }
-                    wake();
-                    if gone {
-                        let _ = refresh.send(Job::Refresh);
-                    }
-                }
-            })
-            .expect("a thread for the API's calls");
-        Self {
+            })?;
+        Ok(Self {
             mode: Mode::Thread {
                 jobs,
                 calls,
                 updates,
             },
-        }
+        })
     }
 
     /// The client on the caller's thread: everything runs inside [`Link::poll`].
     pub fn inline(client: Box<dyn Client>) -> Self {
+        Self::inline_of(Arc::from(client))
+    }
+
+    fn inline_of(client: Arc<dyn Client>) -> Self {
         Self {
             mode: Mode::Inline {
-                follower: Follower::new(Arc::from(client)),
+                follower: Follower::new(client),
                 jobs: Arc::new(Mutex::new(VecDeque::new())),
                 calls: VecDeque::new(),
                 started: false,
@@ -232,7 +254,7 @@ impl Link {
             Mode::Thread { jobs, .. } => {
                 let _ = jobs.send(Job::Refresh);
             }
-            Mode::Inline { jobs, .. } => jobs.lock().unwrap().push_back(Job::Refresh),
+            Mode::Inline { jobs, .. } => lock(jobs).push_back(Job::Refresh),
         }
     }
 
@@ -249,20 +271,20 @@ impl Link {
                 let mut out = Vec::new();
                 if !*started {
                     *started = true;
-                    let queue = jobs.clone();
+                    let queue = Arc::clone(jobs);
                     out.extend(follower.start(Box::new(move |c| {
-                        queue.lock().unwrap().push_back(Job::Changed(c));
+                        lock(&queue).push_back(Job::Changed(c));
                     })));
                 }
                 while let Some(request) = calls.pop_front() {
                     let (update, gone) = call(&*follower.client, request);
                     out.push(update);
                     if gone {
-                        jobs.lock().unwrap().push_back(Job::Refresh);
+                        lock(jobs).push_back(Job::Refresh);
                     }
                 }
                 loop {
-                    let next = jobs.lock().unwrap().pop_front();
+                    let next = lock(jobs).pop_front();
                     let Some(job) = next else { break };
                     out.extend(follower.handle(job));
                 }
@@ -351,7 +373,7 @@ mod tests {
     #[test]
     fn the_threads_wake_the_window() {
         let woken = Arc::new(std::sync::atomic::AtomicUsize::new(0));
-        let w = woken.clone();
+        let w = Arc::clone(&woken);
         let mut link = Link::spawn(Box::new(Mock::connected()), move || {
             w.fetch_add(1, std::sync::atomic::Ordering::SeqCst);
         });
@@ -382,12 +404,12 @@ mod tests {
         }
 
         fn call(&self, _: &Request) -> Result<Answer, ClientError> {
-            let _ = self.release.lock().unwrap().recv();
+            let _ = lock(&self.release).recv();
             Ok(Answer::default())
         }
 
         fn watch(&self, sink: Sink) -> Result<(), ClientError> {
-            *self.sink.lock().unwrap() = Some(sink);
+            *lock(&self.sink) = Some(sink);
             Ok(())
         }
     }
@@ -411,7 +433,7 @@ mod tests {
                 self.0.watch(sink)
             }
         }
-        let mut link = Link::spawn(Box::new(Shared(slow.clone())), || {});
+        let mut link = Link::spawn(Box::new(Shared(Arc::clone(&slow))), || {});
         collect(&mut link, |g| !g.is_empty());
         link.send(Request::StopPairing);
         std::thread::sleep(Duration::from_millis(50));
@@ -420,7 +442,7 @@ mod tests {
             revision: 7,
             ..Default::default()
         };
-        (slow.sink.lock().unwrap().as_ref().unwrap())(Change::State(changed));
+        (lock(&slow.sink).as_ref().unwrap())(Change::State(changed));
         let got = collect(&mut link, |g| !g.is_empty());
         assert!(
             matches!(&got[..], [Update::State(s)] if s.revision == 7),

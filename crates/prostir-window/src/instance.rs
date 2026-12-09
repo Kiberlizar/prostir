@@ -18,6 +18,8 @@ use zbus::blocking::Connection;
 #[cfg(unix)]
 use zbus::fdo::{RequestNameFlags, RequestNameReply};
 
+use crate::sync::lock;
+
 pub const NAME: &str = "io.github.prostir_app.Prostir.Settings";
 /// The window on the made-up service (`--mock`): its own name, so it neither takes
 /// the real window's place nor brings the real one forward.
@@ -41,7 +43,7 @@ pub struct Presented {
 impl Presented {
     /// The window's context, to wake it when asked.
     pub fn attach(&self, ctx: &egui::Context) {
-        *self.ctx.lock().unwrap() = Some(ctx.clone());
+        *lock(&self.ctx) = Some(ctx.clone());
     }
 
     /// Whether the window was asked to come forward since the last look.
@@ -51,7 +53,7 @@ impl Presented {
 
     /// The activation token that came with the last request, if any.
     pub fn token(&self) -> Option<String> {
-        self.token.lock().unwrap().take()
+        lock(&self.token).take()
     }
 
     /// Whether Prostir asked the window to close.
@@ -62,27 +64,27 @@ impl Presented {
     /// What says once that the window was asked to close; a newer one replaces it.
     pub fn when_closed(&self) -> Receiver<()> {
         let (tx, rx) = channel();
-        *self.closed.lock().unwrap() = Some(tx);
+        *lock(&self.closed) = Some(tx);
         rx
     }
 
     /// Asks the window to close: Prostir quits (`Close` on the bus).
     pub fn close(&self) {
         self.closing.store(true, Ordering::Relaxed);
-        let tx = self.closed.lock().unwrap().take();
+        let tx = lock(&self.closed).take();
         if let Some(tx) = tx {
             let _ = tx.send(());
         }
-        if let Some(ctx) = &*self.ctx.lock().unwrap() {
+        if let Some(ctx) = &*lock(&self.ctx) {
             ctx.request_repaint();
         }
     }
 
     #[cfg_attr(not(unix), allow(dead_code, reason = "asked over the session bus"))]
     fn ask(&self, token: &str) {
-        *self.token.lock().unwrap() = (!token.is_empty()).then(|| token.to_owned());
+        *lock(&self.token) = (!token.is_empty()).then(|| token.to_owned());
         self.asked.store(true, Ordering::Relaxed);
-        if let Some(ctx) = &*self.ctx.lock().unwrap() {
+        if let Some(ctx) = &*lock(&self.ctx) {
             ctx.request_repaint();
         }
     }
