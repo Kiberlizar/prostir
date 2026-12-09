@@ -49,11 +49,18 @@ impl Default for ClassicHeadset {
 
 impl ClassicHeadset {
     pub fn new() -> Self {
-        let pair = snow::Builder::new(NOISE.parse().expect("the suite"))
-            .generate_keypair()
-            .expect("a key pair");
+        let Ok(suite) = NOISE.parse() else {
+            unreachable!("{NOISE} is a suite snow knows");
+        };
+        let pair = match snow::Builder::new(suite).generate_keypair() {
+            Ok(pair) => pair,
+            Err(why) => panic!("no key pair for the fake headset: {why}"),
+        };
+        let Ok(public) = pair.public.try_into() else {
+            unreachable!("a public key of {NOISE} is 32 bytes");
+        };
         Self {
-            public: pair.public.try_into().expect("32 bytes"),
+            public,
             private: pair.private,
         }
     }
@@ -89,7 +96,7 @@ impl ClassicHeadset {
         Ok(Link {
             sender: Box::new(Half {
                 stream: stream.try_clone()?,
-                keys: keys.clone(),
+                keys: Arc::clone(&keys),
                 plain: Vec::new(),
             }),
             receiver: Box::new(Half {
