@@ -207,8 +207,9 @@
   it. What you placed or resized yourself stays as it is. On other headsets the size
   is as before.
 - Each monitor's picture is smoothed by the headset only while it is shown smaller than
-  the headset's pixels, and sharpened always; before, it was smoothed always, which
-  blurs a picture shown at full size.
+  the headset's pixels, and never sharpened by the headset (its sharpening drew halos
+  and a light disc where you look); before, it was smoothed always, which blurs a
+  picture shown at full size.
 - The magnet (stick together) no longer folds one monitor over another, hangs one in
   front of or behind another as you see them, or lays two monitors that stand almost in
   one plane over each other. A monitor dropped over the seam between two glued ones is
