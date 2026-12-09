@@ -36,34 +36,35 @@ impl Displays {
 
     /// Where each display the headsets are shown is on the desktop, for the sessions'
     /// input routes (see `input::route`): the same `Arc` as last time while nothing
-    /// changed, so a session compares it by its address.
+    /// changed, so a session compares it by its address. The control loop asks after
+    /// every event, so what is there is compared in place and a new map is made only
+    /// when it changed: a count of changes would have to be kept by every place that
+    /// changes a screen or the desktop, and one forgotten would leave a display gone
+    /// still taking input.
     pub fn input_places(&mut self) -> Arc<Places> {
-        let places = self.places_now();
-        if *self.input_places != places {
-            self.input_places = Arc::new(places);
+        let same = self
+            .places_now()
+            .eq(self.input_places.iter().map(|(id, p)| (*id, p.clone())));
+        if !same {
+            self.input_places = Arc::new(self.places_now().collect());
         }
         Arc::clone(&self.input_places)
     }
 
-    /// Where each display the headsets are shown is on the desktop now.
-    fn places_now(&self) -> Places {
-        let mut places = Places::new();
-        for (id, screen) in &self.screens {
+    /// Where each display the headsets are shown is on the desktop now. A place's
+    /// output is the key the desktop's places are kept under: shared, not copied.
+    fn places_now(&self) -> impl Iterator<Item = (ScreenId, Place)> + '_ {
+        self.screens.iter().filter_map(|(id, screen)| {
             // Only a display the headsets are shown.
             if !matches!(screen.state, ScreenState::Running) {
-                continue;
+                return None;
             }
-            let Some(rect) = self.desk_rect(*id) else {
-                continue;
-            };
+            let rect = self.desk_rect(*id)?;
             let name = match &screen.kind {
                 ScreenKind::Physical { key, .. } => Some(key.connector.as_str()),
                 _ => screen.output_key().map(OutputKey::as_str),
             };
-            // The key the desktop's places are kept under: shared, not copied.
-            let Some((output, _)) = name.and_then(|n| self.on_desk.get_key_value(n)) else {
-                continue;
-            };
+            let (output, _) = self.on_desk.get_key_value(name?)?;
             let desk = self.on_desk.values().fold(rect, |all, r| {
                 let (x, y) = (all.x.min(r.x), all.y.min(r.y));
                 let right = (all.x + all.w as i32).max(r.x + r.w as i32);
@@ -81,9 +82,8 @@ impl Displays {
                 desk,
                 open: Sides::open(rect, self.on_desk.values().copied()),
             };
-            places.insert(*id, place);
-        }
-        places
+            Some((*id, place))
+        })
     }
 
     /// Where a session's reader hands the headset's input (see `input::route`).

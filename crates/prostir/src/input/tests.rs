@@ -402,7 +402,7 @@ fn moves_in_a_row_go_as_the_last() {
         .into_iter()
         .map(|m| match m {
             Msg::Ev(Ev::To { from, at }) => format!("{from} {}", at.x),
-            Msg::Ev(_) => "click".into(),
+            Msg::Ev(_) | Msg::Placed(..) => "click".into(),
             Msg::Opener(_) => "opener".into(),
             Msg::Stop => "stop".into(),
         })
@@ -676,5 +676,5 @@ fn the_thread_ends_with_its_handle_though_readers_hold_senders() {
         ended.recv_timeout(Duration::from_secs(5)),
         Err(RecvTimeoutError::Disconnected)
     ));
-    reader.send(Ev::Release { from: 1 });
+    reader.send(Ev::Release { from: 1 }, None);
 }

@@ -45,7 +45,7 @@ use std::time::{Duration, Instant};
 
 use log::{error, info, warn};
 
-use crate::events::SessionId;
+use crate::events::{InFlight, SessionId};
 use crate::platform::{
     Injector, InputRefused, InputStopped, MouseButton, OpenInput, Spot, TouchPhase,
 };
@@ -63,6 +63,15 @@ const PUMP_EVERY: Duration = Duration::from_millis(100);
 const COAST_EVERY: Duration = Duration::from_millis(16);
 /// Moves waiting for the thread at most: more are dropped (the newest will do).
 const MOVES_WAITING: usize = 32;
+/// The other events of one session's reader that may wait for the thread at once
+/// (buttons, the wheel, touches): never dropped, so past it the reader waits, and
+/// with it the headset (see `events::Quota`).
+pub const INPUT_IN_FLIGHT: usize = 64;
+/// How long a reader waits for room for such an event at most: the thread took none
+/// of the session's events for this long, so it is stuck (a desktop that does not take
+/// what its devices send), and the event is dropped, so that the connection, its
+/// pings and the rest of what the headset sends do not wait with it.
+pub const INPUT_STUCK: Duration = Duration::from_secs(3);
 /// How long a handle dropped waits for the thread to let go of everything.
 const LET_GO_WITHIN: Duration = Duration::from_millis(500);
 
@@ -147,6 +156,9 @@ pub enum Ev {
 enum Msg {
     Opener(Option<Arc<dyn OpenInput>>),
     Ev(Ev),
+    /// An event holding one of its session's places in the queue, given back as the
+    /// thread acts on it.
+    Placed(Ev, InFlight),
     /// The handle is dropped: the thread lets go of everything and ends, though the
     /// readers of sessions still closing hold senders of their own.
     Stop,
@@ -189,15 +201,20 @@ pub struct InputSender {
 }
 
 impl InputSender {
-    /// Hands `ev` over, never waiting; a move while many wait is dropped.
-    pub fn send(&self, ev: Ev) {
+    /// Hands `ev` over, never waiting; a move while many wait is dropped. An event of
+    /// a reader holds its `place` (see [`INPUT_IN_FLIGHT`]) until the thread acts on it.
+    pub fn send(&self, ev: Ev, place: Option<InFlight>) {
         if matches!(ev, Ev::To { .. }) {
             if self.shared.moves.load(Ordering::Relaxed) >= MOVES_WAITING {
                 return;
             }
             self.shared.moves.fetch_add(1, Ordering::Relaxed);
         }
-        let _ = self.tx.send(Msg::Ev(ev));
+        let msg = match place {
+            Some(place) => Msg::Placed(ev, place),
+            None => Msg::Ev(ev),
+        };
+        let _ = self.tx.send(msg);
     }
 
     /// A sender with no thread behind it, and what was sent through it, for tests.
@@ -226,7 +243,7 @@ impl Watched {
     /// The next event sent, waiting for it up to `wait`.
     pub fn within(&self, wait: Duration) -> Option<Ev> {
         let ev = match self.rx.recv_timeout(wait).ok()? {
-            Msg::Ev(ev) => ev,
+            Msg::Ev(ev) | Msg::Placed(ev, _) => ev,
             Msg::Opener(_) | Msg::Stop => return None,
         };
         if matches!(ev, Ev::To { .. }) {
@@ -288,7 +305,7 @@ impl Input {
 
     /// Hands `ev` over, never waiting; a move while many wait is dropped.
     pub fn send(&self, ev: Ev) {
-        self.to.send(ev);
+        self.to.send(ev, None);
     }
 
     /// A sender for a session's reader (see [`route`]).
@@ -422,6 +439,8 @@ impl Run {
             match m {
                 Msg::Opener(opener) => self.set_opener(opener),
                 Msg::Ev(ev) => self.event(ev, Instant::now()),
+                // Its place is free once the event was acted on.
+                Msg::Placed(ev, _place) => self.event(ev, Instant::now()),
                 Msg::Stop => {}
             }
         }

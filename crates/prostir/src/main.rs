@@ -431,20 +431,19 @@ impl Brain {
                     self.end_session(key, None, why, Ok(()));
                     return may_change;
                 }
-                let (Some(session), Some(displays)) =
-                    (self.sessions.get_mut(&key), self.displays.as_mut())
-                else {
+                may_change |= self.headset_said(key, came, msg);
+            }
+            Event::Latest(id) => {
+                let Some(key) = self.key_of(id) else {
                     return may_change;
                 };
-                let changed = session.handle(msg, came, displays, &mut self.store);
-                let wants_input = session.take_input_wish();
-                if changed {
-                    self.headsets_changed();
+                let latest = match self.sessions.get(&key) {
+                    Some(s) => s.take_latest(),
+                    None => return may_change,
+                };
+                for msg in latest.into_iter().flatten() {
+                    may_change |= self.headset_said(key, Instant::now(), msg);
                 }
-                // A request that needs the input right, from a headset without it,
-                // asks the person at the PC the first time.
-                let asked = wants_input && self.ask_input(key);
-                may_change |= changed || asked;
             }
             Event::InputWish(id) => {
                 let Some(key) = self.key_of(id) else {
@@ -545,6 +544,24 @@ impl Brain {
             }
         }
         may_change
+    }
+
+    /// Message `msg` of the headset `key`, which came at `came`, handled by its session:
+    /// whether what the pass publishes changed besides what the message's kind says.
+    fn headset_said(&mut self, key: [u8; 32], came: Instant, msg: ClientMsg) -> bool {
+        let (Some(session), Some(displays)) = (self.sessions.get_mut(&key), self.displays.as_mut())
+        else {
+            return false;
+        };
+        let changed = session.handle(msg, came, displays, &mut self.store);
+        let wants_input = session.take_input_wish();
+        if changed {
+            self.headsets_changed();
+        }
+        // A request that needs the input right, from a headset without it, asks the
+        // person at the PC the first time.
+        let asked = wants_input && self.ask_input(key);
+        changed || asked
     }
 
     /// The input from the headset was not allowed or does not open: said to the
@@ -1682,6 +1699,27 @@ mod tests {
         assert_eq!(asked[0].0, HEADSET);
     }
 
+    /// The newest battery its reader kept is the session's once the loop is told.
+    #[test]
+    fn the_newest_battery_kept_by_the_reader_reaches_the_session() {
+        use prostir_proto::state::Battery;
+
+        let mut the_loop = Loop::with_session("latest", 0);
+        let battery = |percent| ClientMsg::Battery {
+            part: Battery {
+                percent,
+                charging: false,
+            },
+        };
+        let session = &the_loop.brain.sessions[&HEADSET];
+        assert!(session.keep_latest(battery(80)));
+        assert!(!session.keep_latest(battery(70)), "told once");
+        the_loop.events.send(Event::Latest(1));
+        the_loop.settle();
+        let line = the_loop.brain.sessions[&HEADSET].tray_line();
+        assert_eq!(line.battery, Some((70, false)));
+    }
+
     /// The displays the input routes have follow the desktop after every event, before
     /// the next: a display no longer there takes no move from the reader's next one.
     #[test]
@@ -1694,11 +1732,17 @@ mod tests {
         // Display 1 as the session's route had it, though the desktop has none now.
         session.set_places(&one_display());
         let route = Arc::clone(session.route());
-        assert_eq!(route.carry(1, &pointer(), Instant::now()), Carried::Sent);
+        assert_eq!(
+            route.carry(1, &pointer(), Instant::now(), None),
+            Carried::Sent
+        );
         // An event that runs no pass: the routes follow all the same.
         the_loop.events.send(Event::InputWish(9));
         assert_eq!(the_loop.settle(), (0, 0));
-        assert_eq!(route.carry(1, &pointer(), Instant::now()), Carried::Dropped);
+        assert_eq!(
+            route.carry(1, &pointer(), Instant::now(), None),
+            Carried::Dropped
+        );
     }
 
     fn read(args: &[&str]) -> Result<Cli, clap::Error> {

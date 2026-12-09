@@ -10,7 +10,8 @@
 //! session's reader has a [`Quota`] of events waiting for the control loop: over it,
 //! the reader waits before it reads more, TCP holds the rest back, and the headset
 //! sees the congestion itself. The PC's memory for a session's waiting messages stays
-//! within [`IN_FLIGHT`] of them, however fast the headset sends.
+//! within [`IN_FLIGHT`] of them, however fast the headset sends (see there for what
+//! that leaves).
 
 use std::net::SocketAddr;
 use std::sync::mpsc::{self, Receiver, Sender};
@@ -42,6 +43,10 @@ pub enum Event {
     /// The headset of a session tried to use the mouse without the input right (said
     /// once for each snapshot of its input route, see `input::route`).
     InputWish(SessionId),
+    /// The headset of a session sent a message where only the newest counts (`Gaze`,
+    /// `Battery`): the newest of each waits in the session (`session::Latest`), taking
+    /// no place in the queue, and this is sent when none waited before.
+    Latest(SessionId),
     /// The sound system changed: the headset's device moved, or a program began or
     /// stopped recording from the headset microphone.
     Sound(SoundEvent),
@@ -151,40 +156,62 @@ impl EventSink {
 
 /// Events of one session's reader that may wait for the control loop at once. Each
 /// message is at most 1 MiB (`ClientMsg::limits`), almost every one a few bytes; the
-/// loop takes what waits every pass, so a headset that is not flooding the PC never
-/// gets near it.
+/// loop takes what waits every pass, and the messages a headset sends on its own
+/// several times a second (`Gaze`, `Battery`) take no place (see `session::Latest`),
+/// so only requests, answers, the arrangement and the changes of the headset's state
+/// count. A headset that is not flooding the PC never gets near it.
+///
+/// What is left: while every place is taken, the reader reads nothing at all, so the
+/// pointer, the microphone and the answers to pings wait too. That takes 32 such
+/// messages waiting for a control loop that does not take them, which a loop that
+/// never waits on anything (see ARCHITECTURE.md, section 7) should not leave for long;
+/// a headset sending them faster than the loop takes them waits on itself.
 pub const IN_FLIGHT: usize = 32;
 
-/// How long a reader waiting for a place sleeps before it looks again by itself (a
-/// place freed or the session closing wakes it at once).
-const LOOK_AGAIN: Duration = Duration::from_secs(1);
-
-/// One session's places in the control loop's queue: its reader takes one for each
-/// event it sends ([`Quota::take`], waiting while all [`IN_FLIGHT`] are taken), and the
-/// event gives it back when it is dropped, whoever drops it: the control loop as it
-/// takes it, or the channel as it goes. So the reader never waits for anything but the
-/// control loop taking events, which it does whatever the reader does.
+/// A session's places in a queue: its reader takes one for each event it sends
+/// ([`Quota::take`], waiting while all are taken), and the event gives it back when it
+/// is dropped, whoever drops it. The control loop's queue: the loop as it takes the
+/// event, or the channel as it goes, so its reader never waits for anything but the
+/// loop taking events, which it does whatever the reader does. The input thread's
+/// (`input::INPUT_IN_FLIGHT`): the thread as it acts on the event.
 pub struct Quota {
     places: Ordered<Places>,
     /// Rung when a place is freed or the quota closes.
     ring: Condvar,
 }
 
-/// The places taken, and whether the session ended.
+/// How many places there are, how many are taken, and whether the session ended.
 struct Places {
+    most: usize,
     taken: usize,
     closed: bool,
 }
 
-/// A place in the control loop's queue, taken by one event: given back when dropped.
+/// A place in a queue, taken by one event: given back when dropped.
 pub struct InFlight(Arc<Quota>);
 
+/// What came of waiting for a place for a while (see [`Quota::take_within`]).
+pub enum Took {
+    Place(InFlight),
+    /// The session ended.
+    Closed,
+    /// No place came free in time.
+    Late,
+}
+
 impl Quota {
+    /// [`IN_FLIGHT`] places in the control loop's queue.
     pub fn new() -> Arc<Self> {
+        Self::with(IN_FLIGHT)
+    }
+
+    /// `most` places.
+    pub fn with(most: usize) -> Arc<Self> {
         Arc::new(Self {
             places: Ordered::new(
                 Level::Quota,
                 Places {
+                    most,
                     taken: 0,
                     closed: false,
                 },
@@ -201,11 +228,30 @@ impl Quota {
             if places.closed {
                 return None;
             }
-            if places.taken < IN_FLIGHT {
+            if places.taken < places.most {
                 places.taken += 1;
                 return Some(InFlight(Arc::clone(self)));
             }
-            places = places.wait_timeout(&self.ring, LOOK_AGAIN);
+            places = places.wait(&self.ring);
+        }
+    }
+
+    /// As [`Quota::take`], waiting at most `wait`.
+    pub fn take_within(self: &Arc<Self>, wait: Duration) -> Took {
+        let until = Instant::now() + wait;
+        let mut places = self.places.lock();
+        loop {
+            if places.closed {
+                return Took::Closed;
+            }
+            if places.taken < places.most {
+                places.taken += 1;
+                return Took::Place(InFlight(Arc::clone(self)));
+            }
+            let Some(left) = until.checked_duration_since(Instant::now()) else {
+                return Took::Late;
+            };
+            places = places.wait_timeout(&self.ring, left);
         }
     }
 
@@ -349,5 +395,29 @@ mod tests {
         );
         drop(taken);
         assert!(quota.take().is_none(), "closed for good");
+    }
+
+    /// Waiting for a place for a while ends in time without one, with one as soon as
+    /// it is free, and at once once closed.
+    #[test]
+    fn a_place_waited_for_a_while() {
+        let quota = Quota::with(1);
+        let one = quota.take().unwrap();
+        let started = Instant::now();
+        assert!(matches!(
+            quota.take_within(Duration::from_millis(50)),
+            Took::Late
+        ));
+        assert!(started.elapsed() >= Duration::from_millis(50));
+        drop(one);
+        let Took::Place(one) = quota.take_within(Duration::ZERO) else {
+            panic!("a free place");
+        };
+        drop(one);
+        quota.close();
+        assert!(matches!(
+            quota.take_within(Duration::from_secs(10)),
+            Took::Closed
+        ));
     }
 }

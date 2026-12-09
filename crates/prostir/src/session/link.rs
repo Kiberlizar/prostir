@@ -3,8 +3,10 @@
 //! control loop, at most [`crate::events::IN_FLIGHT`] waiting there at once).
 
 use super::*;
-use crate::events::Quota;
+use crate::events::{Quota, Took};
+use crate::input::INPUT_STUCK;
 use crate::input::route::{Carried, Route};
+use crate::locks::{Level, Ordered};
 
 /// Ends the session once the writer thread stops, however it stops: the outbox takes
 /// nothing more and the connection closes, so the reader and the headset notice at once.
@@ -119,6 +121,58 @@ pub(super) struct Shared {
     pub route: Arc<Route>,
     /// The session's places in the control loop's queue.
     pub quota: Arc<Quota>,
+    /// Its places in the input thread's queue.
+    pub input_quota: Arc<Quota>,
+    /// Its newest messages where only the newest counts.
+    pub latest: Arc<Latest>,
+}
+
+/// One session's newest messages where only the newest counts (`Gaze`, `Battery`):
+/// the headset sends them on its own, several times a second while the user looks
+/// around, so they wait here, one of each kind, taking no place in the control loop's
+/// queue (see `events::IN_FLIGHT`): a busy loop then never holds up the reader for
+/// them. Not `Presence`, whose order with `Asleep` counts, nor `Volume`, whose counters
+/// tell the PC's answer from a change made on the headset, which a newer one could
+/// hide.
+pub struct Latest {
+    pending: Ordered<Pending>,
+}
+
+/// The newest of each kind not taken yet, and whether the control loop was told.
+#[derive(Default)]
+struct Pending {
+    gaze: Option<ClientMsg>,
+    battery: Option<ClientMsg>,
+    told: bool,
+}
+
+impl Default for Latest {
+    fn default() -> Self {
+        Self {
+            pending: Ordered::new(Level::Latest, Pending::default()),
+        }
+    }
+}
+
+impl Latest {
+    /// Keeps `msg` (a `Gaze` or a `Battery`) in place of one of its kind not taken yet:
+    /// whether the control loop is to be told (`Event::Latest`), as none waited.
+    pub fn keep(&self, msg: ClientMsg) -> bool {
+        let mut pending = self.pending.lock();
+        if matches!(msg, ClientMsg::Gaze { .. }) {
+            pending.gaze = Some(msg);
+        } else {
+            pending.battery = Some(msg);
+        }
+        !std::mem::replace(&mut pending.told, true)
+    }
+
+    /// What waits, for the control loop.
+    pub fn take(&self) -> [Option<ClientMsg>; 2] {
+        let mut pending = self.pending.lock();
+        pending.told = false;
+        [pending.gaze.take(), pending.battery.take()]
+    }
 }
 
 /// Tells the control loop that the session's connection ended once the reader thread
@@ -148,10 +202,11 @@ impl Drop for ReportEnd {
 /// (which may wait on a desktop tool for a while), so the round trip is the
 /// network's, the microphone goes to the PC as it comes, and the input to the input
 /// thread through the session's route (see `input::route`); the rest goes to the
-/// control loop as events of session `id`. While the control loop has
-/// [`crate::events::IN_FLIGHT`] of them waiting, the reader waits before it reads more,
-/// so the headset's sending waits on TCP; once the session ended, what it still reads
-/// is dropped.
+/// control loop as events of session `id`, the newest gaze and battery through
+/// [`Latest`]. While the control loop has [`crate::events::IN_FLIGHT`] of them waiting,
+/// or the input thread [`crate::input::INPUT_IN_FLIGHT`] of its input, the reader waits
+/// before it reads more, so the headset's sending waits on TCP; once the session
+/// ended, what it still reads is dropped.
 pub(super) fn spawn_reader(
     id: SessionId,
     mut receiver: Box<dyn prostir_proto::link::RecordReceiver>,
@@ -167,6 +222,8 @@ pub(super) fn spawn_reader(
         mic,
         route,
         quota,
+        input_quota,
+        latest,
     } = shared;
     std::thread::Builder::new()
         .name("net-reader".into())
@@ -178,6 +235,8 @@ pub(super) fn spawn_reader(
             };
             // A stereo microphone's piece in mono, kept between pieces.
             let mut mono = Vec::new();
+            // The input thread took nothing for too long, as last said in the log.
+            let mut stuck = false;
             loop {
                 let msg = match ClientMsg::recv(&mut *receiver, &mut packets) {
                     Ok(msg) => msg,
@@ -220,8 +279,35 @@ pub(super) fn spawn_reader(
                     | ClientMsg::MouseButton { .. }
                     | ClientMsg::MouseScroll { .. }
                     | ClientMsg::Touch { .. }) => {
-                        let carried = route.carry(id, &msg, Instant::now());
+                        let came = Instant::now();
+                        // A move needs no place (the newest will do); anything else
+                        // waits for one, though not for an input thread that is stuck.
+                        let place = match msg {
+                            ClientMsg::MouseTo { .. } => None,
+                            _ => match input_quota.take_within(INPUT_STUCK) {
+                                Took::Place(place) => {
+                                    stuck = false;
+                                    Some(place)
+                                }
+                                Took::Closed => continue,
+                                Took::Late => {
+                                    if !std::mem::replace(&mut stuck, true) {
+                                        warn!(
+                                            "input: the PC's input takes nothing from the \
+                                             headset: its input is dropped until it does"
+                                        );
+                                    }
+                                    continue;
+                                }
+                            },
+                        };
+                        let carried = route.carry(id, &msg, came, place);
                         if carried == Carried::Wish && !end.events.send(Event::InputWish(id)) {
+                            return;
+                        }
+                    }
+                    msg @ (ClientMsg::Gaze { .. } | ClientMsg::Battery { .. }) => {
+                        if latest.keep(msg) && !end.events.send(Event::Latest(id)) {
                             return;
                         }
                     }
@@ -265,6 +351,7 @@ mod tests {
 
     use super::*;
     use crate::events::IN_FLIGHT;
+    use crate::input::INPUT_IN_FLIGHT;
     use crate::input::route::tests::{one_display, route_of, to};
 
     /// A connection whose reading has a bug.
@@ -301,6 +388,9 @@ mod tests {
         input: crate::input::Watched,
         route: Arc<Route>,
         quota: Arc<Quota>,
+        input_quota: Arc<Quota>,
+        latest: Arc<Latest>,
+        outbox: Arc<outbox::Outbox>,
     }
 
     /// A reader of `receiver`, its input route with display 1, the headset worn and
@@ -311,13 +401,18 @@ mod tests {
         let route = Arc::new(Route::new(to));
         route.publish(route_of(&one_display(), input, true));
         let quota = Quota::new();
+        let input_quota = Quota::with(INPUT_IN_FLIGHT);
+        let latest = Arc::new(Latest::default());
+        let outbox = Arc::new(outbox::Outbox::default());
         let shared = Shared {
-            outbox: Arc::new(outbox::Outbox::default()),
+            outbox: Arc::clone(&outbox),
             router: Arc::new(Router::new()),
             ups: Arc::new(ups::Ups::new(false, false)),
             mic: Arc::new(crate::displays::MicTap::default()),
             route: Arc::clone(&route),
             quota: Arc::clone(&quota),
+            input_quota: Arc::clone(&input_quota),
+            latest: Arc::clone(&latest),
         };
         spawn_reader(7, receiver, ClientMsg::assembler(), shared, events).unwrap();
         Reading {
@@ -325,6 +420,9 @@ mod tests {
             input: watched,
             route,
             quota,
+            input_quota,
+            latest,
+            outbox,
         }
     }
 
@@ -578,6 +676,128 @@ mod tests {
         assert!(matches!(
             rx.recv_timeout(Duration::from_secs(10)),
             Err(RecvTimeoutError::Disconnected)
+        ));
+    }
+
+    fn wheel() -> ClientMsg {
+        ClientMsg::MouseScroll {
+            id: DisplayId(1),
+            dx: 0,
+            dy: 1,
+        }
+    }
+
+    /// A headset with the right that turns the wheel 100 000 times faster than the
+    /// desktop takes it: the input thread's queue never holds more than the session's
+    /// places, the reader waits (and with it TCP and the headset), and every turn still
+    /// comes, none dropped, as the thread takes them.
+    #[test]
+    fn a_flood_of_input_stays_within_its_places() {
+        const MANY: usize = 100_000;
+        let mut n = 0;
+        let (script, read) = Script::new(move || {
+            n += 1;
+            (n <= MANY).then(wheel)
+        });
+        let reading = reader(Box::new(script), true);
+        stays_at(&read, INPUT_IN_FLIGHT + 1);
+        assert_eq!(reading.input_quota.taken(), INPUT_IN_FLIGHT);
+
+        for taken in 1..=MANY {
+            match reading.input.within(WAIT) {
+                Some(crate::input::Ev::Scroll { from: 7, dy: 1, .. }) => {}
+                other => panic!("after {taken}: {other:?}"),
+            }
+            // The places waiting, and the one the reader holds as it waits for one.
+            let behind = read.load(Ordering::SeqCst) - taken;
+            assert!(
+                behind <= INPUT_IN_FLIGHT + 1,
+                "{behind} more read than taken"
+            );
+        }
+        assert!(matches!(
+            reading.events.recv_timeout(WAIT),
+            Ok(Event::SessionEnded(7, _))
+        ));
+    }
+
+    /// An input thread that takes nothing at all (a desktop that hangs) holds the
+    /// reader up only for a while: then the input is dropped, and what comes after it,
+    /// a ping, is answered.
+    #[test]
+    fn a_stuck_input_thread_does_not_stop_the_connection() {
+        let (script, headset) = fed();
+        let reading = reader(Box::new(script), true);
+        for _ in 0..=INPUT_IN_FLIGHT {
+            headset.send(wheel()).unwrap();
+        }
+        headset.send(ClientMsg::Ping { seq: 5 }).unwrap();
+        let until = Instant::now() + WAIT;
+        let answered = loop {
+            let sent = reading.outbox.sent();
+            if sent.iter().any(|m| matches!(m, HostMsg::Pong { seq: 5 })) {
+                break true;
+            }
+            if Instant::now() > until {
+                break false;
+            }
+            std::thread::sleep(Duration::from_millis(50));
+        };
+        assert!(answered, "the ping was not answered");
+    }
+
+    /// A gaze stream while the control loop takes nothing (it is busy): the gazes take
+    /// no place in its queue, only the newest waits, the loop is told once, and the
+    /// pointer and the answers to pings behind them go on.
+    #[test]
+    fn a_gaze_stream_and_a_busy_loop_stop_nothing() {
+        let (script, headset) = fed();
+        let reading = reader(Box::new(script), true);
+        for u in 0..100 {
+            headset
+                .send(ClientMsg::Gaze {
+                    display: Some(DisplayId(1)),
+                    u,
+                    v: 0,
+                })
+                .unwrap();
+        }
+        headset.send(ClientMsg::Ping { seq: 9 }).unwrap();
+        headset.send(to(1)).unwrap();
+        assert!(
+            matches!(
+                reading.input.within(WAIT),
+                Some(crate::input::Ev::To { from: 7, .. })
+            ),
+            "the move reached the input thread"
+        );
+        assert!(
+            reading
+                .outbox
+                .sent()
+                .iter()
+                .any(|m| matches!(m, HostMsg::Pong { seq: 9 })),
+            "the ping was answered"
+        );
+        assert_eq!(reading.quota.taken(), 0, "no place taken");
+        let told: Vec<Event> = reading.events.try_iter().collect();
+        assert_eq!(told.len(), 1);
+        assert!(matches!(told[0], Event::Latest(7)));
+        match reading.latest.take() {
+            [Some(ClientMsg::Gaze { u: 99, .. }), None] => {}
+            other => panic!("{other:?}"),
+        }
+        // Taken: the next one tells the loop again.
+        headset
+            .send(ClientMsg::Gaze {
+                display: None,
+                u: 0,
+                v: 0,
+            })
+            .unwrap();
+        assert!(matches!(
+            reading.events.recv_timeout(WAIT),
+            Ok(Event::Latest(7))
         ));
     }
 }

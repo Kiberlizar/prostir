@@ -19,6 +19,18 @@
 //! right taken away, its headset taken off, its end), so nothing pressed under the old
 //! snapshot is left pressed behind the release.
 //!
+//! The headset's own `Presence` is not input: it goes through the control loop, which
+//! publishes the new snapshot when it takes it. So for one turn of the loop the route
+//! is behind what the headset said: input that follows `worn: true` is dropped until
+//! then, and input that follows `worn: false` is still let through until then, and let
+//! go with everything else as the loop takes the headset off.
+//!
+//! Moves are many and only the newest counts: the input thread keeps a few and drops
+//! the rest. Every other event holds one of the session's places in the input thread's
+//! queue (`input::INPUT_IN_FLIGHT`) until the thread acted on it, and the reader waits
+//! for a place before it takes the route's lock, so a headset that sends buttons, the
+//! wheel or touches faster than the desktop takes them waits on itself.
+//!
 //! A headset without the right that tries to use the mouse is said to the control loop
 //! once for each snapshot ([`Carried::Wish`]), which asks the person at the PC (see
 //! `allow_input`): not once for each of the many moves a second.
@@ -34,7 +46,7 @@ use prostir_proto::ClientMsg;
 use prostir_proto::state::{DeskRect, DisplayId};
 
 use super::{Ev, InputSender};
-use crate::events::SessionId;
+use crate::events::{InFlight, SessionId};
 use crate::locks::{Level, Ordered};
 use crate::platform::{OutputKey, Sides, Spot};
 use crate::screen::ScreenId;
@@ -146,8 +158,15 @@ impl Route {
     }
 
     /// Hands input event `msg` of session `from`, which came at `came`, to the input
-    /// thread if the snapshot lets it through; else says why not.
-    pub fn carry(&self, from: SessionId, msg: &ClientMsg, came: Instant) -> Carried {
+    /// thread if the snapshot lets it through, holding `place` in its queue until the
+    /// thread acted on it; else says why not (and the place is free again).
+    pub fn carry(
+        &self,
+        from: SessionId,
+        msg: &ClientMsg,
+        came: Instant,
+        place: Option<InFlight>,
+    ) -> Carried {
         let mut now = self.now.lock();
         let Some(route) = now.route.as_deref() else {
             return Carried::Dropped;
@@ -166,7 +185,7 @@ impl Route {
         match event(from, msg, came, &route.places) {
             // Sent while the lock is held: see the module.
             Some(ev) => {
-                self.to.send(ev);
+                self.to.send(ev, place);
                 Carried::Sent
             }
             None => Carried::Dropped,
@@ -312,22 +331,26 @@ pub(crate) mod tests {
         let places = one_display();
         let (route, input) = watched();
         let now = Instant::now();
-        assert_eq!(route.carry(1, &to(1), now), Carried::Dropped, "no snapshot");
+        assert_eq!(
+            route.carry(1, &to(1), now, None),
+            Carried::Dropped,
+            "no snapshot"
+        );
 
         route.publish(route_of(&places, false, true));
-        assert_eq!(route.carry(1, &to(1), now), Carried::Wish);
+        assert_eq!(route.carry(1, &to(1), now, None), Carried::Wish);
         assert_eq!(
-            route.carry(1, &press(1), now),
+            route.carry(1, &press(1), now, None),
             Carried::Dropped,
             "said once"
         );
         // The same snapshot again changes nothing, nor says it again.
         route.publish(route_of(&places, false, true));
-        assert_eq!(route.carry(1, &to(1), now), Carried::Dropped);
+        assert_eq!(route.carry(1, &to(1), now, None), Carried::Dropped);
         assert_eq!(input.next(), None, "nothing went without the right");
 
         route.publish(route_of(&places, true, true));
-        assert_eq!(route.carry(1, &to(1), now), Carried::Sent);
+        assert_eq!(route.carry(1, &to(1), now, None), Carried::Sent);
         match input.next() {
             Some(Ev::To { from: 1, at }) => {
                 assert_eq!((at.x.round(), at.y.round()), (320.0, 240.0));
@@ -338,17 +361,21 @@ pub(crate) mod tests {
 
         // Taken away: the next event already does not go, and the loop hears of it.
         route.publish(route_of(&places, false, true));
-        assert_eq!(route.carry(1, &press(1), now), Carried::Wish);
+        assert_eq!(route.carry(1, &press(1), now, None), Carried::Wish);
         assert_eq!(input.next(), None);
 
         // Off the head: nothing goes, and there is nothing to ask.
         route.publish(route_of(&places, true, false));
-        assert_eq!(route.carry(1, &press(1), now), Carried::Dropped);
+        assert_eq!(route.carry(1, &press(1), now, None), Carried::Dropped);
         assert_eq!(input.next(), None);
 
         route.publish(route_of(&places, true, true));
         route.close();
-        assert_eq!(route.carry(1, &press(1), now), Carried::Dropped, "ended");
+        assert_eq!(
+            route.carry(1, &press(1), now, None),
+            Carried::Dropped,
+            "ended"
+        );
         assert_eq!(input.next(), None);
     }
 
@@ -359,8 +386,8 @@ pub(crate) mod tests {
         let (route, input) = watched();
         route.publish(route_of(&one_display(), true, true));
         let now = Instant::now();
-        assert_eq!(route.carry(1, &to(2), now), Carried::Dropped);
-        assert_eq!(route.carry(1, &press(2), now), Carried::Sent);
+        assert_eq!(route.carry(1, &to(2), now, None), Carried::Dropped);
+        assert_eq!(route.carry(1, &press(2), now, None), Carried::Sent);
         assert!(matches!(
             input.within(Duration::ZERO),
             Some(Ev::Button {
@@ -374,7 +401,7 @@ pub(crate) mod tests {
             dx: i32::MAX,
             dy: -3,
         };
-        assert_eq!(route.carry(1, &wheel, now), Carried::Sent);
+        assert_eq!(route.carry(1, &wheel, now, None), Carried::Sent);
         assert_eq!(
             input.next(),
             Some(Ev::Scroll {
@@ -383,6 +410,9 @@ pub(crate) mod tests {
                 dy: -3
             })
         );
-        assert_eq!(route.carry(1, &ClientMsg::Asleep, now), Carried::Dropped);
+        assert_eq!(
+            route.carry(1, &ClientMsg::Asleep, now, None),
+            Carried::Dropped
+        );
     }
 }

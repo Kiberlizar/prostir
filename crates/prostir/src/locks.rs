@@ -12,9 +12,12 @@
 //! 4. [`Level::Route`]: one session's input route (`input::route::Route`), taken alone
 //!    by the session's reader, which hands an event to the input thread's channel while
 //!    it holds it, and by the control loop to replace the snapshot.
-//! 5. [`Level::Quota`]: one session's places in the control loop's queue
-//!    (`events::Quota`), taken alone by its reader as it waits for a place and by
-//!    whoever drops one of its events (the control loop).
+//! 5. [`Level::Quota`]: a session's places in a queue (`events::Quota`): the control
+//!    loop's, and the input thread's. Taken by the session's reader as it waits for a
+//!    place, and by whoever drops what holds one (the control loop, the input thread,
+//!    the reader as its input route refuses an event under [`Level::Route`]).
+//! 6. [`Level::Latest`]: one session's newest messages where only the newest counts
+//!    (`session::Latest`), taken alone by its reader and by the control loop.
 //!
 //! A thread that holds a lock takes only locks of a lower level (a larger number), and
 //! never two of one level: never two outboxes at once, never the router while it holds
@@ -59,8 +62,10 @@ pub enum Level {
     Outbox = 3,
     /// A session's input route.
     Route = 4,
-    /// A session's places in the control loop's queue.
+    /// A session's places in a queue.
     Quota = 5,
+    /// A session's newest messages where only the newest counts.
+    Latest = 6,
 }
 
 /// A mutex taken at its [`Level`] of the order.
@@ -102,6 +107,14 @@ impl<T> Locked<'_, T> {
             .wait_timeout(guard, wait)
             .unwrap_or_else(PoisonError::into_inner)
             .0;
+        Locked { guard, _held: held }
+    }
+
+    /// Lets go of the lock until `ring` rings, then holds it again (see
+    /// [`Locked::wait_timeout`]).
+    pub fn wait(self, ring: &Condvar) -> Self {
+        let Locked { guard, _held: held } = self;
+        let guard = ring.wait(guard).unwrap_or_else(PoisonError::into_inner);
         Locked { guard, _held: held }
     }
 }

@@ -184,8 +184,12 @@ pub struct Session {
     /// worn or the displays change, before anything is let go for that.
     route: Arc<Route>,
     places: Arc<Places>,
-    /// Its places in the control loop's queue (see `events::Quota`).
+    /// Its places in the control loop's queue and the input thread's (see
+    /// `events::Quota`).
     quota: Arc<Quota>,
+    input_quota: Arc<Quota>,
+    /// Its newest gaze and battery, waiting for the control loop (see `link::Latest`).
+    latest: Arc<link::Latest>,
     /// Its newest `Arrange`, and the newest the desktop's layout answers.
     arranged: arranged::Arranged<crate::worker::Mark>,
 }
@@ -295,6 +299,8 @@ impl Session {
             worn: worn(&publisher.headset),
         });
         let quota = Quota::new();
+        let input_quota = Quota::with(crate::input::INPUT_IN_FLIGHT);
+        let latest = Arc::new(link::Latest::default());
         let writer = spawn_writer(outbox.clone(), sender, closer.clone(), peer.via)?;
         let ups = Arc::new(ups::Ups::new(
             publisher.access.may(perms::MIC),
@@ -311,6 +317,8 @@ impl Session {
                 mic: displays.mic_tap(),
                 route: Arc::clone(&route),
                 quota: Arc::clone(&quota),
+                input_quota: Arc::clone(&input_quota),
+                latest: Arc::clone(&latest),
             },
             events.clone(),
         );
@@ -364,6 +372,8 @@ impl Session {
             route,
             places,
             quota,
+            input_quota,
+            latest,
             arranged: arranged::Arranged::default(),
         };
         // One volume for the PC's slider and the headset's buttons, where both can.
@@ -603,6 +613,12 @@ impl Session {
         self.publish_route();
     }
 
+    /// The newest gaze and battery its reader kept (see `Event::Latest`), to handle as
+    /// its messages.
+    pub fn take_latest(&self) -> [Option<ClientMsg>; 2] {
+        self.latest.take()
+    }
+
     /// Whether it tried to use the mouse without the right since the last look.
     pub fn take_input_wish(&mut self) -> bool {
         std::mem::take(&mut self.wants_input)
@@ -644,6 +660,7 @@ impl Session {
         // go; its reader stops waiting for the control loop.
         self.route.close();
         self.quota.close();
+        self.input_quota.close();
         displays.router.detach(self.id);
         displays.input(crate::input::Ev::Release { from: self.id });
         let closing = Closing {
@@ -868,6 +885,8 @@ impl Session {
             route: Arc::new(Route::new(crate::input::InputSender::watched().0)),
             places: Arc::default(),
             quota: Quota::new(),
+            input_quota: Quota::with(crate::input::INPUT_IN_FLIGHT),
+            latest: Arc::default(),
             arranged: arranged::Arranged::default(),
         }
     }
@@ -875,6 +894,11 @@ impl Session {
     /// Its input route, as its reader has it.
     pub(crate) fn route(&self) -> &Arc<Route> {
         &self.route
+    }
+
+    /// Keeps `msg` as its reader does a gaze or a battery (see `link::Latest`).
+    pub(crate) fn keep_latest(&self, msg: ClientMsg) -> bool {
+        self.latest.keep(msg)
     }
 }
 
@@ -916,23 +940,44 @@ mod tests {
         s.set_places(&one_display());
         let route = Arc::clone(&s.route);
         let now = Instant::now();
-        assert_eq!(route.carry(1, &to(1), now), Carried::Sent);
+        assert_eq!(route.carry(1, &to(1), now, None), Carried::Sent);
 
         s.set_configured(with(0));
-        assert_eq!(route.carry(1, &to(1), now), Carried::Wish, "taken away");
+        assert_eq!(
+            route.carry(1, &to(1), now, None),
+            Carried::Wish,
+            "taken away"
+        );
         s.set_configured(with(perms::INPUT));
-        assert_eq!(route.carry(1, &to(1), now), Carried::Sent, "given back");
+        assert_eq!(
+            route.carry(1, &to(1), now, None),
+            Carried::Sent,
+            "given back"
+        );
 
         s.publisher.headset.presence = Some(Presence { worn: false });
         s.headset_changed(&displays);
-        assert_eq!(route.carry(1, &to(1), now), Carried::Dropped, "taken off");
+        assert_eq!(
+            route.carry(1, &to(1), now, None),
+            Carried::Dropped,
+            "taken off"
+        );
         s.publisher.headset.presence = Some(Presence { worn: true });
         s.headset_changed(&displays);
-        assert_eq!(route.carry(1, &to(1), now), Carried::Sent, "worn again");
+        assert_eq!(
+            route.carry(1, &to(1), now, None),
+            Carried::Sent,
+            "worn again"
+        );
 
         let quota = Arc::clone(&s.quota);
+        let input_quota = Arc::clone(&s.input_quota);
         assert!(s.finish(None, &displays).is_none());
-        assert_eq!(route.carry(1, &to(1), now), Carried::Dropped, "ended");
+        assert_eq!(route.carry(1, &to(1), now, None), Carried::Dropped, "ended");
         assert!(quota.take().is_none(), "its reader waits for nothing");
+        assert!(matches!(
+            input_quota.take_within(Duration::ZERO),
+            crate::events::Took::Closed
+        ));
     }
 }
