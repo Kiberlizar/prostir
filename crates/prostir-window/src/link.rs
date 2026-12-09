@@ -130,6 +130,25 @@ enum Mode {
         calls: VecDeque<Request>,
         started: bool,
     },
+    /// The system gave no thread: nothing follows the service, and the window says so
+    /// (see [`Link::spawn`]).
+    Failed {
+        why: ClientError,
+        /// What the window has not been told yet.
+        unsaid: Vec<Update>,
+    },
+}
+
+/// What starts a thread of its own for the work, named: the system's (see [`start_thread`]),
+/// or a test's that runs out of them.
+type Starter = dyn Fn(&str, Box<dyn FnOnce() + Send>) -> io::Result<()>;
+
+/// A thread of its own for `work`, named `name`.
+fn start_thread(name: &str, work: Box<dyn FnOnce() + Send>) -> io::Result<()> {
+    std::thread::Builder::new()
+        .name(name.into())
+        .spawn(work)
+        .map(|_| ())
 }
 
 pub struct Link {
@@ -138,15 +157,33 @@ pub struct Link {
 
 impl Link {
     /// The client on threads of its own; `wake` is called after every update (the
-    /// window's repaint). Where the system gives no threads, the client runs on the
-    /// window's thread instead ([`Link::inline`]), slower but working.
+    /// window's repaint). Where the system gives no thread, nothing follows the service:
+    /// the window is told once that it cannot be reached and why, and each request is
+    /// answered with the same, so the person sees it rather than a window that waits for
+    /// ever. (Not the client on the window's thread: a call may wait 35 s for the
+    /// headset, which would stop the window drawing, and nothing would ask the service
+    /// again.)
     pub fn spawn(client: Box<dyn Client>, wake: impl Fn() + Send + Sync + 'static) -> Self {
-        let client: Arc<dyn Client> = Arc::from(client);
-        match Self::threads(Arc::clone(&client), wake) {
+        Self::spawn_with(client, wake, &start_thread)
+    }
+
+    /// [`Link::spawn`] with the way a thread is made given (tests make it fail).
+    fn spawn_with(
+        client: Box<dyn Client>,
+        wake: impl Fn() + Send + Sync + 'static,
+        start: &Starter,
+    ) -> Self {
+        match Self::threads(Arc::from(client), wake, start) {
             Ok(link) => link,
-            Err(why) => {
-                log::error!("no threads for the local API, it runs in the window's own: {why}");
-                Self::inline_of(client)
+            Err(e) => {
+                log::error!("no thread for the local API: {e}");
+                let why = ClientError::Broken(format!("no thread for the local API: {e}"));
+                Self {
+                    mode: Mode::Failed {
+                        unsaid: vec![Update::Absent(why.clone())],
+                        why,
+                    },
+                }
             }
         }
     }
@@ -157,6 +194,7 @@ impl Link {
     fn threads(
         client: Arc<dyn Client>,
         wake: impl Fn() + Send + Sync + 'static,
+        start: &Starter,
     ) -> io::Result<Self> {
         let wake = Arc::new(wake);
         let (jobs, job_rx) = mpsc::channel::<Job>();
@@ -173,9 +211,9 @@ impl Link {
         };
         let refresh = jobs.clone();
         let for_calls = Arc::clone(&client);
-        std::thread::Builder::new()
-            .name("api-calls".into())
-            .spawn(move || {
+        start(
+            "api-calls",
+            Box::new(move || {
                 while let Ok(request) = call_rx.recv() {
                     let (update, gone) = call(&*for_calls, request);
                     if update_tx.send(update).is_err() {
@@ -186,13 +224,14 @@ impl Link {
                         let _ = refresh.send(Job::Refresh);
                     }
                 }
-            })?;
+            }),
+        )?;
 
         let changes = jobs.clone();
         let mut follower = Follower::new(client);
-        std::thread::Builder::new()
-            .name("api-state".into())
-            .spawn(move || {
+        start(
+            "api-state",
+            Box::new(move || {
                 let sink: Sink = Box::new(move |c| {
                     let _ = changes.send(Job::Changed(c));
                 });
@@ -213,7 +252,8 @@ impl Link {
                         return;
                     }
                 }
-            })?;
+            }),
+        )?;
         Ok(Self {
             mode: Mode::Thread {
                 jobs,
@@ -225,13 +265,9 @@ impl Link {
 
     /// The client on the caller's thread: everything runs inside [`Link::poll`].
     pub fn inline(client: Box<dyn Client>) -> Self {
-        Self::inline_of(Arc::from(client))
-    }
-
-    fn inline_of(client: Arc<dyn Client>) -> Self {
         Self {
             mode: Mode::Inline {
-                follower: Follower::new(client),
+                follower: Follower::new(Arc::from(client)),
                 jobs: Arc::new(Mutex::new(VecDeque::new())),
                 calls: VecDeque::new(),
                 started: false,
@@ -245,6 +281,10 @@ impl Link {
                 let _ = calls.send(request);
             }
             Mode::Inline { calls, .. } => calls.push_back(request),
+            Mode::Failed { why, unsaid } => unsaid.push(Update::Replied {
+                request,
+                result: Err(why.clone()),
+            }),
         }
     }
 
@@ -255,6 +295,8 @@ impl Link {
                 let _ = jobs.send(Job::Refresh);
             }
             Mode::Inline { jobs, .. } => lock(jobs).push_back(Job::Refresh),
+            // Nothing follows the service: there is nothing to ask again.
+            Mode::Failed { .. } => {}
         }
     }
 
@@ -290,6 +332,7 @@ impl Link {
                 }
                 out
             }
+            Mode::Failed { unsaid, .. } => std::mem::take(unsaid),
         }
     }
 }
@@ -368,6 +411,47 @@ mod tests {
         f.absent(ClientError::TimedOut);
         f.absent(ClientError::NotRunning);
         assert_eq!(f.retry_in(), None);
+    }
+
+    /// A way to make threads that gives `real` of them and then refuses.
+    fn threads_up_to(real: usize) -> impl Fn(&str, Box<dyn FnOnce() + Send>) -> io::Result<()> {
+        let made = std::sync::atomic::AtomicUsize::new(0);
+        move |name, work| {
+            if made.fetch_add(1, std::sync::atomic::Ordering::SeqCst) < real {
+                start_thread(name, work)
+            } else {
+                Err(io::Error::other("out of threads"))
+            }
+        }
+    }
+
+    #[test]
+    fn where_no_thread_can_be_made_the_service_shows_as_unreachable_with_why() {
+        // Neither thread, and the second one only: the same state either way.
+        for real in [0, 1] {
+            let mut link =
+                Link::spawn_with(Box::new(Mock::connected()), || {}, &threads_up_to(real));
+            let first = link.poll();
+            let [Update::Absent(ClientError::Broken(why))] = first.as_slice() else {
+                panic!("expected the service unreachable, got {first:?}");
+            };
+            assert!(why.contains("out of threads"), "{why}");
+            // Said once; a request is answered with the same reason, not dropped.
+            assert!(link.poll().is_empty());
+            link.send(Request::SetPrimary { id: 3 });
+            link.refresh();
+            let answered = link.poll();
+            assert!(
+                matches!(
+                    answered.as_slice(),
+                    [Update::Replied {
+                        request: Request::SetPrimary { id: 3 },
+                        result: Err(ClientError::Broken(_)),
+                    }]
+                ),
+                "{answered:?}"
+            );
+        }
     }
 
     #[test]
