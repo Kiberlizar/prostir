@@ -5,8 +5,9 @@
 //! an address; finding the PC by asking once its session gave the find secret, by its
 //! last address before, and neither once it is forgotten; the last address of earlier
 //! builds kept as its PC's; a code typed in the headset that pairs it, and hanging up
-//! a pairing; the sound played only from the PC it is with; what a stranger's session
-//! says kept nowhere; stopping or letting go of the network thread.
+//! a pairing; the sound played only from the PC it is with; the news of a PC forgotten
+//! while it was queued kept nowhere; stopping or letting go of the network thread, and
+//! closing the app while a PC ignores the goodbye.
 
 #![expect(
     clippy::disallowed_methods,
@@ -1252,6 +1253,10 @@ fn pairing_pc(dir: &Path, code: &'static str) -> (SocketAddr, [u8; 32], JoinHand
         let mut matched = Vec::new();
         while let Ok(msg) = ClientMsg::recv(&mut *link.receiver, &mut packets) {
             match msg {
+                // The PC shows the code: the headset asks it to.
+                ClientMsg::PairBegin { headset_shows, .. } => {
+                    assert!(!headset_shows, "the headset asked to show the code");
+                }
                 ClientMsg::PairMsg { msg } => {
                     let (pairing, ours) = Pairing::start(code);
                     secret = pairing.finish(&msg).ok();
@@ -1306,19 +1311,13 @@ fn the_code_typed_in_the_headset_pairs_it_with_the_pc() {
         _ => None,
     });
     assert_eq!(shown, None, "the PC shows it, the headset does not");
-    // The Pairing event comes just before the headset starts waiting, and a code
-    // typed before that is forgotten: typed again until the pairing goes on.
+    net.send(NetCmd::SubmitCode("482913".into()));
     let id = PcId::of(&key);
-    let until = Instant::now() + Duration::from_secs(10);
-    let list = loop {
-        assert!(Instant::now() < until, "not paired");
-        net.send(NetCmd::SubmitCode("482913".into()));
-        match rx.recv_timeout(Duration::from_millis(200)) {
-            Ok(NetEvent::Paired(list)) if list.iter().any(|p| p.pc == id) => break list,
-            Ok(NetEvent::PairingFailed) => panic!("the codes did not match"),
-            _ => {}
-        }
-    };
+    let list = wait(&rx, |e| match e {
+        NetEvent::Paired(list) if list.iter().any(|p| p.pc == id) => Some(list),
+        NetEvent::PairingFailed => panic!("the codes did not match"),
+        _ => None,
+    });
     assert_eq!(list.len(), 2);
     assert!(net.stop(Duration::from_secs(2)));
     assert_eq!(pc.join().unwrap(), [true]);
@@ -1457,67 +1456,183 @@ fn stopping_or_dropping_the_network_ends_its_sessions_at_once() {
 }
 
 /// What a session says of its PC (its own name, its find secret, where it is) is kept
-/// for a PC the headset trusts, and never for one it does not: a stranger's session
-/// leaves nothing in the files.
+/// for a PC the headset trusts, and not for one forgotten while that news was still on
+/// its way: a forgotten PC is not named again, and its secret and address stay out of
+/// the files.
+///
+/// As in `a_name_after_a_forget_does_not_bring_the_pc_back`, the network thread is held
+/// so that the order is certain: the Forget, then the forgotten PC's news, then the news
+/// of another PC still trusted. Once the other PC's news is in the files, the forgotten
+/// PC's was handled too.
 #[test]
 fn only_a_trusted_pcs_news_is_kept() {
     let dir = temp_dir("news-kept");
-    let (pc, mut net, rx, _) = start(&dir, false, false);
     let headset = dir.join("headset");
-    wait(&rx, |e| match e {
+    let (_, other) = trust_each_other(&headset, &dir.join("other-identity"), "Other").unwrap();
+    let (pc, mut net, rx, _) = start(&dir, false, false);
+    let id = PcId::of(&pc.key());
+    let list = wait(&rx, |e| match e {
         NetEvent::Paired(list) => Some(list),
         _ => None,
     });
-    let stranger = [42; 32];
-    let stranger_hex = secure::to_hex(&stranger);
+    assert_eq!(list.len(), 2, "{list:?}");
+    let forgotten_hex = secure::to_hex(&pc.key());
     let (here, there): (SocketAddr, SocketAddr) = (
         "127.0.0.1:41001".parse().unwrap(),
         "127.0.0.1:41002".parse().unwrap(),
     );
-    // The stranger's first, then the trusted PC's: once the trusted PC's are in the
-    // files, the stranger's would have been too.
-    net.shared.note(Inbox::Named {
-        key: stranger,
-        name: "Stranger".into(),
-    });
-    net.shared.note(Inbox::Secret {
-        key: stranger,
-        secret: [9; 32],
-    });
-    net.shared.note(Inbox::Seen {
-        key: stranger,
-        addr: there,
-    });
-    net.shared.note(Inbox::Named {
-        key: pc.key(),
-        name: "Renamed".into(),
-    });
-    net.shared.note(Inbox::Secret {
-        key: pc.key(),
-        secret: [8; 32],
-    });
-    net.shared.note(Inbox::Seen {
-        key: pc.key(),
-        addr: here,
-    });
+    let go = net.hold();
+    net.send(NetCmd::Forget(id));
+    for (key, name, secret, addr) in [
+        (pc.key(), "Renamed", [8; 32], there),
+        (other, "Other renamed", [9; 32], here),
+    ] {
+        net.shared.note(Inbox::Named {
+            key,
+            name: name.into(),
+        });
+        net.shared.note(Inbox::Secret { key, secret });
+        net.shared.note(Inbox::Seen { key, addr });
+    }
+    drop(go);
     let list = wait(&rx, |e| match e {
-        NetEvent::Paired(list) => Some(list),
+        NetEvent::Paired(list) if list.iter().any(|p| p.name == "Other renamed") => Some(list),
         _ => None,
     });
     assert_eq!(
         list,
         [PairedPc {
-            pc: PcId::of(&pc.key()),
-            name: "Renamed".into()
+            pc: PcId::of(&other),
+            name: "Other renamed".into()
         }]
     );
-    let secrets = wait_file(&headset, "find_secrets", &secure::to_hex(&[8; 32]));
-    assert!(!secrets.contains(&stranger_hex), "{secrets:?}");
+    let secrets = wait_file(&headset, "find_secrets", &secure::to_hex(&[9; 32]));
+    assert!(!secrets.contains(&forgotten_hex), "{secrets:?}");
     let last = wait_file(&headset, "last_hosts", &here.to_string());
-    assert!(!last.contains(&stranger_hex), "{last:?}");
+    assert!(!last.contains(&forgotten_hex), "{last:?}");
     let kept = std::fs::read_to_string(headset.join("paired_hosts")).unwrap();
-    assert!(!kept.contains(&stranger_hex), "{kept:?}");
+    assert!(!kept.contains(&forgotten_hex), "{kept:?}");
     assert!(net.stop(Duration::from_secs(2)));
+    pc.stop();
+    let _ = std::fs::remove_dir_all(&dir);
+}
+
+/// A trusted PC that opens its session and then ignores the headset's goodbye: it
+/// never closes the connection itself, and reads on and keeps sending until the
+/// headset closes it. Its address and key, and what it saw: whether the goodbye came,
+/// and when it found the connection closed.
+fn deaf_pc(identity: &Path) -> (SocketAddr, [u8; 32], JoinHandle<(bool, Instant)>) {
+    use prostir_proto::handshake;
+    use prostir_proto::link::tcp::{Accepted, NoiseTcp, Plain};
+    use prostir_proto::packet::{self, lane};
+    use prostir_proto::state::{PcInfo, PcState, os};
+    let identity = Identity::load_or_create(identity).unwrap();
+    let key = identity.public;
+    let listener = TcpListener::bind((Ipv4Addr::LOCALHOST, 0)).unwrap();
+    let addr = listener.local_addr().unwrap();
+    let pc = std::thread::spawn(move || {
+        let (stream, _) = listener.accept().unwrap();
+        stream
+            .set_read_timeout(Some(Duration::from_secs(10)))
+            .unwrap();
+        let Accepted::Link(mut link) =
+            NoiseTcp::accept(stream, &identity, Arc::new(Plain)).unwrap()
+        else {
+            panic!("the classic suite");
+        };
+        handshake::read_first(&mut *link.receiver).unwrap();
+        handshake::send_from_pc(
+            &mut *link.sender,
+            &HostMsg::Welcome {
+                version: prostir_proto::PROTOCOL_VERSION,
+                language: "en".into(),
+            },
+        )
+        .unwrap();
+        let mut send = |msg: HostMsg| {
+            msg.encode()
+                .and_then(|m| packet::send_whole(&mut *link.sender, lane::CONTROL, m, 1200))
+                .is_ok()
+        };
+        let mut packets = ClientMsg::assembler();
+        assert!(matches!(
+            ClientMsg::recv(&mut *link.receiver, &mut packets).unwrap(),
+            ClientMsg::Open { .. }
+        ));
+        let state = PcState {
+            info: Some(PcInfo {
+                name: "Deaf".into(),
+                app: "0.2.0".into(),
+                language: "en".into(),
+                os: os::LINUX,
+                desktop: "Test".into(),
+            }),
+            ..PcState::default()
+        };
+        assert!(send(state.snapshot().unwrap()));
+        // Everything the headset says is read and ignored, the goodbye too; the
+        // connection is closed only by the headset, which shows as a send that fails.
+        link.receiver
+            .set_idle_limit(Some(Duration::from_millis(10)));
+        let mut goodbye = false;
+        let mut reading = true;
+        loop {
+            while reading {
+                match ClientMsg::recv(&mut *link.receiver, &mut packets) {
+                    Ok(ClientMsg::Goodbye { .. }) => goodbye = true,
+                    Ok(_) => {}
+                    Err(e) if e.kind() == io::ErrorKind::TimedOut => break,
+                    Err(_) => reading = false,
+                }
+            }
+            let notice = HostMsg::Notice {
+                text: "still here".into(),
+            };
+            if !send(notice) {
+                return (goodbye, Instant::now());
+            }
+            std::thread::sleep(Duration::from_millis(5));
+        }
+    });
+    (addr, key, pc)
+}
+
+/// The app closes while a PC ignores the goodbye and keeps the connection, and another
+/// PC's session ends at the goodbye as it should: the headset gives the PC
+/// `QUIT_WITHIN` to close, then closes the connection itself, so it is closed before
+/// the network thread's time is up (`QUIT_WITHIN` and `CLOSE_WITHIN`), whatever the
+/// other session did meanwhile.
+#[test]
+fn a_pc_that_ignores_the_goodbye_is_closed_when_the_app_closes() {
+    let dir = temp_dir("deaf-pc");
+    let deaf_identity = dir.join("deaf-identity");
+    trust_each_other(&dir.join("headset"), &deaf_identity, "Deaf").unwrap();
+    let (deaf_addr, deaf_key, deaf) = deaf_pc(&deaf_identity);
+    let (pc, mut net, rx, _) = start(&dir, false, false);
+    dial(&net, 1, pc.addr());
+    dial(&net, 2, deaf_addr);
+    let mut open = Vec::new();
+    while open.len() < 2 {
+        open.push(wait(&rx, |e| match e {
+            NetEvent::Connected { pc, .. } => Some(pc),
+            _ => None,
+        }));
+    }
+    assert!(open.contains(&PcId::of(&deaf_key)), "{open:?}");
+    let began = Instant::now();
+    assert!(net.stop(Duration::from_secs(5)));
+    wait_pc(&pc, |h| {
+        *h == Happened::Goodbye {
+            reason: HeadsetGoodbye::Quit.code(),
+        }
+    });
+    let (goodbye, closed_at) = deaf.join().unwrap();
+    assert!(goodbye, "the deaf PC was told goodbye");
+    let closed = closed_at.duration_since(began);
+    assert!(
+        closed >= QUIT_WITHIN && closed < QUIT_WITHIN + CLOSE_WITHIN,
+        "closed after {closed:?}"
+    );
     pc.stop();
     let _ = std::fs::remove_dir_all(&dir);
 }
