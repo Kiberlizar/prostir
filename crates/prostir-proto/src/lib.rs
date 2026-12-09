@@ -949,21 +949,38 @@ impl HostMsg {
     /// the PC may not be trusted yet, so a message over 64 KiB is an error. Messages
     /// from a newer PC are skipped.
     pub fn read_setup(r: &mut impl Read) -> io::Result<Self> {
-        Self::read_within(r, MAX_SETUP_PAYLOAD)
-    }
-
-    fn read_within(r: &mut impl Read, max: u32) -> io::Result<Self> {
         loop {
-            let (tag, len) = read_header(r, max)?;
-            if !Self::TAGS.contains(&tag) {
-                skip(r, len)?;
-                continue;
-            }
-            let m = Message::from_payload(tag, read_bytes(r, len)?, host_head(tag));
-            if let Some(msg) = Self::from_message(m)? {
+            if let Some(msg) = Self::read_setup_one(r)? {
                 return Ok(msg);
             }
         }
+    }
+
+    /// The next message from the PC as [`HostMsg::read_setup`] reads it, `None` for
+    /// one of a newer PC, skipped: a reader that must not wait for ever counts them.
+    pub fn read_setup_one(r: &mut impl Read) -> io::Result<Option<Self>> {
+        Self::read_one_within(r, MAX_SETUP_PAYLOAD)
+    }
+
+    /// Any message from the PC read as one stream, of at most `max` bytes: for the
+    /// tests, which read the session's messages so too.
+    #[cfg(test)]
+    fn read_within(r: &mut impl Read, max: u32) -> io::Result<Self> {
+        loop {
+            if let Some(msg) = Self::read_one_within(r, max)? {
+                return Ok(msg);
+            }
+        }
+    }
+
+    fn read_one_within(r: &mut impl Read, max: u32) -> io::Result<Option<Self>> {
+        let (tag, len) = read_header(r, max)?;
+        if !Self::TAGS.contains(&tag) {
+            skip(r, len)?;
+            return Ok(None);
+        }
+        let m = Message::from_payload(tag, read_bytes(r, len)?, host_head(tag));
+        Self::from_message(m)
     }
 
     /// The message with `tag` whose fields are `payload`, checked (see
