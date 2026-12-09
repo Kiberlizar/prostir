@@ -187,7 +187,13 @@ pub fn split(widths: &[f32], limits: &Limits) -> (Vec<Range<usize>>, f32) {
             break;
         }
     }
-    best.expect("at least two monitors")
+    match best {
+        Some(best) => best,
+        None => unreachable!(
+            "{n} monitors are cut into rows only where `max_rows` ({}) is at least 2",
+            limits.max_rows
+        ),
+    }
 }
 
 /// Monitors of `widths` (in this order) in `k` rows (`1..=widths.len()`), cut so the
@@ -708,11 +714,13 @@ fn stack_rows<K: Copy + Ord>(
     let main_row = rows.iter().position(|r| r.contains(&main)).unwrap_or(0);
     // The main row: tops lined up with the primary's (the tallest's without one in it).
     let items = &sorted[rows[main_row].clone()];
-    let reference = items
+    let Some(reference) = items
         .iter()
         .find(|m| Some(m.0) == primary)
         .or_else(|| items.iter().max_by(|a, b| a.2.total_cmp(&b.2)))
-        .expect("a row has monitors");
+    else {
+        unreachable!("a row has monitors");
+    };
     let top = y + reference.2 / 2.0;
     lay(items, &|i| top - items[i].2 / 2.0, out);
     // The others from the bottom up: those after the main row's in reverse, then those
@@ -728,7 +736,9 @@ fn stack_rows<K: Copy + Ord>(
     for r in order {
         let items = &sorted[rows[r].clone()];
         // The shelf: the highest top of the row under it.
-        let under = *below.last().expect("the main row");
+        let Some(&under) = below.last() else {
+            unreachable!("`below` starts with the main row");
+        };
         let shelf = sorted[rows[under].clone()]
             .iter()
             .filter_map(|m| out.get(&m.0).map(|p| p.position.y + m.2 / 2.0))
@@ -879,7 +889,12 @@ fn split_wall(
             break;
         }
     }
-    let (rows, widest) = best.expect("at least two monitors");
+    let Some((rows, widest)) = best else {
+        unreachable!(
+            "{n} monitors are cut into rows only where `max_rows` ({}) is at least 2",
+            limits.max_rows
+        );
+    };
     (rows, wall_distance(widest, limits))
 }
 

@@ -61,8 +61,10 @@ pub fn place_within<K: Copy + Ord>(
     limits: &Limits,
     one: f32,
 ) -> Placement {
-    choose(monitors, frame, gaze, px, rows, limits, (one, SLACK, false))
-        .expect("with the fallback there is always a place")
+    match choose(monitors, frame, gaze, px, rows, limits, (one, SLACK, false)) {
+        Some(place) => place,
+        None => unreachable!("with the fallback there is always a place"),
+    }
 }
 
 /// [`place_within`], but only a place in view (see `space::in_view`), seen over or

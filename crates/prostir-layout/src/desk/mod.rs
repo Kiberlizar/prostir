@@ -378,10 +378,9 @@ pub fn plan<K: Copy + Ord, V: View<K>>(
         // A plan made already (the headset's, as the PC reads it back): kept as it is.
         placed = kept;
     } else if !rows.is_empty() {
-        let main_row = rows
-            .iter()
-            .position(|r| r.iter().any(|m| Some(m.id) == main_key))
-            .expect("the main monitor is in a row");
+        let Some(main_row) = main_index else {
+            unreachable!("the main monitor is in a row of the {} rows", rows.len());
+        };
         let cut: Vec<Vec<&[Member<K>]>> = (0..rows.len())
             .map(|r| pieces(&rows[r], &bridges(&rows, r, main_row), view, r == main_row))
             .collect();
