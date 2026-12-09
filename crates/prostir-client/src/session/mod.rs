@@ -251,6 +251,8 @@ pub struct Search {
     /// The PC speaks another protocol: (the PC is newer, its app version). Kept until
     /// a session opens.
     pub update: Option<(bool, String)>,
+    /// The PC of another version (see `update`) answered over the cable.
+    update_at_cable: bool,
     /// Picked in the menu (or typed in): tried before anything else, until a session
     /// opens there.
     choice: Option<SocketAddr>,
@@ -271,6 +273,11 @@ pub struct Search {
     /// The PCs "Change PC" left whose sessions were over USB: the USB dial while
     /// picking does not take them back.
     left_usb: Vec<PcId>,
+    /// "Change PC" left a PC of another version at the cable: USB is not dialed while
+    /// the user picks, or that PC would answer again and bring its page back. Which PC
+    /// it is may be unknown (an older handshake never shows its key), so the USB dial
+    /// cannot pass it by as it does the PCs of `left_usb`.
+    usb_held: bool,
     /// The trusted PC at the cable's end, as the last USB dial showed (none: no cable,
     /// or not known).
     usb_pc: Option<PcId>,
@@ -588,6 +595,7 @@ impl Session {
         self.search.preferred.clear();
         self.search.picking = false;
         self.search.left_usb.clear();
+        self.search.usb_held = false;
         self.search.declined = None;
         self.search.usb_rest = None;
         let others: Vec<PcId> = self
@@ -621,9 +629,10 @@ impl Session {
     /// network until the user picks one. The search starts anew (its hint for a new PC
     /// too), with USB first as at the start, though not back to a PC just left there.
     /// A PC of another version is left too: the page of what to update gives way to
-    /// the PCs found, until a PC of another version answers again.
+    /// the PCs found, until a PC of another version answers again. Such a PC at the
+    /// cable is not dialed until the user picks (see `Search::usb_held`).
     pub fn change_pc(&mut self) {
-        self.search.update = None;
+        self.search.usb_held = self.search.update.take().is_some() && self.search.update_at_cable;
         self.search.left_usb = self
             .links
             .iter()
@@ -1013,6 +1022,7 @@ impl Session {
             s.choice_pc = None;
             s.picking = false;
             s.left_usb.clear();
+            s.usb_held = false;
             s.preferred.insert(pc);
         }
         if is_usb(addr) {
@@ -1054,20 +1064,21 @@ impl Session {
         now: Instant,
     ) -> LinkEnded {
         let mut out = LinkEnded::default();
+        let at = match self.search.round {
+            Round::Open { step: s, at } | Round::Waiting { step: s, at } if s == step => Some(at),
+            _ => None,
+        };
+        let via_usb = at == Some(Plan::Usb)
+            || matches!(
+                self.search.attempt,
+                Some(Attempt::Dialing { step: s, addr }) if s == step && is_usb(addr)
+            );
+        if ended.incompatible {
+            self.search.update_at_cable = via_usb;
+        }
         // Let go after the handshake (not a PC this dial takes): nothing opened, and
         // the round goes on at once with its next step.
         if let Some(other) = ended.let_go {
-            let at = match self.search.round {
-                Round::Open { step: s, at } | Round::Waiting { step: s, at } if s == step => {
-                    Some(at)
-                }
-                _ => None,
-            };
-            let via_usb = at == Some(Plan::Usb)
-                || matches!(
-                    self.search.attempt,
-                    Some(Attempt::Dialing { step: s, addr }) if s == step && is_usb(addr)
-                );
             if via_usb {
                 // A PC this headset does not trust is no mark in the list.
                 let trusted = self.paired.iter().any(|p| p.pc == other);
@@ -1254,6 +1265,7 @@ impl Session {
         // USB, and for a pick on the network while the cable leads to its PC, so a
         // mark gone stale costs one dial and the pick follows.
         let usb_due = s.usb_rest.is_none_or(|t| now >= t)
+            && !(picking && s.usb_held)
             && match choice {
                 None => true,
                 Some(c) if c.ip().is_loopback() => true,
