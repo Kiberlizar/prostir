@@ -58,6 +58,12 @@ const REFUSAL_ENDS_WITHIN: Duration = Duration::from_secs(2);
 /// The most texts (and messages of a newer PC) a refusal to pair takes before its
 /// `PairResult`: the PC sends one.
 const REFUSAL_MESSAGES: usize = 4;
+/// The most starts and ends of streams kept from before the PC's snapshot (see
+/// [`Early`]): two for each lane a stream can have.
+const EARLY_STARTS: usize = 64;
+/// The most bytes of frames kept from before the PC's snapshot; frames beyond are
+/// dropped, and their stream asks for a keyframe.
+const EARLY_FRAME_BYTES: usize = 16 << 20;
 /// The version said of a PC that answered with an older handshake, which says none.
 const OLDER_PC: &str = "0.1.x";
 /// From the connection to the PC's welcome, whatever the PC sends meanwhile (a byte
@@ -725,6 +731,46 @@ fn ask_held(streams: &mut Streams<'_>, feedback: &Feedback, now: Instant) -> io:
     Ok(())
 }
 
+/// What the PC sent in the lanes of its streams and sound before its snapshot. It
+/// sends them after the snapshot, but the lanes are not ordered with each other, so
+/// they may come first: the starts, ends and frames of streams are kept and taken
+/// once the snapshot is, sound is dropped (none plays before the session).
+#[derive(Default)]
+struct Early {
+    msgs: VecDeque<HostMsg>,
+    starts: usize,
+    frame_bytes: usize,
+}
+
+impl Early {
+    /// Keeps `msg`, if it is one to keep; an error for more starts and ends of streams
+    /// than a PC sends.
+    fn keep(&mut self, msg: HostMsg) -> io::Result<()> {
+        match &msg {
+            HostMsg::StreamStart { .. } | HostMsg::StreamEnd { .. } => {
+                if self.starts >= EARLY_STARTS {
+                    return Err(io::Error::new(
+                        io::ErrorKind::InvalidData,
+                        "too many streams started before the snapshot",
+                    ));
+                }
+                self.starts += 1;
+            }
+            // Beyond the bytes kept, a frame is lost: its stream skips to a keyframe.
+            HostMsg::Frame { data, .. } => {
+                let bytes = self.frame_bytes.saturating_add(data.len());
+                if bytes > EARLY_FRAME_BYTES {
+                    return Ok(());
+                }
+                self.frame_bytes = bytes;
+            }
+            _ => return Ok(()),
+        }
+        self.msgs.push_back(msg);
+        Ok(())
+    }
+}
+
 /// A trusted PC's session: `Open`, its snapshot, then everything it sends until the
 /// connection ends.
 fn session(conn: &mut Conn, wire: &mut Wire, language: Option<Lang>) -> io::Result<()> {
@@ -738,9 +784,15 @@ fn session(conn: &mut Conn, wire: &mut Wire, language: Option<Lang>) -> io::Resu
     wire.feedback.send(open.clone())?;
     // The PC is trusted from here: its snapshot may be as big as it needs.
     wire.packets.set_limits(HostMsg::limits(true));
+    let mut early = Early::default();
     let snapshot = loop {
         match read(wire)? {
             HostMsg::Snapshot { parts } => break parts,
+            // Sent after the snapshot, in other lanes (see `Early`).
+            msg @ (HostMsg::StreamStart { .. }
+            | HostMsg::StreamEnd { .. }
+            | HostMsg::Frame { .. }
+            | HostMsg::Audio { .. }) => early.keep(msg)?,
             // A PC this headset trusts no longer knows it: one of its own that forgot
             // it, not a new one.
             HostMsg::PairingRequired => {
@@ -843,7 +895,11 @@ fn session(conn: &mut Conn, wire: &mut Wire, language: Option<Lang>) -> io::Resu
             idle = wanted;
             wire.receiver.set_idle_limit(Some(idle));
         }
-        let msg = match HostMsg::recv(&mut *wire.receiver, &mut wire.packets) {
+        let received = match early.msgs.pop_front() {
+            Some(msg) => Ok(msg),
+            None => HostMsg::recv(&mut *wire.receiver, &mut wire.packets),
+        };
+        let msg = match received {
             Ok(m) => m,
             // Cut short for an ask held back, not silence yet.
             Err(e) if e.kind() == io::ErrorKind::TimedOut && heard.elapsed() < SILENCE => {
