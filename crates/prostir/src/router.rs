@@ -17,8 +17,8 @@
 //! (`priority.rs`): the router sets each encoder's frame gate to it.
 
 use std::collections::{BTreeMap, BTreeSet};
+use std::sync::Arc;
 use std::sync::atomic::{AtomicU32, Ordering};
-use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant};
 
 use log::{debug, error, info, warn};
@@ -29,6 +29,7 @@ use prostir_proto::{AUDIO_CHANNELS, Codec, HostMsg, MAX_SOUND_PIECE};
 use crate::cursor::{self, At, Pointer, Told};
 use crate::encoder::{EncoderEvent, FrameTiming, Gate, Level};
 use crate::events::SessionId;
+use crate::locks::{self, Ordered};
 use crate::outbox::Outbox;
 use crate::platform::{CursorEvent, OutputKey};
 use crate::screen::ScreenId;
@@ -709,41 +710,44 @@ struct Out {
 /// Delivers encoder output and sound to every headset with a session.
 pub struct Router {
     /// A screenshot waiting for the next keyframe of stream `id` (see `screenshot`).
-    pub snapshot: Mutex<Option<(ScreenId, std::sync::mpsc::SyncSender<Vec<u8>>)>>,
-    inner: Mutex<RouterInner>,
+    pub snapshot: Ordered<Option<(ScreenId, std::sync::mpsc::SyncSender<Vec<u8>>)>>,
+    inner: Ordered<RouterInner>,
     /// Streams whose encoder broke, with why: each is started again by itself (see
     /// `Worker::check_closed`), the others go on.
-    broken: Mutex<Vec<(ScreenId, Broke)>>,
+    broken: Ordered<Vec<(ScreenId, Broke)>>,
     /// Streams whose encoder did not open, with why: each goes on with the next
     /// encoder for it (see `Displays::tick`).
-    unopened: Mutex<Vec<(ScreenId, crate::encoder::NotOpened)>>,
+    unopened: Ordered<Vec<(ScreenId, crate::encoder::NotOpened)>>,
     /// Streams larger than every headset decodes, with their size and codec, for
     /// `Displays` to mark them failed.
-    too_big: Mutex<Vec<TooBig>>,
+    too_big: Ordered<Vec<TooBig>>,
     /// The control loop, told when a keyframe is asked of a still screen (its source
     /// then has to send a picture: see [`Router::keyframe_asked`]).
-    events: Mutex<Option<crate::events::EventSink>>,
+    events: Ordered<Option<crate::events::EventSink>>,
 }
 
 impl Router {
     pub fn new() -> Self {
         Self {
-            inner: Mutex::new(RouterInner {
-                streams: BTreeMap::new(),
-                receivers: BTreeMap::new(),
-                report: Period::new(REPORT_EVERY),
-                quiet: Quiet::default(),
-                audio_at: 0,
-                pointer: Pointer::default(),
-                cursor_apart: false,
-                cursor_source: false,
-                priority: Priority::default(),
-            }),
-            broken: Mutex::new(Vec::new()),
-            unopened: Mutex::new(Vec::new()),
-            too_big: Mutex::new(Vec::new()),
-            snapshot: Mutex::new(None),
-            events: Mutex::new(None),
+            inner: Ordered::new(
+                locks::Level::Router,
+                RouterInner {
+                    streams: BTreeMap::new(),
+                    receivers: BTreeMap::new(),
+                    report: Period::new(REPORT_EVERY),
+                    quiet: Quiet::default(),
+                    audio_at: 0,
+                    pointer: Pointer::default(),
+                    cursor_apart: false,
+                    cursor_source: false,
+                    priority: Priority::default(),
+                },
+            ),
+            broken: Ordered::new(locks::Level::RouterNote, Vec::new()),
+            unopened: Ordered::new(locks::Level::RouterNote, Vec::new()),
+            too_big: Ordered::new(locks::Level::RouterNote, Vec::new()),
+            snapshot: Ordered::new(locks::Level::RouterNote, None),
+            events: Ordered::new(locks::Level::RouterNote, None),
         }
     }
 
@@ -760,7 +764,7 @@ impl Router {
         headset: state::HeadsetCaps,
         worn: bool,
     ) {
-        let mut inner = self.inner.lock().unwrap();
+        let mut inner = self.inner.lock();
         if inner.receivers.is_empty() {
             inner.report = Period::new(REPORT_EVERY);
             let now = Instant::now();
@@ -799,7 +803,7 @@ impl Router {
         inner.set_levels(now);
         inner.receivers.insert(session, receiver);
         // What was found for the headsets before is looked at again with this one.
-        *self.too_big.lock().unwrap() = inner.too_big_for_all();
+        *self.too_big.lock() = inner.too_big_for_all();
         // Its snapshot is queued: the pointer as it is now comes right after it.
         inner.cursor_follow_headsets();
         inner.tell_cursor(Some(session));
@@ -808,11 +812,11 @@ impl Router {
     /// The session ended: nothing more goes to its headset. A stream only it decoded
     /// is now larger than every headset left decodes, and found so.
     pub fn detach(&self, session: SessionId) {
-        let mut inner = self.inner.lock().unwrap();
+        let mut inner = self.inner.lock();
         inner.receivers.remove(&session);
         inner.priority.detach(session);
         inner.set_levels(Instant::now());
-        *self.too_big.lock().unwrap() = inner.too_big_for_all();
+        *self.too_big.lock() = inner.too_big_for_all();
         inner.cursor_follow_headsets();
     }
 
@@ -820,7 +824,7 @@ impl Router {
     /// it only while it is. Put on again, it returns the streams that sent meanwhile,
     /// which it needs a fresh picture of.
     pub fn set_worn(&self, session: SessionId, worn: bool) -> Vec<ScreenId> {
-        let mut inner = self.inner.lock().unwrap();
+        let mut inner = self.inner.lock();
         let Some(r) = inner.receivers.get_mut(&session) else {
             return Vec::new();
         };
@@ -856,7 +860,7 @@ impl Router {
     /// too big may have started over since, in another size or codec, or another
     /// headset that decodes it came).
     pub fn still_too_big(&self, id: ScreenId) -> bool {
-        let inner = self.inner.lock().unwrap();
+        let inner = self.inner.lock();
         let Some(slot) = inner.streams.get(&id) else {
             return false;
         };
@@ -868,7 +872,6 @@ impl Router {
     pub fn fits(&self, codec: Codec, (w, h): (u32, u32)) -> bool {
         self.inner
             .lock()
-            .unwrap()
             .receivers
             .values()
             .any(|r| r.headset.fits(codec, w, h))
@@ -876,12 +879,12 @@ impl Router {
 
     /// How many headsets have a session.
     pub fn receivers(&self) -> usize {
-        self.inner.lock().unwrap().receivers.len()
+        self.inner.lock().receivers.len()
     }
 
     /// What the headset of every session decodes.
     pub fn headsets(&self) -> Vec<state::HeadsetCaps> {
-        let inner = self.inner.lock().unwrap();
+        let inner = self.inner.lock();
         inner
             .receivers
             .values()
@@ -894,7 +897,6 @@ impl Router {
     pub fn flowing(&self, id: ScreenId) -> bool {
         self.inner
             .lock()
-            .unwrap()
             .streams
             .get(&id)
             .is_some_and(|s| s.flowing(Instant::now()))
@@ -904,7 +906,7 @@ impl Router {
     /// (its picture moves), so a keyframe asked of its encoder comes with the next
     /// one: starting it over would only make that headset miss a moment.
     pub fn live(&self, id: ScreenId) -> bool {
-        let inner = self.inner.lock().unwrap();
+        let inner = self.inner.lock();
         inner.streams.get(&id).is_some_and(|s| {
             s.flowing(Instant::now())
                 && inner
@@ -919,7 +921,7 @@ impl Router {
     /// never comes); each then waits again from now. Their encoder has to start over
     /// to send its picture.
     pub fn starved(&self, after: Duration) -> Vec<ScreenId> {
-        let mut inner = self.inner.lock().unwrap();
+        let mut inner = self.inner.lock();
         let RouterInner {
             streams, receivers, ..
         } = &mut *inner;
@@ -954,14 +956,14 @@ impl Router {
 
     /// Streams found larger than every headset decodes since the last call.
     pub fn take_too_big(&self) -> Vec<TooBig> {
-        std::mem::take(&mut *self.too_big.lock().unwrap())
+        std::mem::take(&mut *self.too_big.lock())
     }
 
     /// The headset of `session` was told about these displays (`Displays` is queued):
     /// their streams may start for it. Returns the streams that may start only now
     /// and sent frames before: they need a fresh picture.
     pub fn publish(&self, session: SessionId, ids: &BTreeSet<ScreenId>) -> Vec<ScreenId> {
-        let mut inner = self.inner.lock().unwrap();
+        let mut inner = self.inner.lock();
         let Some(r) = inner.receivers.get_mut(&session) else {
             return Vec::new();
         };
@@ -988,14 +990,14 @@ impl Router {
     /// Whether the pictures leave the pointer out now: every headset with a session
     /// draws it itself.
     pub fn cursor_apart(&self) -> bool {
-        self.inner.lock().unwrap().cursor_apart
+        self.inner.lock().cursor_apart
     }
 
     /// What the desktop says of the pointer (from its own thread): each headset hears
     /// what is news to it, while the pointer is apart from the pictures.
     pub fn cursor(&self, event: CursorEvent) {
         let moved = matches!(event, CursorEvent::Moved { .. });
-        let mut inner = self.inner.lock().unwrap();
+        let mut inner = self.inner.lock();
         if inner.pointer.take(event) {
             if moved {
                 inner.pointer.desktop_moved(Instant::now());
@@ -1007,7 +1009,7 @@ impl Router {
     /// What the input did to the pointer (from its thread): real touches hide it
     /// until the mouse moves, and the headsets drawing it hear so.
     pub fn pointing(&self, p: crate::input::Pointing) {
-        let mut inner = self.inner.lock().unwrap();
+        let mut inner = self.inner.lock();
         if inner.pointer.touch(p, Instant::now()) {
             let how = if inner.pointer.touch_hides() {
                 "hides for touch"
@@ -1021,13 +1023,13 @@ impl Router {
 
     /// Forgets the pointer: the desktop stops telling it, or is about to tell it anew.
     pub fn cursor_forget(&self) {
-        self.inner.lock().unwrap().pointer.clear();
+        self.inner.lock().pointer.clear();
     }
 
     /// Whether the desktop tells the pointer apart from the pictures (`caps::pc::CURSOR`):
     /// only then does it go apart, with the headsets that all draw it.
     pub fn set_cursor_source(&self, tells: bool) {
-        let mut inner = self.inner.lock().unwrap();
+        let mut inner = self.inner.lock();
         inner.cursor_source = tells;
         inner.cursor_follow_headsets();
     }
@@ -1036,7 +1038,7 @@ impl Router {
     /// whose frames keep the pointer (`keeps_pointer`: a window panel) counts as on
     /// none of the displays.
     pub fn set_stream_output(&self, id: ScreenId, key: OutputKey, keeps_pointer: bool) {
-        let mut inner = self.inner.lock().unwrap();
+        let mut inner = self.inner.lock();
         if let Some(slot) = inner.streams.get_mut(&id) {
             slot.key = Some(key);
             slot.keeps_pointer = keeps_pointer;
@@ -1056,7 +1058,7 @@ impl Router {
             streams: Vec<(ScreenId, String, Histogram, u32)>,
         }
         let (window, encoded, slow, silent, lines) = {
-            let mut inner = self.inner.lock().unwrap();
+            let mut inner = self.inner.lock();
             let RouterInner {
                 streams,
                 receivers,
@@ -1153,7 +1155,7 @@ impl Router {
                 "{name}: the encoder kept dropping frames for {secs} s with target-usage 4 \
                  (sharper text): switched to target-usage 6, which is faster"
             );
-            if let Some(slot) = self.inner.lock().unwrap().streams.get_mut(&id) {
+            if let Some(slot) = self.inner.lock().streams.get_mut(&id) {
                 slot.slowed = true;
                 slot.sharpens = false;
                 slot.coarse = false;
@@ -1204,7 +1206,7 @@ impl Router {
 
     /// Sends a control message to every headset with a session. Never blocks.
     pub fn send_all(&self, msg: &HostMsg) {
-        let mut inner = self.inner.lock().unwrap();
+        let mut inner = self.inner.lock();
         let mut over = Vec::new();
         for (session, r) in &inner.receivers {
             if !r.tx.control(msg.clone()) {
@@ -1218,7 +1220,7 @@ impl Router {
 
     /// The size and codec stream `id` goes out in, once its encoder has said its size.
     pub fn stream_format(&self, id: ScreenId) -> Option<((u32, u32), Codec)> {
-        let inner = self.inner.lock().unwrap();
+        let inner = self.inner.lock();
         let slot = inner.streams.get(&id)?;
         Some((slot.size?, slot.codec))
     }
@@ -1226,23 +1228,18 @@ impl Router {
     /// What the encoder of stream `id` made in the last window of the report, once
     /// one ended.
     pub fn stream_stats(&self, id: ScreenId) -> Option<StreamStats> {
-        self.inner.lock().unwrap().streams.get(&id)?.measured
+        self.inner.lock().streams.get(&id)?.measured
     }
 
     /// Whether the encoder of stream `id` fell back to the faster preset for dropping
     /// frames with the slower one.
     pub fn slowed(&self, id: ScreenId) -> bool {
-        self.inner
-            .lock()
-            .unwrap()
-            .streams
-            .get(&id)
-            .is_some_and(|s| s.slowed)
+        self.inner.lock().streams.get(&id).is_some_and(|s| s.slowed)
     }
 
     /// The size stream `id` goes out at, once its encoder has said.
     pub fn stream_size(&self, id: ScreenId) -> Option<(u32, u32)> {
-        self.inner.lock().unwrap().streams.get(&id)?.size
+        self.inner.lock().streams.get(&id)?.size
     }
 
     /// Whether `generation` is what stream `id` sends now to the headset of `session`
@@ -1250,7 +1247,6 @@ impl Router {
     pub fn is_current(&self, session: SessionId, id: ScreenId, generation: Gen) -> bool {
         self.inner
             .lock()
-            .unwrap()
             .receivers
             .get(&session)
             .and_then(|r| r.streams.get(&id))
@@ -1262,9 +1258,9 @@ impl Router {
     /// it ends.
     pub fn add_stream(&self, id: ScreenId, codec: Codec, name: String) {
         // What an encoder before this one said is no news of the new one.
-        self.unopened.lock().unwrap().retain(|(i, _)| *i != id);
-        self.broken.lock().unwrap().retain(|(i, _)| *i != id);
-        let mut inner = self.inner.lock().unwrap();
+        self.unopened.lock().retain(|(i, _)| *i != id);
+        self.broken.lock().retain(|(i, _)| *i != id);
+        let mut inner = self.inner.lock();
         let slot = StreamSlot {
             name,
             key: None,
@@ -1311,7 +1307,7 @@ impl Router {
     /// stream's level.
     pub fn set_keyframer(&self, id: ScreenId, keyframer: crate::encoder::Keyframer) {
         let gate = keyframer.gate().clone();
-        if let Some(slot) = self.inner.lock().unwrap().streams.get_mut(&id) {
+        if let Some(slot) = self.inner.lock().streams.get_mut(&id) {
             slot.keyframer = Some(keyframer);
         }
         self.set_gate(id, gate);
@@ -1319,7 +1315,7 @@ impl Router {
 
     /// The frames of stream `id` go through `gate`, set to the stream's level now.
     pub fn set_gate(&self, id: ScreenId, gate: Arc<Gate>) {
-        let mut inner = self.inner.lock().unwrap();
+        let mut inner = self.inner.lock();
         if let Some(slot) = inner.streams.get_mut(&id) {
             slot.gate = Some(gate);
             slot.behind = false;
@@ -1333,7 +1329,7 @@ impl Router {
     /// a stream looked at gets every frame at once, one the gaze left keeps them for
     /// 2 s (see `priority.rs`).
     pub fn gaze(&self, session: SessionId, at: Option<ScreenId>) {
-        let mut inner = self.inner.lock().unwrap();
+        let mut inner = self.inner.lock();
         let now = Instant::now();
         inner.priority.gaze(session, at, now);
         inner.set_levels(now);
@@ -1342,7 +1338,7 @@ impl Router {
     /// "Focus" is on in the headset of `session`, or not: where every headset on the
     /// head has it, the streams nobody looks at get 5 frames a second.
     pub fn set_focus_mode(&self, session: SessionId, on: bool) {
-        let mut inner = self.inner.lock().unwrap();
+        let mut inner = self.inner.lock();
         inner.priority.set_focus(session, on);
         inner.set_levels(Instant::now());
     }
@@ -1350,7 +1346,7 @@ impl Router {
     /// The PC's active monitor is display `at` (none: none of them): that one
     /// gets every frame.
     pub fn set_active(&self, at: Option<ScreenId>) {
-        let mut inner = self.inner.lock().unwrap();
+        let mut inner = self.inner.lock();
         inner.priority.set_active(at);
         inner.set_levels(Instant::now());
     }
@@ -1358,13 +1354,13 @@ impl Router {
     /// Sets every stream's gate to its level now: a stream the gaze left 2 s ago
     /// goes down (see [`Router::priority_due`]).
     pub fn priorities(&self) {
-        self.inner.lock().unwrap().set_levels(Instant::now());
+        self.inner.lock().set_levels(Instant::now());
     }
 
     /// When a stream's level next goes down by itself: the control loop wakes then
     /// to call [`Router::priorities`].
     pub fn priority_due(&self) -> Option<Instant> {
-        self.inner.lock().unwrap().priority.due(Instant::now())
+        self.inner.lock().priority.due(Instant::now())
     }
 
     /// Asks the encoder of stream `id` for a keyframe now, if it runs: from any thread,
@@ -1373,7 +1369,6 @@ impl Router {
         let keyframer = self
             .inner
             .lock()
-            .unwrap()
             .streams
             .get(&id)
             .and_then(|s| s.keyframer.clone());
@@ -1384,7 +1379,7 @@ impl Router {
 
     /// Where to say that a keyframe was asked of a still screen.
     pub fn send_events_to(&self, events: crate::events::EventSink) {
-        *self.events.lock().unwrap() = Some(events);
+        *self.events.lock() = Some(events);
     }
 
     /// A keyframe was asked of stream `id`, whose screen is still: on a still screen
@@ -1397,7 +1392,7 @@ impl Router {
         if let Some(k) = keyframer {
             k.picture_again();
         }
-        if let Some(events) = &*self.events.lock().unwrap() {
+        if let Some(events) = &*self.events.lock() {
             events.send(crate::events::Event::StillPicture(id));
         }
     }
@@ -1411,7 +1406,7 @@ impl Router {
     pub fn keyframe_asked(&self, id: ScreenId) {
         let now = Instant::now();
         let keyframer = {
-            let mut inner = self.inner.lock().unwrap();
+            let mut inner = self.inner.lock();
             let Some(slot) = inner.streams.get_mut(&id) else {
                 return;
             };
@@ -1453,7 +1448,7 @@ impl Router {
     /// [`Router::fan_out`]); how many.
     pub fn pending_keyframes(&self) -> usize {
         let now = Instant::now();
-        let mut inner = self.inner.lock().unwrap();
+        let mut inner = self.inner.lock();
         let RouterInner {
             streams, receivers, ..
         } = &mut *inner;
@@ -1497,7 +1492,6 @@ impl Router {
         let keyframers: Vec<_> = self
             .inner
             .lock()
-            .unwrap()
             .streams
             .values_mut()
             .filter(|s| s.still_due(after, early).is_some_and(|t| now >= t))
@@ -1534,7 +1528,6 @@ impl Router {
     pub fn still_due(&self, after: Duration, early: Duration) -> Option<Instant> {
         self.inner
             .lock()
-            .unwrap()
             .streams
             .values()
             .filter_map(|s| s.still_due(after, early))
@@ -1545,7 +1538,7 @@ impl Router {
     /// picture with a keyframe or not (see `StreamSlot::sharpens`), and fell back to
     /// the faster preset for dropping frames or not.
     pub fn set_tuning(&self, id: ScreenId, kbps: u32, sharpens: bool, slowed: bool) {
-        if let Some(slot) = self.inner.lock().unwrap().streams.get_mut(&id) {
+        if let Some(slot) = self.inner.lock().streams.get_mut(&id) {
             slot.kbps = kbps;
             slot.sharpens = sharpens;
             slot.slowed = slowed;
@@ -1559,7 +1552,6 @@ impl Router {
         let keyframers: Vec<_> = self
             .inner
             .lock()
-            .unwrap()
             .streams
             .values()
             .filter_map(|s| s.keyframer.clone())
@@ -1573,25 +1565,22 @@ impl Router {
     #[cfg(test)]
     pub fn broke(&self, id: ScreenId, by_source: bool) {
         let why = "a test broke it".to_owned();
-        self.broken
-            .lock()
-            .unwrap()
-            .push((id, Broke { why, by_source }));
+        self.broken.lock().push((id, Broke { why, by_source }));
     }
 
     /// Streams whose encoder broke since the last call, with why.
     pub fn take_broken(&self) -> Vec<(ScreenId, Broke)> {
-        std::mem::take(&mut *self.broken.lock().unwrap())
+        std::mem::take(&mut *self.broken.lock())
     }
 
     /// Streams whose encoder did not open since the last call, with why.
     pub fn take_unopened(&self) -> Vec<(ScreenId, crate::encoder::NotOpened)> {
-        std::mem::take(&mut *self.unopened.lock().unwrap())
+        std::mem::take(&mut *self.unopened.lock())
     }
 
     /// Stream `id` stops: every headset that had it hears so.
     pub fn remove_stream(&self, id: ScreenId) {
-        let mut inner = self.inner.lock().unwrap();
+        let mut inner = self.inner.lock();
         if inner.streams.remove(&id).is_none() {
             return;
         }
@@ -1634,7 +1623,7 @@ impl Router {
             }
             return;
         }
-        let mut inner = self.inner.lock().unwrap();
+        let mut inner = self.inner.lock();
         let samples = (pcm.len() / frame) as u64;
         let at = inner.audio_at;
         inner.audio_at += samples;
@@ -1670,7 +1659,7 @@ impl Router {
 
     /// The headset of `session` showed frame `seq` of `generation` of stream `id`.
     pub fn frame_shown(&self, session: SessionId, id: ScreenId, generation: Gen, seq: u32) {
-        let mut inner = self.inner.lock().unwrap();
+        let mut inner = self.inner.lock();
         let Some(d) = inner
             .receivers
             .get_mut(&session)
@@ -1692,7 +1681,7 @@ impl Router {
     /// What the encoder of stream `id` says. Returns `true` when it should produce a
     /// keyframe.
     pub fn on_event(&self, id: ScreenId, event: EncoderEvent) -> bool {
-        let mut inner = self.inner.lock().unwrap();
+        let mut inner = self.inner.lock();
         let RouterInner {
             streams, receivers, ..
         } = &mut *inner;
@@ -1737,10 +1726,7 @@ impl Router {
                         "{}: {width}x{height} in {:?} is larger than the headset decodes: not sent",
                         slot.name, slot.codec
                     );
-                    self.too_big
-                        .lock()
-                        .unwrap()
-                        .push((id, (width, height), slot.codec));
+                    self.too_big.lock().push((id, (width, height), slot.codec));
                 } else if receivers.values().any(|r| r.too_big(slot)) {
                     info!(
                         "{}: {width}x{height} in {:?} is larger than one headset decodes: not sent to it",
@@ -1760,7 +1746,7 @@ impl Router {
                     why,
                     by_source: false,
                 };
-                self.broken.lock().unwrap().push((id, broke));
+                self.broken.lock().push((id, broke));
                 false
             }
             EncoderEvent::SourceLost(why) => {
@@ -1769,12 +1755,12 @@ impl Router {
                     why,
                     by_source: true,
                 };
-                self.broken.lock().unwrap().push((id, broke));
+                self.broken.lock().push((id, broke));
                 false
             }
             // Not the end of anything: `Displays` starts the next encoder for it.
             EncoderEvent::Unopened(reason) => {
-                self.unopened.lock().unwrap().push((id, reason));
+                self.unopened.lock().push((id, reason));
                 false
             }
             EncoderEvent::Frame {
@@ -1794,7 +1780,7 @@ impl Router {
                 slot.coarse =
                     !keyframe && slot.sharpens && (slot.coarse || big_frame(data.len(), slot.kbps));
                 if keyframe {
-                    let mut wanted = self.snapshot.lock().unwrap();
+                    let mut wanted = self.snapshot.lock();
                     if wanted.as_ref().is_some_and(|(want, _)| *want == id)
                         && let Some((_, tx)) = wanted.take()
                     {

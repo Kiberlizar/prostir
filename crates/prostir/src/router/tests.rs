@@ -169,7 +169,7 @@ fn a_shown_frame_is_timed_from_when_it_was_sent() {
         ref other => panic!("{other:?}"),
     };
     let shown = |router: &Router| {
-        let inner = router.inner.lock().unwrap();
+        let inner = router.inner.lock();
         let d = &inner.receivers[&1].streams[&s];
         (d.shown.count(), d.shown.max(), d.sent.len())
     };
@@ -387,7 +387,7 @@ fn a_headset_behind_asks_no_keyframe_for_the_others() {
     let _ = sent(&a);
     // The second one lost a frame; its keyframe is still queued, never sent.
     let need = |router: &Router| {
-        let mut inner = router.inner.lock().unwrap();
+        let mut inner = router.inner.lock();
         let d = inner
             .receivers
             .get_mut(&2)
@@ -534,7 +534,7 @@ fn sized(router: &Router, id: ScreenId, keyframe: bool, repeat: bool, bytes: usi
 
 /// What stream `id` counted since the last report.
 fn counted(router: &Router, id: ScreenId) -> StreamStats {
-    let mut inner = router.inner.lock().unwrap();
+    let mut inner = router.inner.lock();
     inner
         .streams
         .get_mut(&id)
@@ -1238,7 +1238,7 @@ fn a_stream_behind_for_ten_seconds_goes_to_the_faster_preset() {
         ..StreamStats::default()
     };
     let note = |stats: &StreamStats| {
-        let mut inner = router.inner.lock().unwrap();
+        let mut inner = router.inner.lock();
         inner.streams.get_mut(&s).unwrap().note_window(stats)
     };
     assert!(!note(&window(2)), "a few frames");

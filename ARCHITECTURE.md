@@ -176,7 +176,12 @@ sender (its own small lock, taken by its encoder), and each session's `Outbox` (
 and readers queue, its writer takes). They hold delivery state only. Which streams and
 sessions exist, who wears a headset, where it looks, and every policy (priorities,
 keyframe pacing, too-big decisions, the pointer) belong to the control loop. Locks are
-taken in one documented order and recover from poisoning.
+taken in one order, written down in `locks.rs`: the router's routes and delivery state
+(`Router::inner`), then the router's small locks (the screenshot waiting for a keyframe,
+where its events go), then one session's `Outbox`; never two of one level, never upwards.
+Each is a `locks::Ordered` mutex: in a debug build (the unit tests, `cargo e2e`) taking
+one out of order panics at once, naming both; a release build checks nothing and pays
+nothing. They recover from poisoning.
 
 **How platform code plugs in.** The core reaches the OS only through
 `crate::platform`. Per desktop: the traits of `platform/contract.rs` (`Desktop`,

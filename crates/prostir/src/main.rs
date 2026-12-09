@@ -29,6 +29,7 @@ mod journal;
 mod layout;
 mod listen;
 mod local;
+mod locks;
 mod login;
 mod mcp;
 mod outbox;

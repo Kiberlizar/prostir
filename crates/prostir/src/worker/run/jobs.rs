@@ -164,7 +164,7 @@ impl Worker {
             && streaming
         {
             let (tx, rx) = std::sync::mpsc::sync_channel(1);
-            *self.shared.router.snapshot.lock().unwrap() = Some((id, tx));
+            *self.shared.router.snapshot.lock() = Some((id, tx));
             if self.shared.router.flowing(id) {
                 if let Some(encoder) = self.slots.get(&id).and_then(|s| s.encoder.as_ref()) {
                     encoder.force_keyframe();
@@ -177,7 +177,7 @@ impl Worker {
                 self.set_paused(id, false);
             }
             let frame = rx.recv_timeout(Duration::from_secs(2));
-            self.shared.router.snapshot.lock().unwrap().take();
+            self.shared.router.snapshot.lock().take();
             match frame
                 .map_err(anyhow::Error::from)
                 .and_then(|data| crate::encoder::keyframe_to_png(&data, codec))
