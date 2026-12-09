@@ -31,6 +31,7 @@
 
 pub mod edge;
 pub mod held;
+pub mod route;
 pub mod touch_mouse;
 
 use std::collections::BTreeMap;

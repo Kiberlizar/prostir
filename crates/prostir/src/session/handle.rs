@@ -2,6 +2,7 @@
 
 use super::*;
 use crate::input;
+use crate::input::route::{SCROLL_MOST, mouse_button, touch_phase};
 
 impl Session {
     /// Follows what the headset said about itself: worn or not (frames and sound go
@@ -240,32 +241,5 @@ impl Session {
             other => warn!("ignoring {other:?}"),
         }
         false
-    }
-}
-
-/// The most of the wheel one `MouseScroll` turns, each way: 50 notches.
-const SCROLL_MOST: i32 = 50 * prostir_proto::input::SCROLL_NOTCH;
-
-/// The PC's button for the headset's.
-fn mouse_button(b: prostir_proto::input::Button) -> platform::MouseButton {
-    use platform::MouseButton;
-    use prostir_proto::input::Button;
-    match b {
-        Button::Left => MouseButton::Left,
-        Button::Right => MouseButton::Right,
-        Button::Middle => MouseButton::Middle,
-        Button::Back => MouseButton::Back,
-        Button::Forward => MouseButton::Forward,
-    }
-}
-
-fn touch_phase(p: prostir_proto::input::TouchPhase) -> platform::TouchPhase {
-    use platform::TouchPhase;
-    use prostir_proto::input::TouchPhase as Wire;
-    match p {
-        Wire::Down => TouchPhase::Down,
-        Wire::Move => TouchPhase::Move,
-        Wire::Up => TouchPhase::Up,
-        Wire::Cancel => TouchPhase::Cancel,
     }
 }
