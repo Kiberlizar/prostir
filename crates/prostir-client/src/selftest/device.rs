@@ -750,6 +750,7 @@ impl Selftest {
             // by asking.
             find_secret: [7; 32],
             tail: Vec::new(),
+            shuffle: None,
         });
         match pc {
             Ok(pc) => {

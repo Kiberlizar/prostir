@@ -37,7 +37,8 @@ Contents:
 
 1. [Overview](#1-overview)
 2. [Security](#2-security)
-3. [Framing](#3-framing)
+3. [Framing](#3-framing): the layers and the order a receiver may rely on, records,
+   packets
 4. [Session flow](#4-session-flow): opening, state, requests and commands,
    capabilities, rights, volume, end of session
 5. [Message reference](#5-message-reference)
@@ -58,7 +59,9 @@ Contents:
 | Sessions | Several headsets may have one at once; the current host serves one |
 
 The connection is plain TCP carrying encrypted records (see [Security](#2-security)
-and [Framing](#3-framing)). There are two ways to reach the host:
+and [Framing](#3-framing)). TCP is the one transport of this version; the messages do
+not depend on it, and promise nothing that only TCP gives (see [Layers](#layers)).
+There are two ways to reach the host:
 
 - **Wi-Fi or Ethernet**: the client connects to the host's address on the local network.
 - **USB**: the host keeps `adb reverse tcp:47830 tcp:47830` set up for every headset
@@ -503,10 +506,82 @@ a key anyone can derive from the client's ephemeral key, so it is readable by an
 
 ## 3. Framing
 
-There are three layers. The transport carries encrypted **records**; each record after
-the version handshake is one **packet**; packets carry **messages**, cut into pieces
-when they are big, so that something urgent (sound, a menu answer) never waits behind
-a whole video frame.
+### Layers
+
+There are three layers. Each message (sections 4 to 8) travels in a **lane**; over
+TCP, it is cut into **packets** when it is big, so that something urgent (sound, a menu
+answer) never waits behind a whole video frame, and each packet is one encrypted
+**record** of the connection.
+
+- **Messages**: the tags, the payloads and their encoding, the parts of the state,
+  requests, commands and replies, capabilities, the generations of streams, and the
+  lanes they go in. This layer is the protocol, and it stays the same whatever carries
+  it.
+- **Packets** and **records**: how messages travel over a transport that loses
+  nothing, one TCP connection (below). Another transport later (QUIC with a stream for
+  each lane, or datagrams with error correction) would carry the same messages in its
+  own way, with a version or a suite of its own; nothing above changes with it.
+
+**What a lane promises.** What arrives of one lane arrives whole, each message once,
+in the order it was sent; a message is missing only as its delivery class lets it be
+(below), and nothing else of the lane is missing. Messages of **different lanes have no order**: one sent after
+another in another lane may arrive first. One TCP connection keeps every record in
+order, but no reader relies on that: a transport with a stream for each lane does not
+keep it, and the current apps are tested with the lanes delivered in an order of their
+own (`prostir_proto::link::shuffle`, in `cargo e2e` and the headset's network tests).
+Cause and effect hold whatever the lanes: what a side sends because of a message it
+read arrives at the other side after that message was sent (`Snapshot` after `Open`,
+`Pong` after `Ping`, `Reply` after `Request`, `UpStart` after `UpWanted`, a keyframe
+after `RequestKeyframe`).
+
+Each side relies on the order of one lane only where it puts the things to be
+ordered in that lane:
+
+| In one lane | Order relied on | Where |
+|---|---|---|
+| Control (`0`), both ways | The parts a request or command changed before its `Reply`; `Displays` before the `Focus` and `SoundFrom` that name a display of it | [Requests, commands and replies](#requests-commands-and-replies), [State](#state) |
+| Control, host | `CursorShape` before the first `CursorAt` that names it | [The mouse pointer](#the-mouse-pointer) |
+| Control, headset | `MouseTo`, `MouseButton`, `MouseScroll` and `Touch` in the order they happen | [Input from the headset](#input-from-the-headset) |
+| Control, both ways | `Goodbye` after the control messages before it; pairing's messages in turn | [End of session](#end-of-session), [Pairing](#pairing-with-a-6-digit-code) |
+| A stream's lane (`2`..`31`) | `StreamStart`, then its frames by `seq`, then `StreamEnd`; after a gap, a keyframe next | [Streams and generations](#streams-and-generations), [When frames are late](#when-frames-are-late) |
+| Sound (`1`), host | `Audio` slices in order | [Sound](#sound) |
+| Sound (`1`), headset | `UpStart`, its `Up` pieces, then `UpEnd` | [Up streams](#up-streams-the-microphone) |
+
+Between lanes a receiver takes either order:
+
+| Messages | Either may come first; the receiver |
+|---|---|
+| `Snapshot` (control) and the `StreamStart`, `Frame`, `StreamEnd` (stream lanes) and `Audio` (sound) sent after it | The headset keeps the starts, ends and frames that come before the snapshot (up to 64 starts and ends, and 1024 frames or 16 MiB, each frame counted with 256 bytes more), drops the sound, and takes them once the snapshot is in. A frame beyond is dropped, and so are the later frames of its stream up to a keyframe; once the session runs, that stream asks for a keyframe. A host whose stream messages come and whose snapshot does not within the time a host has to set up a headset (10 s in the current client) is let go (`crates/prostir-client/src/net/link.rs`, `Early`) |
+| `Displays` (control) and a `StreamStart` or `StreamEnd` | The headset sets up a stream of a display not listed yet and shows it once `Displays` lists it. A display that left `Displays` keeps no place, but only its `StreamEnd` ends its stream: a list without it may come after the display came back and a new stream of it started (see [Streams and generations](#streams-and-generations)) |
+| A `StreamStart` and a `StreamStart` of the same display of an older generation (a stream's lane may change between generations) | The headset skips a start older than the newest it took in the session, and the frames and end of that generation with it |
+| `RequestKeyframe` (control) and `FrameShown` (sound lane), and either and a new `StreamStart` | Each names its generation: the host ignores those of a generation that is not the current one, the headset frames of a generation it did not see start |
+| `Goodbye` (control) and sound or video sent before it | The reader closes once it read the goodbye, and what comes after it is not used |
+| `UpState`, `UpWanted` (control) and `UpStart`, `Up`, `UpEnd` (sound lane) | The host follows an up stream from its `UpStart` whatever the parts say, and takes its pieces to its end of the microphone only while the control loop gives this session the microphone |
+| `CursorShape`, `CursorAt` (control) and a `StreamStart` of a new size | The pointer is placed across the picture (`u`, `v`), so a place comes right in either; a look scaled for the new size may show at the old one's scale until the stream catches up |
+
+A sender may keep an order between lanes where TCP shows it (the host sends
+`Displays` before a `StreamStart` that needs it), never as something a receiver needs.
+
+**Delivery classes.** With every message its sender says what it may go through on
+the way, for a transport that can treat them differently; nothing on the wire says
+it, and TCP takes them all the same. A class says only whether a message arrives,
+never when: **no class loosens the order of a lane**, so a message that may be missing
+still never comes before one sent ahead of it in its lane, nor after one sent behind
+it, and the order the table above relies on holds next to such messages too
+(`CursorShape` before `CursorAt`, `StreamStart` before frames before `StreamEnd`,
+`UpStart` before `Up` before `UpEnd`).
+
+| Class | May be missing | Messages |
+|---|---|---|
+| `Reliable` | never | control, requests and replies, `StreamStart`, `StreamEnd`, `UpStart`, `UpEnd` |
+| `Latest(kind)` | only when a newer one of the same lane and kind arrives after it; the newest one sent always arrives | `CursorAt` (lane `0`, one kind: the pointer), `FrameShown` (lane `1`, a kind for each display: its number) |
+| `Droppable` | yes; the receiver sees the gap | `Audio`, `Frame`, `Up` (after a lost frame the headset waits for a keyframe) |
+
+A transport that drops a message drops all of its packets. Keeping a lane's order
+where its own channels do not (datagrams) is the job of that transport's mapping, with
+numbers of its own: a receiver never sees an older `CursorAt` after a newer one, so
+`CursorAt` needs no number of its own. The current apps say the classes in `crates/prostir/src/outbox.rs` and
+`crates/prostir-client/src/outbox.rs` (`prostir_proto::link::Class`).
 
 ### Records
 
@@ -563,8 +638,9 @@ packet.
   with the message's 5-byte header (tag and length, see
   [Protocol messages](#protocol-messages)), whole, so the receiver knows the length at
   once. The bodies of a message's packets joined are exactly its bytes.
-- Order: the messages of one lane arrive in order; messages of different lanes in the
-  order of their last packets.
+- Order: the messages of one lane arrive in order. Between lanes there is none a
+  reader may rely on (see [Layers](#layers)), although over one TCP connection the
+  messages of different lanes complete in the order of their last packets.
 - The sender chooses the lanes and how big each packet is (the current apps: 16 KiB of
   body, lane `0` for control messages, `1` for PC sound and the headset's up streams,
   and a free lane from `2` to `31` for each video stream). A receiver accepts any body
@@ -575,8 +651,8 @@ packet.
   are of this connection. A receiver drops a stream's non-key frames after a gap by
   itself and waits for a keyframe, wherever the gap came from.
 
-The transport is reliable and ordered, so a packet out of place is a bug or an attack,
-never a loss. Each of these ends the connection:
+TCP loses nothing and keeps every record in order, so over it a packet out of place is
+a bug or an attack, never a loss. Each of these ends the connection:
 
 - flag bits other than `FIRST` and `LAST`, or a record too short for the 2-byte packet
   header;
@@ -1569,11 +1645,13 @@ keyframe that a newer one replaced on the host is not sent (see
 [When frames are late](#when-frames-are-late)), so the first frame to arrive may have a
 higher `seq`; numbers only go up.
 
-**Lanes are not ordered with each other.** `Displays` goes in the control lane, a
-stream in its own, so the host holds a `StreamStart` back (and drops the frames before
-it) until the `Displays` it sent this session lists the display. A client still
-tolerates a `StreamStart` for a display it does not know: it may set up the decoder
-and show nothing until `Displays` lists it.
+**Lanes are not ordered with each other** (see [Layers](#layers)). `Displays` goes in
+the control lane, a stream in its own, so a `StreamStart` may come before the
+`Displays` that lists its display. A client takes it: it may set up the decoder and
+show nothing until `Displays` lists it. The current host holds a `StreamStart` back
+(and drops the frames before it) until the `Displays` it sent this session lists the
+display, so over TCP the list comes first (implementation-defined); a client does not
+rely on it.
 
 **No stream larger than the headset decodes.** The host never sends a `StreamStart`
 larger than the headset's decoder for its codec (`HeadsetCaps.decoders`; H.264, which
@@ -1598,7 +1676,9 @@ them. A display
 whose stream cannot start (its output or encoder fails) stands in `Displays` as
 `Failed`, without a `StreamStart`, keeps its place and is tried again; a display
 removed leaves `Displays`, and its `StreamEnd` and the `Displays` without it may come
-in either order.
+in either order. A client ends a stream only on its `StreamEnd` (or the session's
+end), never because a `Displays` left its display out: that list may be older than a
+`StreamStart` of the same display that came back.
 
 ### Frames
 

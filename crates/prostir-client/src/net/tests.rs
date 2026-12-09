@@ -105,6 +105,19 @@ fn start_with_tail(
     unknown: bool,
     tail: Vec<u8>,
 ) -> (FakePc, Net, Receiver<NetEvent>, Arc<Played>) {
+    start_with(dir, stranger, unknown, tail, 1, None)
+}
+
+/// The same, with `monitors` monitors, the lanes in an order of their own with
+/// `shuffle` as the seed (see [`PcConfig::shuffle`]).
+fn start_with(
+    dir: &Path,
+    stranger: bool,
+    unknown: bool,
+    tail: Vec<u8>,
+    monitors: usize,
+    shuffle: Option<u64>,
+) -> (FakePc, Net, Receiver<NetEvent>, Arc<Played>) {
     let headset_dir = dir.join("headset");
     let pc_key = dir.join("pc-identity");
     let (headset, _) = trust_each_other(&headset_dir, &pc_key, "Fake").unwrap();
@@ -115,10 +128,11 @@ fn start_with_tail(
         identity: pc_key,
         trusted: if stranger { Vec::new() } else { vec![headset] },
         clips: clips(),
-        monitors: 1,
+        monitors,
         name: "Fake".into(),
         find_secret: SECRET,
         tail,
+        shuffle,
     })
     .unwrap();
     let (tx, rx) = mpsc::channel();
@@ -272,6 +286,110 @@ fn a_session_opens_streams_and_comes_back() {
         )
         .then_some(())
     });
+    assert!(net.stop(Duration::from_secs(2)));
+    pc.stop();
+    let _ = std::fs::remove_dir_all(&dir);
+}
+
+/// A keyframe of the stream comes into `frames` within 10 s.
+fn keyframe_comes(frames: &Frames) {
+    let until = Instant::now() + Duration::from_secs(10);
+    loop {
+        match frames.take() {
+            crate::frames::Taken::Frame(f) if f.keyframe => return,
+            crate::frames::Taken::Ended => panic!("the stream ended before a keyframe"),
+            _ => {}
+        }
+        assert!(Instant::now() < until, "no keyframe came");
+        std::thread::sleep(Duration::from_millis(5));
+    }
+}
+
+/// Waits until every one of `wanted` happened, in any order (other events are
+/// passed over): what `what` makes of each event it picks, by the place in `wanted`
+/// it matched.
+fn wait_all<T>(
+    rx: &Receiver<NetEvent>,
+    wanted: usize,
+    what: impl Fn(NetEvent) -> Option<(usize, T)>,
+) -> Vec<T> {
+    let mut got: Vec<Option<T>> = (0..wanted).map(|_| None).collect();
+    while got.iter().any(Option::is_none) {
+        let (i, t) = wait(rx, &what);
+        got[i] = Some(t);
+    }
+    got.into_iter().flatten().collect()
+}
+
+/// The main scenarios with the PC's lanes and the headset's arriving in an order of
+/// their own, each lane's order kept (as over a transport with a stream for each
+/// lane): the session opens although its streams' starts and frames may overtake the
+/// snapshot, both streams show, a monitor goes and comes back (its `Displays` and its
+/// stream's end or start in either order), and the next connection after a drop is
+/// the same. The seed is printed on failure (`PROSTIR_SHUFFLE_SEED` repeats it).
+#[test]
+fn a_session_needs_no_order_between_lanes() {
+    use prostir_proto::link::shuffle;
+    use prostir_proto::state::DisplayId;
+    let seed = shuffle::seed();
+    let _say = shuffle::SeedOnFailure(seed);
+    let dir = temp_dir("shuffled");
+    let (pc, mut net, rx, _) = start_with(&dir, false, false, Vec::new(), 2, Some(seed));
+    let id = PcId::of(&pc.key());
+    let (one, two) = (DisplayId(1), DisplayId(2));
+    let streams_start = |rx: &Receiver<NetEvent>, ids: &[DisplayId]| {
+        let frames = wait_all(rx, ids.len(), |e| match e {
+            NetEvent::StreamStart {
+                pc, id: d, frames, ..
+            } if pc == id => ids.iter().position(|i| *i == d).map(|i| (i, frames)),
+            _ => None,
+        });
+        frames.iter().for_each(keyframe_comes);
+    };
+    for step in [1, 2] {
+        dial(&net, step, pc.addr());
+        wait(&rx, |e| {
+            matches!(e, NetEvent::Connected { pc, .. } if pc == id).then_some(())
+        });
+        streams_start(&rx, &[one, two]);
+        if step == 2 {
+            break;
+        }
+        // A monitor goes: its stream ends and the list loses it, in either order.
+        assert!(pc.remove_monitor(two));
+        wait_all(&rx, 2, |e| match e {
+            NetEvent::StreamEnd { pc, id: d } if pc == id && d == two => Some((0, ())),
+            NetEvent::Part(p, HostMsg::Displays { part }) if p == id && part.get(two).is_none() => {
+                Some((1, ()))
+            }
+            _ => None,
+        });
+        // And comes back: listed again, and its stream starts anew, in either order.
+        assert!(pc.add_monitor(two));
+        let came = wait_all(&rx, 2, |e| match e {
+            NetEvent::StreamStart {
+                pc, id: d, frames, ..
+            } if pc == id && d == two => Some((0, Some(frames))),
+            NetEvent::Part(p, HostMsg::Displays { part }) if p == id && part.get(two).is_some() => {
+                Some((1, None))
+            }
+            _ => None,
+        });
+        came.iter().flatten().for_each(keyframe_comes);
+        // The PC hangs up; the next dial brings the session back.
+        assert!(pc.drop_connection());
+        wait(&rx, |e| match e {
+            NetEvent::Ended {
+                step: StepId(1),
+                ended,
+                ..
+            } => {
+                assert!(ended.opened, "the session had opened");
+                Some(())
+            }
+            _ => None,
+        });
+    }
     assert!(net.stop(Duration::from_secs(2)));
     pc.stop();
     let _ = std::fs::remove_dir_all(&dir);
@@ -806,6 +924,7 @@ fn refusing_pc(
     no_result: bool,
 ) -> (SocketAddr, [u8; 32], JoinHandle<Vec<String>>) {
     use prostir_proto::handshake;
+    use prostir_proto::link::Class;
     use prostir_proto::link::tcp::{Accepted, NoiseTcp, Plain};
     use prostir_proto::packet::{self, lane};
     let identity = Identity::load_or_create(&dir.join("pc-identity")).unwrap();
@@ -844,7 +963,13 @@ fn refusing_pc(
                 let n = if no_result { 1 } else { 2 };
                 for reply in replies.into_iter().take(n) {
                     let sent = reply.encode().and_then(|m| {
-                        packet::send_whole(&mut *link.sender, lane::CONTROL, m, 1200)
+                        packet::send_whole(
+                            &mut *link.sender,
+                            lane::CONTROL,
+                            Class::Reliable,
+                            m,
+                            1200,
+                        )
                     });
                     if sent.is_err() {
                         return asked;

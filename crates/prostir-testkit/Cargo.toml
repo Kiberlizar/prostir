@@ -23,6 +23,12 @@ path = "src/bin/probe.rs"
 name = "prostir-trust"
 path = "src/bin/trust.rs"
 
+[features]
+# The fake headset and the fake PC can shuffle the lanes of their connection
+# (`prostir_proto::link::shuffle`). For the apps' tests, which turn it on in their
+# dev-dependencies; the headset app's selftest builds the testkit without it.
+shuffle = ["prostir-proto/test-support"]
+
 [dependencies]
 prostir-proto.workspace = true
 anyhow.workspace = true

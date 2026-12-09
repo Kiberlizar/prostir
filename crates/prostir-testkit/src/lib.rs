@@ -13,6 +13,36 @@ mod headset;
 pub mod nal;
 pub mod pc;
 
+use prostir_proto::link::{RecordReceiver, RecordSender};
+
+/// The halves of a link with its lanes shuffled with `seed` (see
+/// `prostir_proto::link::shuffle`), after the version handshake.
+#[cfg(feature = "shuffle")]
+fn shuffled(
+    sender: Box<dyn RecordSender>,
+    mut receiver: Box<dyn RecordReceiver>,
+    seed: u64,
+    idle: std::time::Duration,
+) -> std::io::Result<(Box<dyn RecordSender>, Box<dyn RecordReceiver>)> {
+    use prostir_proto::link::shuffle;
+    receiver = shuffle::receiver(receiver, seed.rotate_left(32));
+    receiver.set_idle_limit(Some(idle));
+    Ok((shuffle::sender(sender, seed), receiver))
+}
+
+/// Without the feature `shuffle`, a test that asks for it is told so.
+#[cfg(not(feature = "shuffle"))]
+fn shuffled(
+    _sender: Box<dyn RecordSender>,
+    _receiver: Box<dyn RecordReceiver>,
+    _seed: u64,
+    _idle: std::time::Duration,
+) -> std::io::Result<(Box<dyn RecordSender>, Box<dyn RecordReceiver>)> {
+    Err(std::io::Error::other(
+        "the testkit was built without its feature shuffle",
+    ))
+}
+
 pub use headset::{
     Arrival, ConnectError, CursorAt, FIRST_VOLUME, FakeHeadset, Keys, Stream, VOLUME_STEPS, View,
     sample_scene, stepped,

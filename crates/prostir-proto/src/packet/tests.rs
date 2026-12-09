@@ -1,5 +1,5 @@
 use super::*;
-use crate::link::LinkInfo;
+use crate::link::{Class, LinkInfo};
 use crate::tests::{Seeded, client_samples, host_samples, mutate};
 use crate::{ClientMsg, HostMsg};
 
@@ -8,9 +8,14 @@ use crate::{ClientMsg, HostMsg};
 struct Capture(Vec<Vec<u8>>);
 
 impl RecordSender for Capture {
-    fn send(&mut self, parts: &[&[u8]]) -> io::Result<()> {
+    fn send(&mut self, lane: u8, _class: Class, parts: &[&[u8]]) -> io::Result<()> {
         let record = parts.concat();
         assert!(record.len() <= MAX_RECORD, "a record holds the packet");
+        assert_eq!(
+            record.get(1),
+            Some(&lane),
+            "the transport is told the packet's lane"
+        );
         self.0.push(record);
         Ok(())
     }
@@ -40,7 +45,7 @@ const ANY: Limits = Limits {
 /// The packets of `msg` in `lane`, `fragment` bytes of it each.
 fn packets(lane: u8, msg: Encoded, fragment: usize) -> Vec<Vec<u8>> {
     let mut out = Capture::default();
-    send_whole(&mut out, lane, msg, fragment).unwrap();
+    send_whole(&mut out, lane, Class::Reliable, msg, fragment).unwrap();
     out.0
 }
 
@@ -506,7 +511,11 @@ fn bodies_handed_back_are_filled_again() {
     }
     assert_eq!(asm.spare.len(), SPARE_BODIES);
     // What was sent comes back as it went.
-    let mut out = Outgoing::new(1, Encoded::new(140, &[7], slice.clone()).unwrap());
+    let mut out = Outgoing::new(
+        1,
+        Class::Droppable,
+        Encoded::new(140, &[7], slice.clone()).unwrap(),
+    );
     while !out.send_next(&mut Capture::default(), FRAGMENT).unwrap() {}
     assert_eq!(out.into_message().into_body(), slice);
 }

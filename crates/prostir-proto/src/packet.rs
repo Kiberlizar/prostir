@@ -15,15 +15,19 @@
 //!   The bodies joined are exactly the message's bytes.
 //! * A lane is a place where one message is put back together, not a kind of
 //!   message: the tag says what a message is. A lane holds at most one message at a
-//!   time, so messages of one lane arrive in order; between lanes, in the order of
-//!   their last packets. The sender picks lanes and how big each packet is.
-//! * The transport is reliable, so a packet out of place is a bug or an attack, never
-//!   a loss: every [`PacketError`] ends the connection.
+//!   time, so messages of one lane arrive in order. Between lanes there is no order:
+//!   a transport keeps only each lane's (see [`crate::link`]), so no receiver relies
+//!   on a message of one lane coming before a message of another. The sender picks
+//!   lanes, how big each packet is, and each message's [`Class`].
+//! * This is how messages travel over a transport that loses nothing, as TCP: a
+//!   packet out of place there is a bug or an attack, never a loss, and every
+//!   [`PacketError`] ends the connection. A transport that may lose a packet needs a
+//!   mapping of its own; the messages stay the same.
 
 use std::fmt;
 use std::io;
 
-use crate::link::{MAX_RECORD, RecordSender};
+use crate::link::{Class, MAX_RECORD, RecordSender};
 
 /// Bytes before a packet's body: flags and lane.
 pub const HEADER: usize = 2;
@@ -39,6 +43,10 @@ pub const MAX_HEAD: usize = 32;
 
 const FIRST: u8 = 1;
 const LAST: u8 = 2;
+
+/// The kind of `CursorAt` as [`Class::Latest`] in the control lane: one pointer, so
+/// one kind. (`FrameShown`, in the headset's lane `1`, takes its display's number.)
+pub const CURSOR_KIND: u32 = 0;
 
 /// Lanes of the current apps.
 pub mod lane {
@@ -235,13 +243,20 @@ impl Encoded {
 #[derive(Debug)]
 pub struct Outgoing {
     lane: u8,
+    class: Class,
     msg: Encoded,
     sent: usize,
 }
 
 impl Outgoing {
-    pub fn new(lane: u8, msg: Encoded) -> Self {
-        Self { lane, msg, sent: 0 }
+    /// `msg` to send in `lane`, its packets in `class` (see [`Class`]).
+    pub fn new(lane: u8, class: Class, msg: Encoded) -> Self {
+        Self {
+            lane,
+            class,
+            msg,
+            sent: 0,
+        }
     }
 
     pub fn lane(&self) -> u8 {
@@ -268,20 +283,21 @@ impl Outgoing {
             flags |= LAST;
         }
         let [head, body] = self.msg.range(self.sent, n);
-        tx.send(&[&[flags, self.lane], head, body])?;
+        tx.send(self.lane, self.class, &[&[flags, self.lane], head, body])?;
         self.sent += n;
         Ok(flags & LAST != 0)
     }
 }
 
-/// Sends `msg` whole in `lane`, packet after packet.
+/// Sends `msg` whole in `lane`, packet after packet, in `class`.
 pub fn send_whole(
     tx: &mut dyn RecordSender,
     lane: u8,
+    class: Class,
     msg: Encoded,
     fragment: usize,
 ) -> io::Result<()> {
-    let mut out = Outgoing::new(lane, msg);
+    let mut out = Outgoing::new(lane, class, msg);
     while !out.send_next(tx, fragment)? {}
     Ok(())
 }

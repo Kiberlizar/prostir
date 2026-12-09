@@ -642,8 +642,9 @@ fn a_tracked_keyboard_cuts_a_drag_short() {
     assert!(sim.m.keyboard_follows());
 }
 
-/// A stream that ends, and a display gone from the PC's list, drop their streams; a
-/// stream that starts again for the same display is the shell's to keep.
+/// A stream that ends drops its stream; a display gone from the PC's list keeps its
+/// stream until that stream's end comes, which is what ends it; a stream that starts
+/// again for the same display is the shell's to keep.
 #[test]
 fn streams_gone_are_dropped() {
     let mut sim = Sim::new();
@@ -656,7 +657,35 @@ fn streams_gone_are_dropped() {
     assert!(!sim.m.world().streams(k(2)));
     sim.list(&[2]);
     let fx = sim.take();
-    assert!(fx.contains(&Effect::Video(VideoCmd::Drop(k(1)))), "{fx:?}");
+    assert!(!fx.contains(&Effect::Video(VideoCmd::Drop(k(1)))), "{fx:?}");
+    sim.net(NetEvent::StreamEnd {
+        pc: PC,
+        id: DisplayId(1),
+    });
+    assert_eq!(sim.take(), [Effect::Video(VideoCmd::Drop(k(1)))]);
+}
+
+/// A monitor removed and at once added again, its messages in the order lanes that
+/// overtake each other may bring them: the old stream's end and the new stream's
+/// start (in the stream's lanes) before the list without it and the list with it
+/// again (in the control lane). The late list without it does not stop the new
+/// stream: the monitor shows its picture again once listed.
+#[test]
+fn a_late_list_does_not_end_a_stream_started_since() {
+    let mut sim = Sim::new();
+    sim.connect(&[1, 2]);
+    sim.net(NetEvent::StreamEnd {
+        pc: PC,
+        id: DisplayId(2),
+    });
+    sim.stream(2, Gen(2), (2560, 1440));
+    sim.take();
+    sim.list(&[1]);
+    sim.list(&[1, 2]);
+    sim.frames(Duration::from_secs(1));
+    let fx = sim.take();
+    assert!(!fx.contains(&Effect::Video(VideoCmd::Drop(k(2)))), "{fx:?}");
+    assert!(sim.m.world().streams(k(2)), "the new stream goes on");
 }
 
 /// A session that ends drops every stream of its PC, also one whose end the network

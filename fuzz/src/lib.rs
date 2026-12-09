@@ -6,7 +6,7 @@ use std::io;
 use std::net::{SocketAddr, TcpListener};
 use std::sync::OnceLock;
 
-use prostir_proto::link::{LinkInfo, MAX_RECORD, RecordReceiver, RecordSender, memory};
+use prostir_proto::link::{Class, LinkInfo, MAX_RECORD, RecordReceiver, RecordSender, memory};
 use prostir_proto::packet::{self, Assembler, Message};
 use prostir_proto::secure::Identity;
 
@@ -38,7 +38,7 @@ pub fn frame_records(records: &[Vec<u8>]) -> Vec<u8> {
 pub fn receiver(records: &[&[u8]]) -> Box<dyn RecordReceiver> {
     let (mut from, to) = memory::pair(records.len() + 1);
     for r in records {
-        from.sender.send(&[r]).unwrap();
+        from.sender.send(0, Class::Reliable, &[r]).unwrap();
     }
     from.sender.finish().unwrap();
     to.receiver
@@ -49,7 +49,7 @@ pub fn receiver(records: &[&[u8]]) -> Box<dyn RecordReceiver> {
 pub struct Records(pub Vec<Vec<u8>>);
 
 impl RecordSender for Records {
-    fn send(&mut self, parts: &[&[u8]]) -> io::Result<()> {
+    fn send(&mut self, _lane: u8, _class: Class, parts: &[&[u8]]) -> io::Result<()> {
         self.0.push(parts.concat());
         Ok(())
     }

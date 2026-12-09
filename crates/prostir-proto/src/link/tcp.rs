@@ -44,7 +44,9 @@ use std::time::{Duration, Instant};
 use snow::{HandshakeState, StatelessTransportState};
 
 use super::kem::{self, KeyPair};
-use super::{Closer, Link, LinkInfo, MAX_RECORD, PeerInfo, RecordReceiver, RecordSender, Via};
+use super::{
+    Class, Closer, Link, LinkInfo, MAX_RECORD, PeerInfo, RecordReceiver, RecordSender, Via,
+};
 use crate::handshake::{self, First};
 use crate::secure::Identity;
 use crate::{HostMsg, PROTOCOL_VERSION};
@@ -590,7 +592,8 @@ struct TcpSender {
 }
 
 impl RecordSender for TcpSender {
-    fn send(&mut self, parts: &[&[u8]]) -> io::Result<()> {
+    /// One stream for every lane, in the order sent: lane and class change nothing.
+    fn send(&mut self, _lane: u8, _class: Class, parts: &[&[u8]]) -> io::Result<()> {
         let len: usize = parts.iter().map(|p| p.len()).sum();
         if len > MAX_RECORD {
             return Err(io::Error::new(
@@ -938,12 +941,12 @@ mod tests {
         let big: Vec<u8> = (0..MAX_RECORD).map(|i| (i % 251) as u8).collect();
         for n in 0..20usize {
             let record = &big[..(n * 997) % 3000];
-            h.sender.send(&[record]).unwrap();
+            h.sender.send(0, Class::Reliable, &[record]).unwrap();
             assert_eq!(p.receiver.recv().unwrap(), record);
             // The PC sends twice as many: the two directions cross their limits at
             // different times.
             for _ in 0..2 {
-                p.sender.send(&[&big[n..]]).unwrap();
+                p.sender.send(0, Class::Reliable, &[&big[n..]]).unwrap();
                 assert_eq!(h.receiver.recv().unwrap(), &big[n..]);
             }
         }
@@ -990,7 +993,7 @@ mod tests {
             let mut link = connect_every(s, &headset, EVERY).unwrap();
             for n in 0..TAMPERED + 3 {
                 link.sender
-                    .send(&[format!("record {n}").as_bytes()])
+                    .send(0, Class::Reliable, &[format!("record {n}").as_bytes()])
                     .unwrap();
             }
             link
@@ -1015,11 +1018,13 @@ mod tests {
         assert_eq!(h.peer.binding, p.peer.binding, "the same connection");
         assert_eq!((h.peer.via, p.peer.via), (Via::Usb, Via::Usb));
         let big: Vec<u8> = (0..MAX_RECORD).map(|i| (i % 251) as u8).collect();
-        h.sender.send(&[&big[..10], &big[10..]]).unwrap();
-        h.sender.send(&[]).unwrap();
+        h.sender
+            .send(0, Class::Reliable, &[&big[..10], &big[10..]])
+            .unwrap();
+        h.sender.send(0, Class::Reliable, &[]).unwrap();
         assert_eq!(p.receiver.recv().unwrap(), big);
         assert_eq!(p.receiver.recv().unwrap(), b"");
-        p.sender.send(&[b"pong"]).unwrap();
+        p.sender.send(0, Class::Reliable, &[b"pong"]).unwrap();
         assert_eq!(h.receiver.recv().unwrap(), b"pong");
         // Done sending: the other side reads the end, and can still answer.
         p.sender.finish().unwrap();
@@ -1027,10 +1032,13 @@ mod tests {
             h.receiver.recv().unwrap_err().kind(),
             io::ErrorKind::UnexpectedEof
         );
-        h.sender.send(&[b"bye"]).unwrap();
+        h.sender.send(0, Class::Reliable, &[b"bye"]).unwrap();
         assert_eq!(p.receiver.recv().unwrap(), b"bye");
         // One byte more than a record holds is refused, not cut.
-        let err = h.sender.send(&[&big, b"x"]).unwrap_err();
+        let err = h
+            .sender
+            .send(0, Class::Reliable, &[&big, b"x"])
+            .unwrap_err();
         assert_eq!(err.kind(), io::ErrorKind::InvalidInput);
         // Silence, then a clean close.
         p.receiver.set_idle_limit(Some(Duration::from_millis(20)));
@@ -1086,7 +1094,9 @@ mod tests {
                 Arc::new(Plain),
             )
             .unwrap();
-            link.sender.send(&[b"held half way"]).unwrap();
+            link.sender
+                .send(0, Class::Reliable, &[b"held half way"])
+                .unwrap();
             link
         });
         let (s, _) = l.accept().unwrap();
