@@ -388,11 +388,35 @@ impl Brain {
     /// One event. Whether it could have changed what the pass publishes: by its kind
     /// ([`Event::may_change_published_state`], decided before the event is taken
     /// apart), and for a message of a headset also by what its session answered.
+    /// Whatever it changed of where the displays are, the sessions' input routes have
+    /// before the next event (see `input::route`).
     fn handle(&mut self, event: Event) -> bool {
+        let may_change = self.handle_event(event);
+        self.publish_input_places();
+        may_change
+    }
+
+    /// The sessions' input routes, with the displays where they are now: each session
+    /// publishes its own when they moved (its rights and whether it is worn it
+    /// publishes itself as they change).
+    fn publish_input_places(&mut self) {
+        let Some(displays) = self.displays.as_mut() else {
+            return;
+        };
+        let places = displays.input_places();
+        for s in self.sessions.values_mut() {
+            s.set_places(&places);
+        }
+    }
+
+    /// What [`Brain::handle`] does with the event itself.
+    fn handle_event(&mut self, event: Event) -> bool {
         let mut may_change = event.may_change_published_state();
         match event {
             Event::Accepted(accepted) => self.accepted(*accepted),
-            Event::Headset(id, came, msg) => {
+            Event::Headset(id, came, msg, place) => {
+                // Its place in the queue is free as the loop takes it.
+                drop(place);
                 let Some(key) = self.key_of(id) else {
                     // From a session that said goodbye or gave way: read and dropped.
                     return may_change;
@@ -407,22 +431,31 @@ impl Brain {
                     self.end_session(key, None, why, Ok(()));
                     return may_change;
                 }
-                let (Some(session), Some(displays)) =
-                    (self.sessions.get_mut(&key), self.displays.as_mut())
-                else {
+                may_change |= self.headset_said(key, came, msg);
+            }
+            Event::Latest(id) => {
+                let Some(key) = self.key_of(id) else {
                     return may_change;
                 };
-                let changed = session.handle(msg, came, displays, &mut self.store);
-                let wants_input = session.take_input_wish();
-                if changed {
-                    self.headsets_changed();
+                let latest = match self.sessions.get(&key) {
+                    Some(s) => s.take_latest(),
+                    None => return may_change,
+                };
+                for msg in latest.into_iter().flatten() {
+                    may_change |= self.headset_said(key, Instant::now(), msg);
                 }
-                // A pointer position from a headset without the input right asks the
-                // person at the PC the first time (the tray and the settings window
-                // show it), though a pointer position, by its kind, changes nothing.
-                // Asked before, it changes nothing either.
-                let asked = wants_input && self.ask_input(key);
-                may_change |= changed || asked;
+            }
+            Event::InputWish(id) => {
+                let Some(key) = self.key_of(id) else {
+                    return may_change;
+                };
+                if let Some(s) = self.sessions.get_mut(&key) {
+                    s.no_input_right();
+                }
+                // The person at the PC is asked the first time (the tray and the
+                // settings window show it), though a wish, by its kind, changes
+                // nothing. Asked before, it changes nothing either.
+                may_change |= self.ask_input(key);
             }
             Event::SessionEnded(id, e) => {
                 if let Some(i) = self.closing.iter().position(|c| c.id == id) {
@@ -513,6 +546,24 @@ impl Brain {
         may_change
     }
 
+    /// Message `msg` of the headset `key`, which came at `came`, handled by its session:
+    /// whether what the pass publishes changed besides what the message's kind says.
+    fn headset_said(&mut self, key: [u8; 32], came: Instant, msg: ClientMsg) -> bool {
+        let (Some(session), Some(displays)) = (self.sessions.get_mut(&key), self.displays.as_mut())
+        else {
+            return false;
+        };
+        let changed = session.handle(msg, came, displays, &mut self.store);
+        let wants_input = session.take_input_wish();
+        if changed {
+            self.headsets_changed();
+        }
+        // A request that needs the input right, from a headset without it, asks the
+        // person at the PC the first time.
+        let asked = wants_input && self.ask_input(key);
+        changed || asked
+    }
+
     /// The input from the headset was not allowed or does not open: said to the
     /// headsets that may use it.
     fn input_news(&self, news: input::News) {
@@ -582,6 +633,7 @@ impl Brain {
             self.live_pass(now);
         }
         self.look_at_desk(now);
+        self.publish_input_places();
         self.show();
         self.store.flush();
         self.publish_api();
@@ -1420,7 +1472,12 @@ mod tests {
 
         /// A message of the headset of session 1.
         fn say(&self, msg: ClientMsg) {
-            self.events.send(Event::Headset(1, Instant::now(), msg));
+            self.events.send(Event::Headset(
+                1,
+                Instant::now(),
+                msg,
+                events::InFlight::untracked(),
+            ));
         }
 
         /// Takes the events sent, each turn as `Brain::run` makes it when an event woke
@@ -1598,9 +1655,10 @@ mod tests {
         assert!(the_loop.brain.turn(None, &the_loop.received, Some(now)));
     }
 
-    /// With a headset that has the input right and is on the head, a pointer position
-    /// goes through `Session::handle` and leaves nothing for the pass: a thousand of
-    /// them build the state 0 times. A click from it still gets its pass.
+    /// With a headset that has the input right and is on the head, its input goes to
+    /// the input thread from its reader (see `input::route`); a pointer position that
+    /// came to the loop all the same would move nothing and leave nothing for the pass:
+    /// a thousand of them build the state 0 times. A click still gets its pass.
     #[test]
     fn pointer_positions_of_a_headset_with_the_right_build_no_state() {
         let mut the_loop = Loop::with_session("right", perms::INPUT);
@@ -1621,22 +1679,70 @@ mod tests {
     }
 
     /// A headset without the input right that moves its pointer asks the person at the
-    /// PC, which the tray and the settings window show: its first position gets a pass
-    /// (and one build of the state, which now says the headset asks). The ones after it
-    /// ask nothing more, so they cost none.
+    /// PC, which the tray and the settings window show: its reader's first wish gets a
+    /// pass (and one build of the state, which now says the headset asks). The ones
+    /// after it ask nothing more, so they cost none, and its pointer positions that
+    /// came to the loop all the same ask nothing either.
     #[test]
-    fn the_first_pointer_position_of_a_headset_without_the_right_publishes() {
+    fn the_first_input_wish_of_a_headset_without_the_right_publishes() {
         let mut the_loop = Loop::with_session("no-right", 0);
-        the_loop.say(pointer());
+        the_loop.events.send(Event::InputWish(1));
         assert_eq!(the_loop.settle(), (1, 1), "the first");
         assert!(the_loop.brain.input_asks.waits(&HEADSET), "asked");
         for _ in 0..1000 {
+            the_loop.events.send(Event::InputWish(1));
             the_loop.say(pointer());
         }
         assert_eq!(the_loop.settle(), (0, 0), "the next 1000");
         let asked = the_loop.asked.borrow();
         assert_eq!(asked.len(), 1, "the person was asked once: {asked:?}");
         assert_eq!(asked[0].0, HEADSET);
+    }
+
+    /// The newest battery its reader kept is the session's once the loop is told.
+    #[test]
+    fn the_newest_battery_kept_by_the_reader_reaches_the_session() {
+        use prostir_proto::state::Battery;
+
+        let mut the_loop = Loop::with_session("latest", 0);
+        let battery = |percent| ClientMsg::Battery {
+            part: Battery {
+                percent,
+                charging: false,
+            },
+        };
+        let session = &the_loop.brain.sessions[&HEADSET];
+        assert!(session.keep_latest(battery(80)));
+        assert!(!session.keep_latest(battery(70)), "told once");
+        the_loop.events.send(Event::Latest(1));
+        the_loop.settle();
+        let line = the_loop.brain.sessions[&HEADSET].tray_line();
+        assert_eq!(line.battery, Some((70, false)));
+    }
+
+    /// The displays the input routes have follow the desktop after every event, before
+    /// the next: a display no longer there takes no move from the reader's next one.
+    #[test]
+    fn the_input_routes_follow_the_displays_after_each_event() {
+        use crate::input::route::Carried;
+        use crate::input::route::tests::one_display;
+
+        let mut the_loop = Loop::with_session("places", perms::INPUT);
+        let session = the_loop.brain.sessions.get_mut(&HEADSET).unwrap();
+        // Display 1 as the session's route had it, though the desktop has none now.
+        session.set_places(&one_display());
+        let route = Arc::clone(session.route());
+        assert_eq!(
+            route.carry(1, &pointer(), Instant::now(), None),
+            Carried::Sent
+        );
+        // An event that runs no pass: the routes follow all the same.
+        the_loop.events.send(Event::InputWish(9));
+        assert_eq!(the_loop.settle(), (0, 0));
+        assert_eq!(
+            route.carry(1, &pointer(), Instant::now(), None),
+            Carried::Dropped
+        );
     }
 
     fn read(args: &[&str]) -> Result<Cli, clap::Error> {

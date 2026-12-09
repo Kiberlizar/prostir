@@ -107,9 +107,16 @@ local API.
    the input right) as `Effect::Send`. The shell queues them in the headset's outbox
    (`outbox.rs`), whose writer thread sends them; the frame never waits on Wi-Fi.
 4. On the PC the session's reader hands input straight to the `input` thread, mapped
-   through the `InputRoute` the control loop publishes (which screens are where on the
-   desktop, which session has the input right, which headset is worn); the control loop
-   owns those rights and never sits on the input path. The `input` thread owns the
+   through the session's `InputRoute` (`input/route.rs`), a snapshot the control loop
+   publishes as soon as something in it changes: where each display shown to the
+   headsets is on the desktop, whether the session has the input right, whether its
+   headset is worn. The control loop owns those rights and never sits on the input
+   path. The reader checks the snapshot and hands the event on under the route's lock,
+   and the control loop replaces the snapshot under the same lock and only then lets go
+   of what the session holds, so a right taken away (a headset taken off, a session
+   ended) holds from the reader's next event and nothing pressed before stays pressed.
+   A headset without the right is said to the control loop once per snapshot
+   (`Event::InputWish`), which asks the person. The `input` thread owns the
    desktop's virtual devices (`platform::Injector`), what each session holds down
    (`input::held`), and makes touches into mouse actions where the desktop has no touch
    (`input::touch_mouse`). Nothing stays pressed when a session ends or goes quiet.
@@ -125,19 +132,37 @@ else changes these.
 
 **One event channel.** Every other thread sends an `events::Event` through an
 `EventSink`: the listener (`Event::Accepted`), each session's reader (`Event::Headset`,
-`Event::SessionEnded`), the tray, the local API (`Event::Ctl` with its `Reply`), the
+`Event::InputWish`, `Event::SessionEnded`), the tray, the local API (`Event::Ctl` with its `Reply`), the
 signals, the desktop's worker (`Event::Desk`), the router (`Event::TooBig`, a stream
 larger than every headset decodes, on an encoder's thread as it says its size or on the
 control loop's as a headset leaves; `Event::StillPicture`, a keyframe asked of a still
 screen, on an encoder's thread, a headset's reader or the control loop's housekeeping), the
 sound worker (`Event::SoundDevices`), the input thread (`Event::Input`), the sound
-watcher (`Event::Sound`). The control loop waits for the next event or its next deadline
+watcher (`Event::Sound`). The channel has no bound, but each session's reader has a
+quota of its events waiting there (`events::Quota`, `IN_FLIGHT`): each event holds a
+place until it is dropped, and with every place taken the reader waits before it reads
+more, so a headset that sends faster than the loop takes holds itself back through TCP
+instead of growing the PC's memory. The reader waits only for the loop taking events,
+which the loop does whatever the reader does, and a session that ends closes its quota,
+so its reader stops waiting and drops what it still reads. What the headset sends on its
+own several times a second and where only the newest counts (`Gaze`, `Battery`) takes
+no place: the newest of each waits in the session (`session::Latest`), and the loop is
+told once (`Event::Latest`) until it takes them. What is left: with every place taken
+by requests, answers or changes of the headset's state, the reader reads nothing, so
+the pointer, the microphone and the answers to pings wait with them; it takes a loop
+that leaves 32 such messages waiting. The input has its own places in the `input`
+thread's queue (`input::INPUT_IN_FLIGHT`, for every event but a move, which is
+dropped where many wait), so a headset that sends buttons, the wheel or touches faster
+than the desktop takes them waits on itself too; only an input thread that took nothing
+for `INPUT_STUCK` has the reader drop input, so that the connection goes on.
+The control loop waits for the next event or its next deadline
 (`brain::earliest`), handles events for at most `TAKE_AT_ONCE`, and logs a pass longer
 than `BUSY`. The pass builds every part of the state for comparison, so it runs only
 after an event that can have changed what it publishes
 (`Event::may_change_published_state`, decided by the event's kind in that one place: the
-headset's pointer positions and `FrameShown` do not, but the first position of a headset
-without the input right does: it asks the person) or when a deadline falls due. A new
+headset's pointer positions and `FrameShown` do not, and never reach it anyway (the
+reader takes them); an `InputWish` does only when it asks the person, the first time)
+or when a deadline falls due. A new
 kind of event runs it unless it is named there. Without a session the loop has no
 deadline and sleeps. What falls due with time is a deadline of the loop's own, on time
 (a still screen's keyframe, a monitor the gaze left, a stream a headset waits for a
@@ -179,17 +204,20 @@ or an encoder itself:
 (handshake, pairing, which may wait for the person, never holding the PC; it asks the
 control loop for its turn to pair and hears the answer, and holds no pairing state of
 its own); per session a reader (answers pings at once, hands input to the `input`
-thread, forwards the rest) and a writer; `find` (discovery answers); the local API's
+thread through its input route, forwards the rest within its quota) and a writer;
+`find` (discovery answers); the local API's
 `local-api` thread (sends states and replies in order, at most ten states a second) and
 zbus's own; `signals`; the tray; the encoder probes; `sound-events` (one `pactl
 subscribe`). Each sleeps in the kernel until something happens, so an idle PC is not
 woken.
 
-**Shared structures, all on the data path.** Frames are too many for the event channel,
-so three things are shared, each with one writer of its decisions: the routes (`Arc`,
-replaced whole by the control loop when sessions or streams change), each stream's
-sender (its own small lock, taken by its encoder), and each session's `Outbox` (encoders
-and readers queue, its writer takes). They hold delivery state only. Which streams and
+**Shared structures, all on the data path.** Frames and the pointer are too many for
+the event channel, so four things are shared, each with one writer of its decisions:
+the routes (`Arc`, replaced whole by the control loop when sessions or streams change),
+each stream's sender (its own small lock, taken by its encoder), each session's
+`Outbox` (encoders and readers queue, its writer takes), and each session's input route
+(an `Arc<InputRoute>` the control loop replaces when the displays, the session's rights
+or its headset's presence change, which its reader reads). They hold delivery state only. Which streams and
 sessions exist, who wears a headset, where it looks, and every policy (priorities,
 keyframe pacing, too-big decisions, the pointer) belong to the control loop. The code
 is not there yet (issue #369): the router still keeps the routes, every stream's and
@@ -200,7 +228,10 @@ failure to the desktop's worker, a stream too big for every headset to the contr
 (see "One event channel"). Locks are taken in one order, written down in `locks.rs`:
 the router's routes and delivery state (`Router::inner`), then the router's small locks
 (the screenshot waiting for a keyframe, where its events go), then one session's
-`Outbox`; never two of one level, never upwards.
+`Outbox`, then one session's input route (its reader holds it while it hands an event
+to the input thread's channel), then one session's quota (taken by its reader and by
+whoever drops one of its events), then one session's newest gaze and battery
+(`session::Latest`); never two of one level, never upwards.
 GStreamer's locks and an encoder's own come above them all (the appsink's callback holds
 its stream lock while it hands the router a frame), so whoever holds one of these never
 calls into GStreamer: the router asks an encoder for a keyframe only after letting go of
@@ -418,6 +449,13 @@ is told in their language.
   desktop is "not responding" (tray, log, local API, headsets); after `GIVE_UP` (2 min)
   the program ends so whoever started it starts it again. The control loop itself never
   waits for the desktop, an encoder, `pactl` or the headset.
+- **A headset that floods the PC.** What a session's reader hands the control loop
+  waits within the session's quota (`events::Quota`); past it the reader stops reading,
+  TCP holds the rest back and the headset sees its own congestion (its pings go
+  unanswered meanwhile). Its gaze and battery take no place (only the newest waits).
+  The pointer does not wait for the loop at all (its input route), only for the
+  reader; its other input waits within the session's places in the `input` thread's
+  queue, and is dropped only when that thread takes nothing for `INPUT_STUCK` (3 s).
 - **A desktop that refuses.** `NotYet(Duration)`: not now, ask again, others go on.
   `InputRefused`, `InputStopped`: the person said no or stopped remote control; not
   asked again by itself. A display that does not start stays in `Displays` as `Failed`
@@ -453,7 +491,9 @@ is told in their language.
   keeps its buffers for the connection; a frame's bytes are shared by reference, not
   copied (section 2); the outbox frees dropped frames after letting go of its lock
   (`unlock`); the frame gate is atomics only; `std::mem::take` and put back instead of a
-  new collection; a control loop pass runs only for events that can change state.
+  new collection; a control loop pass runs only for events that can change state; the
+  headset's input goes from its reader to the `input` thread past the control loop,
+  through a snapshot read in place, with no memory taken on the way.
 - **Zero copy where it matters.** Frames stay on the GPU from the desktop to the encoder
   (`encoder::choice` ranks encoders by whether they take the frames as they are;
   `Memory::DmaBuf`, `D3D11`). On the headset MediaCodec decodes into the compositor's

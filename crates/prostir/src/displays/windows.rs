@@ -2,6 +2,7 @@
 //! brought back, a screenshot, the mouse.
 
 use super::*;
+use crate::input::route::{Place, Places};
 
 impl Displays {
     /// Why there is no window to take: none active, or none on this desktop at all
@@ -33,36 +34,61 @@ impl Displays {
         job
     }
 
-    /// The point `u`, `v` across the image of screen `id` (0..=65535 from the top
-    /// left) on the desktop, while it is there: the middle of its first pixel to the
-    /// middle of its last, as `CursorAt` says it back (see `cursor.rs`).
-    pub fn spot(&self, id: ScreenId, u: u16, v: u16) -> Option<Spot> {
-        // Only a display the headsets are shown.
-        if !matches!(self.screens.get(&id)?.state, ScreenState::Running) {
-            return None;
+    /// Where each display the headsets are shown is on the desktop, for the sessions'
+    /// input routes (see `input::route`): the same `Arc` as last time while nothing
+    /// changed, so a session compares it by its address. The control loop asks after
+    /// every event, so what is there is compared in place and a new map is made only
+    /// when it changed: a count of changes would have to be kept by every place that
+    /// changes a screen or the desktop, and one forgotten would leave a display gone
+    /// still taking input.
+    pub fn input_places(&mut self) -> Arc<Places> {
+        let same = self
+            .places_now()
+            .eq(self.input_places.iter().map(|(id, p)| (*id, p.clone())));
+        if !same {
+            self.input_places = Arc::new(self.places_now().collect());
         }
-        let rect = self.desk_rect(id)?;
-        let output = OutputKey::new(self.output_of(id)?);
-        let at = crate::cursor::point_of;
-        let desk = self.on_desk.values().fold(rect, |all, r| {
-            let (x, y) = (all.x.min(r.x), all.y.min(r.y));
-            let right = (all.x + all.w as i32).max(r.x + r.w as i32);
-            let bottom = (all.y + all.h as i32).max(r.y + r.h as i32);
-            state::DeskRect {
-                x,
-                y,
-                w: (right - x) as u32,
-                h: (bottom - y) as u32,
+        Arc::clone(&self.input_places)
+    }
+
+    /// Where each display the headsets are shown is on the desktop now. A place's
+    /// output is the key the desktop's places are kept under: shared, not copied.
+    fn places_now(&self) -> impl Iterator<Item = (ScreenId, Place)> + '_ {
+        self.screens.iter().filter_map(|(id, screen)| {
+            // Only a display the headsets are shown.
+            if !matches!(screen.state, ScreenState::Running) {
+                return None;
             }
-        });
-        Some(Spot {
-            x: at(rect.x, rect.w, u),
-            y: at(rect.y, rect.h, v),
-            output,
-            rect,
-            desk,
-            open: Sides::open(rect, self.on_desk.values().copied()),
+            let rect = self.desk_rect(*id)?;
+            let name = match &screen.kind {
+                ScreenKind::Physical { key, .. } => Some(key.connector.as_str()),
+                _ => screen.output_key().map(OutputKey::as_str),
+            };
+            let (output, _) = self.on_desk.get_key_value(name?)?;
+            let desk = self.on_desk.values().fold(rect, |all, r| {
+                let (x, y) = (all.x.min(r.x), all.y.min(r.y));
+                let right = (all.x + all.w as i32).max(r.x + r.w as i32);
+                let bottom = (all.y + all.h as i32).max(r.y + r.h as i32);
+                state::DeskRect {
+                    x,
+                    y,
+                    w: (right - x) as u32,
+                    h: (bottom - y) as u32,
+                }
+            });
+            let place = Place {
+                output: output.clone(),
+                rect,
+                desk,
+                open: Sides::open(rect, self.on_desk.values().copied()),
+            };
+            Some((*id, place))
         })
+    }
+
+    /// Where a session's reader hands the headset's input (see `input::route`).
+    pub fn input_sender(&self) -> crate::input::InputSender {
+        self.input.sender()
     }
 
     /// Hands `ev` to the input thread, never waiting (see `crate::input`).

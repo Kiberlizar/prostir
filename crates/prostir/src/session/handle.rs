@@ -18,6 +18,10 @@ impl Session {
             (false, Some(t)) => Some(t),
             (false, None) => Some(Instant::now()),
         };
+        // The input route first: nothing the reader takes from now on goes through
+        // while the headset is off the head, and so nothing is pressed after the
+        // release below.
+        self.publish_route();
         let fresh = displays.router.set_worn(self.id, worn);
         if !worn {
             // Nothing stays pressed on the PC by a headset off the head.
@@ -149,64 +153,13 @@ impl Session {
                 // Answered as the desktop stands once the worker did what it has.
                 self.arranged.asked(seq, displays.desk().mark());
             }
+            // Taken by the reader, straight to the input thread as the input route
+            // allows (see `input::route`): they never come here, and what comes here
+            // anyway moves nothing, so the route's rights are the only way in.
             ClientMsg::MouseTo { .. }
             | ClientMsg::MouseButton { .. }
             | ClientMsg::MouseScroll { .. }
-            | ClientMsg::Touch { .. }
-                if !self.publisher.access.may(perms::INPUT) =>
-            {
-                // Said once a session: a ray sends many a second.
-                if !std::mem::replace(&mut self.no_input_said, true) {
-                    info!("the headset has no right to move the mouse");
-                }
-                self.wants_input = true;
-            }
-            // Off the head nothing is pressed (and what was held was let go).
-            ClientMsg::MouseTo { .. }
-            | ClientMsg::MouseButton { .. }
-            | ClientMsg::MouseScroll { .. }
-            | ClientMsg::Touch { .. }
-                if !self.worn() =>
-            {
-                debug!("input from a headset not worn: dropped");
-            }
-            ClientMsg::MouseTo { id, u, v } => {
-                let id = ScreenId::from_wire(id);
-                match displays.spot(id, u, v) {
-                    Some(at) => displays.input(input::Ev::To { from: self.id, at }),
-                    None => debug!("mouse: no {id} on the desktop"),
-                }
-            }
-            ClientMsg::MouseButton {
-                id,
-                u,
-                v,
-                button,
-                down,
-            } => displays.input(input::Ev::Button {
-                from: self.id,
-                at: displays.spot(ScreenId::from_wire(id), u, v),
-                button: mouse_button(button),
-                down,
-            }),
-            ClientMsg::MouseScroll { dx, dy, .. } => displays.input(input::Ev::Scroll {
-                from: self.id,
-                dx: dx.clamp(-SCROLL_MOST, SCROLL_MOST),
-                dy: dy.clamp(-SCROLL_MOST, SCROLL_MOST),
-            }),
-            ClientMsg::Touch {
-                id,
-                slot,
-                u,
-                v,
-                phase,
-            } => displays.input(input::Ev::Touch {
-                from: self.id,
-                slot,
-                phase: touch_phase(phase),
-                at: displays.spot(ScreenId::from_wire(id), u, v),
-                came,
-            }),
+            | ClientMsg::Touch { .. } => {}
             // Said when the monitor looked at changes, at most four times a second: the
             // monitor looked at gets every frame, the others fewer (see
             // `router/priority.rs`).
@@ -240,32 +193,5 @@ impl Session {
             other => warn!("ignoring {other:?}"),
         }
         false
-    }
-}
-
-/// The most of the wheel one `MouseScroll` turns, each way: 50 notches.
-const SCROLL_MOST: i32 = 50 * prostir_proto::input::SCROLL_NOTCH;
-
-/// The PC's button for the headset's.
-fn mouse_button(b: prostir_proto::input::Button) -> platform::MouseButton {
-    use platform::MouseButton;
-    use prostir_proto::input::Button;
-    match b {
-        Button::Left => MouseButton::Left,
-        Button::Right => MouseButton::Right,
-        Button::Middle => MouseButton::Middle,
-        Button::Back => MouseButton::Back,
-        Button::Forward => MouseButton::Forward,
-    }
-}
-
-fn touch_phase(p: prostir_proto::input::TouchPhase) -> platform::TouchPhase {
-    use platform::TouchPhase;
-    use prostir_proto::input::TouchPhase as Wire;
-    match p {
-        Wire::Down => TouchPhase::Down,
-        Wire::Move => TouchPhase::Move,
-        Wire::Up => TouchPhase::Up,
-        Wire::Cancel => TouchPhase::Cancel,
     }
 }

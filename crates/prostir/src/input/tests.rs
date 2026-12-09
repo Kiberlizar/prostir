@@ -402,8 +402,9 @@ fn moves_in_a_row_go_as_the_last() {
         .into_iter()
         .map(|m| match m {
             Msg::Ev(Ev::To { from, at }) => format!("{from} {}", at.x),
-            Msg::Ev(_) => "click".into(),
+            Msg::Ev(_) | Msg::Placed(..) => "click".into(),
             Msg::Opener(_) => "opener".into(),
+            Msg::Stop => "stop".into(),
         })
         .collect();
     assert_eq!(left, ["1 2", "2 9", "1 4", "click", "1 6"]);
@@ -649,4 +650,31 @@ fn a_held_button_crosses_onto_the_next_output() {
             "Left up"
         ]
     );
+}
+
+/// The handle dropped while the readers of sessions still closing hold senders of
+/// their own: the thread lets go of everything and ends all the same, at once, and
+/// what those senders send later goes nowhere.
+#[test]
+fn the_thread_ends_with_its_handle_though_readers_hold_senders() {
+    let (ended_tx, ended) = mpsc::channel();
+    let input = Input::start(
+        |_| {},
+        move |_| {
+            let _ = ended_tx.send(());
+        },
+    );
+    let reader = input.sender();
+    let started = Instant::now();
+    drop(input);
+    assert!(
+        started.elapsed() < LET_GO_WITHIN,
+        "the handle waited for the thread in vain"
+    );
+    // The thread is gone with the pointing callback it owned.
+    assert!(matches!(
+        ended.recv_timeout(Duration::from_secs(5)),
+        Err(RecvTimeoutError::Disconnected)
+    ));
+    reader.send(Ev::Release { from: 1 }, None);
 }

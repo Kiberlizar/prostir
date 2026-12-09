@@ -593,6 +593,18 @@
   headset's pointer (up to once a frame, 72 to 120 a second): it built every part of its
   state and compared it with the last one for nothing, so a pass that came late made the
   mouse late. Clicks, the wheel, touches and everything else are handled as before.
+- The mouse, clicks, the wheel and touches from the headset now go straight to the PC's
+  input, no longer through the control loop that handles everything else, so they no
+  longer wait while it is busy (a request, the desktop's news). Whether the headset may
+  use the mouse and keyboard is still decided there and holds from the next movement:
+  a right taken away, the headset taken off or the session ended stops the very next
+  one, and whatever was held is let go.
+- A headset can no longer make the PC's memory grow by sending messages or input faster
+  than the PC handles them: at most 32 of its messages and 64 of its clicks, wheel turns
+  and touches wait at once, and then the PC reads no more from it until it caught up,
+  so the network holds the headset back instead. Where the headset looks and its
+  battery take no room there (only the newest counts), so looking around while the PC
+  is busy never holds up the mouse.
 
 ## 0.1.3 (2026-11-20)
 
