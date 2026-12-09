@@ -17,7 +17,7 @@
 use std::io::Write;
 use std::net::{Ipv4Addr, SocketAddr, TcpListener};
 use std::path::{Path, PathBuf};
-use std::sync::atomic::{AtomicUsize, Ordering};
+use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
 use std::sync::mpsc::{self, Receiver};
 use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant};
@@ -64,7 +64,7 @@ struct FakeSource(Arc<Played>);
 
 impl MediaSource for FakeSource {
     fn open(&self) -> Box<dyn Media> {
-        Box::new(FakeMedia(self.0.clone()))
+        Box::new(FakeMedia(Arc::clone(&self.0)))
     }
 }
 
@@ -149,22 +149,28 @@ fn start_with(
             ..Config::in_dir(&headset_dir, None, "Test headset")
         },
         tx,
-        Arc::new(FakeSource(played.clone())),
-        HeadsetState {
-            caps: Some(
-                crate::caps::Caps::without_extensions(
-                    "Test headset".into(),
-                    crate::caps::DECODERS_UNSAID.to_vec(),
-                    crate::caps::STREAMS_UNSAID,
-                    None,
-                )
-                .headset_caps(),
-            ),
-            ..HeadsetState::default()
-        },
+        Arc::new(FakeSource(Arc::clone(&played))),
+        capable_headset(),
     )
     .unwrap();
     (pc, net, rx, played)
+}
+
+/// What the headset's `Open` says in these tests: a headset that decodes what the fake
+/// PC streams (without its capabilities, `Open` cannot be made).
+fn capable_headset() -> HeadsetState {
+    HeadsetState {
+        caps: Some(
+            crate::caps::Caps::without_extensions(
+                "Test headset".into(),
+                crate::caps::DECODERS_UNSAID.to_vec(),
+                crate::caps::STREAMS_UNSAID,
+                None,
+            )
+            .headset_caps(),
+        ),
+        ..HeadsetState::default()
+    }
 }
 
 /// The fake PC's find secret.
@@ -635,7 +641,7 @@ fn forgetting_a_dial_the_network_thread_has_not_heard_of_leaves_it() {
             host_file: None,
             busy: Vec::new(),
             setup_within: link::SETUP_WITHIN,
-            shared: net.shared.clone(),
+            shared: Arc::clone(&net.shared),
         };
         std::thread::spawn(move || link::dial(d))
     };
@@ -705,15 +711,16 @@ fn a_name_after_a_forget_does_not_bring_the_pc_back() {
     let _ = std::fs::remove_dir_all(&dir);
 }
 
-/// Pairing that began before a Forget of its PC and ended in the same moment (its news
-/// queued behind the Forget) does not bring the PC back: the Forget stands. A pairing
-/// that began after the Forget, and a Forget of another PC, change nothing for it.
+/// The news of a pairing that ended before a Forget of its PC, queued behind the Forget,
+/// does not bring the PC back: the Forget stands. The news of a pairing by a connection
+/// that took the PC after the Forget, and a Forget of another PC, change nothing for it.
 ///
 /// As in the test above, the network thread is held so that the order of the news is
-/// certain, and the news is given by the test; that a pairing takes the count when it
-/// begins is checked in `link`'s tests.
+/// certain, and the news is given by the test; that a pairing which ends after a
+/// Forget of its connection is not kept at all is checked in `registry`'s and `link`'s
+/// tests.
 #[test]
-fn a_pairing_that_began_before_a_forget_does_not_bring_the_pc_back() {
+fn the_news_of_a_pairing_queued_behind_a_forget_does_not_bring_the_pc_back() {
     let dir = temp_dir("forget-pairing");
     let (pc, mut net, rx, _) = start(&dir, false, true);
     let id = PcId::of(&pc.key());
@@ -722,16 +729,18 @@ fn a_pairing_that_began_before_a_forget_does_not_bring_the_pc_back() {
         _ => None,
     });
     assert!(list.is_empty(), "a PC not paired with yet");
-    let pairing_news = |forgets| Inbox::Trusted {
+    let pairing_news = || Inbox::Trusted {
         key: pc.key(),
         name: "Fake".into(),
-        forgets,
     };
-    // A pairing began now, then the Forget, and its news behind the Forget.
-    let began = net.shared.forgets(id);
+    // A connection took the PC, a stranger, and paired with it.
+    let first = Arc::new(Current::new(Closer::new(|| {})));
+    assert_eq!(net.shared.claim(&pc.key(), &first), Some(false));
+    assert!(net.shared.paired(&pc.key(), &first));
+    // Then the Forget, and the pairing's news behind the Forget.
     let go = net.hold();
     net.send(NetCmd::Forget(id));
-    net.shared.note(pairing_news(began));
+    net.shared.note(pairing_news());
     // Answered with the list once everything before it was done.
     net.send(NetCmd::Forget(PcId::of(&[42; 32])));
     drop(go);
@@ -745,8 +754,12 @@ fn a_pairing_that_began_before_a_forget_does_not_bring_the_pc_back() {
     assert!(last.iter().all(|p| p.pc != id), "the PC is back: {last:?}");
     let kept = std::fs::read_to_string(dir.join("headset/paired_hosts")).unwrap_or_default();
     assert!(kept.trim().is_empty(), "{kept:?}");
-    // A pairing that began after it: kept.
-    net.shared.note(pairing_news(net.shared.forgets(id)));
+    // A pairing of a connection that took the PC after it: kept.
+    net.shared.release(id);
+    let second = Arc::new(Current::new(Closer::new(|| {})));
+    assert_eq!(net.shared.claim(&pc.key(), &second), Some(false));
+    assert!(net.shared.paired(&pc.key(), &second));
+    net.shared.note(pairing_news());
     let list = wait(&rx, |e| match e {
         NetEvent::Paired(list) => Some(list),
         _ => None,
@@ -757,36 +770,176 @@ fn a_pairing_that_began_before_a_forget_does_not_bring_the_pc_back() {
     let _ = std::fs::remove_dir_all(&dir);
 }
 
-/// A dial takes its PC before it looks up whether the PC is trusted: Forget makes the
-/// PC untrusted first and then looks for the connection that has it, so a dial that
-/// still found the PC trusted is found and left. Looking up first, a dial could find
-/// the PC trusted, a Forget that came meanwhile find no connection to leave, and the
-/// session open with a PC forgotten.
+/// A connection that can be left, and whether it was: its socket's closer sets the flag.
+fn watched_connection() -> (Arc<Current>, Arc<AtomicBool>) {
+    let closed = Arc::new(AtomicBool::new(false));
+    let seen = Arc::clone(&closed);
+    let closer = Closer::new(move || seen.store(true, Ordering::SeqCst));
+    (Arc::new(Current::new(closer)), closed)
+}
+
+/// A pairing whose PC cannot be written to the trust file: the PC is not trusted after
+/// all, and a connection that has the PC by then is left, also one that came after the
+/// pairing's own connection ended and found the PC trusted in the registry while the
+/// pairing's news was still queued: no session goes on with a PC that is neither
+/// trusted nor kept.
 ///
-/// The test holds the lock of the trusted keys, which the look-up waits for: the PC is
-/// the dial's by then only if the dial took it first.
+/// The network thread is held so that the reconnection takes the PC before the news is
+/// handled.
 #[test]
-fn a_dial_takes_its_pc_before_it_looks_up_whether_it_is_trusted() {
-    let dir = temp_dir("claim-first");
-    let (pc, mut net, rx, _) = start(&dir, false, false);
-    let id = PcId::of(&pc.key());
-    wait(&rx, |e| matches!(e, NetEvent::Paired(_)).then_some(()));
-    let look_up = lock(&net.shared.trusted);
-    dial(&net, 1, pc.addr());
+fn a_pairing_that_cannot_be_kept_leaves_the_connection_that_found_the_pc_trusted() {
+    let dir = temp_dir("pairing-unkept");
+    let (pc, mut net, rx, _) = start(&dir, false, true);
+    let list = wait(&rx, |e| match e {
+        NetEvent::Paired(list) => Some(list),
+        _ => None,
+    });
+    assert!(list.is_empty(), "a PC not paired with yet");
+    // The file's place taken by a folder: it cannot be written.
+    let file = dir.join("headset/paired_hosts");
+    std::fs::create_dir(&file).unwrap();
+    std::fs::write(file.join("in-the-way"), "").unwrap();
+    let go = net.hold();
+    // A connection paired with the PC and ended, its news queued; the next one found the
+    // PC trusted.
+    let (first, _) = watched_connection();
+    assert_eq!(net.shared.claim(&pc.key(), &first), Some(false));
+    assert!(net.shared.paired(&pc.key(), &first));
+    net.shared.note(Inbox::Trusted {
+        key: pc.key(),
+        name: "Fake".into(),
+    });
+    net.shared.release(PcId::of(&pc.key()));
+    let (second, left) = watched_connection();
+    assert_eq!(net.shared.claim(&pc.key(), &second), Some(true));
+    drop(go);
+    let list = wait(&rx, |e| match e {
+        NetEvent::Paired(list) => Some(list),
+        _ => None,
+    });
+    assert!(list.is_empty(), "kept in spite of the file: {list:?}");
     let until = Instant::now() + Duration::from_secs(10);
-    while net.shared.holder(id).is_none() {
+    while !left.load(Ordering::SeqCst) {
         assert!(
             Instant::now() < until,
-            "the dial did not take its PC before it looked up whether it is trusted"
+            "the connection with the PC that was not kept goes on"
         );
         std::thread::sleep(Duration::from_millis(5));
     }
-    drop(look_up);
-    wait(&rx, |e| {
-        matches!(e, NetEvent::Connected { .. }).then_some(())
-    });
+    assert!(!net.shared.trusts(&pc.key()), "trusted without being kept");
     assert!(net.stop(Duration::from_secs(2)));
     pc.stop();
+    let _ = std::fs::remove_dir_all(&dir);
+}
+
+/// A dozen PCs, each dialed and forgotten within 30 ms of each other (for most the dial
+/// first, for some the Forget), so that the Forget of a PC meets a connection in each
+/// of its stages: taking the PC, in its handshake, with its session open. A fake PC
+/// streams until it is left, so a session that the Forget missed never ends, and a
+/// connection that stays claimed makes the next dial of its PC close at once.
+///
+/// Nothing is stuck afterwards: every dial ended, no PC is trusted (the list, the file)
+/// or has a connection, and dialed again each is a stranger offered to the user.
+#[test]
+fn many_forgets_and_dials_leave_nothing_stuck() {
+    const PCS: usize = 12;
+    let dir = temp_dir("forget-storm");
+    let headset_dir = dir.join("headset");
+    let mut pcs = Vec::new();
+    for i in 0..PCS {
+        let identity = dir.join(format!("pc-{i}"));
+        let (headset, _) = trust_each_other(&headset_dir, &identity, &format!("Fake {i}")).unwrap();
+        let pc = FakePc::start(PcConfig {
+            identity,
+            trusted: vec![headset],
+            clips: clips(),
+            monitors: 1,
+            name: format!("Fake {i}"),
+            find_secret: SECRET,
+            tail: Vec::new(),
+            shuffle: None,
+        })
+        .unwrap();
+        pcs.push(pc);
+    }
+    let (tx, rx) = mpsc::channel();
+    let mut net = Net::start(
+        Config {
+            discovery_port: None,
+            broadcast: false,
+            ..Config::in_dir(&headset_dir, None, "Test headset")
+        },
+        tx,
+        Arc::new(FakeSource(Arc::default())),
+        capable_headset(),
+    )
+    .unwrap();
+    let kept = wait(&rx, |e| match e {
+        NetEvent::Paired(list) => Some(list.len()),
+        _ => None,
+    });
+    assert_eq!(kept, PCS, "every PC is trusted at the start");
+    // Until every dial from step `first_step` ended (and, with `forgets`, the list of
+    // trusted PCs came empty): how many PCs were offered to the user meanwhile. It waits
+    // for the events, not for a time: only a long silence (30 s with nothing happening,
+    // while a dial or a Forget is still to come) is a stuck state.
+    let settle = |first_step: u32, forgets: bool| {
+        let (mut ended, mut offered, mut emptied) = (0, 0, !forgets);
+        while ended < PCS || !emptied {
+            match rx.recv_timeout(Duration::from_secs(30)).expect(
+                "nothing happened for 30 s: a dial did not end (a session the Forget missed, or a PC left claimed), or a PC stays trusted",
+            ) {
+                NetEvent::Ended { step, .. } if step.0 >= first_step => ended += 1,
+                NetEvent::PairOffer { .. } => offered += 1,
+                NetEvent::Paired(list) if list.is_empty() => emptied = true,
+                _ => {}
+            }
+        }
+        offered
+    };
+    let targets: Vec<(PcId, SocketAddr)> = pcs
+        .iter()
+        .map(|pc| (PcId::of(&pc.key()), pc.addr()))
+        .collect();
+    std::thread::scope(|scope| {
+        for (i, &(id, addr)) in targets.iter().enumerate() {
+            let net = &net;
+            scope.spawn(move || {
+                let step = u32::try_from(i + 1).unwrap();
+                let apart = Duration::from_micros(((i as u64 + 1) * 1237) % 30_000);
+                if i % 4 != 3 {
+                    dial(net, step, addr);
+                    std::thread::sleep(apart);
+                    net.send(NetCmd::Forget(id));
+                } else {
+                    net.send(NetCmd::Forget(id));
+                    std::thread::sleep(apart);
+                    dial(net, step, addr);
+                }
+            });
+        }
+    });
+    settle(1, true);
+    let file = std::fs::read_to_string(headset_dir.join("paired_hosts")).unwrap();
+    assert!(file.trim().is_empty(), "{file:?}");
+    for &(id, _) in &targets {
+        assert!(
+            net.shared.holder(id).is_none(),
+            "a connection is left claimed"
+        );
+    }
+    for (i, &(_, addr)) in targets.iter().enumerate() {
+        dial(&net, u32::try_from(1000 + i).unwrap(), addr);
+    }
+    assert_eq!(
+        settle(1000, false),
+        PCS,
+        "each PC is a stranger offered to the user"
+    );
+    assert!(net.stop(Duration::from_secs(10)));
+    for pc in pcs {
+        pc.stop();
+    }
     let _ = std::fs::remove_dir_all(&dir);
 }
 

@@ -10,7 +10,7 @@
     reason = "the network thread is part of the shell: its sockets, files and clock are its own"
 )]
 
-use std::collections::{HashMap, VecDeque};
+use std::collections::{BTreeMap, VecDeque};
 use std::io;
 use std::net::{Ipv4Addr, Shutdown, SocketAddr, TcpStream};
 use std::path::PathBuf;
@@ -209,7 +209,7 @@ fn connection(d: Dial, stream: TcpStream) {
     d.shared.note(Inbox::Opened {
         step: d.step,
         addr,
-        current: current.clone(),
+        current: Arc::clone(&current),
     });
     d.shared.tell(NetEvent::Dialed { step: d.step, addr });
     let mut conn = Conn {
@@ -226,7 +226,7 @@ fn connection(d: Dial, stream: TcpStream) {
         Ok(Some((wire, language))) => {
             let pc = PcId::of(&wire.peer.key);
             conn.pc = Some(pc);
-            let shared = conn.d.shared.clone();
+            let shared = Arc::clone(&conn.d.shared);
             shared.tell(NetEvent::Reached {
                 step: conn.d.step,
                 pc,
@@ -300,7 +300,7 @@ impl Deadline {
     fn start(closer: Closer, within: Duration) -> Self {
         let (off, wait) = mpsc::channel::<()>();
         let passed = Arc::new(AtomicBool::new(false));
-        let mark = passed.clone();
+        let mark = Arc::clone(&passed);
         let watch = move || {
             if wait.recv_timeout(within) == Err(mpsc::RecvTimeoutError::Timeout) {
                 warn!("the PC did not welcome this headset in time: closing the connection");
@@ -332,7 +332,7 @@ fn until_welcome(
     stream: TcpStream,
 ) -> io::Result<Option<(Wire, Option<Lang>, bool)>> {
     stream.set_read_timeout(Some(Duration::from_secs(10)))?;
-    let shared = conn.d.shared.clone();
+    let shared = Arc::clone(&conn.d.shared);
     let Link {
         mut sender,
         mut receiver,
@@ -369,20 +369,19 @@ fn until_welcome(
         noise_closer.close();
         return Ok(None);
     }
-    if !shared.claim(pc, &conn.current) {
+    let Some(trusted) = shared.claim(&peer.key, &conn.current) else {
         info!(
             "PC {pc} at {} has a connection already: this one closes",
             conn.addr
         );
         noise_closer.close();
         return Ok(None);
-    }
+    };
     conn.claimed = Some(pc);
-    // Trusted as the network thread's file has it now, not as it was when the dial
-    // began: a PC forgotten meanwhile is a stranger. Looked up only after the claim
-    // above: a Forget that comes after this look finds this connection by its claim
-    // and leaves it, even before the network thread has heard of it.
-    let trusted = shared.trusts(&peer.key);
+    // Whether the PC is trusted is known as of the claim, not as it was when the dial
+    // began: a PC forgotten meanwhile is a stranger, and a Forget that comes after the
+    // claim finds this connection and leaves it, even before the network thread has
+    // heard of it.
     // Versions first, before pairing: this exchange is the same in every version, so
     // a PC of any version says which side to update.
     let app = prostir_proto::app_version(env!("CARGO_PKG_VERSION"));
@@ -603,10 +602,8 @@ fn pairing_name(addr: SocketAddr) -> String {
 
 /// Pairs with the PC: up to [`PAIR_ATTEMPTS`] codes, then asks the user again.
 fn pair(conn: &mut Conn, wire: &mut Wire) -> io::Result<bool> {
-    let shared = conn.d.shared.clone();
+    let shared = Arc::clone(&conn.d.shared);
     let (step, addr, key) = (conn.d.step, conn.addr, wire.peer.key);
-    // A Forget of this PC from here on stands, whenever the pairing ends.
-    let forgets = shared.forgets(PcId::of(&key));
     // The user needs time to read and type the code.
     wire.receiver.set_idle_limit(Some(CODE_WITHIN));
     for _ in 0..PAIR_ATTEMPTS {
@@ -665,12 +662,22 @@ fn pair(conn: &mut Conn, wire: &mut Wire) -> io::Result<bool> {
                 if tags_match(&tag, &confirmation(&secret, "pc", &wire.peer, own)) =>
             {
                 info!("paired with {addr} ({})", secure::fingerprint(&key));
+                // Trusted in the registry from this moment, unless the PC was forgotten
+                // while this connection had it: that Forget stands, whenever the
+                // pairing ended, and the connection ends here instead of opening a
+                // session with a PC the headset no longer knows.
+                if !shared.paired(&key, &conn.current) {
+                    info!(
+                        "PC {} was forgotten while pairing: not kept",
+                        PcId::of(&key)
+                    );
+                    return Ok(false);
+                }
                 // Named by its address for now; by its own name once its session says
                 // it (see `session`).
                 shared.note(Inbox::Trusted {
                     key,
                     name: pairing_name(addr),
-                    forgets,
                 });
                 conn.ended.paired = true;
                 wire.receiver.set_idle_limit(Some(Duration::from_secs(10)));
@@ -715,13 +722,13 @@ impl Drop for StreamSlot {
 struct Streams<'a> {
     pc: PcId,
     shared: &'a Shared,
-    slots: HashMap<DisplayId, StreamSlot>,
+    slots: BTreeMap<DisplayId, StreamSlot>,
 }
 
 impl Drop for Streams<'_> {
     fn drop(&mut self) {
         let pc = self.pc;
-        for (id, slot) in self.slots.drain() {
+        for (id, slot) in std::mem::take(&mut self.slots) {
             drop(slot);
             self.shared.tell(NetEvent::StreamEnd { pc, id });
         }
@@ -842,7 +849,7 @@ fn ask_lost(
 /// A trusted PC's session: `Open`, its snapshot, then everything it sends until the
 /// connection ends.
 fn session(conn: &mut Conn, wire: &mut Wire, language: Option<Lang>) -> io::Result<()> {
-    let shared = conn.d.shared.clone();
+    let shared = Arc::clone(&conn.d.shared);
     let addr = conn.addr;
     let pc = PcId::of(&wire.peer.key);
     let opened_with = shared.headset();
@@ -935,11 +942,11 @@ fn session(conn: &mut Conn, wire: &mut Wire, language: Option<Lang>) -> io::Resu
         shared.tell(NetEvent::Part(pc, part));
     }
     // The newest generation of each display's stream that started in this session.
-    let mut newest: HashMap<DisplayId, Gen> = HashMap::new();
+    let mut newest: BTreeMap<DisplayId, Gen> = BTreeMap::new();
     let mut streams = Streams {
         pc,
         shared: &shared,
-        slots: HashMap::new(),
+        slots: BTreeMap::new(),
     };
     let mut media = shared.media.open();
     // Recording only while a PC program records from the headset microphone, the
@@ -1112,7 +1119,7 @@ fn session(conn: &mut Conn, wire: &mut Wire, language: Option<Lang>) -> io::Resu
                     id,
                     StreamSlot {
                         generation,
-                        queue: queue.clone(),
+                        queue: Arc::clone(&queue),
                         keyframe,
                     },
                 );

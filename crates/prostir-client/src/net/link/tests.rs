@@ -82,11 +82,9 @@ impl Rig {
             headset: Mutex::new(HeadsetState::default()),
             media_to: Mutex::new(None),
             media: Arc::new(SilentSource),
-            inbox: Mutex::new(inbox_tx),
+            inbox: inbox_tx,
             events: events_tx,
-            linked: Mutex::default(),
-            trusted: Mutex::default(),
-            forgets: Mutex::default(),
+            registry: Mutex::default(),
             quitting: AtomicBool::new(false),
         });
         let _ = std::fs::remove_dir_all(&dir);
@@ -95,7 +93,7 @@ impl Rig {
         // is still read.
         let shut = Arc::new(AtomicBool::new(false));
         let closer = {
-            let shut = shut.clone();
+            let shut = Arc::clone(&shut);
             Closer::new(move || shut.store(true, Ordering::SeqCst))
         };
         let wire = Wire {
@@ -110,7 +108,7 @@ impl Rig {
             },
         };
         let addr: SocketAddr = (Ipv4Addr::LOCALHOST, 4000).into();
-        let conn = Conn {
+        let mut conn = Conn {
             d: Dial {
                 step: StepId(1),
                 to: Dest::Addr(addr),
@@ -121,7 +119,7 @@ impl Rig {
                 host_file: None,
                 busy: Vec::new(),
                 setup_within: SETUP_WITHIN,
-                shared: shared.clone(),
+                shared: Arc::clone(&shared),
             },
             addr,
             current: Arc::new(Current::new(closer)),
@@ -131,6 +129,10 @@ impl Rig {
             claimed: None,
             told: false,
         };
+        // The connection has taken its PC, as `until_welcome` does before anything else
+        // is asked of it.
+        assert_eq!(shared.claim(&PC_KEY, &conn.current), Some(false));
+        conn.claimed = Some(PcId::of(&PC_KEY));
         Self {
             conn,
             wire,
@@ -255,11 +257,12 @@ fn a_just_paired_pcs_session_names_it_by_a_rename() {
 }
 
 /// Pairing that ends in the same moment as a Forget of its PC (the Forget handled
-/// after the PC's confirmation came, before the news of the pairing): the news carries
-/// the count of Forgets from when the pairing began, so it is older than the Forget
-/// and the network thread drops it.
+/// after the PC's confirmation came): the connection had the PC when it was forgotten,
+/// so the registry keeps nothing of the pairing, no news of it goes to the network
+/// thread, and the connection ends there (`false`) instead of going on to a session.
+/// Without a Forget the PC is trusted, the news goes and the pairing is done (`true`).
 #[test]
-fn pairing_news_carries_the_forgets_counted_when_the_pairing_began() {
+fn a_pairing_that_ends_after_a_forget_of_its_pc_is_not_kept() {
     for forget in [false, true] {
         let Rig {
             mut conn,
@@ -315,23 +318,29 @@ fn pairing_news_carries_the_forgets_counted_when_the_pairing_began() {
         confirmed.recv_timeout(Duration::from_secs(10)).unwrap();
         if forget {
             // As the network thread does it for the Forget command.
-            shared.forgot(pc);
+            let _ = shared.forget(pc);
         }
         go.send(()).unwrap();
-        let (paired, _conn, _wire) = pairing.join().unwrap();
-        assert!(paired.unwrap(), "paired");
+        let (paired, conn, _wire) = pairing.join().unwrap();
+        assert_eq!(paired.unwrap(), !forget, "paired (forgot: {forget})");
+        assert_eq!(
+            conn.ended.paired, !forget,
+            "counted as paired (forgot: {forget})"
+        );
         let _link = script.join().unwrap();
         let news: Vec<Inbox> = inbox
             .try_iter()
             .filter(|n| matches!(n, Inbox::Trusted { .. }))
             .collect();
-        let [Inbox::Trusted { key, forgets, .. }] = &news[..] else {
-            panic!("the news of the pairing: {} of them", news.len());
-        };
-        assert_eq!(*key, PC_KEY);
-        assert_eq!(*forgets, 0, "counted when the pairing began");
-        // The network thread keeps the PC only if nothing was forgotten since.
-        assert_eq!(*forgets == shared.forgets(pc), !forget, "forgot: {forget}");
+        if forget {
+            assert!(news.is_empty(), "news of a pairing that was forgotten");
+        } else {
+            let [Inbox::Trusted { key, .. }] = &news[..] else {
+                panic!("the news of the pairing: {} of them", news.len());
+            };
+            assert_eq!(*key, PC_KEY);
+        }
+        assert_eq!(shared.trusts(&PC_KEY), !forget, "forgot: {forget}");
     }
 }
 
@@ -634,6 +643,38 @@ fn a_start_older_than_the_stream_is_skipped() {
         .collect();
     // The last one is the session's end, which ends every stream.
     assert_eq!(streams, ["start 5", "end"]);
+}
+
+/// However the session ends, each of its streams is told ended, and in the order of
+/// their displays: the table of the streams has an order, so what the core is told does
+/// not differ from one run to the next.
+#[test]
+fn the_streams_of_a_session_end_in_the_order_of_their_displays() {
+    let mut rig = Rig::new("ends-in-order");
+    rig.pc_sends_snapshot("Desk");
+    // Eight displays, started in an order of their own: a table with no order of its
+    // own would end them in another order at most once in forty thousand runs.
+    let displays = [8, 3, 6, 1, 7, 2, 5, 4];
+    for id in displays {
+        rig.pc_says(HostMsg::StreamStart {
+            id: DisplayId(id),
+            generation: Gen(1),
+            w: 640,
+            h: 360,
+            codec: prostir_proto::Codec::H264,
+        });
+    }
+    rig.pc.sender.finish().unwrap();
+    let _ = session(&mut rig.conn, &mut rig.wire, None);
+    let ended: Vec<u32> = rig
+        .events
+        .try_iter()
+        .filter_map(|e| match e {
+            NetEvent::StreamEnd { id, .. } => Some(id.0),
+            _ => None,
+        })
+        .collect();
+    assert_eq!(ended, [1, 2, 3, 4, 5, 6, 7, 8]);
 }
 
 /// A PC that streams (which it does only after its snapshot) but whose snapshot does
