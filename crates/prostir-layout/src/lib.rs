@@ -33,8 +33,9 @@
 //! one CPU architecture: [`m`] has the sine, the arctangent and the rest from the pure
 //! Rust `libm`, not the C library of the system (which differs in the last bits), and
 //! the tests of the random desks rely on it. Not the same between x86 and ARM: `glam`'s
-//! SSE2 and NEON backends differ in `Quat::normalize`, `dot`, `length`, `lerp` and
-//! `slerp`, and its `scalar-math` is not used. Nothing between the PC and the headset
+//! SSE2 and NEON backends differ in `Quat::normalize`, `dot`, `length`, `lerp`,
+//! `slerp`, `Quat * Quat`, `Quat * Vec3` and `cross`, and its `scalar-math` is not
+//! used. Nothing between the PC and the headset
 //! depends on these bits: the PC alone computes the desktop and sends where each
 //! monitor went.
 //!

@@ -26,7 +26,7 @@ anyhow = "1"
 env_logger = "0.11"
 # `libm`: glam's sin, atan2 and the like are the pure Rust ones, the same bits on every
 # C library and operating system, not the C library's (see `prostir_layout::m`).
-glam = { version = "0.30", features = ["libm"] }
+glam = { version = "0.34", features = ["libm"] }
 libc = "0.2"
 # Exactly this one: the pinned results in `prostir_layout::m`'s tests are made with it,
 # and another libm is a commit of its own that pins them again.

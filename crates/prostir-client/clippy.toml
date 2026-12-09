@@ -45,7 +45,8 @@ disallowed-methods = [
     # agree on do not depend on the C library: the sine, the arctangent and the rest come
     # from `prostir_layout::m` (the pure Rust libm), never from f32 or f64's own, which
     # call the system's. Not the same between x86 and ARM: glam's SSE2 and NEON backends
-    # differ in Quat::normalize, dot, length, lerp and slerp (scalar-math is not used).
+    # differ in Quat::normalize, dot, length, lerp, slerp, Quat * Quat, Quat * Vec3 and
+    # cross (scalar-math is not used).
     # Exact in IEEE 754 and so allowed: sqrt, abs, floor, ceil, round, trunc, min, max,
     # clamp, mul_add, to_degrees, to_radians. The sky's pixels (background.rs) are not
     # layout and use the system's, with an `expect` that says so.

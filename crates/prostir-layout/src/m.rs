@@ -6,12 +6,14 @@
 //! the tests, or the layout the PC and the headset must agree on, go another way from
 //! there. These call the pure Rust `libm` instead, the same code everywhere, and
 //! `glam` is built with its `libm` feature for the same reason
-//! (`Quat::from_axis_angle`, `Mat4::perspective_rh`).
+//! (`Quat::from_axis_angle`).
 //!
 //! What this does not make equal is one CPU architecture against another: `glam`'s
 //! SSE2 (x86) and NEON (ARM) backends still differ in `Quat::normalize`, `dot`,
-//! `length`, `lerp` and `slerp` (the SSE2 one has its own polynomial sine), so ARM
-//! (the headset, Windows on ARM) and x86 can differ in the last bits of those.
+//! `length`, `lerp` and `slerp` (each backend has its own polynomial sine), and since
+//! `glam` 0.33.8 in `Quat * Quat`, `Quat * Vec3` and `cross` (NEON fuses the multiply
+//! and add, SSE2 without the `fma` target feature does not), so ARM (the headset,
+//! Windows on ARM) and x86 can differ in the last bits of those.
 //! `glam`'s `scalar-math` feature, which would make them one code, is not used.
 //!
 //! The functions are free functions, not methods: a method of a trait would lose to
