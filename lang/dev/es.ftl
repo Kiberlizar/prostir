@@ -1,4 +1,4 @@
-# Translators: machine translation with Claude, not yet reviewed by a native speaker. Corrections welcome, see TRANSLATING.md.
+# Translation status: machine translation with Claude, not yet reviewed by a native speaker. Corrections welcome, see TRANSLATING.md.
 #
 # La parte «Para desarrollo» del visor, solo en su compilación preview
 # (prostir-lang con la característica `preview` añade este archivo a lang/es.ftl).
@@ -30,7 +30,7 @@ headset-dev-metrics-rate = { $rate } Mbit/s
 # $size (Number): kilobytes
 headset-dev-metrics-keyframe = fotograma clave { $size } KB
 
-## Ajustes: manos, una prueba del paso 8
+## Ajustes: manos, una prueba de control con las manos (tocar y pellizcar monitores)
 
 headset-section-dev-hands = Manos (prueba)
 headset-dev-monitors = Monitores
@@ -47,7 +47,7 @@ headset-dev-move-sphere = Esfera, p = { $power }
 headset-dev-hand-look = Aspecto de las manos
 headset-dev-hand-standard = Estándar
 # $percent (Number): how opaque, in percent
-headset-dev-hand-percent = { $percent } %
+headset-dev-hand-percent = { $percent } %
 headset-dev-hand-tips = Yemas de los dedos
 headset-dev-models = Manos y mandos
 headset-dev-models-runtime = Modelos del sistema

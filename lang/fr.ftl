@@ -1,4 +1,4 @@
-# Translators: machine translation with Claude, not yet reviewed by a native speaker. Corrections welcome, see TRANSLATING.md.
+# Translation status: machine translation with Claude, not yet reviewed by a native speaker. Corrections welcome, see TRANSLATING.md.
 #
 # Textes de Prostir en français : un seul fichier pour l'application du PC, la fenêtre
 # des paramètres et l'application du casque. Ce qui manque ici est repris de en.ftl,
@@ -159,7 +159,7 @@ pc-ctl-error-expected = Attendu : { $what ->
 pc-ctl-error-unexpected = Inattendu : { $word }
 pc-ctl-error-no-command = Aucune commande { $word }
 pc-ctl-error-twice = { $word } est donné deux fois
-pc-ctl-error-flags = --cpu va avec codec, --all avec forget
+pc-ctl-error-flags = --cpu ne fonctionne qu'avec codec, --all qu'avec forget
 # The help of `prostir ctl`: what each command does, beside the command, which stays as it is.
 pc-ctl-help-status = ce que fait Prostir
 pc-ctl-help-watch = ce qui se passe, une ligne chacun, jusqu'à Ctrl+C
@@ -198,6 +198,8 @@ pc-spec-out-of-range = L'écran { $w }x{ $h }@{ $scale } est hors limites
 ## src/control.rs
 
 pc-control-no-headset-is-connected = Aucun casque n'est connecté
+pc-control-headsets-forgotten-not-saved-title = Casques associés non enregistrés
+pc-control-headsets-forgotten-not-saved = Les casques associés sont oubliés, mais ce n'est pas encore enregistré : Prostir continue d'essayer et, tant qu'il n'y arrive pas, un redémarrage leur ferait de nouveau confiance. Vérifiez que le disque a de la place et que le dossier des paramètres est accessible en écriture
 
 ## src/main.rs
 
@@ -227,8 +229,8 @@ pc-tray-the-desktop-does-not-respond = Le bureau ne répond pas
 pc-tray-no-access-to-the-desktop = Pas d'accès au bureau : voir la fenêtre des paramètres
 pc-tray-headset-microphone-no-permission = Micro du casque : pas d'autorisation
 # $percent (Number): 0 to 100
-pc-tray-headset-battery = Batterie du casque : { $percent } %
-pc-tray-headset-battery-charging = Batterie du casque : { $percent } %, en charge
+pc-tray-headset-battery = Batterie du casque : { $percent } %
+pc-tray-headset-battery-charging = Batterie du casque : { $percent } %, en charge
 pc-tray-bring-the-monitors-in-front = Ramener les écrans devant moi
 pc-tray-no-limits = Sans limites
 pc-tray-video-quality = Qualité vidéo
@@ -335,7 +337,8 @@ pc-local-this-headset-s-volume-is-not = Le volume de ce casque ne se règle pas 
 # $which: the key or name that was asked for
 pc-local-no-paired-headset = Aucun casque associé : { $which }
 pc-local-several-headsets-have-this-name-give = Plusieurs casques ont ce nom : indiquez sa clé
-pc-local-access-line-mistyped = La ligne d'accès de ce casque dans settings.txt contient une erreur : corrigez-la d'abord
+pc-local-access-line-mistyped = La ligne d'accès de ce casque dans headsets.txt contient une erreur : corrigez-la d'abord
+pc-local-forgetting-not-saved = Le casque est oublié, mais ce n'est pas encore enregistré : Prostir continue d'essayer et, tant qu'il n'y arrive pas, un redémarrage lui ferait de nouveau confiance. Vérifiez que le disque a de la place et que le dossier des paramètres est accessible en écriture
 pc-local-the-headset-s-system-does-not = Le système du casque ne lui permet pas d'enregistrer son micro
 # $pid (Number): the program's process number
 pc-local-prostir-is-already-running-pid = Prostir est déjà lancé (processus { $pid }), mais pas sur ce bus de session : sa fenêtre s'ouvre depuis la session où il a démarré
@@ -384,7 +387,7 @@ pc-sessions-another-headset-is-already-connected = Un autre casque est déjà co
 ## src/session/mod.rs
 
 # $percent (Number): 0 to 100
-pc-session-headset-battery = Batterie du casque : { $percent } %.
+pc-session-headset-battery = Batterie du casque : { $percent } %.
 pc-session-the-headset-battery-is-low = La batterie du casque est faible
 pc-session-the-headset-takes-no-commands = Le casque n'accepte aucune commande
 pc-session-the-headset-does-not-answer = Le casque ne répond pas
@@ -415,7 +418,7 @@ pc-errors-the-pc-cannot-do-this = Le PC ne peut pas faire cela
 pc-errors-this-headset-is-not-allowed-to = Ce casque n'est pas autorisé à faire cela
 pc-errors-no-such-display = Écran introuvable
 # $w, $h (Number): the size in pixels, $scale (Number): the scale in percent
-pc-errors-the-pc-does-not-make-a = Le PC ne crée pas d'écran de { $w }x{ $h } { $scale } %
+pc-errors-the-pc-does-not-make-a = Le PC ne crée pas d'écran de { $w }x{ $h } { $scale } %
 pc-errors-the-last-monitor-cannot-be-removed = Le dernier écran ne peut pas être supprimé
 pc-errors-no-active-window-on-the-pc = Aucune fenêtre active sur le PC
 pc-errors-the-pc-s-desktop-did-not = Le bureau du PC n'a pas exécuté l'action
@@ -590,7 +593,7 @@ window-ov-counting-desc = Une fois par jour, une requête indique seulement que 
 ## La question sur le comptage, tant qu'elle n'a pas de réponse
 
 window-count-ask-title = Compter ce PC parmi les utilisateurs de Prostir ?
-window-count-ask-body = Prostir est gratuit et sans publicité. Le nombre de PC sur lesquels il fonctionne est le seul moyen de savoir s'il vaut la peine de continuer à le développer. Seule la date est envoyée, une fois par jour (et une fois pour dire que Prostir a été installé), sans rien sur vous.
+window-count-ask-body = Prostir est gratuit et sans publicité. Le nombre de PC sur lesquels il fonctionne est le seul moyen de savoir s'il vaut la peine de continuer à le développer. Une fois par jour, il envoie la date et rien d'autre ; la première fois, il indique aussi que Prostir a été installé. Rien sur vous n'est envoyé.
 window-count-ask-later = Envoi via GoatCounter. Rien n'est envoyé tant que vous ne répondez pas Oui. La réponse peut être changée à tout moment dans la page Aperçu ou dans la zone de notification.
 window-count-ask-yes = Oui
 window-count-ask-no = Non
@@ -616,7 +619,7 @@ window-sound-in-headset = Dans le casque
 window-sound-on-pc = Sur le PC
 window-on = Activé
 window-off = Désactivé
-window-percent = { $n } %
+window-percent = { $n } %
 window-decimal-separator = ,
 
 ## Prostir n'est pas lancé
@@ -686,14 +689,14 @@ window-mon-empty = Aucun écran à afficher pour l'instant.
 window-mon-selected = Écran sélectionné
 window-mon-none = Sélectionnez un écran sur la carte.
 window-mon-size = { $w } × { $h }
-window-mon-size-scaled = { $w } × { $h }, échelle { $scale } %
-window-mon-size-at-scale = { $w } × { $h } · { $scale } %
+window-mon-size-scaled = { $w } × { $h }, échelle { $scale } %
+window-mon-size-at-scale = { $w } × { $h } · { $scale } %
 window-mon-scale = Échelle
 window-mon-scale-auto-desc = Tant que le casque est connecté, il choisit l'échelle selon la taille à laquelle il affiche l'écran.
 window-mon-scale-percent = Échelle, %
 window-mon-scale-auto = Auto
 # $scale (Number): the scale chosen for the monitor, percent
-window-mon-scale-auto-at = Auto, { $scale } %
+window-mon-scale-auto-at = Auto, { $scale } %
 window-mon-main = Écran principal
 window-mon-main-desc = Le panneau et les nouvelles fenêtres vont ici.
 window-mon-remove = Supprimer l'écran
@@ -706,7 +709,7 @@ window-mon-pc-screen = Écran du PC
 window-mon-add = Ajouter un écran
 window-mon-add-desc = Un nouvel écran apparaît à côté des autres.
 window-mon-placing = { $name } : mise en place…
-window-mon-add-full = Plus aucun écran ne tient : { $max } sont déjà dans le casque.
+window-mon-add-full = Limite atteinte. Écrans dans le casque : { $max }.
 window-mon-add-offline = L'écran apparaît dans le casque quand il se connecte.
 window-mon-failed = Non ajouté : { $reason }
 window-mon-kept = En attente du casque
@@ -839,6 +842,7 @@ window-look-palette-graphite = Neutre
 window-look-palette-desc = Prostir a une touche de bleu. Neutre est uniquement gris, pour que rien ne teinte les écrans.
 window-look-lang = Langue
 window-look-lang-more = Plus de langues : placez un fichier .ftl dans { $dir }
+window-look-lang-credit = Traduction : { $names }
 window-look-local = Prostir n'est pas lancé : le choix tient tant que cette fenêtre est ouverte.
 window-look-file = Fichier de thème
 window-look-file-ok = Utilisé. Les modifications du fichier s'appliquent aussitôt, sans redémarrage.
@@ -893,8 +897,6 @@ window-notice-close = Fermer le message
 
 headset-off = Désactivé
 headset-on = Activé
-headset-no = Désactivé
-headset-yes = Activé
 headset-show = Afficher
 headset-hide = Masquer
 headset-cancel = Annuler
@@ -904,7 +906,7 @@ headset-focus = Focus
 headset-cinema = Cinéma
 headset-line-up = Aligner
 # $value (Number): a percentage, 40 to 100
-headset-percent = { $value } %
+headset-percent = { $value } %
 
 ## L'en-tête et les onglets
 
@@ -925,9 +927,9 @@ headset-wrist-in-front = Devant
 headset-wrist-mouse = Souris ?
 headset-wrist-screenshot = Capture
 # $percent (Number): the headset's battery, 0 to 100
-headset-battery-level = { $percent } %
+headset-battery-level = { $percent } %
 # $percent (Number): the headset's battery, 0 to 100
-headset-battery-charging = { $percent } % · en charge
+headset-battery-charging = { $percent } % · en charge
 
 ## Avant un PC : l'accueil et les PC trouvés
 
@@ -938,8 +940,8 @@ headset-welcome-install = Installer Prostir sur le PC
 headset-welcome-start = Le lancer
 headset-welcome-start-note = L'icône Prostir apparaît dans la zone de notification.
 headset-welcome-finds = Le casque trouve le PC
-headset-welcome-finds-wifi = Sur le même réseau Wi‑Fi.
-headset-welcome-finds-wifi-usb = Sur le même réseau Wi‑Fi, ou par câble USB.
+headset-welcome-finds-wifi = Sur le même réseau Wi-Fi.
+headset-welcome-finds-wifi-usb = Sur le même réseau Wi-Fi, ou par câble USB.
 headset-connect-searching = Recherche de PC sur le réseau…
 headset-connect-found = Trouvé
 headset-found-cable = câble
@@ -1235,6 +1237,7 @@ headset-hint-rest = Paume vers le bas : la main se repose et ne pointe pas. Paum
 headset-hint-controller = Contrôleur : la gâchette appuie, grip déplace
 headset-hint-stick = Joystick en maintenant : distance et taille. A : aligner
 headset-help-show-tips = Revoir les conseils
+headset-help-translators = Traduction : { $names }
 
 ## Autour des écrans
 

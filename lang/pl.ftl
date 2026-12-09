@@ -1,4 +1,4 @@
-# Translators: machine translation with Claude, not yet reviewed by a native speaker. Corrections welcome, see TRANSLATING.md.
+# Translation status: machine translation with Claude, not yet reviewed by a native speaker. Corrections welcome, see TRANSLATING.md.
 #
 # Teksty Prostir po polsku: jeden plik dla aplikacji na komputerze, okna ustawień i
 # aplikacji w goglach. Czego tu brakuje, jest brane z en.ftl.
@@ -156,7 +156,7 @@ pc-ctl-error-expected = Oczekiwano: { $what ->
 pc-ctl-error-unexpected = Nieoczekiwane: { $word }
 pc-ctl-error-no-command = Brak polecenia { $word }
 pc-ctl-error-twice = { $word } podano dwa razy
-pc-ctl-error-flags = --cpu używa się z codec, --all z forget
+pc-ctl-error-flags = --cpu działa tylko z codec, --all tylko z forget
 # The help of `prostir ctl`: what each command does, beside the command, which stays as it is.
 pc-ctl-help-status = co robi Prostir
 pc-ctl-help-watch = co się dzieje, po linii na zdarzenie, do Ctrl+C
@@ -195,6 +195,8 @@ pc-spec-out-of-range = Monitor { $w }x{ $h }@{ $scale } jest poza dozwolonym zak
 ## src/control.rs
 
 pc-control-no-headset-is-connected = Gogle nie są połączone
+pc-control-headsets-forgotten-not-saved-title = Nie zapisano sparowanych gogli
+pc-control-headsets-forgotten-not-saved = Sparowane gogle zostały zapomniane, ale nie jest to jeszcze zapisane: Prostir ponawia próbę i dopóki się nie uda, po ponownym uruchomieniu znów by im zaufał. Sprawdź, czy na dysku jest miejsce i czy do folderu ustawień można zapisywać
 
 ## src/main.rs
 
@@ -333,7 +335,8 @@ pc-local-this-headset-s-volume-is-not = Głośność tych gogli nie zmienia się
 # $which: the key or name that was asked for
 pc-local-no-paired-headset = Brak sparowanych gogli: { $which }
 pc-local-several-headsets-have-this-name-give = Kilka gogli ma tę samą nazwę: podaj klucz
-pc-local-access-line-mistyped = Linia dostępu tych gogli w settings.txt ma błąd: najpierw go popraw
+pc-local-access-line-mistyped = Linia dostępu tych gogli w headsets.txt ma błąd: najpierw go popraw
+pc-local-forgetting-not-saved = Gogle zostały zapomniane, ale nie jest to jeszcze zapisane: Prostir ponawia próbę i dopóki się nie uda, po ponownym uruchomieniu znów by im zaufał. Sprawdź, czy na dysku jest miejsce i czy do folderu ustawień można zapisywać
 pc-local-the-headset-s-system-does-not = System gogli nie pozwala im nagrywać mikrofonu
 # $pid (Number): the program's process number
 pc-local-prostir-is-already-running-pid = Prostir już działa (proces { $pid }), ale nie na tej magistrali sesji: jego okno otwiera się z sesji, w której go uruchomiono
@@ -591,7 +594,7 @@ window-ov-counting-desc = Raz dziennie jedno żądanie, które mówi tylko tyle,
 ## The question about counting, until it is answered
 
 window-count-ask-title = Wliczyć ten komputer do użytkowników Prostir?
-window-count-ask-body = Prostir jest darmowy i bez reklam. Liczba komputerów, na których działa, to jedyny sposób, by wiedzieć, czy warto go dalej rozwijać. Wysyłana jest tylko data, raz dziennie (i raz informacja, że Prostir został zainstalowany), bez żadnych danych o użytkowniku.
+window-count-ask-body = Prostir jest darmowy i bez reklam. Liczba komputerów, na których działa, to jedyny sposób, by wiedzieć, czy warto go dalej rozwijać. Raz dziennie wysyła datę i nic więcej; za pierwszym razem podaje też, że Prostir został zainstalowany. Nic o użytkowniku nie jest wysyłane.
 window-count-ask-later = Wysyłane przez GoatCounter. Bez odpowiedzi „Tak” nic nie jest wysyłane. Odpowiedź można zmienić w każdej chwili na stronie „Przegląd” lub w zasobniku.
 window-count-ask-yes = Tak
 window-count-ask-no = Nie
@@ -707,7 +710,7 @@ window-mon-pc-screen = Ekran komputera
 window-mon-add = Dodaj monitor
 window-mon-add-desc = Nowy monitor pojawia się obok pozostałych.
 window-mon-placing = { $name }: ustawianie…
-window-mon-add-full = Nie mieści się więcej monitorów: w goglach jest ich już { $max }.
+window-mon-add-full = Osiągnięto limit. Monitory w goglach: { $max }.
 window-mon-add-offline = Monitor pojawi się w goglach po ich połączeniu.
 window-mon-failed = Nie dodano: { $reason }
 window-mon-kept = Oczekiwanie na gogle
@@ -843,6 +846,7 @@ window-look-palette-graphite = Neutralna
 window-look-palette-desc = Prostir ma odrobinę błękitu. Neutralna jest tylko szara, więc nic nie zabarwia monitorów.
 window-look-lang = Język
 window-look-lang-more = Więcej języków: umieść plik .ftl w { $dir }
+window-look-lang-credit = Tłumaczenie: { $names }
 window-look-local = Prostir nie działa: wybór obowiązuje, dopóki to okno jest otwarte.
 window-look-file = Plik motywu
 window-look-file-ok = W użyciu. Zmiany w pliku są widoczne od razu, bez ponownego uruchamiania.
@@ -897,8 +901,6 @@ window-notice-close = Zamknij komunikat
 
 headset-off = Wył.
 headset-on = Wł.
-headset-no = Wył.
-headset-yes = Wł.
 headset-show = Pokaż
 headset-hide = Ukryj
 headset-cancel = Anuluj
@@ -908,7 +910,7 @@ headset-focus = Skupienie
 headset-cinema = Kino
 headset-line-up = Dosuń
 # $value (Number): a percentage, 40 to 100
-headset-percent = { $value } %
+headset-percent = { $value }%
 
 ## The header and the tabs
 
@@ -929,9 +931,9 @@ headset-wrist-in-front = Przede mną
 headset-wrist-mouse = Gdzie mysz?
 headset-wrist-screenshot = Zrzut ekranu
 # $percent (Number): the headset's battery, 0 to 100
-headset-battery-level = { $percent } %
+headset-battery-level = { $percent }%
 # $percent (Number): the headset's battery, 0 to 100
-headset-battery-charging = { $percent } % · ładowanie
+headset-battery-charging = { $percent }% · ładowanie
 
 ## Before a PC: the welcome and the PCs found
 
@@ -942,8 +944,8 @@ headset-welcome-install = Zainstaluj Prostir na komputerze
 headset-welcome-start = Uruchom go
 headset-welcome-start-note = Ikona Prostir pojawi się w zasobniku.
 headset-welcome-finds = Gogle znajdują komputer
-headset-welcome-finds-wifi = W tej samej sieci Wi‑Fi.
-headset-welcome-finds-wifi-usb = W tej samej sieci Wi‑Fi lub przez kabel USB.
+headset-welcome-finds-wifi = W tej samej sieci Wi-Fi.
+headset-welcome-finds-wifi-usb = W tej samej sieci Wi-Fi lub przez kabel USB.
 headset-connect-searching = Szukanie komputerów w sieci…
 headset-connect-found = Znaleziono
 headset-found-cable = kabel
@@ -1244,6 +1246,7 @@ headset-hint-rest = Dłoń w dół: ręka odpoczywa i nie wskazuje. Dłoń bokie
 headset-hint-controller = Kontroler: spust naciska, grip przesuwa
 headset-hint-stick = Drążek podczas trzymania: odległość i rozmiar. A: dosuń
 headset-help-show-tips = Pokaż wskazówki ponownie
+headset-help-translators = Tłumaczenie: { $names }
 
 ## Around the monitors
 
@@ -1296,7 +1299,7 @@ headset-video-not-shown = Nie pokazano: { $reason }
 # $name (String): the monitor, as the menu names it ("Monitor 2"); $reason (String): why, one of the lines above
 headset-video-failed = Nie pokazano { $name }: { $reason }
 # $typed (String): what was typed
-headset-error-not-ip = „{ $typed }”: to nie jest adres IP
+headset-error-not-ip = „{ $typed }” to nie jest adres IP
 # $error (String): what went wrong, as the system says it
 headset-error-save-settings = Nie udało się zapisać ustawień: { $error }
 # $error (String): what went wrong, as the system says it

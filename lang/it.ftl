@@ -1,4 +1,4 @@
-# Translators: machine translation with Claude, not yet reviewed by a native speaker. Corrections welcome, see TRANSLATING.md.
+# Translation status: machine translation with Claude, not yet reviewed by a native speaker. Corrections welcome, see TRANSLATING.md.
 #
 # Testi di Prostir in italiano: un unico file per l'app sul PC, la finestra delle
 # impostazioni e l'app nel visore. Ciò che manca qui viene preso da en.ftl.
@@ -152,7 +152,7 @@ pc-ctl-error-expected = Atteso: { $what ->
 pc-ctl-error-unexpected = Non previsto: { $word }
 pc-ctl-error-no-command = Nessun comando { $word }
 pc-ctl-error-twice = { $word } è indicato due volte
-pc-ctl-error-flags = --cpu si usa con codec, --all con forget
+pc-ctl-error-flags = --cpu funziona solo con codec, --all solo con forget
 # The help of `prostir ctl`: what each command does, beside the command, which stays as it is.
 pc-ctl-help-status = cosa sta facendo Prostir
 pc-ctl-help-watch = cosa succede, una riga per evento, fino a Ctrl+C
@@ -191,6 +191,8 @@ pc-spec-out-of-range = Il monitor { $w }x{ $h }@{ $scale } è fuori intervallo
 ## src/control.rs
 
 pc-control-no-headset-is-connected = Nessun visore connesso
+pc-control-headsets-forgotten-not-saved-title = Visori abbinati non salvati
+pc-control-headsets-forgotten-not-saved = I visori abbinati sono dimenticati, ma la modifica non è ancora salvata: Prostir continua a provare e, finché non ci riesce, un riavvio tornerebbe a fidarsi di loro. Controlla che il disco abbia spazio e che nella cartella delle impostazioni si possa scrivere
 
 ## src/main.rs
 
@@ -328,7 +330,8 @@ pc-local-this-headset-s-volume-is-not = Il volume di questo visore non si cambia
 # $which: the key or name that was asked for
 pc-local-no-paired-headset = Nessun visore abbinato: { $which }
 pc-local-several-headsets-have-this-name-give = Più visori hanno questo nome: indica la chiave
-pc-local-access-line-mistyped = La riga di accesso di questo visore in settings.txt contiene un errore: correggila prima
+pc-local-access-line-mistyped = La riga di accesso di questo visore in headsets.txt contiene un errore: correggila prima
+pc-local-forgetting-not-saved = Il visore è dimenticato, ma la modifica non è ancora salvata: Prostir continua a provare e, finché non ci riesce, un riavvio tornerebbe a fidarsi del visore. Controlla che il disco abbia spazio e che nella cartella delle impostazioni si possa scrivere
 pc-local-the-headset-s-system-does-not = Il sistema del visore non gli consente di registrare con il microfono
 # $pid (Number): the program's process number
 pc-local-prostir-is-already-running-pid = Prostir è già in esecuzione (processo { $pid }), ma non su questo bus di sessione: la sua finestra si apre dalla sessione in cui è stato avviato
@@ -583,7 +586,7 @@ window-ov-counting-desc = Una volta al giorno una richiesta che dice soltanto ch
 ## La domanda sul conteggio, finché non c'è risposta
 
 window-count-ask-title = Contare questo PC tra gli utenti di Prostir?
-window-count-ask-body = Prostir è gratuito e senza pubblicità. Il numero di PC su cui funziona è l'unico modo per sapere se vale la pena svilupparlo ancora. Viene inviata solo la data, una volta al giorno (e una volta, che Prostir è stato installato), senza nulla su di te.
+window-count-ask-body = Prostir è gratuito e senza pubblicità. Il numero di PC su cui funziona è l'unico modo per sapere se vale la pena svilupparlo ancora. Una volta al giorno invia la data e nient'altro; la prima volta dice anche che Prostir è stato installato. Non viene inviato nulla su di te.
 window-count-ask-later = Inviato tramite GoatCounter. Non viene inviato nulla se non rispondi Sì. La risposta si può cambiare in qualsiasi momento nella pagina Panoramica o nell'area di notifica.
 window-count-ask-yes = Sì
 window-count-ask-no = No
@@ -699,7 +702,7 @@ window-mon-pc-screen = Schermo del PC
 window-mon-add = Aggiungi un monitor
 window-mon-add-desc = Un nuovo monitor compare accanto agli altri.
 window-mon-placing = { $name }: posizionamento…
-window-mon-add-full = Non c'è più posto per altri monitor: { $max } sono già nel visore.
+window-mon-add-full = Limite raggiunto. Monitor nel visore: { $max }.
 window-mon-add-offline = Il monitor compare nel visore quando si connette.
 window-mon-failed = Non aggiunto: { $reason }
 window-mon-kept = In attesa del visore
@@ -832,6 +835,7 @@ window-look-palette-graphite = Neutra
 window-look-palette-desc = Prostir ha una punta di blu. Neutra è solo grigia, così nulla tinge i monitor.
 window-look-lang = Lingua
 window-look-lang-more = Altre lingue: metti un file .ftl in { $dir }
+window-look-lang-credit = Traduzione: { $names }
 window-look-local = Prostir non è in esecuzione: la scelta vale finché questa finestra resta aperta.
 window-look-file = File del tema
 window-look-file-ok = In uso. Le modifiche al file si vedono subito, senza riavvio.
@@ -886,8 +890,6 @@ window-notice-close = Chiudi il messaggio
 
 headset-off = Off
 headset-on = On
-headset-no = Off
-headset-yes = On
 headset-show = Mostra
 headset-hide = Nascondi
 headset-cancel = Annulla
@@ -931,8 +933,8 @@ headset-welcome-install = Installa Prostir sul PC
 headset-welcome-start = Avvialo
 headset-welcome-start-note = L'icona di Prostir compare nell'area di notifica.
 headset-welcome-finds = Il visore trova il PC
-headset-welcome-finds-wifi = Sulla stessa rete Wi‑Fi.
-headset-welcome-finds-wifi-usb = Sulla stessa rete Wi‑Fi, oppure con un cavo USB.
+headset-welcome-finds-wifi = Sulla stessa rete Wi-Fi.
+headset-welcome-finds-wifi-usb = Sulla stessa rete Wi-Fi, oppure con un cavo USB.
 headset-connect-searching = Ricerca di PC in rete…
 headset-connect-found = Trovato
 headset-found-cable = cavo
@@ -1228,6 +1230,7 @@ headset-hint-rest = Palmo in giù: la mano riposa e non punta. Palmo di lato: la
 headset-hint-controller = Controller: il grilletto preme, il grip sposta
 headset-hint-stick = Levetta mentre tieni: distanza e dimensione. A: allinea
 headset-help-show-tips = Mostra di nuovo i consigli
+headset-help-translators = Traduzione: { $names }
 
 ## Intorno ai monitor
 
@@ -1279,7 +1282,7 @@ headset-video-not-shown = Non mostrato: { $reason }
 # $name (String): the monitor, as the menu names it ("Monitor 2"); $reason (String): why, one of the lines above
 headset-video-failed = { $name } non è mostrato: { $reason }
 # $typed (String): what was typed
-headset-error-not-ip = «{ $typed }»: non è un indirizzo IP
+headset-error-not-ip = «{ $typed }» non è un indirizzo IP
 # $error (String): what went wrong, as the system says it
 headset-error-save-settings = Impossibile salvare le impostazioni: { $error }
 # $error (String): what went wrong, as the system says it

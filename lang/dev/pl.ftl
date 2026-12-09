@@ -1,9 +1,9 @@
-# Translators: machine translation with Claude, not yet reviewed by a native speaker. Corrections welcome, see TRANSLATING.md.
+# Translation status: machine translation with Claude, not yet reviewed by a native speaker. Corrections welcome, see TRANSLATING.md.
 #
 # Część „Dla deweloperów” w goglach, tylko w ich kompilacji preview
 # (prostir-lang z cechą `preview` dodaje ten plik do lang/pl.ftl).
 
-## Settings: for development
+## Ustawienia: dla deweloperów
 
 headset-section-dev = Dla deweloperów
 headset-dev-size = Rozmiar monitora
@@ -30,7 +30,7 @@ headset-dev-metrics-rate = { $rate } Mbit/s
 # $size (Number): kilobytes
 headset-dev-metrics-keyframe = klatka kluczowa { $size } KB
 
-## Settings: hands, a trial of step 8
+## Ustawienia: ręce, próba sterowania dłońmi (dotykanie i szczypanie monitorów)
 
 headset-section-dev-hands = Ręce (próba)
 headset-dev-monitors = Monitory
@@ -47,7 +47,7 @@ headset-dev-move-sphere = Sfera, p = { $power }
 headset-dev-hand-look = Wygląd rąk
 headset-dev-hand-standard = Standardowe
 # $percent (Number): how opaque, in percent
-headset-dev-hand-percent = { $percent } %
+headset-dev-hand-percent = { $percent }%
 headset-dev-hand-tips = Czubki palców
 headset-dev-models = Ręce i kontrolery
 headset-dev-models-runtime = Modele systemowe

@@ -1,4 +1,4 @@
-# Translators: machine translation with Claude, not yet reviewed by a native speaker. Corrections welcome, see TRANSLATING.md.
+# Translation status: machine translation with Claude, not yet reviewed by a native speaker. Corrections welcome, see TRANSLATING.md.
 #
 # La partie « Pour le développement » du casque, uniquement dans sa version preview
 # (prostir-lang avec la fonctionnalité `preview` ajoute ce fichier à lang/fr.ftl).
@@ -30,7 +30,7 @@ headset-dev-metrics-rate = { $rate } Mbit/s
 # $size (Number): kilobytes
 headset-dev-metrics-keyframe = image clé { $size } Ko
 
-## Paramètres : mains, un essai
+## Paramètres : mains, un essai de commande avec les mains (toucher et pincer les écrans)
 
 headset-section-dev-hands = Mains (essai)
 headset-dev-monitors = Écrans
@@ -47,7 +47,7 @@ headset-dev-move-sphere = Sphère, p = { $power }
 headset-dev-hand-look = Aspect des mains
 headset-dev-hand-standard = Standard
 # $percent (Number): how opaque, in percent
-headset-dev-hand-percent = { $percent } %
+headset-dev-hand-percent = { $percent } %
 headset-dev-hand-tips = Bouts des doigts
 headset-dev-models = Mains et contrôleurs
 headset-dev-models-runtime = Modèles du système

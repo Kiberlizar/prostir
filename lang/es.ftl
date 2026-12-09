@@ -1,4 +1,4 @@
-# Translators: machine translation with Claude, not yet reviewed by a native speaker. Corrections welcome, see TRANSLATING.md.
+# Translation status: machine translation with Claude, not yet reviewed by a native speaker. Corrections welcome, see TRANSLATING.md.
 #
 # Textos de Prostir en español: un archivo para el programa del PC, la ventana de ajustes
 # y la aplicación del visor. Lo que falte aquí se toma de en.ftl.
@@ -153,7 +153,7 @@ pc-ctl-error-expected = Se esperaba { $what ->
 pc-ctl-error-unexpected = Inesperado: { $word }
 pc-ctl-error-no-command = No existe el comando { $word }
 pc-ctl-error-twice = { $word } se indica dos veces
-pc-ctl-error-flags = --cpu va con codec, --all con forget
+pc-ctl-error-flags = --cpu solo funciona con codec, --all solo con forget
 # The help of `prostir ctl`: what each command does, beside the command, which stays as it is.
 pc-ctl-help-status = qué hace Prostir
 pc-ctl-help-watch = qué ocurre, una línea por evento, hasta Ctrl+C
@@ -192,6 +192,8 @@ pc-spec-out-of-range = El monitor { $w }x{ $h }@{ $scale } está fuera de rango
 ## src/control.rs
 
 pc-control-no-headset-is-connected = No hay ningún visor conectado
+pc-control-headsets-forgotten-not-saved-title = Visores emparejados sin guardar
+pc-control-headsets-forgotten-not-saved = Los visores emparejados se han olvidado, pero aún no se ha guardado: Prostir sigue intentándolo y, hasta que lo consiga, un reinicio volvería a confiar en ellos. Comprobar que el disco tiene espacio y que se puede escribir en la carpeta de ajustes
 
 ## src/main.rs
 
@@ -221,8 +223,8 @@ pc-tray-the-desktop-does-not-respond = El escritorio no responde
 pc-tray-no-access-to-the-desktop = Sin acceso al escritorio: ver la ventana de ajustes
 pc-tray-headset-microphone-no-permission = Micrófono del visor: sin permiso
 # $percent (Number): 0 to 100
-pc-tray-headset-battery = Batería del visor: { $percent }%
-pc-tray-headset-battery-charging = Batería del visor: { $percent }%, cargando
+pc-tray-headset-battery = Batería del visor: { $percent } %
+pc-tray-headset-battery-charging = Batería del visor: { $percent } %, cargando
 pc-tray-bring-the-monitors-in-front = Traer los monitores al frente
 pc-tray-no-limits = Sin límites
 pc-tray-video-quality = Calidad de vídeo
@@ -328,7 +330,8 @@ pc-local-this-headset-s-volume-is-not = El volumen de este visor no se cambia de
 # $which: the key or name that was asked for
 pc-local-no-paired-headset = Ningún visor emparejado: { $which }
 pc-local-several-headsets-have-this-name-give = Varios visores tienen este nombre: indicar su clave
-pc-local-access-line-mistyped = La línea de acceso de este visor en settings.txt tiene un error: corregirla primero
+pc-local-access-line-mistyped = La línea de acceso de este visor en headsets.txt tiene un error: corregirla primero
+pc-local-forgetting-not-saved = El visor se ha olvidado, pero aún no se ha guardado: Prostir sigue intentándolo y, hasta que lo consiga, un reinicio volvería a confiar en él. Comprobar que el disco tiene espacio y que se puede escribir en la carpeta de ajustes
 pc-local-the-headset-s-system-does-not = El sistema del visor no le permite grabar su micrófono
 # $pid (Number): the program's process number
 pc-local-prostir-is-already-running-pid = Prostir ya está en ejecución (proceso { $pid }), pero no en este bus de sesión: su ventana se abre desde la sesión en la que se inició
@@ -377,7 +380,7 @@ pc-sessions-another-headset-is-already-connected = Otro visor ya está conectado
 ## src/session/mod.rs
 
 # $percent (Number): 0 to 100
-pc-session-headset-battery = Batería del visor: { $percent }%.
+pc-session-headset-battery = Batería del visor: { $percent } %.
 pc-session-the-headset-battery-is-low = La batería del visor está baja
 pc-session-the-headset-takes-no-commands = El visor no acepta comandos
 pc-session-the-headset-does-not-answer = El visor no responde
@@ -408,7 +411,7 @@ pc-errors-the-pc-cannot-do-this = El PC no puede hacer esto
 pc-errors-this-headset-is-not-allowed-to = Este visor no tiene permiso para hacer esto
 pc-errors-no-such-display = No existe esa pantalla
 # $w, $h (Number): the size in pixels, $scale (Number): the scale in percent
-pc-errors-the-pc-does-not-make-a = El PC no crea un monitor de { $w }x{ $h } { $scale }%
+pc-errors-the-pc-does-not-make-a = El PC no crea un monitor de { $w }x{ $h } { $scale } %
 pc-errors-the-last-monitor-cannot-be-removed = No se puede quitar el último monitor
 pc-errors-no-active-window-on-the-pc = No hay ninguna ventana activa en el PC
 pc-errors-the-pc-s-desktop-did-not = El escritorio del PC no lo hizo
@@ -580,7 +583,7 @@ window-ov-counting-desc = Una vez al día, una petición que solo dice que se us
 ## La pregunta sobre el recuento, hasta que se responde
 
 window-count-ask-title = ¿Contar este PC entre los usuarios de Prostir?
-window-count-ask-body = Prostir es gratuito y no tiene anuncios. El número de PC en los que funciona es la única forma de saber si merece seguir desarrollándolo. Solo se envía la fecha, una vez al día (y una vez, que Prostir se instaló), sin ningún dato personal.
+window-count-ask-body = Prostir es gratuito y no tiene anuncios. El número de PC en los que funciona es la única forma de saber si merece seguir desarrollándolo. Una vez al día envía la fecha y nada más; la primera vez también indica que Prostir se instaló. No se envía ningún dato personal.
 window-count-ask-later = Se envía mediante GoatCounter. No se envía nada a menos que se responda Sí. La respuesta se puede cambiar en cualquier momento en la página Resumen o en la bandeja.
 window-count-ask-yes = Sí
 window-count-ask-no = No
@@ -606,7 +609,7 @@ window-sound-in-headset = En el visor
 window-sound-on-pc = En el PC
 window-on = Activado
 window-off = Desactivado
-window-percent = { $n }%
+window-percent = { $n } %
 window-decimal-separator = ,
 
 ## Prostir no está en ejecución
@@ -676,14 +679,14 @@ window-mon-empty = Aún no hay monitores que mostrar.
 window-mon-selected = Monitor seleccionado
 window-mon-none = Seleccionar un monitor en el mapa.
 window-mon-size = { $w } × { $h }
-window-mon-size-scaled = { $w } × { $h }, escala { $scale }%
-window-mon-size-at-scale = { $w } × { $h } · { $scale }%
+window-mon-size-scaled = { $w } × { $h }, escala { $scale } %
+window-mon-size-at-scale = { $w } × { $h } · { $scale } %
 window-mon-scale = Escala
 window-mon-scale-auto-desc = Mientras el visor está conectado, elige la escala según el tamaño con que muestra el monitor.
 window-mon-scale-percent = Escala, %
 window-mon-scale-auto = Auto
 # $scale (Number): the scale chosen for the monitor, percent
-window-mon-scale-auto-at = Auto, { $scale }%
+window-mon-scale-auto-at = Auto, { $scale } %
 window-mon-main = Monitor principal
 window-mon-main-desc = El panel y las ventanas nuevas van aquí.
 window-mon-remove = Quitar monitor
@@ -696,7 +699,7 @@ window-mon-pc-screen = Pantalla del PC
 window-mon-add = Añadir monitor
 window-mon-add-desc = Un monitor nuevo aparece junto a los demás.
 window-mon-placing = { $name }: colocándose…
-window-mon-add-full = No caben más monitores: ya hay { $max } en el visor.
+window-mon-add-full = Se ha alcanzado el límite. Monitores en el visor: { $max }.
 window-mon-add-offline = El monitor aparece en el visor cuando este se conecta.
 window-mon-failed = No añadido: { $reason }
 window-mon-kept = Esperando al visor
@@ -826,6 +829,7 @@ window-look-palette-graphite = Neutra
 window-look-palette-desc = Prostir tiene un toque de azul. Neutra es solo gris, para que nada tiña los monitores.
 window-look-lang = Idioma
 window-look-lang-more = Más idiomas: poner un archivo .ftl en { $dir }
+window-look-lang-credit = Traducción: { $names }
 window-look-local = Prostir no está en ejecución: la elección se mantiene mientras esta ventana esté abierta.
 window-look-file = Archivo de tema
 window-look-file-ok = En uso. Los cambios del archivo se ven al instante, sin reiniciar.
@@ -880,8 +884,6 @@ window-notice-close = Cerrar el mensaje
 
 headset-off = Desactivado
 headset-on = Activado
-headset-no = No
-headset-yes = Sí
 headset-show = Mostrar
 headset-hide = Ocultar
 headset-cancel = Cancelar
@@ -891,7 +893,7 @@ headset-focus = Enfoque
 headset-cinema = Cine
 headset-line-up = Alinear
 # $value (Number): a percentage, 40 to 100
-headset-percent = { $value } %
+headset-percent = { $value } %
 
 ## El encabezado y las pestañas
 
@@ -912,9 +914,9 @@ headset-wrist-in-front = Delante
 headset-wrist-mouse = ¿Ratón?
 headset-wrist-screenshot = Captura
 # $percent (Number): the headset's battery, 0 to 100
-headset-battery-level = { $percent } %
+headset-battery-level = { $percent } %
 # $percent (Number): the headset's battery, 0 to 100
-headset-battery-charging = { $percent } % · cargando
+headset-battery-charging = { $percent } % · cargando
 
 ## Antes de un PC: la bienvenida y los PC encontrados
 
@@ -925,8 +927,8 @@ headset-welcome-install = Instalar Prostir en el PC
 headset-welcome-start = Iniciarlo
 headset-welcome-start-note = El icono de Prostir aparece en la bandeja.
 headset-welcome-finds = El visor encuentra el PC
-headset-welcome-finds-wifi = En la misma red Wi‑Fi.
-headset-welcome-finds-wifi-usb = En la misma red Wi‑Fi, o por cable USB.
+headset-welcome-finds-wifi = En la misma red Wi-Fi.
+headset-welcome-finds-wifi-usb = En la misma red Wi-Fi, o por cable USB.
 headset-connect-searching = Buscando PC en la red…
 headset-connect-found = Encontrado
 headset-found-cable = cable
@@ -1217,6 +1219,7 @@ headset-hint-rest = Palma hacia abajo: la mano descansa y no apunta. Palma de la
 headset-hint-controller = Mando: el gatillo pulsa, el agarre mueve
 headset-hint-stick = Palanca mientras se sujeta: distancia y tamaño. A: alinear
 headset-help-show-tips = Mostrar los consejos de nuevo
+headset-help-translators = Traducción: { $names }
 
 ## Alrededor de los monitores
 
@@ -1267,7 +1270,7 @@ headset-video-not-shown = No se muestra: { $reason }
 # $name (String): the monitor, as the menu names it ("Monitor 2"); $reason (String): why, one of the lines above
 headset-video-failed = { $name } no se muestra: { $reason }
 # $typed (String): what was typed
-headset-error-not-ip = «{ $typed }»: no es una dirección IP
+headset-error-not-ip = «{ $typed }» no es una dirección IP
 # $error (String): what went wrong, as the system says it
 headset-error-save-settings = No se pudieron guardar los ajustes: { $error }
 # $error (String): what went wrong, as the system says it

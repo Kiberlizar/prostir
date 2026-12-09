@@ -1,3 +1,5 @@
+# Translation status: machine translation with Claude, not yet reviewed by a native speaker. Corrections welcome, see TRANSLATING.md.
+#
 # Parte «Per sviluppatori» del visore, solo nella sua build preview
 # (prostir-lang con la feature `preview` aggiunge questo file a lang/it.ftl).
 
@@ -28,7 +30,7 @@ headset-dev-metrics-rate = { $rate } Mbit/s
 # $size (Number): kilobytes
 headset-dev-metrics-keyframe = fotogramma chiave { $size } KB
 
-## Impostazioni: mani, una prova del passo 8
+## Impostazioni: mani, una prova di controllo con le mani (toccare e pizzicare i monitor)
 
 headset-section-dev-hands = Mani (prova)
 headset-dev-monitors = Monitor
