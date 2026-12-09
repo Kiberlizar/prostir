@@ -25,7 +25,12 @@ pub fn config_home() -> Option<PathBuf> {
     // defaults and no token means the current user; `path` is where it puts a string
     // it allocates (or null), freed below whatever the result.
     let result = unsafe {
-        SHGetKnownFolderPath(&FOLDERID_RoamingAppData, 0, std::ptr::null_mut(), &mut path)
+        SHGetKnownFolderPath(
+            &FOLDERID_RoamingAppData,
+            0,
+            std::ptr::null_mut(),
+            &raw mut path,
+        )
     };
     let dir = (result >= 0 && !path.is_null()).then(|| {
         // SAFETY: on success `path` is a string of UTF-16 units ending in a 0, so each

@@ -159,22 +159,19 @@ enum Job {
 /// Writes `text` to `path` so that it survives a crash or a power cut: a whole new
 /// file or the old one, never half of either.
 fn write_durably(path: &Path, text: &str) -> std::io::Result<()> {
-    let dir = path.parent().unwrap_or_else(|| Path::new("."));
-    std::fs::create_dir_all(dir)?;
-    prostir_files::write_atomic(path, text.as_bytes())?;
-    // The rename itself is kept only once the directory is on disk.
-    std::fs::File::open(dir)?.sync_all()
+    if let Some(dir) = path.parent() {
+        std::fs::create_dir_all(dir)?;
+    }
+    prostir_files::write_atomic(path, text.as_bytes())
 }
 
 /// Removes the file at `path`, for good: gone is gone after a power cut too.
 fn remove_durably(path: &Path) -> std::io::Result<()> {
     match std::fs::remove_file(path) {
-        Ok(()) => {}
-        Err(e) if e.kind() == std::io::ErrorKind::NotFound => return Ok(()),
-        Err(e) => return Err(e),
+        Ok(()) => prostir_files::sync_dir(path),
+        Err(e) if e.kind() == std::io::ErrorKind::NotFound => Ok(()),
+        Err(e) => Err(e),
     }
-    let dir = path.parent().unwrap_or_else(|| Path::new("."));
-    std::fs::File::open(dir)?.sync_all()
 }
 
 /// Adds `writes` to those waiting: the latest text of each file. A file that had to

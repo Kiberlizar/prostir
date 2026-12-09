@@ -20,9 +20,11 @@ use prostir_proto::secure::{Identity, TrustStore};
 static TEMPORARY: AtomicU64 = AtomicU64::new(0);
 
 /// Replaces a file in one step: written next to it, to a temporary file of its own
-/// (`<file>.tmp.<process>.<number>`), synced, then renamed over it. A crash or a full
-/// disk mid-write leaves the old file, never a cut-off one. The file is readable by
-/// its owner only (keys, trusted devices, settings).
+/// (`<file>.tmp.<process>.<number>`), synced, then renamed over it, and the rename
+/// made durable (see [`sync_dir`]). A crash or a full disk mid-write leaves the old
+/// file, never a cut-off one, and once this returns a power cut does not bring the old
+/// one back. The file is readable by its owner only (keys, trusted devices,
+/// settings).
 pub fn write_atomic(path: &Path, data: &[u8]) -> io::Result<()> {
     let mut tmp = path.as_os_str().to_owned();
     let n = TEMPORARY.fetch_add(1, Ordering::Relaxed);
@@ -33,7 +35,26 @@ pub fn write_atomic(path: &Path, data: &[u8]) -> io::Result<()> {
         // A write that failed leaves nothing behind.
         let _ = std::fs::remove_file(&tmp);
     }
-    written
+    written?;
+    sync_dir(path)
+}
+
+/// Makes the last rename or removal of a file at `path` durable: on Unix the directory
+/// holding it is synced, without which a power cut can undo it. Windows keeps a rename
+/// with the file system's own journal, and cannot open a directory as a file (it would
+/// fail every write), so there is nothing to do there.
+pub fn sync_dir(path: &Path) -> io::Result<()> {
+    #[cfg(unix)]
+    {
+        let dir = match path.parent() {
+            Some(dir) if !dir.as_os_str().is_empty() => dir,
+            _ => Path::new("."),
+        };
+        std::fs::File::open(dir)?.sync_all()?;
+    }
+    #[cfg(not(unix))]
+    let _ = path;
+    Ok(())
 }
 
 fn write_synced(path: &Path, data: &[u8]) -> io::Result<()> {

@@ -93,9 +93,9 @@ jobs:
   # types, the translations), built and tested; then the program and its settings
   # window, built and checked with clippy against GStreamer's own Windows packages.
   # The platform for Windows is a skeleton (crates/prostir/src/platform/windows), so
-  # the program's tests are built but not run here yet: most of what they check is
-  # the Linux platform's, and those of Windows come with its parts. The settings
-  # window's tests run as on Linux, without drawing.
+  # the program's tests are built but not run here yet, but for the store's (its
+  # files): most of what they check is the Linux platform's, and those of Windows come
+  # with its parts. The settings window's tests run as on Linux, without drawing.
   windows:
     name: Windows (${{ matrix.os }})
     runs-on: ${{ matrix.os }}
@@ -192,6 +192,10 @@ jobs:
       # The window driven without drawing, as on Linux.
       - name: Tests, the settings window
         run: cargo test -p prostir-window --locked --lib --test texts --test window
-      # Built and linked against GStreamer, not run (see the job's comment).
+      # Built and linked against GStreamer; of them, only the store's run (see the
+      # job's comment): it writes the program's files, whose system calls differ on
+      # Windows (a directory cannot be opened as a file there, for one).
       - name: Tests of the program, built
         run: cargo test -p prostir --locked --no-run
+      - name: Tests of the store, run
+        run: cargo test -p prostir --locked --bin prostir -- "store::"
