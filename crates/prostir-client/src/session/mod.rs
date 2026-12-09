@@ -1178,7 +1178,7 @@ impl Session {
         let Some(p) = self.pc_mut(pc) else {
             return Ok(());
         };
-        p.state.apply(part).map(|_| ()).map_err(|e| e.to_string())
+        p.state.take(part).map(|_| ()).map_err(|e| e.to_string())
     }
 
     // ---- The time ----

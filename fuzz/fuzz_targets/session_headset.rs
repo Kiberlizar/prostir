@@ -22,7 +22,7 @@ fuzz_target!(|data: &[u8]| {
                     }
                 }
                 Ok(Some(msg)) => {
-                    let _ = state.apply(msg);
+                    let _ = state.apply(&msg);
                 }
                 Ok(None) => {}
                 Err(_) => return,

@@ -1,6 +1,8 @@
 # Fuzz targets for every reader of bytes a peer sends (`fuzz_targets/`, one comment
 # each says what it reads): a workspace of its own, not a member of the main one, so
-# normal builds, tests and CI never build it. With cargo-fuzz and a nightly Rust, from
+# normal builds and tests never build it; CI only type-checks it on the pinned stable
+# Rust (`ci-headset.yml`), so a change of the protocol's types cannot leave it broken.
+# With cargo-fuzz and a nightly Rust, from
 # the repository's root, overflow checks on (`-a`):
 #
 #     cargo +nightly fuzz run -a <target> fuzz/corpus/<target> fuzz/seeds/<target> \

@@ -81,9 +81,13 @@ local API.
 6. **The writer.** One writer thread per session takes `Outbox::next`, encrypts the
    record (`link::tcp`, buffers kept for the connection: sending allocates nothing) and
    sends it at the pace `pacing.rs` allows (round trip watched, BBR-like).
-7. **The headset's network thread** (`link-<pc>` in `net/link.rs`) decrypts, rebuilds
-   messages from packets, checks each state part on arrival, and hands `Frame`s to the
-   stream's decoder through `frames.rs` (which also drops non-key frames after a gap).
+7. **The headset's network thread** (`link-<pc>` in `net/link.rs`) decrypts and
+   rebuilds messages from packets, and hands each to the session's `LinkCore`, which
+   checks each state part on arrival (`PcState::apply(&msg)` copies only the part it
+   keeps) and says what to do as `LinkOut`s (`Tell`, `Send`, `Push`, `Play`, `Record`
+   and a few more) into a `Vec` the thread reuses. A `Frame` is moved through it to the
+   stream's decoder through `frames.rs` (which also drops non-key frames after a gap),
+   its bytes never copied.
 8. **The decoder** (`platform/video/decoder.rs`, thread `decoder-<id>`) feeds MediaCodec,
    which decodes straight into an Android surface owned by the compositor
    (`XR_KHR_android_surface_swapchain`). The pixels never pass through the app's GPU code.
@@ -252,7 +256,14 @@ meshes as data). I/O: `main_loop`, `platform`, `net` (threads `net`, `net-dial`,
 `persist`, the only reader and writer of the headset's files after the start), the
 `models` thread (controller models), the `system` thread (languages, battery). The core
 decides whom to reach and when (`session`); `net` only does what `NetCmd` says and
-reports `NetEvent`s.
+reports `NetEvent`s. Inside `net`, a trusted PC's session is split the same way: its
+thread `link-<pc>` only reads the socket, keeps the clock and the timers, and carries
+out what `net::link::LinkCore` says; the core takes each message with the time passed
+in (`on_msg(now, msg, &mut out)`), owns the PC's state as the session checked it and
+the table of its streams, and ends the microphone and every stream in one place
+(`LinkCore::end`), which the thread's guard calls however the session ends (an
+error, a goodbye, a panic). The core is tested without sockets
+(`net/link/core_tests.rs`); the thread with the testkit's `FakePc` (`net/tests.rs`).
 
 **Interaction.** `interaction::Hands` runs one `Phase` machine per hand; every number of
 how it feels is in `interaction::Feel` (units in the names: `_m`, `_ms`, `_deg`). What a
@@ -498,7 +509,8 @@ run time.
 
 - **Unit tests of pure rules** next to the code, with the time and every input passed
   in: `brain`, `door`, `pairing`, `pacing`, `router/priority`, `input/held`, `session`,
-  `pending`, `video`, `presence`, `autoscale`, the `World`.
+  `pending`, `video`, `presence`, `autoscale`, the `World`, the headset's session core
+  (`net::link::LinkCore`).
 - **Property tests with fixed seeds.** No property-testing crate: the generators are
   written here and seeded, so a failure comes back from its seed.
   `prostir-layout/tests/properties.rs` checks every layout invariant over thousands of
