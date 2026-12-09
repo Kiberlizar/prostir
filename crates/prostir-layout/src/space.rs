@@ -455,7 +455,7 @@ pub fn seen_local(p: &Placement, px: PixelSize, around: f64) -> Seen<()> {
 /// around the eye, however wide and near; a curved monitor lies behind its flat chord,
 /// so for it this errs on the side of covering. Allocates nothing.
 pub fn covers(a: &[Vec3; 4], b: &[Vec3; 4], slack: f64) -> bool {
-    let (a, b) = (a.map(|p| p.as_dvec3()), b.map(|p| p.as_dvec3()));
+    let (a, b) = (a.map(Vec3::as_dvec3), b.map(Vec3::as_dvec3));
     seen_quads(&a, &b, DVec3::ZERO).0 > slack || seen_quads(&b, &a, DVec3::ZERO).0 > slack
 }
 
@@ -481,7 +481,7 @@ pub fn hidden_by(a: &Placement, ah: f32, b: &Placement, bh: f32, eye: Vec3) -> f
 
 /// [`seen_over`], and whether `b` is in front of `a` there.
 fn seen_against(a: &Placement, ah: f32, b: &Placement, bh: f32, eye: Vec3) -> (f64, bool) {
-    let corners = |p: &Placement, h: f32| p.corners(h).map(|c| c.as_dvec3());
+    let corners = |p: &Placement, h: f32| p.corners(h).map(Vec3::as_dvec3);
     seen_quads(&corners(a, ah), &corners(b, bh), eye.as_dvec3())
 }
 

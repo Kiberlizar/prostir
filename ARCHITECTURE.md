@@ -419,8 +419,8 @@ is told in their language.
   exponential and power functions come from `prostir_layout::m` (pure-Rust `libm`,
   pinned exactly), never from `f32`/`f64` methods, which clippy refuses there. So seeded
   tests give the same desks on every C library. Nothing between the PC and the headset
-  depends on these bits (section 6, "Who computes what"). x86 and ARM can still differ
-  in a few `glam` operations: tests do not depend on those bits. The sky's pixels
+  depends on these bits (section 6, "Who computes what"). `glam` is built with
+  `scalar-math`, so x86 and ARM give the same bits too. The sky's pixels
   (`background.rs`) are the one exception. The headset's core iterates only ordered maps
   (`BTreeMap`), so a seed or a recording replays the same way.
 

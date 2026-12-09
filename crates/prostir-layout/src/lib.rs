@@ -29,14 +29,13 @@
 //!   pixel for all, or as the headset shows it, "1:1"), and [`circle::largest_scale`]:
 //!   the largest scale at which a preset keeps its circle and every monitor in view.
 //!
-//! Every number it works out is the same on every C library and operating system for
-//! one CPU architecture: [`m`] has the sine, the arctangent and the rest from the pure
-//! Rust `libm`, not the C library of the system (which differs in the last bits), and
-//! the tests of the random desks rely on it. Not the same between x86 and ARM: `glam`'s
-//! SSE2 and NEON backends differ in `Quat::normalize`, `dot`, `length`, `lerp` and
-//! `slerp`, and its `scalar-math` is not used. Nothing between the PC and the headset
-//! depends on these bits: the PC alone computes the desktop and sends where each
-//! monitor went.
+//! Every number it works out is the same on every C library, operating system and CPU
+//! architecture: [`m`] has the sine, the arctangent and the rest from the pure Rust
+//! `libm`, not the C library of the system (which differs in the last bits), and `glam`
+//! is built with `scalar-math`, so x86 and ARM do the same operations in the same order
+//! (see [`m`]). The tests of the random desks and the pinned desks rely on it. Nothing
+//! between the PC and the headset depends on these bits: the PC alone computes the
+//! desktop and sends where each monitor went.
 //!
 //! Every function is generic over the key that names a monitor (`K: Copy + Ord`), so
 //! the numbers each side uses can change without changing the rules.
