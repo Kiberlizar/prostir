@@ -82,7 +82,7 @@ impl Rig {
             headset: Mutex::new(HeadsetState::default()),
             media_to: Mutex::new(None),
             media: Arc::new(SilentSource),
-            inbox: Mutex::new(inbox_tx),
+            inbox: inbox_tx,
             events: events_tx,
             linked: Mutex::default(),
             trusted: Mutex::default(),

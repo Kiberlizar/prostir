@@ -375,7 +375,7 @@ impl Net {
             headset: Mutex::new(headset),
             media_to: Mutex::new(None),
             media,
-            inbox: Mutex::new(tx.clone()),
+            inbox: tx.clone(),
             events,
             linked: Mutex::default(),
             trusted: Mutex::default(),
@@ -505,7 +505,9 @@ pub(crate) struct Shared {
     /// The session the sound and the microphone go with.
     media_to: Mutex<Option<PcId>>,
     media: Arc<dyn MediaSource>,
-    inbox: Mutex<Sender<Inbox>>,
+    /// The network thread's queue. A `Sender` is `Sync`: every connection sends through
+    /// it without a lock of its own.
+    inbox: Sender<Inbox>,
     events: Sender<NetEvent>,
     /// The PCs a connection has, by key, each with that connection: never a second one
     /// to the same PC (the PC would take it for the headset coming back, and drop the
@@ -532,7 +534,7 @@ impl Shared {
     }
 
     fn note(&self, news: Inbox) {
-        let _ = lock(&self.inbox).send(news);
+        let _ = self.inbox.send(news);
     }
 
     fn headset(&self) -> HeadsetState {
