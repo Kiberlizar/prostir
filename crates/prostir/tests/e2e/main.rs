@@ -410,14 +410,24 @@ fn the_session_opens_with_a_snapshot() {
             v.displays().iter().all(|d| d.desk.is_some())
         })
         .unwrap();
-    let placed = saved::placed(&pc);
-    for d in headset.view().displays() {
-        let desk = d.desk.unwrap();
-        let name = format!("Fake-{}", d.id.0 + 1);
-        assert!(
-            placed.contains(&(name, desk.x, desk.y)),
-            "{desk:?} not in {placed:?}"
-        );
+    // The headset may have them before the line of their placing is read.
+    let wanted: Vec<_> = headset
+        .view()
+        .displays()
+        .iter()
+        .map(|d| {
+            let desk = d.desk.unwrap();
+            (format!("Fake-{}", d.id.0 + 1), desk.x, desk.y)
+        })
+        .collect();
+    let until = Instant::now() + SOON;
+    loop {
+        let placed = saved::placed(&pc);
+        if wanted.iter().all(|w| placed.contains(w)) {
+            break;
+        }
+        assert!(Instant::now() < until, "{wanted:?} not in {placed:?}");
+        std::thread::sleep(Duration::from_millis(50));
     }
 }
 
@@ -531,6 +541,8 @@ fn taking_the_headset_off_pauses_and_then_ends_the_session() {
     let mut back = connect(&pc, &mut keys);
     back.wait(START, "every monitor showing", View::all_monitors_show)
         .unwrap();
+    // It may show before the line of its making is read.
+    pc.wait_log_after(SOON, "fake desktop: created Fake-1 ", 1);
     assert_eq!(pc.count_log("fake desktop: created Fake-1 "), 2);
 }
 
