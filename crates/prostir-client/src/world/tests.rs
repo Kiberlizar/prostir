@@ -2482,13 +2482,8 @@ fn a_hand_keeps_monitors_within_the_bounds() {
     let head = sim.head.0;
     let bounds = layout::Bounds::default();
     let aspect = 1440.0 / 2560.0;
-    let mut seed: u64 = 11;
-    let mut f = move || {
-        seed = seed
-            .wrapping_mul(6_364_136_223_846_793_005)
-            .wrapping_add(1_442_695_040_888_963_407);
-        ((seed >> 40) as f32) / (1u64 << 24) as f32
-    };
+    let mut rng = crate::test_rng::Rng(11);
+    let mut f = move || rng.unit();
     let mut kept = 0;
     for step in 0..300 {
         let id = k(1 + (f() * 3.0) as u32 % 3);

@@ -852,13 +852,8 @@ mod tests {
     /// give the same scales ends with one.
     #[test]
     fn a_pc_that_gives_the_nearest_is_not_asked_forever() {
-        let mut seed: u64 = 9;
-        let mut below = |n: usize| {
-            seed = seed
-                .wrapping_mul(6_364_136_223_846_793_005)
-                .wrapping_add(1_442_695_040_888_963_407);
-            (seed >> 33) as usize % n
-        };
+        let mut rng = crate::test_rng::Rng(9);
+        let mut below = |n: usize| rng.next() as usize % n;
         let (mut asking, mut mixed, mut most, mut last) = (Vec::new(), Vec::new(), 0, 0);
         let mut rows = 0;
         for case in 0..400 {

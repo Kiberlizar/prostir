@@ -60,3 +60,5 @@ compile_error!("the preview build is never a store build: `preview` and `store` 
 mod alloc_count;
 #[cfg(target_os = "android")]
 mod main_loop;
+#[cfg(test)]
+mod test_rng;
