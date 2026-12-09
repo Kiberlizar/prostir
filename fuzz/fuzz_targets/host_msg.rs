@@ -7,6 +7,7 @@
 use libfuzzer_sys::fuzz_target;
 use prostir_fuzz::{Records, message};
 use prostir_proto::HostMsg;
+use prostir_proto::link::Class;
 use prostir_proto::packet::{self, lane};
 use prostir_proto::request::{Asked, Command};
 use prostir_proto::state::PcState;
@@ -15,7 +16,14 @@ use prostir_proto::state::PcState;
 fn again(msg: &HostMsg) -> HostMsg {
     let mut out = Records::default();
     let encoded = msg.clone().encode().unwrap();
-    packet::send_whole(&mut out, lane::CONTROL, encoded, packet::FRAGMENT).unwrap();
+    packet::send_whole(
+        &mut out,
+        lane::CONTROL,
+        Class::Reliable,
+        encoded,
+        packet::FRAGMENT,
+    )
+    .unwrap();
     let mut packets = HostMsg::assembler();
     packets.set_limits(HostMsg::limits(true));
     let mut back = None;

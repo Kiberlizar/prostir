@@ -13,7 +13,7 @@ use std::sync::Arc;
 use super::*;
 use crate::discovery::{Answer, AnswerRef, MAX_QUERY, MIN_QUERY, Query, QueryRef};
 use crate::link::tcp::{Accepted, NoiseTcp, Plain, SUITE};
-use crate::link::{LinkInfo, RecordSender, kem, memory};
+use crate::link::{Class, LinkInfo, RecordSender, kem, memory};
 use crate::packet::{Outgoing, lane};
 use crate::secure::{Identity, PAIR_MSG_LEN, Pairing};
 
@@ -177,7 +177,7 @@ fn discovery_datagrams_of_any_bytes() {
 struct Records(Vec<Vec<u8>>);
 
 impl RecordSender for Records {
-    fn send(&mut self, parts: &[&[u8]]) -> io::Result<()> {
+    fn send(&mut self, _lane: u8, _class: Class, parts: &[&[u8]]) -> io::Result<()> {
         self.0.push(parts.concat());
         Ok(())
     }
@@ -200,7 +200,7 @@ fn packets_of(messages: Vec<Encoded>, fragment: usize) -> Vec<Vec<u8>> {
     let mut going: Vec<Outgoing> = messages
         .into_iter()
         .enumerate()
-        .map(|(i, m)| Outgoing::new(lane::VIDEO + (i % 8) as u8, m))
+        .map(|(i, m)| Outgoing::new(lane::VIDEO + (i % 8) as u8, Class::Droppable, m))
         .collect();
     while !going.is_empty() {
         going.retain_mut(|o| !o.send_next(&mut out, fragment).unwrap());
@@ -322,7 +322,7 @@ fn packets_of_any_bytes() {
 fn received(records: &[Vec<u8>]) -> Box<dyn RecordReceiver> {
     let (mut from, to) = memory::pair(records.len() + 1);
     for r in records {
-        from.sender.send(&[r]).unwrap();
+        from.sender.send(0, Class::Reliable, &[r]).unwrap();
     }
     from.sender.finish().unwrap();
     to.receiver

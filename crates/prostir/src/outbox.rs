@@ -27,8 +27,8 @@ use std::sync::{Arc, Condvar, Mutex, MutexGuard};
 use std::time::{Duration, Instant};
 
 use log::warn;
-use prostir_proto::link::RecordSender;
-use prostir_proto::packet::{Encoded, FRAGMENT, Outgoing, lane};
+use prostir_proto::link::{Class, RecordSender};
+use prostir_proto::packet::{CURSOR_KIND, Encoded, FRAGMENT, Outgoing, lane};
 use prostir_proto::state::DisplayId;
 use prostir_proto::stats::{Histogram, Pings, per_minute};
 use prostir_proto::{HostMsg, PcGoodbye};
@@ -557,14 +557,18 @@ impl State {
         }
         // The control lane is free and nothing waits for it: the pointer, whole.
         if let Some(msg) = self.cursor.take() {
-            lanes.control = Some(Outgoing::new(lane::CONTROL, msg));
+            lanes.control = Some(Outgoing::new(
+                lane::CONTROL,
+                Class::Latest(CURSOR_KIND),
+                msg,
+            ));
             return Some(Pick::Control);
         }
         if lanes.sound.is_none()
             && let Some((queued, msg)) = self.audio.pop_front()
         {
             self.stats.audio_wait.add(queued.elapsed());
-            lanes.sound = Some(Outgoing::new(lane::SOUND, msg));
+            lanes.sound = Some(Outgoing::new(lane::SOUND, Class::Droppable, msg));
         }
         if lanes.sound.is_some() {
             return Some(Pick::Sound);
@@ -591,7 +595,7 @@ impl State {
             && let Some(msg) = self.control.pop_front()
         {
             self.control_bytes -= msg.len();
-            lanes.control = Some(Outgoing::new(lane::CONTROL, msg));
+            lanes.control = Some(Outgoing::new(lane::CONTROL, Class::Reliable, msg));
         }
         lanes.control.is_some().then_some(Pick::Control)
     }
@@ -625,7 +629,9 @@ impl State {
         while let Some(item) = q.items.pop_front() {
             let f = match item {
                 Item::Announce { msg, last } => {
-                    lanes.video.insert(id, Outgoing::new(lane, msg));
+                    lanes
+                        .video
+                        .insert(id, Outgoing::new(lane, Class::Reliable, msg));
                     // Its end: the lane is free for another stream once that is out.
                     if last && q.items.is_empty() {
                         self.streams.remove(&id);
@@ -659,7 +665,9 @@ impl State {
                 stats.keyframe_bytes += f.msg.len() as u64;
                 stats.keyframe_max = stats.keyframe_max.max(f.msg.len());
             }
-            lanes.video.insert(id, Outgoing::new(lane, f.msg));
+            lanes
+                .video
+                .insert(id, Outgoing::new(lane, Class::Droppable, f.msg));
             return true;
         }
         false

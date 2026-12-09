@@ -152,8 +152,8 @@ pub struct LabelFit {
 }
 
 /// The largest text that fits `room` (width, height): the name (at `body` down to
-/// [`MIN_FONT`]) over the size line (`body - small` smaller, not under
-/// [`MIN_FONT`]); where both do not fit even at the smallest, the name alone as large
+/// `MIN_FONT`) over the size line (`body - small` smaller, not under
+/// `MIN_FONT`); where both do not fit even at the smallest, the name alone as large
 /// as it fits; then the name shortened at the smallest; nothing where not even one
 /// line of it fits. `measure(name, font)`: the size of the name (true) or of the size
 /// line (false) at that font size.

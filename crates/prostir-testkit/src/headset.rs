@@ -10,7 +10,7 @@ use anyhow::{Context, Result, anyhow, bail};
 use prostir_proto::discovery::FindSecret;
 use prostir_proto::handshake::{self, Answer};
 use prostir_proto::link::tcp::{NoiseTcp, Plain, SocketOptions};
-use prostir_proto::link::{Closer, Link, PeerInfo, RecordReceiver, RecordSender};
+use prostir_proto::link::{Class, Closer, Link, PeerInfo, RecordReceiver, RecordSender};
 use prostir_proto::packet::{self, Assembler, FRAGMENT, lane};
 use prostir_proto::request::{Asked, Command, Outcome, Request};
 use prostir_proto::secure::{Identity, Pairing, TrustStore, confirmation, tags_match};
@@ -269,6 +269,9 @@ pub struct View {
     pub cursor_at: Vec<CursorAt>,
     /// The looks kept as the headset app keeps them: the 64 that came last.
     cursor_kept: std::collections::VecDeque<u32>,
+    /// The lanes come in an order of their own (see [`FakeHeadset::connect_shuffled`]):
+    /// a stream may start before the `Displays` that lists its display.
+    pub shuffled: bool,
 }
 
 /// Where the PC said its pointer is: on a display (none: on none of them), its point
@@ -312,6 +315,8 @@ impl View {
                 // listed breaks the rule.
                 let name = match self.named.get(&id) {
                     Some(name) => name.clone(),
+                    // Named once the `Displays` that lists it comes.
+                    None if self.shuffled => String::new(),
                     None => {
                         self.broken
                             .push(format!("{id} started before it was listed"));
@@ -456,6 +461,9 @@ impl View {
     fn note_displays(&mut self, displays: &prostir_proto::state::Displays) {
         for d in &displays.displays {
             self.named.insert(d.id, d.name.clone());
+            if let Some(s) = self.streams.get_mut(&d.id).filter(|s| s.name.is_empty()) {
+                s.name.clone_from(&d.name);
+            }
             let last = self.states.iter().rev().find(|(id, _)| *id == d.id);
             if last.is_none_or(|(_, s)| *s != d.state) {
                 self.states.push((d.id, d.state.clone()));
@@ -988,7 +996,31 @@ impl FakeHeadset {
         pairing: Option<&mut dyn FnMut() -> String>,
     ) -> Result<Self, ConnectError> {
         let app = prostir_proto::app_version(env!("CARGO_PKG_VERSION"));
-        Self::open(addr, keys, pairing, None, &app, &Self::state(), &[])
+        let state = Self::state();
+        let how = How {
+            pairing,
+            ..How::new(&app, &state)
+        };
+        Self::open(addr, keys, how)
+    }
+
+    /// As [`FakeHeadset::connect`] for a trusted headset whose connection delivers the
+    /// lanes in an order of their own both ways, from the welcome on, as a transport
+    /// with a stream for each lane may (see `prostir_proto::link::shuffle`): the
+    /// order of each lane is kept, none between lanes. The PC's messages of other
+    /// lanes that come before its snapshot are taken after it.
+    pub fn connect_shuffled(
+        addr: SocketAddr,
+        keys: &mut Keys,
+        seed: u64,
+    ) -> Result<Self, ConnectError> {
+        let app = prostir_proto::app_version(env!("CARGO_PKG_VERSION"));
+        let state = Self::state();
+        let how = How {
+            shuffle: Some(seed),
+            ..How::new(&app, &state)
+        };
+        Self::open(addr, keys, how)
     }
 
     /// As [`FakeHeadset::connect`] for a trusted headset whose `Prefs` part in `Open`
@@ -1000,13 +1032,18 @@ impl FakeHeadset {
         tail: &[u8],
     ) -> Result<Self, ConnectError> {
         let app = prostir_proto::app_version(env!("CARGO_PKG_VERSION"));
-        Self::open(addr, keys, None, None, &app, &Self::state(), tail)
+        let state = Self::state();
+        let how = How {
+            prefs_tail: tail,
+            ..How::new(&app, &state)
+        };
+        Self::open(addr, keys, how)
     }
 
     /// As [`FakeHeadset::connect`] for a trusted headset whose app says it is `app` in
     /// its hello (another build, say).
     pub fn connect_as(addr: SocketAddr, keys: &mut Keys, app: &str) -> Result<Self, ConnectError> {
-        Self::open(addr, keys, None, None, app, &Self::state(), &[])
+        Self::open(addr, keys, How::new(app, &Self::state()))
     }
 
     /// As [`FakeHeadset::connect`] for a trusted headset that says `state` about
@@ -1017,7 +1054,7 @@ impl FakeHeadset {
         state: &HeadsetState,
     ) -> Result<Self, ConnectError> {
         let app = prostir_proto::app_version(env!("CARGO_PKG_VERSION"));
-        Self::open(addr, keys, None, None, &app, state, &[])
+        Self::open(addr, keys, How::new(&app, state))
     }
 
     /// As [`FakeHeadset::connect`] for a trusted headset that reads at most
@@ -1028,26 +1065,23 @@ impl FakeHeadset {
         bytes_per_sec: u64,
     ) -> Result<Self, ConnectError> {
         let app = prostir_proto::app_version(env!("CARGO_PKG_VERSION"));
-        Self::open(
-            addr,
-            keys,
-            None,
-            Some(bytes_per_sec),
-            &app,
-            &Self::state(),
-            &[],
-        )
+        let state = Self::state();
+        let how = How {
+            read_rate: Some(bytes_per_sec),
+            ..How::new(&app, &state)
+        };
+        Self::open(addr, keys, how)
     }
 
-    fn open(
-        addr: SocketAddr,
-        keys: &mut Keys,
-        mut pairing: Option<&mut dyn FnMut() -> String>,
-        read_rate: Option<u64>,
-        app: &str,
-        state: &HeadsetState,
-        prefs_tail: &[u8],
-    ) -> Result<Self, ConnectError> {
+    fn open(addr: SocketAddr, keys: &mut Keys, how: How<'_, '_>) -> Result<Self, ConnectError> {
+        let How {
+            mut pairing,
+            read_rate,
+            app,
+            state,
+            prefs_tail,
+            shuffle: shuffled,
+        } = how;
         let mut opening = state.open().map_err(|e| anyhow!("{e}"))?;
         if let ClientMsg::Open { parts } = &mut opening {
             let prefs = prefs_tag();
@@ -1067,14 +1101,25 @@ impl FakeHeadset {
             closer,
             peer,
         } = NoiseTcp::connect(stream, &keys.identity, options)?;
+        // Versions first, before pairing.
+        handshake::send_hello(&mut *sender, app)?;
+        let (version, language) = match handshake::read_answer(&mut *receiver)? {
+            Answer::Welcome { version, language } => (version, language),
+            Answer::Incompatible { protocol, app } => {
+                return Err(ConnectError::Incompatible { protocol, app });
+            }
+        };
+        // Packets from here on: lanes to shuffle.
+        if let Some(seed) = shuffled {
+            (sender, receiver) = crate::shuffled(sender, receiver, seed, REPLY)?;
+        }
         let mut packets = HostMsg::assembler();
         let mut ends = Ends {
             rx: &mut *receiver,
             tx: &mut *sender,
             packets: &mut packets,
         };
-        let (version, language, pc) =
-            open(&mut ends, keys, &peer, addr, &mut pairing, app, &opening)?;
+        let (pc, early) = open(&mut ends, keys, &peer, addr, &mut pairing, &opening)?;
         receiver.set_idle_limit(Some(SILENCE));
         let writer = Arc::new(Mutex::new(sender));
         let shared = Arc::new(Shared::default());
@@ -1097,8 +1142,11 @@ impl FakeHeadset {
             ));
         }
         let incoming = spawn_reader(
-            receiver,
-            packets,
+            Reading {
+                receiver,
+                packets,
+                early,
+            },
             writer.clone(),
             shared.clone(),
             closer.clone(),
@@ -1119,6 +1167,7 @@ impl FakeHeadset {
                 let mut view = View {
                     pc,
                     listed,
+                    shuffled: shuffled.is_some(),
                     ..View::default()
                 };
                 if let Some(displays) = view.pc.displays.clone() {
@@ -1351,9 +1400,13 @@ impl FakeHeadset {
         self.shared.cut_mid_message.store(true, Ordering::Relaxed);
     }
 
-    /// Sends `record` as it is, a broken packet say.
+    /// Sends `record` as it is, a broken packet say, in the lane it names.
     pub fn send_record(&self, record: &[u8]) -> Result<()> {
-        self.writer.lock().unwrap().send(&[record])?;
+        let lane = record.get(1).copied().unwrap_or(lane::CONTROL);
+        self.writer
+            .lock()
+            .unwrap()
+            .send(lane, Class::Reliable, &[record])?;
         Ok(())
     }
 
@@ -1447,11 +1500,10 @@ impl Drop for FakeHeadset {
     }
 }
 
-/// Sends `msg` whole: up streams in the sound lane, everything else in the control
-/// one.
+/// Sends `msg` whole in its lane and class.
 fn send(tx: &mut dyn RecordSender, msg: ClientMsg) -> std::io::Result<()> {
-    let lane = lane_of(&msg);
-    packet::send_whole(tx, lane, msg.encode()?, FRAGMENT)
+    let (lane, class) = (lane_of(&msg), class_of(&msg));
+    packet::send_whole(tx, lane, class, msg.encode()?, FRAGMENT)
 }
 
 /// Sends `msg` whole with `tail` after its fields, in the lane it goes in.
@@ -1460,15 +1512,56 @@ fn send_with_tail(tx: &mut dyn RecordSender, msg: &ClientMsg, tail: &[u8]) -> st
     msg.write(&mut bytes)?;
     bytes.extend_from_slice(tail);
     let longer = packet::Encoded::new(bytes[0], &[], bytes.split_off(5))?;
-    packet::send_whole(tx, lane_of(msg), longer, FRAGMENT)
+    packet::send_whole(tx, lane_of(msg), class_of(msg), longer, FRAGMENT)
 }
 
-/// The lane `msg` goes in: up streams in the sound lane, everything else in the
-/// control one.
+/// The lane `msg` goes in, as the headset app has it: up streams and the frames shown
+/// in the sound lane, everything else in the control one.
 fn lane_of(msg: &ClientMsg) -> u8 {
     match msg {
-        ClientMsg::UpStart { .. } | ClientMsg::Up { .. } | ClientMsg::UpEnd { .. } => lane::SOUND,
+        ClientMsg::UpStart { .. }
+        | ClientMsg::Up { .. }
+        | ClientMsg::UpEnd { .. }
+        | ClientMsg::FrameShown { .. } => lane::SOUND,
         _ => lane::CONTROL,
+    }
+}
+
+/// What `msg` may go through on the way, as the headset app says it.
+fn class_of(msg: &ClientMsg) -> Class {
+    match msg {
+        ClientMsg::Up { .. } => Class::Droppable,
+        ClientMsg::FrameShown { id, .. } => Class::Latest(id.0),
+        _ => Class::Reliable,
+    }
+}
+
+/// How a fake headset connects, apart from where to and with which keys.
+struct How<'a, 'p> {
+    /// Pairs with the code this gives where the PC does not know the headset.
+    pairing: Option<&'p mut dyn FnMut() -> String>,
+    /// Reads at most this many bytes a second.
+    read_rate: Option<u64>,
+    /// The app version its hello says.
+    app: &'a str,
+    /// What it says about itself in `Open`.
+    state: &'a HeadsetState,
+    /// Bytes after the fields of its `Prefs` in `Open`.
+    prefs_tail: &'a [u8],
+    /// The seed of the lanes' order, when they are shuffled.
+    shuffle: Option<u64>,
+}
+
+impl<'a> How<'a, '_> {
+    fn new(app: &'a str, state: &'a HeadsetState) -> Self {
+        Self {
+            pairing: None,
+            read_rate: None,
+            app,
+            state,
+            prefs_tail: &[],
+            shuffle: None,
+        }
     }
 }
 
@@ -1501,26 +1594,19 @@ fn prefs_tag() -> u8 {
     .expect("Prefs is a part of the headset's state")
 }
 
-/// Says hello, pairs if asked to and possible, and opens the session with `open` (the
-/// headset's state): the PC's protocol version, language and state (its snapshot,
-/// which must come first).
+/// After the versions, pairs if asked to and possible, and opens the session with
+/// `open` (the headset's state): the PC's state (its snapshot), and the messages of
+/// its streams and sound that came before it. The PC sends those after the snapshot,
+/// but in lanes of their own, which may overtake the control lane: they are taken
+/// once the snapshot is, as the headset app takes them.
 fn open(
     ends: &mut Ends<'_>,
     keys: &mut Keys,
     peer: &PeerInfo,
     addr: SocketAddr,
     pairing: &mut Option<&mut dyn FnMut() -> String>,
-    app: &str,
     open: &ClientMsg,
-) -> Result<(u32, String, PcState), ConnectError> {
-    // Versions first, before pairing.
-    handshake::send_hello(ends.tx, app)?;
-    let (version, language) = match handshake::read_answer(ends.rx)? {
-        Answer::Welcome { version, language } => (version, language),
-        Answer::Incompatible { protocol, app } => {
-            return Err(ConnectError::Incompatible { protocol, app });
-        }
-    };
+) -> Result<(PcState, Vec<HostMsg>), ConnectError> {
     if !keys.trusted.contains(&peer.key)
         && let Some(code) = pairing.as_mut()
     {
@@ -1531,6 +1617,7 @@ fn open(
     // The PC is trusted from here: its snapshot may be as big as it needs.
     ends.packets.set_limits(HostMsg::limits(true));
     let mut refused = None;
+    let mut early = Vec::new();
     loop {
         let msg = match ends.recv() {
             Ok(msg) => msg,
@@ -1545,8 +1632,12 @@ fn open(
         match msg {
             HostMsg::Snapshot { parts } => {
                 let pc = PcState::from_snapshot(&parts).map_err(|e| anyhow!("snapshot: {e}"))?;
-                return Ok((version, language, pc));
+                return Ok((pc, early));
             }
+            HostMsg::StreamStart { .. }
+            | HostMsg::Frame { .. }
+            | HostMsg::StreamEnd { .. }
+            | HostMsg::Audio { .. } => early.push(msg),
             HostMsg::Error { text } => refused = Some(text),
             HostMsg::PairingRequired => {
                 let Some(code) = pairing.as_mut() else {
@@ -1563,12 +1654,19 @@ fn open(
     }
 }
 
+/// What the reader reads: the PC's messages that came before the snapshot, then the
+/// connection.
+struct Reading {
+    receiver: Box<dyn RecordReceiver>,
+    packets: Assembler,
+    early: Vec<HostMsg>,
+}
+
 /// Reads everything the PC sends on a thread of its own, acknowledging frames as
 /// shown (at most every [`ACK_EVERY`] per stream). The channel closes with the
 /// connection.
 fn spawn_reader(
-    mut receiver: Box<dyn RecordReceiver>,
-    mut packets: Assembler,
+    reading: Reading,
     writer: Arc<Mutex<Box<dyn RecordSender>>>,
     shared: Arc<Shared>,
     closer: Closer,
@@ -1589,46 +1687,58 @@ fn spawn_reader(
             let mut acked: BTreeMap<DisplayId, Instant> = BTreeMap::new();
             // Bytes read but not yet waited for, when reading at a set rate.
             let mut unpaid = 0u64;
+            let Reading {
+                mut receiver,
+                mut packets,
+                early,
+            } = reading;
+            let mut early = early.into_iter();
             loop {
-                shared.wait_while_stalled();
-                let record = match receiver.recv() {
-                    Ok(record) => record,
-                    Err(e) => {
-                        *shared.end.lock().unwrap() = Some(e.kind());
-                        return;
+                let (msg, between_fragments) = if let Some(msg) = early.next() {
+                    (msg, false)
+                } else {
+                    shared.wait_while_stalled();
+                    let record = match receiver.recv() {
+                        Ok(record) => record,
+                        Err(e) => {
+                            *shared.end.lock().unwrap() = Some(e.kind());
+                            return;
+                        }
+                    };
+                    if let Some(rate) = read_rate {
+                        unpaid += record.len() as u64;
+                        let owed = Duration::from_secs_f64(unpaid as f64 / rate as f64);
+                        if owed >= Duration::from_millis(2) {
+                            std::thread::sleep(owed);
+                            unpaid = 0;
+                        }
                     }
-                };
-                if let Some(rate) = read_rate {
-                    unpaid += record.len() as u64;
-                    let owed = Duration::from_secs_f64(unpaid as f64 / rate as f64);
-                    if owed >= Duration::from_millis(2) {
-                        std::thread::sleep(owed);
-                        unpaid = 0;
-                    }
-                }
-                let complete = match packets.push(record) {
-                    Ok(complete) => complete,
-                    Err(e) => {
-                        *shared.end.lock().unwrap() = Some(std::io::Error::from(e).kind());
-                        return;
-                    }
-                };
-                let Some(m) = complete else {
-                    // Half a message in: hang up now if asked to.
-                    if shared.cut_mid_message.load(Ordering::Relaxed) {
-                        *shared.end.lock().unwrap() = Some(std::io::ErrorKind::ConnectionAborted);
-                        return;
-                    }
-                    continue;
-                };
-                let between_fragments = packets.assembling() > 0;
-                let msg = match HostMsg::from_message(m) {
-                    Ok(Some(msg)) => msg,
-                    Ok(None) => continue,
-                    Err(e) => {
-                        *shared.end.lock().unwrap() = Some(e.kind());
-                        return;
-                    }
+                    let complete = match packets.push(record) {
+                        Ok(complete) => complete,
+                        Err(e) => {
+                            *shared.end.lock().unwrap() = Some(std::io::Error::from(e).kind());
+                            return;
+                        }
+                    };
+                    let Some(m) = complete else {
+                        // Half a message in: hang up now if asked to.
+                        if shared.cut_mid_message.load(Ordering::Relaxed) {
+                            *shared.end.lock().unwrap() =
+                                Some(std::io::ErrorKind::ConnectionAborted);
+                            return;
+                        }
+                        continue;
+                    };
+                    let between_fragments = packets.assembling() > 0;
+                    let msg = match HostMsg::from_message(m) {
+                        Ok(Some(msg)) => msg,
+                        Ok(None) => continue,
+                        Err(e) => {
+                            *shared.end.lock().unwrap() = Some(e.kind());
+                            return;
+                        }
+                    };
+                    (msg, between_fragments)
                 };
                 let (at, monotonic_ns) = (Instant::now(), monotonic_ns());
                 let mut round_trip = None;

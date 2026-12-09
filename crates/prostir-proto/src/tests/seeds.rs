@@ -15,7 +15,7 @@ use std::sync::mpsc;
 use super::*;
 use crate::discovery::{Answer, Query};
 use crate::link::tcp::{NoiseTcp, Plain};
-use crate::link::{LinkInfo, RecordSender, kem};
+use crate::link::{Class, LinkInfo, RecordSender, kem};
 use crate::packet::{Outgoing, lane};
 use crate::secure::{Identity, Pairing};
 
@@ -24,7 +24,7 @@ use crate::secure::{Identity, Pairing};
 struct Records(Vec<Vec<u8>>);
 
 impl RecordSender for Records {
-    fn send(&mut self, parts: &[&[u8]]) -> io::Result<()> {
+    fn send(&mut self, _lane: u8, _class: Class, parts: &[&[u8]]) -> io::Result<()> {
         self.0.push(parts.concat());
         Ok(())
     }
@@ -58,7 +58,7 @@ fn packets(messages: Vec<Encoded>, fragment: usize) -> Vec<Vec<u8>> {
     let mut going: Vec<Outgoing> = messages
         .into_iter()
         .enumerate()
-        .map(|(i, m)| Outgoing::new(lane::VIDEO + (i % 16) as u8, m))
+        .map(|(i, m)| Outgoing::new(lane::VIDEO + (i % 16) as u8, Class::Droppable, m))
         .collect();
     while !going.is_empty() {
         going.retain_mut(|o| !o.send_next(&mut out, fragment).unwrap());

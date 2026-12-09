@@ -975,19 +975,13 @@ pub mod dialogs {
     }
 
     pub fn notice(title: &str, body: &str, buttons: &[&str], _plain: &str) -> Option<Notice> {
-        use std::os::fd::FromRawFd;
-        let mut fds = [0; 2];
-        // SAFETY: pipe2 fills the two descriptors, owned right below.
-        if unsafe { libc::pipe2(fds.as_mut_ptr(), libc::O_CLOEXEC) } != 0 {
-            return None;
-        }
-        // SAFETY: new descriptors nothing else owns.
-        let (read, write) = unsafe {
-            (
-                std::fs::File::from_raw_fd(fds[0]),
-                std::fs::File::from_raw_fd(fds[1]),
-            )
-        };
+        use std::os::fd::OwnedFd;
+        // Close-on-exec, as std makes every descriptor.
+        let (read, write) = std::io::pipe().ok()?;
+        let (read, write) = (
+            std::fs::File::from(OwnedFd::from(read)),
+            std::fs::File::from(OwnedFd::from(write)),
+        );
         let write = std::sync::Mutex::new(Some(write));
         let watched = super::watch_file("fake-notice", move |text| {
             use std::io::Write;

@@ -58,6 +58,18 @@ const REFUSAL_ENDS_WITHIN: Duration = Duration::from_secs(2);
 /// The most texts (and messages of a newer PC) a refusal to pair takes before its
 /// `PairResult`: the PC sends one.
 const REFUSAL_MESSAGES: usize = 4;
+/// The most starts and ends of streams kept from before the PC's snapshot (see
+/// [`Early`]): two for each lane a stream can have.
+const EARLY_STARTS: usize = 64;
+/// The most bytes of frames kept from before the PC's snapshot, each frame counted
+/// with [`EARLY_FRAME_COST`] more; a frame beyond is dropped, and its stream waits for
+/// a keyframe.
+const EARLY_FRAME_BYTES: usize = 16 << 20;
+/// What a frame kept costs besides its data (the message around it), so that many
+/// tiny frames cannot hold more memory than a few large ones.
+const EARLY_FRAME_COST: usize = 256;
+/// The most frames kept from before the PC's snapshot, however small.
+const EARLY_FRAMES: usize = 1024;
 /// The version said of a PC that answered with an older handshake, which says none.
 const OLDER_PC: &str = "0.1.x";
 /// From the connection to the PC's welcome, whatever the PC sends meanwhile (a byte
@@ -81,7 +93,8 @@ pub(super) struct Dial {
     /// The addresses of the connections already open: never dialed twice (a second
     /// connection from this headset would replace the first on the PC).
     pub busy: Vec<SocketAddr>,
-    /// From the connection to the PC's welcome (see [`SETUP_WITHIN`]).
+    /// From the connection to the PC's welcome (see [`SETUP_WITHIN`]), and from a message
+    /// of its streams that came before its snapshot to the snapshot (see `Early`).
     pub setup_within: Duration,
     pub shared: Arc<Shared>,
 }
@@ -475,9 +488,9 @@ enum Typed {
     Gone,
 }
 
-/// Waits for the code the user types, looking at the connection meanwhile.
+/// Waits for the code the user types, looking at the connection meanwhile. A code
+/// typed before the user was asked is forgotten by then (see `pair`).
 fn wait_code(conn: &Conn, wire: &mut Wire) -> Typed {
-    conn.current.forget_code();
     let deadline = Instant::now() + CODE_WITHIN;
     loop {
         match conn.current.code_within(Duration::from_millis(10)) {
@@ -605,6 +618,10 @@ fn pair(conn: &mut Conn, wire: &mut Wire) -> io::Result<bool> {
             name: shared.name.clone(),
         })?;
         let code = if pc_shows {
+            // A code typed for an earlier attempt goes before the user is asked, not
+            // after: a code typed the moment the menu asks would be lost, and the
+            // pairing would wait for one that never comes.
+            conn.current.forget_code();
             shared.tell(NetEvent::Pairing {
                 step,
                 key,
@@ -725,6 +742,103 @@ fn ask_held(streams: &mut Streams<'_>, feedback: &Feedback, now: Instant) -> io:
     Ok(())
 }
 
+/// What the PC sent in the lanes of its streams and sound before its snapshot. It
+/// sends them after the snapshot, but the lanes are not ordered with each other, so
+/// they may come first: the starts, ends and frames of streams are kept and taken
+/// once the snapshot is, sound is dropped (none plays before the session).
+#[derive(Default)]
+struct Early {
+    msgs: VecDeque<HostMsg>,
+    starts: usize,
+    frames: usize,
+    /// The frames' bytes, each with [`EARLY_FRAME_COST`] more.
+    frame_bytes: usize,
+    /// Streams that lost a frame here: their frames after it are of no use until a
+    /// keyframe, and they ask for one once the session runs.
+    lost: Vec<(DisplayId, Gen)>,
+    /// When the first of these came: the snapshot, sent before it, is due soon after.
+    since: Option<Instant>,
+}
+
+impl Early {
+    /// Keeps `msg`, if it is one to keep; an error for more starts and ends of streams
+    /// than a PC sends.
+    fn keep(&mut self, msg: HostMsg, now: Instant) -> io::Result<()> {
+        self.since.get_or_insert(now);
+        match &msg {
+            HostMsg::StreamStart { .. } | HostMsg::StreamEnd { .. } => {
+                if self.starts >= EARLY_STARTS {
+                    return Err(io::Error::new(
+                        io::ErrorKind::InvalidData,
+                        "too many streams started before the snapshot",
+                    ));
+                }
+                self.starts += 1;
+            }
+            HostMsg::Frame {
+                id,
+                generation,
+                keyframe,
+                data,
+                ..
+            } => {
+                let stream = (*id, *generation);
+                let broken = self.lost.contains(&stream);
+                // After a frame lost, only a keyframe is of use.
+                if broken && !keyframe {
+                    return Ok(());
+                }
+                let bytes = self
+                    .frame_bytes
+                    .saturating_add(data.len())
+                    .saturating_add(EARLY_FRAME_COST);
+                if bytes > EARLY_FRAME_BYTES || self.frames >= EARLY_FRAMES {
+                    if !broken {
+                        self.lost.push(stream);
+                    }
+                    return Ok(());
+                }
+                if broken {
+                    self.lost.retain(|s| *s != stream);
+                }
+                self.frame_bytes = bytes;
+                self.frames += 1;
+            }
+            _ => return Ok(()),
+        }
+        self.msgs.push_back(msg);
+        Ok(())
+    }
+
+    /// How much longer the snapshot is waited for, once a message of the streams came
+    /// before it: `within` from that one (`None`: none came).
+    fn left(&self, now: Instant, within: Duration) -> Option<Duration> {
+        self.since
+            .map(|since| within.saturating_sub(now.saturating_duration_since(since)))
+    }
+}
+
+/// The streams that lost a frame before the snapshot ask for a keyframe now, once
+/// their starts were taken: their frames up to one are dropped.
+fn ask_lost(
+    lost: &mut Vec<(DisplayId, Gen)>,
+    streams: &mut Streams<'_>,
+    feedback: &Feedback,
+    now: Instant,
+) -> io::Result<()> {
+    for (id, generation) in lost.drain(..) {
+        if let Some(slot) = streams
+            .slots
+            .get_mut(&id)
+            .filter(|s| s.generation == generation)
+            && slot.keyframe.lost(now)
+        {
+            feedback.send(ClientMsg::RequestKeyframe { id, generation })?;
+        }
+    }
+    Ok(())
+}
+
 /// A trusted PC's session: `Open`, its snapshot, then everything it sends until the
 /// connection ends.
 fn session(conn: &mut Conn, wire: &mut Wire, language: Option<Lang>) -> io::Result<()> {
@@ -738,9 +852,26 @@ fn session(conn: &mut Conn, wire: &mut Wire, language: Option<Lang>) -> io::Resu
     wire.feedback.send(open.clone())?;
     // The PC is trusted from here: its snapshot may be as big as it needs.
     wire.packets.set_limits(HostMsg::limits(true));
+    let mut early = Early::default();
     let snapshot = loop {
+        // A PC that streams sent its snapshot already: it is not waited for longer
+        // than it takes a PC to set up a headset.
+        if let Some(left) = early.left(Instant::now(), conn.d.setup_within) {
+            if left.is_zero() {
+                return Err(io::Error::new(
+                    io::ErrorKind::TimedOut,
+                    "the PC streamed but sent no snapshot",
+                ));
+            }
+            wire.receiver.set_idle_limit(Some(left));
+        }
         match read(wire)? {
             HostMsg::Snapshot { parts } => break parts,
+            // Sent after the snapshot, in other lanes (see `Early`).
+            msg @ (HostMsg::StreamStart { .. }
+            | HostMsg::StreamEnd { .. }
+            | HostMsg::Frame { .. }
+            | HostMsg::Audio { .. }) => early.keep(msg, Instant::now())?,
             // A PC this headset trusts no longer knows it: one of its own that forgot
             // it, not a new one.
             HostMsg::PairingRequired => {
@@ -803,6 +934,8 @@ fn session(conn: &mut Conn, wire: &mut Wire, language: Option<Lang>) -> io::Resu
     for part in state.parts() {
         shared.tell(NetEvent::Part(pc, part));
     }
+    // The newest generation of each display's stream that started in this session.
+    let mut newest: HashMap<DisplayId, Gen> = HashMap::new();
     let mut streams = Streams {
         pc,
         shared: &shared,
@@ -843,7 +976,16 @@ fn session(conn: &mut Conn, wire: &mut Wire, language: Option<Lang>) -> io::Resu
             idle = wanted;
             wire.receiver.set_idle_limit(Some(idle));
         }
-        let msg = match HostMsg::recv(&mut *wire.receiver, &mut wire.packets) {
+        let received = match early.msgs.pop_front() {
+            Some(msg) => Ok(msg),
+            None => {
+                if let Err(e) = ask_lost(&mut early.lost, &mut streams, &feedback, Instant::now()) {
+                    break Err(e);
+                }
+                HostMsg::recv(&mut *wire.receiver, &mut wire.packets)
+            }
+        };
+        let msg = match received {
             Ok(m) => m,
             // Cut short for an ask held back, not silence yet.
             Err(e) if e.kind() == io::ErrorKind::TimedOut && heard.elapsed() < SILENCE => {
@@ -927,6 +1069,16 @@ fn session(conn: &mut Conn, wire: &mut Wire, language: Option<Lang>) -> io::Resu
                 h,
                 codec,
             } => {
+                // A start of an older generation that came after a newer one (its
+                // lane, which the newer one no longer uses, was slower) is over.
+                if newest.get(&id).is_some_and(|g| generation < *g) {
+                    info!(
+                        "stream {} {generation:?}: older than the one started, skipped",
+                        id.0
+                    );
+                    continue;
+                }
+                newest.insert(id, generation);
                 info!("stream {} {generation:?}: {w}x{h} {codec:?}", id.0);
                 if streams.slots.remove(&id).is_some() {
                     shared.tell(NetEvent::StreamEnd { pc, id });

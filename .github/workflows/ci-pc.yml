@@ -79,6 +79,12 @@ jobs:
         run: cargo clippy -p prostir --no-default-features --features fake-desktop,prostir-proto/rekey-often --all-targets --locked -- -D warnings
       - name: End-to-end tests
         run: cargo e2e --locked
+      # The docs, with every warning an error: a broken link between them fails here. After
+      # the tests, so that a failing test does not stay unseen behind a broken link.
+      - name: Docs
+        run: cargo doc -p prostir -p prostir-proto -p prostir-layout -p prostir-api -p prostir-testkit -p prostir-lang -p prostir-window --no-deps --locked
+        env:
+          RUSTDOCFLAGS: -D warnings
 
   # The PC part where it will run on Windows, on both of its processors: the crates
   # that need nothing from the system (the protocol, the layout, the local API's
@@ -107,17 +113,6 @@ jobs:
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
         with:
           persist-credentials: false
-      # The encryption (ring, through snow) compiles its C code with clang on Windows
-      # ARM64; the image has LLVM, which this puts on the PATH if it is not there yet.
-      - name: Find clang
-        if: runner.arch == 'ARM64'
-        shell: pwsh
-        run: |
-          if (-not (Get-Command clang -ErrorAction SilentlyContinue)) {
-            $llvm = 'C:\Program Files\LLVM\bin'
-            if (-not (Test-Path "$llvm\clang.exe")) { throw 'clang is not on this image' }
-            Add-Content -Path $env:GITHUB_PATH -Value $llvm
-          }
       - uses: dtolnay/rust-toolchain@39008827e6b4319a349e9a42dfc90579dd25f1ca # stable branch
         with:
           toolchain: 1.100.0

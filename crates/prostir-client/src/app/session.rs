@@ -280,19 +280,16 @@ impl Model {
         self.tell(Note::done(None, &text), true, true);
     }
 
-    /// PC `pc` listed its displays anew (see `World::listed`): the displays gone end
-    /// their streams.
+    /// PC `pc` listed its displays anew (see `World::listed`). A display gone keeps
+    /// its stream until the stream's own end (`StreamEnd`) comes: lanes are not
+    /// ordered with each other, so this list may be older than a stream that started
+    /// since, which only its own end may stop.
     fn displays_changed(&mut self, pc: PcId) {
         let Some(displays) = self.session.pc(pc).and_then(|p| p.state.displays.as_ref()) else {
             return;
         };
-        let gone = self
-            .world
+        self.world
             .listed(pc, displays, &self.settings, self.head, self.now);
-        for id in gone {
-            self.videos.ended(*id);
-            self.effects.push(Effect::Video(VideoCmd::Drop(*id)));
-        }
     }
 
     /// A part of PC `pc`'s state came: kept, and what follows from it done.

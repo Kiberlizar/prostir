@@ -37,7 +37,8 @@ Contents:
 
 1. [Overview](#1-overview)
 2. [Security](#2-security)
-3. [Framing](#3-framing)
+3. [Framing](#3-framing): the layers and the order a receiver may rely on, records,
+   packets
 4. [Session flow](#4-session-flow): opening, state, requests and commands,
    capabilities, rights, volume, end of session
 5. [Message reference](#5-message-reference)
@@ -58,7 +59,9 @@ Contents:
 | Sessions | Several headsets may have one at once; the current host serves one |
 
 The connection is plain TCP carrying encrypted records (see [Security](#2-security)
-and [Framing](#3-framing)). There are two ways to reach the host:
+and [Framing](#3-framing)). TCP is the one transport of this version; the messages do
+not depend on it, and promise nothing that only TCP gives (see [Layers](#layers)).
+There are two ways to reach the host:
 
 - **Wi-Fi or Ethernet**: the client connects to the host's address on the local network.
 - **USB**: the host keeps `adb reverse tcp:47830 tcp:47830` set up for every headset
@@ -414,10 +417,29 @@ removed, and the remaining ASCII digits are the SPAKE2 password. A code made by 
 host is reused for 5 minutes, across attempts and connections, so the code on screen
 does not change while the user types it.
 
-**SPAKE2.** Ed25519 group, *symmetric* mode, identity string `prostir pairing v1`, as
-implemented by the Rust crate `spake2` 0.4 (compatible with `python-spake2`). Each
-side's message is 33 bytes (`0x53` followed by a 32-byte point); the derived key is 32
-bytes. With different codes the keys differ, which shows up in the confirmation step.
+**SPAKE2.** Ed25519 group, *symmetric* mode, identity string `prostir pairing v1`. This
+is what the Rust crate `spake2` 0.4 does (and `python-spake2`), but the definition
+below is the protocol, not the crate: a later version of the crate that makes other
+bytes (one closer to RFC 9382, say) cannot pair with this one and would need a new
+protocol revision. Each side's message is 33 bytes; the derived key is 32 bytes. With
+different codes the keys differ, which shows up in the confirmation step.
+
+- The group is Ed25519: base point `B`, order
+  `L = 2^252 + 27742317777372353535851937790883648493`. A point is written as 32 bytes
+  in the encoding of RFC 8032 (compressed Edwards `y`, with the sign of `x` in the top
+  bit).
+- `S` is the point `6f00dae87c1be1a73b5922ef431cd8f57879569c222d22b1cd71e8546ab8e6f1`.
+- `pw` is the password (the code's ASCII digits), `id` the identity string.
+- `w = OS2IP(HKDF-SHA256(salt = empty, IKM = pw, info = "SPAKE2 pw", length = 48)) mod L`:
+  the 48 bytes read as a big-endian number.
+- Each side picks a random scalar `x` in `[0, L)` and sends `0x53 || X` with
+  `X = x·B + w·S`.
+- On the other side's message `0x53 || Y` it computes `K = x·(Y − w·S)`. A message that
+  is not 33 bytes, does not start with `0x53` or whose point does not decode fails the
+  pairing.
+- `key = SHA-256(SHA-256(pw) || SHA-256(id) || min(X, Y) || max(X, Y) || K)`, where `X`,
+  `Y` and `K` are the 32-byte encodings (the messages without their `0x53`) and
+  `min` and `max` compare them bytewise, so both sides put them in the same order.
 
 **Confirmation tags.** Each side proves it holds the same key, bound to this
 connection:
@@ -435,6 +457,31 @@ tag(role) = HMAC-SHA256(key = SPAKE2 key,
 
 Because the tag covers the handshake hash and both static keys, a man in the middle
 who runs two separate handshakes cannot relay a valid confirmation.
+
+**Test vectors.** One pairing with fixed random scalars, all values in hex. An
+implementation that makes other bytes from the same inputs cannot pair with this one.
+`crates/prostir-proto/src/secure.rs` (`a_pairing_is_the_same_in_every_build`) checks
+them.
+
+```
+code (both sides)   123456  (the headset shows "123 456")
+w                   3d17a42167cf8525d81ee63183cc75a985a8729dd8be3a5203467b13d4ba9204
+PC scalar           7a3c6282f02d37a05023b60d5428e6cc5961d4c31221937adae0b574e4d07205
+headset scalar      c96df00be8c42e58f4e1d8f2726694899b090dffc7e136634fc67427b85daf0b
+PC PairMsg          53af2dac35655f40f511bc2ac6b4261f8dc9e60ddd4cf3d8aa5e4d4c259b1d0ace
+headset PairMsg     531e2cd860ff8408050b8a35dceb14ac1abd0b94f0fe1392126ea4f827f2b473b5
+SPAKE2 key          5e5facc988da3b07f4c0a982babde224cdbef25f5a1f6051d87f5ec1c30e7592
+handshake_hash      04 repeated 32 times
+PC static key       01 repeated 32 times
+headset static key  02 repeated 32 times
+tag("headset")      5cad7c5cc68bb70c78155b70512a8caf7a7213c701d72a1da48fe718393cafd5
+tag("pc")           f0ecbfec058ffa304fb7c76c7b36e2b3b08dcae836e47b6d8a0c25204be3bc55
+```
+
+A scalar is written as 32 bytes, little-endian. In the test each one is drawn from 64
+fixed bytes (`00 01 .. 3f` for the PC, `40 41 .. 7f` for the headset), read as a
+little-endian number and reduced modulo the order of the Ed25519 group, which is how
+the `spake2` crate turns its 64 random bytes into a scalar.
 
 **Message sequence** (after `Hello` and `Welcome`, before the session is open; the
 client starts it when it does not trust the host, or when the host answered `Open`
@@ -503,10 +550,82 @@ a key anyone can derive from the client's ephemeral key, so it is readable by an
 
 ## 3. Framing
 
-There are three layers. The transport carries encrypted **records**; each record after
-the version handshake is one **packet**; packets carry **messages**, cut into pieces
-when they are big, so that something urgent (sound, a menu answer) never waits behind
-a whole video frame.
+### Layers
+
+There are three layers. Each message (sections 4 to 8) travels in a **lane**; over
+TCP, it is cut into **packets** when it is big, so that something urgent (sound, a menu
+answer) never waits behind a whole video frame, and each packet is one encrypted
+**record** of the connection.
+
+- **Messages**: the tags, the payloads and their encoding, the parts of the state,
+  requests, commands and replies, capabilities, the generations of streams, and the
+  lanes they go in. This layer is the protocol, and it stays the same whatever carries
+  it.
+- **Packets** and **records**: how messages travel over a transport that loses
+  nothing, one TCP connection (below). Another transport later (QUIC with a stream for
+  each lane, or datagrams with error correction) would carry the same messages in its
+  own way, with a version or a suite of its own; nothing above changes with it.
+
+**What a lane promises.** What arrives of one lane arrives whole, each message once,
+in the order it was sent; a message is missing only as its delivery class lets it be
+(below), and nothing else of the lane is missing. Messages of **different lanes have no order**: one sent after
+another in another lane may arrive first. One TCP connection keeps every record in
+order, but no reader relies on that: a transport with a stream for each lane does not
+keep it, and the current apps are tested with the lanes delivered in an order of their
+own (`prostir_proto::link::shuffle`, in `cargo e2e` and the headset's network tests).
+Cause and effect hold whatever the lanes: what a side sends because of a message it
+read arrives at the other side after that message was sent (`Snapshot` after `Open`,
+`Pong` after `Ping`, `Reply` after `Request`, `UpStart` after `UpWanted`, a keyframe
+after `RequestKeyframe`).
+
+Each side relies on the order of one lane only where it puts the things to be
+ordered in that lane:
+
+| In one lane | Order relied on | Where |
+|---|---|---|
+| Control (`0`), both ways | The parts a request or command changed before its `Reply`; `Displays` before the `Focus` and `SoundFrom` that name a display of it | [Requests, commands and replies](#requests-commands-and-replies), [State](#state) |
+| Control, host | `CursorShape` before the first `CursorAt` that names it | [The mouse pointer](#the-mouse-pointer) |
+| Control, headset | `MouseTo`, `MouseButton`, `MouseScroll` and `Touch` in the order they happen | [Input from the headset](#input-from-the-headset) |
+| Control, both ways | `Goodbye` after the control messages before it; pairing's messages in turn | [End of session](#end-of-session), [Pairing](#pairing-with-a-6-digit-code) |
+| A stream's lane (`2`..`31`) | `StreamStart`, then its frames by `seq`, then `StreamEnd`; after a gap, a keyframe next | [Streams and generations](#streams-and-generations), [When frames are late](#when-frames-are-late) |
+| Sound (`1`), host | `Audio` slices in order | [Sound](#sound) |
+| Sound (`1`), headset | `UpStart`, its `Up` pieces, then `UpEnd` | [Up streams](#up-streams-the-microphone) |
+
+Between lanes a receiver takes either order:
+
+| Messages | Either may come first; the receiver |
+|---|---|
+| `Snapshot` (control) and the `StreamStart`, `Frame`, `StreamEnd` (stream lanes) and `Audio` (sound) sent after it | The headset keeps the starts, ends and frames that come before the snapshot (up to 64 starts and ends, and 1024 frames or 16 MiB, each frame counted with 256 bytes more), drops the sound, and takes them once the snapshot is in. A frame beyond is dropped, and so are the later frames of its stream up to a keyframe; once the session runs, that stream asks for a keyframe. A host whose stream messages come and whose snapshot does not within the time a host has to set up a headset (10 s in the current client) is let go (`crates/prostir-client/src/net/link.rs`, `Early`) |
+| `Displays` (control) and a `StreamStart` or `StreamEnd` | The headset sets up a stream of a display not listed yet and shows it once `Displays` lists it. A display that left `Displays` keeps no place, but only its `StreamEnd` ends its stream: a list without it may come after the display came back and a new stream of it started (see [Streams and generations](#streams-and-generations)) |
+| A `StreamStart` and a `StreamStart` of the same display of an older generation (a stream's lane may change between generations) | The headset skips a start older than the newest it took in the session, and the frames and end of that generation with it |
+| `RequestKeyframe` (control) and `FrameShown` (sound lane), and either and a new `StreamStart` | Each names its generation: the host ignores those of a generation that is not the current one, the headset frames of a generation it did not see start |
+| `Goodbye` (control) and sound or video sent before it | The reader closes once it read the goodbye, and what comes after it is not used |
+| `UpState`, `UpWanted` (control) and `UpStart`, `Up`, `UpEnd` (sound lane) | The host follows an up stream from its `UpStart` whatever the parts say, and takes its pieces to its end of the microphone only while the control loop gives this session the microphone |
+| `CursorShape`, `CursorAt` (control) and a `StreamStart` of a new size | The pointer is placed across the picture (`u`, `v`), so a place comes right in either; a look scaled for the new size may show at the old one's scale until the stream catches up |
+
+A sender may keep an order between lanes where TCP shows it (the host sends
+`Displays` before a `StreamStart` that needs it), never as something a receiver needs.
+
+**Delivery classes.** With every message its sender says what it may go through on
+the way, for a transport that can treat them differently; nothing on the wire says
+it, and TCP takes them all the same. A class says only whether a message arrives,
+never when: **no class loosens the order of a lane**, so a message that may be missing
+still never comes before one sent ahead of it in its lane, nor after one sent behind
+it, and the order the table above relies on holds next to such messages too
+(`CursorShape` before `CursorAt`, `StreamStart` before frames before `StreamEnd`,
+`UpStart` before `Up` before `UpEnd`).
+
+| Class | May be missing | Messages |
+|---|---|---|
+| `Reliable` | never | control, requests and replies, `StreamStart`, `StreamEnd`, `UpStart`, `UpEnd` |
+| `Latest(kind)` | only when a newer one of the same lane and kind arrives after it; the newest one sent always arrives | `CursorAt` (lane `0`, one kind: the pointer), `FrameShown` (lane `1`, a kind for each display: its number) |
+| `Droppable` | yes; the receiver sees the gap | `Audio`, `Frame`, `Up` (after a lost frame the headset waits for a keyframe) |
+
+A transport that drops a message drops all of its packets. Keeping a lane's order
+where its own channels do not (datagrams) is the job of that transport's mapping, with
+numbers of its own: a receiver never sees an older `CursorAt` after a newer one, so
+`CursorAt` needs no number of its own. The current apps say the classes in `crates/prostir/src/outbox.rs` and
+`crates/prostir-client/src/outbox.rs` (`prostir_proto::link::Class`).
 
 ### Records
 
@@ -563,8 +682,9 @@ packet.
   with the message's 5-byte header (tag and length, see
   [Protocol messages](#protocol-messages)), whole, so the receiver knows the length at
   once. The bodies of a message's packets joined are exactly its bytes.
-- Order: the messages of one lane arrive in order; messages of different lanes in the
-  order of their last packets.
+- Order: the messages of one lane arrive in order. Between lanes there is none a
+  reader may rely on (see [Layers](#layers)), although over one TCP connection the
+  messages of different lanes complete in the order of their last packets.
 - The sender chooses the lanes and how big each packet is (the current apps: 16 KiB of
   body, lane `0` for control messages, `1` for PC sound and the headset's up streams,
   and a free lane from `2` to `31` for each video stream). A receiver accepts any body
@@ -575,8 +695,8 @@ packet.
   are of this connection. A receiver drops a stream's non-key frames after a gap by
   itself and waits for a keyframe, wherever the gap came from.
 
-The transport is reliable and ordered, so a packet out of place is a bug or an attack,
-never a loss. Each of these ends the connection:
+TCP loses nothing and keeps every record in order, so over it a packet out of place is
+a bug or an attack, never a loss. Each of these ends the connection:
 
 - flag bits other than `FIRST` and `LAST`, or a record too short for the 2-byte packet
   header;
@@ -1569,11 +1689,13 @@ keyframe that a newer one replaced on the host is not sent (see
 [When frames are late](#when-frames-are-late)), so the first frame to arrive may have a
 higher `seq`; numbers only go up.
 
-**Lanes are not ordered with each other.** `Displays` goes in the control lane, a
-stream in its own, so the host holds a `StreamStart` back (and drops the frames before
-it) until the `Displays` it sent this session lists the display. A client still
-tolerates a `StreamStart` for a display it does not know: it may set up the decoder
-and show nothing until `Displays` lists it.
+**Lanes are not ordered with each other** (see [Layers](#layers)). `Displays` goes in
+the control lane, a stream in its own, so a `StreamStart` may come before the
+`Displays` that lists its display. A client takes it: it may set up the decoder and
+show nothing until `Displays` lists it. The current host holds a `StreamStart` back
+(and drops the frames before it) until the `Displays` it sent this session lists the
+display, so over TCP the list comes first (implementation-defined); a client does not
+rely on it.
 
 **No stream larger than the headset decodes.** The host never sends a `StreamStart`
 larger than the headset's decoder for its codec (`HeadsetCaps.decoders`; H.264, which
@@ -1598,7 +1720,9 @@ them. A display
 whose stream cannot start (its output or encoder fails) stands in `Displays` as
 `Failed`, without a `StreamStart`, keeps its place and is tried again; a display
 removed leaves `Displays`, and its `StreamEnd` and the `Displays` without it may come
-in either order.
+in either order. A client ends a stream only on its `StreamEnd` (or the session's
+end), never because a `Displays` left its display out: that list may be older than a
+`StreamStart` of the same display that came back.
 
 ### Frames
 
@@ -2209,7 +2333,7 @@ own pixels, one pixel of the PC for one of the headset's, from a table of the pi
 per degree of the headsets it knows, and a monitor added beside another is as much
 larger or smaller than its own size as that one is; on a headset it does not know the
 size is a standard one. It also decides how a monitor's picture is filtered (smoothed
-only while shown smaller than the headset's pixels, sharpened always).
+only while shown smaller than the headset's pixels, never sharpened).
 
 **The room.** The background that shows the room is made the first way the
 runtime offers: the passthrough extension of its maker, then that of another maker, and

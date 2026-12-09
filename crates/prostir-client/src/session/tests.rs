@@ -507,6 +507,115 @@ fn after_a_session_the_search_rests_as_it_ended() {
     );
 }
 
+/// A PC of another version over the cable and one of this version on the network:
+/// from the page that says which side to update, the other PC is picked and its
+/// session opens, with nothing left to update; the pause after the refusal does not
+/// hold the pick back.
+#[test]
+fn another_version_leaves_the_other_pc_to_pick() {
+    let mut sim = Sim::new(MAX_PCS);
+    sim.paired(&[1, 2]);
+    sim.after(MS);
+    let (s, cmd) = sim.step();
+    assert_eq!(dest(&cmd), Dest::Usb);
+    sim.s.dialed(s, usb());
+    sim.s.incompatible(true, "0.3.0".into());
+    let other = Ended {
+        incompatible: true,
+        ..Ended::default()
+    };
+    sim.end(s, None, &other, Duration::from_millis(50));
+    assert_eq!(sim.s.search().update, Some((true, "0.3.0".into())));
+    // The page lists what answered: the other PC, on the network.
+    sim.answer(Some(2), addr(7));
+    let i = sim
+        .s
+        .search()
+        .found
+        .iter()
+        .position(|h| h.pc == Some(pc(2)))
+        .expect("the other PC is listed");
+    sim.s.pick_found(i, sim.now);
+    sim.after(Duration::ZERO);
+    let (s, cmd) = sim.step();
+    assert_eq!(dest(&cmd), Dest::Addr(addr(7)), "the pick, at once");
+    sim.reach(s, 2, addr(7));
+    assert_eq!(sim.s.search().update, None);
+}
+
+/// "Change PC" on the page of another version leaves that PC: the page gives way to
+/// the PCs found, and nothing on the network is dialed until the person picks one.
+#[test]
+fn change_pc_leaves_a_pc_of_another_version() {
+    let mut sim = Sim::new(MAX_PCS);
+    sim.paired(&[1]);
+    sim.after(MS);
+    let (s, _) = sim.step();
+    sim.s.dialed(s, addr(5));
+    sim.s.incompatible(false, "0.1.0".into());
+    let other = Ended {
+        incompatible: true,
+        ..Ended::default()
+    };
+    sim.end(s, None, &other, Duration::from_millis(50));
+    assert!(sim.s.search().update.is_some());
+    sim.s.change_pc();
+    assert_eq!(
+        sim.s.search().update,
+        None,
+        "the page of what to update goes"
+    );
+    sim.after(REFUSED_PAUSE);
+    let cmds = miss_all(&mut sim);
+    assert!(
+        cmds.iter().all(|c| !matches!(
+            c,
+            NetCmd::Dial {
+                to: Dest::Addr(_),
+                ..
+            }
+        )),
+        "picking: nothing dialed on the network: {cmds:?}"
+    );
+}
+
+/// "Change PC" on the page of another version, that PC at the cable: while the person
+/// picks, USB is not dialed (that PC would answer again and bring the page back), and a
+/// PC picked from the list is dialed at once.
+#[test]
+fn change_pc_keeps_a_pc_of_another_version_at_the_cable_out() {
+    let mut sim = Sim::new(MAX_PCS);
+    sim.paired(&[1, 2]);
+    sim.after(MS);
+    let (s, cmd) = sim.step();
+    assert_eq!(dest(&cmd), Dest::Usb);
+    sim.s.dialed(s, usb());
+    sim.s.incompatible(true, "0.3.0".into());
+    let other = Ended {
+        incompatible: true,
+        ..Ended::default()
+    };
+    sim.end(s, None, &other, Duration::from_millis(50));
+    sim.s.change_pc();
+    assert_eq!(sim.s.search().update, None);
+    sim.after(REFUSED_PAUSE);
+    let (a, _) = sim.asked(None);
+    sim.answer(Some(2), addr(7));
+    sim.missed(a);
+    let cmds = miss_all(&mut sim);
+    assert!(
+        cmds.iter()
+            .all(|c| !matches!(c, NetCmd::Dial { to: Dest::Usb, .. })),
+        "picking: the cable is not dialed: {cmds:?}"
+    );
+    sim.s.pick_found(0, sim.now);
+    sim.after(Duration::ZERO);
+    let (s, cmd) = sim.step();
+    assert_eq!(dest(&cmd), Dest::Addr(addr(7)), "the pick, at once");
+    sim.reach(s, 2, addr(7));
+    assert!(sim.s.connected(pc(2)));
+}
+
 /// An unknown PC is offered to the user, and nothing connects until they answer;
 /// "Pair" dials it again with its key, for as long as the answer holds.
 #[test]

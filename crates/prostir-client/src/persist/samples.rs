@@ -436,18 +436,15 @@ fn same_model(a: &str, b: &str) -> bool {
     }
 }
 
-/// A deterministic source of numbers.
-struct Rng(u64);
+use crate::test_rng::Rng;
 
-impl Rng {
-    fn next(&mut self) -> u64 {
-        self.0 = self
-            .0
-            .wrapping_mul(6364136223846793005)
-            .wrapping_add(1442695040888963407);
-        self.0 >> 33
-    }
+/// What these tests draw.
+trait Below {
+    /// 0 to `n - 1`.
+    fn below(&mut self, n: usize) -> usize;
+}
 
+impl Below for Rng {
     fn below(&mut self, n: usize) -> usize {
         usize::try_from(self.next()).unwrap_or(0) % n.max(1)
     }

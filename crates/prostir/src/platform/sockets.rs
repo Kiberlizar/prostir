@@ -8,7 +8,7 @@
 
 use std::io;
 use std::net::{Ipv4Addr, TcpListener, UdpSocket};
-use std::os::fd::{AsRawFd, FromRawFd, RawFd};
+use std::os::fd::{AsRawFd, FromRawFd, OwnedFd, RawFd};
 use std::time::Duration;
 
 use anyhow::{Context, Result, bail};
@@ -222,19 +222,12 @@ pub struct Woken(std::fs::File);
 
 /// A [`Waker`] and what it wakes.
 pub fn waker() -> io::Result<(Waker, Woken)> {
-    let mut fds = [0; 2];
-    // SAFETY: pipe2 fills the two descriptors, owned right below.
-    if unsafe { libc::pipe2(fds.as_mut_ptr(), libc::O_CLOEXEC) } != 0 {
-        return Err(io::Error::last_os_error());
-    }
-    // SAFETY: new descriptors nothing else owns.
-    let (read, write) = unsafe {
-        (
-            std::fs::File::from_raw_fd(fds[0]),
-            std::fs::File::from_raw_fd(fds[1]),
-        )
-    };
-    Ok((Waker(write), Woken(read)))
+    // Close-on-exec, as std makes every descriptor.
+    let (read, write) = io::pipe()?;
+    Ok((
+        Waker(std::fs::File::from(OwnedFd::from(write))),
+        Woken(std::fs::File::from(OwnedFd::from(read))),
+    ))
 }
 
 impl Waker {

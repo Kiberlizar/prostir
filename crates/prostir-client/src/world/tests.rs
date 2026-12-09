@@ -2247,15 +2247,9 @@ fn the_first_monitors_are_made_one_to_one() {
         let around = Vec3::new(edge.x, 0.0, edge.z).length();
         assert!((around - layout::RADIUS).abs() < 1e-3, "{around}");
         assert_eq!(standard.world.shown_scale(k(n)), None, "not known");
-        assert_eq!(standard.world.layer_quality(k(n)), Quality::BOTH);
-        // Shown at 1:1: sharpened, not supersampled.
-        assert_eq!(
-            sim.world.layer_quality(k(n)),
-            Quality {
-                super_sampling: false,
-                sharpening: true
-            }
-        );
+        assert_eq!(standard.world.layer_quality(k(n)), Quality::SUPER_SAMPLED);
+        // Shown at 1:1: neither supersampled nor sharpened.
+        assert_eq!(sim.world.layer_quality(k(n)), Quality::NEITHER);
     }
 }
 
@@ -2332,7 +2326,7 @@ fn a_monitor_placed_by_hand_is_left_as_it_is() {
     let kept = sim.place(k(1));
     let scale = scale_of(&sim, 1);
     assert!(scale < 0.9, "{scale}");
-    assert_eq!(sim.world.layer_quality(k(1)), Quality::BOTH);
+    assert_eq!(sim.world.layer_quality(k(1)), Quality::SUPER_SAMPLED);
     // A new monitor of another size comes.
     sim.list(vec![monitor(1, QHD), monitor(2, (1920, 1080))]);
     sim.stream(2, (1920, 1080));
@@ -2482,13 +2476,8 @@ fn a_hand_keeps_monitors_within_the_bounds() {
     let head = sim.head.0;
     let bounds = layout::Bounds::default();
     let aspect = 1440.0 / 2560.0;
-    let mut seed: u64 = 11;
-    let mut f = move || {
-        seed = seed
-            .wrapping_mul(6_364_136_223_846_793_005)
-            .wrapping_add(1_442_695_040_888_963_407);
-        ((seed >> 40) as f32) / (1u64 << 24) as f32
-    };
+    let mut rng = crate::test_rng::Rng(11);
+    let mut f = move || rng.unit();
     let mut kept = 0;
     for step in 0..300 {
         let id = k(1 + (f() * 3.0) as u32 % 3);

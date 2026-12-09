@@ -6,6 +6,7 @@
 use anyhow::{Result, bail};
 
 use crate::events::EventSink;
+use crate::i18n::t;
 use crate::platform::sound::{OutputDevice, Route};
 
 /// The PC's sound to the headset: cannot be made yet.
@@ -13,7 +14,7 @@ pub struct AudioOut;
 
 impl AudioOut {
     pub fn start(_on_sound: impl Fn(Vec<u8>) + Send + Sync + 'static) -> Result<Self> {
-        bail!("the PC's sound does not go to the headset on Windows yet")
+        bail!("{}", t("pc-windows-no-sound-to-the-headset-yet"))
     }
 
     pub fn alive(&self) -> bool {
@@ -39,7 +40,7 @@ pub struct MicIn;
 
 impl MicIn {
     pub fn start() -> Result<Self> {
-        bail!("the headset's microphone does not reach Windows yet")
+        bail!("{}", t("pc-windows-no-microphone-yet"))
     }
 
     pub fn alive(&self) -> bool {
