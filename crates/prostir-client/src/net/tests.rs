@@ -1374,7 +1374,15 @@ fn pairing_pc(dir: &Path, code: &'static str) -> (SocketAddr, [u8; 32], JoinHand
         .unwrap();
         let mut send = |msg: HostMsg| {
             msg.encode()
-                .and_then(|m| packet::send_whole(&mut *link.sender, lane::CONTROL, m, 1200))
+                .and_then(|m| {
+                    packet::send_whole(
+                        &mut *link.sender,
+                        lane::CONTROL,
+                        prostir_proto::link::Class::Reliable,
+                        m,
+                        1200,
+                    )
+                })
                 .is_ok()
         };
         let mut packets = ClientMsg::assembler();
@@ -1680,7 +1688,15 @@ fn deaf_pc(identity: &Path) -> (SocketAddr, [u8; 32], JoinHandle<(bool, Instant)
         .unwrap();
         let mut send = |msg: HostMsg| {
             msg.encode()
-                .and_then(|m| packet::send_whole(&mut *link.sender, lane::CONTROL, m, 1200))
+                .and_then(|m| {
+                    packet::send_whole(
+                        &mut *link.sender,
+                        lane::CONTROL,
+                        prostir_proto::link::Class::Reliable,
+                        m,
+                        1200,
+                    )
+                })
                 .is_ok()
         };
         let mut packets = ClientMsg::assembler();
