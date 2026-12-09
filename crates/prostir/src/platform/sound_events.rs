@@ -490,19 +490,13 @@ fn waiting(reader: &BufReader<std::fs::File>, fd: std::os::fd::RawFd) -> bool {
 /// A pipe: its read end and its write end (closed on exec).
 #[cfg(any(test, feature = "fake-desktop"))]
 pub fn pipe() -> std::io::Result<(std::fs::File, std::fs::File)> {
-    use std::os::fd::FromRawFd;
-    let mut fds = [0; 2];
-    // SAFETY: pipe2 writes two descriptors, owned right below.
-    if unsafe { libc::pipe2(fds.as_mut_ptr(), libc::O_CLOEXEC) } != 0 {
-        return Err(std::io::Error::last_os_error());
-    }
-    // SAFETY: new descriptors nothing else owns.
-    Ok(unsafe {
-        (
-            std::fs::File::from_raw_fd(fds[0]),
-            std::fs::File::from_raw_fd(fds[1]),
-        )
-    })
+    use std::os::fd::OwnedFd;
+    // Close-on-exec, as std makes every descriptor.
+    let (read, write) = std::io::pipe()?;
+    Ok((
+        std::fs::File::from(OwnedFd::from(read)),
+        std::fs::File::from(OwnedFd::from(write)),
+    ))
 }
 
 #[cfg(test)]
