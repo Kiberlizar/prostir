@@ -105,11 +105,9 @@ fn presets_never_overlap() {
         (3840, 2160),
         (1440, 2560),
     ];
-    let mut seed = 0x1234_u64;
+    let mut rng = Rng(0x1234);
     for case in 0..2000 {
-        seed = seed
-            .wrapping_mul(6364136223846793005)
-            .wrapping_add(1442695040888963407);
+        let seed = rng.step();
         let n = 1 + (seed >> 33) as usize % 10;
         let mons: Vec<(u32, u32, u32)> = (0..n)
             .map(|i| {

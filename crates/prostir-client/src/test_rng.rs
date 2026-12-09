@@ -7,8 +7,8 @@
 pub(crate) struct Rng(pub(crate) u64);
 
 impl Rng {
-    /// The next state.
-    fn step(&mut self) -> u64 {
+    /// The next state, all 64 bits, for a test that takes its own bits from it.
+    pub(crate) fn step(&mut self) -> u64 {
         self.0 = self
             .0
             .wrapping_mul(6_364_136_223_846_793_005)
@@ -27,6 +27,7 @@ impl Rng {
     }
 }
 
+#[cfg(test)]
 mod tests {
     use super::*;
 

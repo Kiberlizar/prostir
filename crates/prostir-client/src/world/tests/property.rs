@@ -22,10 +22,10 @@ use prostir_layout::m;
 mod curved;
 mod resize;
 
-/// The same random numbers every run.
 use crate::test_rng::Rng as Lcg;
 
-/// What these tests draw.
+/// What these tests draw from the shared generator, which gives the same random
+/// numbers every run.
 trait Draw {
     /// 0 to 1.
     fn f(&mut self) -> f32;
