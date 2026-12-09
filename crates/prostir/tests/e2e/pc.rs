@@ -1003,11 +1003,29 @@ impl Pc {
     }
 }
 
+/// What the PC app says when it takes a lock out of order (`locks.rs`), which ends it
+/// at once in the debug build the tests run.
+pub const LOCK_ORDER: &str = "lock order:";
+
 impl Drop for Pc {
     fn drop(&mut self) {
         // A frozen one does not die of SIGKILL before it runs again.
         self.thaw();
         let _ = self.child.kill();
         let _ = self.child.wait();
+        // A lock taken out of order fails the test that ran the PC app, whatever the
+        // test looked at: on an encoder's thread it would show only as an encoder that
+        // restarts. What it wrote last is read first, as far as a moment allows (a
+        // program it started may keep the pipe open).
+        let until = Instant::now() + Duration::from_secs(2);
+        while !self.read_all.load(std::sync::atomic::Ordering::Acquire) && Instant::now() < until {
+            std::thread::sleep(Duration::from_millis(10));
+        }
+        let violations = self.lines(LOCK_ORDER);
+        assert!(
+            violations.is_empty() || std::thread::panicking(),
+            "the PC app took a lock out of order:\n{}",
+            violations.join("\n")
+        );
     }
 }
