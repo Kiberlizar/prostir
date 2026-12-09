@@ -21,7 +21,7 @@
 
 use std::collections::VecDeque;
 use std::io;
-use std::sync::{Condvar, Mutex};
+use std::sync::{Condvar, Mutex, MutexGuard, PoisonError};
 use std::time::{Duration, Instant};
 
 use prostir_proto::link::RecordSender;
@@ -135,12 +135,12 @@ impl Outbox {
     pub fn push(&self, msg: ClientMsg) -> io::Result<()> {
         let (sound, is_lossy) = (in_sound_lane(&msg), lossy(&msg));
         let body = if is_input(&msg) {
-            self.state.lock().unwrap().spare_input.pop()
+            lock(&self.state).spare_input.pop()
         } else {
             None
         };
         let msg = msg.encode_into(body.unwrap_or_default())?;
-        let mut s = self.state.lock().unwrap();
+        let mut s = lock(&self.state);
         if s.closed || s.leaving {
             return Err(io::ErrorKind::BrokenPipe.into());
         }
@@ -165,7 +165,7 @@ impl Outbox {
     /// An empty buffer for a slice of the microphone of `bytes`: one of the slices sent
     /// before when there is one, so recording needs no new memory for each.
     pub fn up_buffer(&self, bytes: usize) -> Vec<u8> {
-        let spare = self.state.lock().unwrap().spare.pop();
+        let spare = lock(&self.state).spare.pop();
         match spare {
             Some(mut b) => {
                 b.clear();
@@ -181,12 +181,12 @@ impl Outbox {
     pub fn sent(&self, msg: Encoded) {
         let tag = msg.tag();
         if tag == ClientMsg::UP_TAG {
-            let mut s = self.state.lock().unwrap();
+            let mut s = lock(&self.state);
             if s.spare.len() < SPARE_UP {
                 s.spare.push(msg.into_body());
             }
         } else if ClientMsg::INPUT_TAGS.contains(&tag) {
-            let mut s = self.state.lock().unwrap();
+            let mut s = lock(&self.state);
             if s.spare_input.len() < SPARE_INPUT {
                 s.spare_input.push(msg.into_body());
             }
@@ -195,14 +195,14 @@ impl Outbox {
 
     /// The session is open: pings start.
     pub fn start_pings(&self) {
-        let mut s = self.state.lock().unwrap();
+        let mut s = lock(&self.state);
         s.next_ping = Some(Instant::now());
         self.ready.notify_one();
     }
 
     /// The PC answered ping `seq`.
     pub fn pong(&self, seq: u32) {
-        let mut s = self.state.lock().unwrap();
+        let mut s = lock(&self.state);
         if let Some(rtt) = s.pings.pong(seq, Instant::now()) {
             s.round_trip.add(rtt);
         }
@@ -210,19 +210,19 @@ impl Outbox {
 
     /// The round trips since the last call.
     pub fn take_round_trips(&self) -> Histogram {
-        std::mem::take(&mut self.state.lock().unwrap().round_trip)
+        std::mem::take(&mut lock(&self.state).round_trip)
     }
 
     /// The most microphone sound and acknowledgements waiting at once since the last
     /// call.
     pub fn take_lossy_max(&self) -> usize {
-        std::mem::take(&mut self.state.lock().unwrap().lossy_max)
+        std::mem::take(&mut lock(&self.state).lossy_max)
     }
 
     /// Ends the session on purpose: the control messages waiting go out, then a
     /// goodbye saying `reason`, and nothing else.
     pub fn say_goodbye(&self, reason: HeadsetGoodbye) {
-        let mut s = self.state.lock().unwrap();
+        let mut s = lock(&self.state);
         if s.closed || s.leaving {
             return;
         }
@@ -241,18 +241,18 @@ impl Outbox {
     /// Waits until the session is over (the reader saw the PC close the connection),
     /// at most `within`.
     pub fn wait_closed(&self, within: Duration) {
-        let s = self.state.lock().unwrap();
+        let s = lock(&self.state);
         let _ = self.ready.wait_timeout_while(s, within, |s| !s.closed);
     }
 
     /// The writer sent the goodbye.
     pub fn said_goodbye(&self) -> bool {
-        self.state.lock().unwrap().leaving
+        lock(&self.state).leaving
     }
 
     /// The session is over: nothing more is taken or sent.
     pub fn close(&self) {
-        let mut s = self.state.lock().unwrap();
+        let mut s = lock(&self.state);
         s.closed = true;
         s.control.clear();
         s.lossy.clear();
@@ -262,7 +262,7 @@ impl Outbox {
     /// The lane to send the next packet in, waiting until there is one; `None` once
     /// closed. A message taken from the queues moves into `lanes`.
     pub fn next(&self, lanes: &mut Lanes) -> Option<Pick> {
-        let mut s = self.state.lock().unwrap();
+        let mut s = lock(&self.state);
         loop {
             if s.closed {
                 return None;
@@ -287,12 +287,23 @@ impl Outbox {
             s = match s.next_ping {
                 Some(at) => {
                     let wait = at.saturating_duration_since(now);
-                    self.ready.wait_timeout(s, wait).unwrap().0
+                    self.ready
+                        .wait_timeout(s, wait)
+                        .unwrap_or_else(PoisonError::into_inner)
+                        .0
                 }
-                None => self.ready.wait(s).unwrap(),
+                None => self.ready.wait(s).unwrap_or_else(PoisonError::into_inner),
             };
         }
     }
+}
+
+/// Takes the queue's lock, also after a thread panicked while it held it: State has
+/// no rule between its fields that a change cut short breaks, so what a panic leaves
+/// is still a queue (at worst a ping or a message is lost), and the frame loop must
+/// not end because the writer did.
+fn lock(state: &Mutex<State>) -> MutexGuard<'_, State> {
+    state.lock().unwrap_or_else(PoisonError::into_inner)
 }
 
 impl State {
@@ -353,7 +364,7 @@ mod tests {
         /// Sends what is waiting, without blocking.
         fn drain_into(&self, lanes: &mut Lanes, tx: &mut dyn RecordSender) {
             loop {
-                let pick = self.state.lock().unwrap().pick(lanes);
+                let pick = lock(&self.state).pick(lanes);
                 match pick {
                     Some(pick) => {
                         if let Some(done) = lanes.send(pick, tx).unwrap() {
@@ -427,17 +438,17 @@ mod tests {
             }
             let got: Vec<ClientMsg> = sent(&o).into_iter().map(|(_, m)| m).collect();
             assert_eq!(got, msgs);
-            assert_eq!(o.state.lock().unwrap().spare_input.len(), msgs.len());
+            assert_eq!(lock(&o.state).spare_input.len(), msgs.len());
         }
         for _ in 0..SPARE_INPUT * 2 {
             o.push(msgs[0].clone()).unwrap();
         }
         sent(&o);
-        assert_eq!(o.state.lock().unwrap().spare_input.len(), SPARE_INPUT);
+        assert_eq!(lock(&o.state).spare_input.len(), SPARE_INPUT);
         // Not a control message's.
         o.push(worn(false)).unwrap();
         sent(&o);
-        assert_eq!(o.state.lock().unwrap().spare_input.len(), SPARE_INPUT);
+        assert_eq!(lock(&o.state).spare_input.len(), SPARE_INPUT);
     }
 
     #[test]
@@ -544,7 +555,7 @@ mod tests {
     fn pings_start_with_the_session() {
         let o = Outbox::default();
         let mut lanes = Lanes::default();
-        let nothing = o.state.lock().unwrap().pick(&mut lanes);
+        let nothing = lock(&o.state).pick(&mut lanes);
         assert_eq!(nothing, None, "no ping before the session");
         o.start_pings();
         assert_eq!(o.next(&mut lanes), Some(Pick::Control));
@@ -591,6 +602,39 @@ mod tests {
         );
         assert!(o.said_goodbye());
         assert_eq!(o.next(&mut Lanes::default()), None, "done, without waiting");
+    }
+
+    /// A thread that panics while it holds the queue (the writer, say) leaves its lock
+    /// poisoned: the frame loop still queues, the writer's next one still takes, and
+    /// the session still closes, instead of each panicking in turn.
+    #[test]
+    fn a_panic_while_the_queue_is_held_ends_nothing_else() {
+        let o = Outbox::default();
+        let held = std::thread::scope(|s| {
+            s.spawn(|| {
+                let _held = o.state.lock();
+                panic!("the writer stopped while it held the queue");
+            })
+            .join()
+        });
+        assert!(held.is_err());
+        assert!(o.state.is_poisoned());
+
+        o.push(worn(true)).unwrap();
+        o.start_pings();
+        o.pong(0);
+        let _ = (o.take_round_trips(), o.take_lossy_max());
+        drop(o.up_buffer(16));
+        let mut lanes = Lanes::default();
+        assert_eq!(o.next(&mut lanes), Some(Pick::Control));
+        let (mut headset, _pc) = memory::pair(4096);
+        let done = lanes.send(Pick::Control, &mut *headset.sender).unwrap();
+        o.sent(done.expect("one packet"));
+        o.say_goodbye(HeadsetGoodbye::Quit);
+        assert!(o.said_goodbye());
+        o.close();
+        o.wait_closed(Duration::ZERO);
+        assert_eq!(o.next(&mut lanes), None);
     }
 
     #[test]
