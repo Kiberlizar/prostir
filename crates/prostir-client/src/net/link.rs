@@ -374,9 +374,9 @@ enum Typed {
     Gone,
 }
 
-/// Waits for the code the user types, looking at the connection meanwhile.
+/// Waits for the code the user types, looking at the connection meanwhile. A code
+/// typed before the user was asked is forgotten by then (see `pair`).
 fn wait_code(conn: &Conn, wire: &mut Wire) -> Typed {
-    conn.current.forget_code();
     let deadline = Instant::now() + CODE_WITHIN;
     loop {
         match conn.current.code_within(Duration::from_millis(10)) {
@@ -455,6 +455,10 @@ fn pair(conn: &mut Conn, wire: &mut Wire) -> io::Result<bool> {
             name: shared.name.clone(),
         })?;
         let code = if pc_shows {
+            // A code typed for an earlier attempt goes before the user is asked, not
+            // after: a code typed the moment the menu asks would be lost, and the
+            // pairing would wait for one that never comes.
+            conn.current.forget_code();
             shared.tell(NetEvent::Pairing {
                 step,
                 key,
