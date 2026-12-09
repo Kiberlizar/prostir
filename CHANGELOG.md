@@ -599,9 +599,12 @@
   use the mouse and keyboard is still decided there and holds from the next movement:
   a right taken away, the headset taken off or the session ended stops the very next
   one, and whatever was held is let go.
-- A headset can no longer make the PC's memory grow by sending messages faster than the
-  PC handles them: at most 32 of its messages wait at once, and then the PC reads no
-  more from it until it caught up, so the network holds the headset back instead.
+- A headset can no longer make the PC's memory grow by sending messages or input faster
+  than the PC handles them: at most 32 of its messages and 64 of its clicks, wheel turns
+  and touches wait at once, and then the PC reads no more from it until it caught up,
+  so the network holds the headset back instead. Where the headset looks and its
+  battery take no room there (only the newest counts), so looking around while the PC
+  is busy never holds up the mouse.
 
 ## 0.1.3 (2026-11-20)
 

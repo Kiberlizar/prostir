@@ -144,7 +144,18 @@ place until it is dropped, and with every place taken the reader waits before it
 more, so a headset that sends faster than the loop takes holds itself back through TCP
 instead of growing the PC's memory. The reader waits only for the loop taking events,
 which the loop does whatever the reader does, and a session that ends closes its quota,
-so its reader stops waiting and drops what it still reads. The control loop waits for the next event or its next deadline
+so its reader stops waiting and drops what it still reads. What the headset sends on its
+own several times a second and where only the newest counts (`Gaze`, `Battery`) takes
+no place: the newest of each waits in the session (`session::Latest`), and the loop is
+told once (`Event::Latest`) until it takes them. What is left: with every place taken
+by requests, answers or changes of the headset's state, the reader reads nothing, so
+the pointer, the microphone and the answers to pings wait with them; it takes a loop
+that leaves 32 such messages waiting. The input has its own places in the `input`
+thread's queue (`input::INPUT_IN_FLIGHT`, for every event but a move, which is
+dropped where many wait), so a headset that sends buttons, the wheel or touches faster
+than the desktop takes them waits on itself too; only an input thread that took nothing
+for `INPUT_STUCK` has the reader drop input, so that the connection goes on.
+The control loop waits for the next event or its next deadline
 (`brain::earliest`), handles events for at most `TAKE_AT_ONCE`, and logs a pass longer
 than `BUSY`. The pass builds every part of the state for comparison, so it runs only
 after an event that can have changed what it publishes
@@ -193,7 +204,8 @@ or an encoder itself:
 (handshake, pairing, which may wait for the person, never holding the PC; it asks the
 control loop for its turn to pair and hears the answer, and holds no pairing state of
 its own); per session a reader (answers pings at once, hands input to the `input`
-thread through its input route, forwards the rest within its quota) and a writer; `find` (discovery answers); the local API's
+thread through its input route, forwards the rest within its quota) and a writer;
+`find` (discovery answers); the local API's
 `local-api` thread (sends states and replies in order, at most ten states a second) and
 zbus's own; `signals`; the tray; the encoder probes; `sound-events` (one `pactl
 subscribe`). Each sleeps in the kernel until something happens, so an idle PC is not
@@ -218,7 +230,8 @@ the router's routes and delivery state (`Router::inner`), then the router's smal
 (the screenshot waiting for a keyframe, where its events go), then one session's
 `Outbox`, then one session's input route (its reader holds it while it hands an event
 to the input thread's channel), then one session's quota (taken by its reader and by
-whoever drops one of its events); never two of one level, never upwards.
+whoever drops one of its events), then one session's newest gaze and battery
+(`session::Latest`); never two of one level, never upwards.
 GStreamer's locks and an encoder's own come above them all (the appsink's callback holds
 its stream lock while it hands the router a frame), so whoever holds one of these never
 calls into GStreamer: the router asks an encoder for a keyframe only after letting go of
@@ -439,8 +452,10 @@ is told in their language.
 - **A headset that floods the PC.** What a session's reader hands the control loop
   waits within the session's quota (`events::Quota`); past it the reader stops reading,
   TCP holds the rest back and the headset sees its own congestion (its pings go
-  unanswered meanwhile). The pointer does not wait for the loop at all (its input
-  route), only for the reader.
+  unanswered meanwhile). Its gaze and battery take no place (only the newest waits).
+  The pointer does not wait for the loop at all (its input route), only for the
+  reader; its other input waits within the session's places in the `input` thread's
+  queue, and is dropped only when that thread takes nothing for `INPUT_STUCK` (3 s).
 - **A desktop that refuses.** `NotYet(Duration)`: not now, ask again, others go on.
   `InputRefused`, `InputStopped`: the person said no or stopped remote control; not
   asked again by itself. A display that does not start stays in `Displays` as `Failed`
