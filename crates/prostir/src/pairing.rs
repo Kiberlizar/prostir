@@ -218,7 +218,11 @@ fn accept_within(
         match conn.recv()? {
             ClientMsg::Open { parts } if security.trust.now().trusts(&peer.key) => {
                 conn.link.receiver.set_idle_limit(None);
-                drop(deadline);
+                // Done in time, the session's connection is never closed for it; a
+                // moment late, it was closed already.
+                if !deadline.done() {
+                    bail!("the connection's setup took too long");
+                }
                 return Ok((conn, parts));
             }
             ClientMsg::Open { .. } => {
@@ -280,7 +284,11 @@ fn accept_within(
                 };
                 // The user needs time to read and type the code.
                 conn.set_idle_limit(PAIRING_TIME);
-                deadline.extend(PAIRING_TIME);
+                if !deadline.extend(PAIRING_TIME) {
+                    info!(
+                        "the setup's time ran out as its pairing began: the connection is closed"
+                    );
+                }
                 let code = match (ticket.code(), &typed) {
                     (Code::Shown { code, new }, _) => {
                         show_code(code, *new);
@@ -311,7 +319,7 @@ fn accept_within(
                     }
                 };
                 conn.set_idle_limit(READ_TIME);
-                deadline.extend(setup);
+                let _ = deadline.extend(setup);
                 // The headset sent its half of the exchange with its request: with no
                 // attempt made, it is read and dropped so the next request can follow.
                 if headset_shows && matches!(paired, Ok(None)) {

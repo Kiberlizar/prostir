@@ -4,8 +4,10 @@
 //! connection whose setup is not done in time. One thread for all connections, asleep
 //! until the earliest deadline (with none, until one comes).
 //!
-//! Its lock is taken alone and only for a moment: a connection is closed after it is
-//! let go.
+//! Two kinds of lock, never one inside the other: the timer's list, taken only for a
+//! moment, and each connection's closer (its slot), under which the timer closes the
+//! connection and the setup says it is done. So a setup is either done before its
+//! deadline, and never closed after, or hears that it was closed.
 
 use std::collections::BTreeMap;
 use std::io;
@@ -26,16 +28,21 @@ struct Shared {
     ring: Condvar,
 }
 
+/// A connection's closer: taken by the timer as it closes the connection, or by the
+/// setup as it is done.
+type Slot = Arc<Mutex<Option<Closer>>>;
+
 struct State {
-    /// The connections watched, by their number: when each is closed, and how.
-    due: BTreeMap<u64, (Instant, Closer)>,
+    /// The connections watched, by their number: when each is closed, and its slot.
+    due: BTreeMap<u64, (Instant, Slot)>,
     /// The number of the last connection watched.
     last: u64,
     stop: bool,
 }
 
-/// Takes the lock, a poisoned one too: every section under it assigns whole values.
-fn lock(m: &Mutex<State>) -> MutexGuard<'_, State> {
+/// Takes a lock, a poisoned one too: every section under these locks assigns whole
+/// values.
+fn lock<T>(m: &Mutex<T>) -> MutexGuard<'_, T> {
     m.lock().unwrap_or_else(PoisonError::into_inner)
 }
 
@@ -58,17 +65,21 @@ impl Deadlines {
     }
 
     /// Closes the connection with `closer` once `after` passed, unless the [`Watch`]
-    /// is dropped before.
+    /// is done (or dropped) before.
     pub fn watch(&self, closer: Closer, after: Duration) -> Watch {
+        let slot = Arc::new(Mutex::new(Some(closer)));
         let mut state = lock(&self.shared.state);
         state.last += 1;
         let number = state.last;
-        state.due.insert(number, (Instant::now() + after, closer));
+        state
+            .due
+            .insert(number, (Instant::now() + after, Arc::clone(&slot)));
         drop(state);
         self.shared.ring.notify_all();
         Watch {
             shared: Arc::clone(&self.shared),
             number,
+            slot,
         }
     }
 
@@ -86,21 +97,34 @@ impl Drop for Deadlines {
     }
 }
 
-/// One connection's deadline: gone when this is dropped.
+/// One connection's deadline: gone when this is done or dropped.
 pub struct Watch {
     shared: Arc<Shared>,
     number: u64,
+    slot: Slot,
 }
 
 impl Watch {
-    /// The connection is closed `after` from now instead.
-    pub fn extend(&self, after: Duration) {
+    /// The connection is closed `after` from now instead. `false` when its deadline
+    /// passed already: it is closed (or being closed).
+    pub fn extend(&self, after: Duration) -> bool {
         let mut state = lock(&self.shared.state);
-        if let Some((at, _)) = state.due.get_mut(&self.number) {
-            *at = Instant::now() + after;
-        }
+        let watched = match state.due.get_mut(&self.number) {
+            Some((at, _)) => {
+                *at = Instant::now() + after;
+                true
+            }
+            None => false,
+        };
         drop(state);
         self.shared.ring.notify_all();
+        watched && lock(&self.slot).is_some()
+    }
+
+    /// The setup is done: the connection is never closed for its deadline from now on.
+    /// `false` when it was closed already, the deadline having passed.
+    pub fn done(self) -> bool {
+        lock(&self.slot).take().is_some()
     }
 }
 
@@ -108,6 +132,7 @@ impl Drop for Watch {
     fn drop(&mut self) {
         lock(&self.shared.state).due.remove(&self.number);
         self.shared.ring.notify_all();
+        lock(&self.slot).take();
     }
 }
 
@@ -126,15 +151,20 @@ fn run(shared: &Shared) {
             .map(|(number, _)| *number)
             .collect();
         if !over.is_empty() {
-            let closers: Vec<Closer> = over
+            let slots: Vec<Slot> = over
                 .iter()
                 .filter_map(|number| state.due.remove(number))
-                .map(|(_, closer)| closer)
+                .map(|(_, slot)| slot)
                 .collect();
             drop(state);
-            for closer in closers {
-                warn!("connection setup took too long: closing it");
-                closer.close();
+            for slot in slots {
+                // Under its slot's lock: a setup done meanwhile took the closer first,
+                // or hears that it was closed.
+                let mut slot = lock(&slot);
+                if let Some(closer) = slot.take() {
+                    warn!("connection setup took too long: closing it");
+                    closer.close();
+                }
             }
             state = lock(&shared.state);
             continue;
@@ -192,18 +222,43 @@ mod tests {
         let (later, later_closed) = closer();
         let (done, done_closed) = closer();
         let start = Instant::now();
-        let _soon = deadlines.watch(soon, Duration::from_millis(100));
+        let soon = deadlines.watch(soon, Duration::from_millis(100));
         let later = deadlines.watch(later, Duration::from_millis(100));
-        later.extend(Duration::from_millis(600));
+        assert!(later.extend(Duration::from_millis(600)));
         let done = deadlines.watch(done, Duration::from_millis(200));
-        drop(done);
+        assert!(done.done(), "done in time");
         assert!(closed_soon(&soon_closed), "the first deadline");
         assert!(start.elapsed() >= Duration::from_millis(100));
+        assert!(!soon.extend(Duration::from_secs(60)), "too late to put off");
+        assert!(!soon.done(), "it was closed");
         assert!(!later_closed.load(Ordering::SeqCst), "put off");
         assert!(closed_soon(&later_closed), "the deadline put off");
         assert!(start.elapsed() >= Duration::from_millis(600));
         assert!(!done_closed.load(Ordering::SeqCst), "its setup was done");
         drop(later);
         assert_eq!(deadlines.watched(), 0, "closed or let go, none is left");
+    }
+
+    /// A setup done at the very moment its deadline passes is either done (and never
+    /// closed) or hears that it was closed: never both, never neither.
+    #[test]
+    fn a_setup_done_as_its_deadline_passes_is_closed_or_not() {
+        let deadlines = Deadlines::start().unwrap();
+        for round in 0..300u32 {
+            let (closer, closed) = closer();
+            let watch = deadlines.watch(closer, Duration::from_micros(u64::from(round % 7)));
+            // A moment's work, as long as the timer may take to come.
+            for _ in 0..(round % 13) * 100 {
+                std::hint::spin_loop();
+            }
+            let done = watch.done();
+            // A close that did not happen by now never does.
+            std::thread::sleep(Duration::from_millis(1));
+            assert_ne!(
+                done,
+                closed.load(Ordering::SeqCst),
+                "round {round}: done {done}"
+            );
+        }
     }
 }
