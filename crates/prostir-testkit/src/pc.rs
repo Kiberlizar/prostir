@@ -22,8 +22,8 @@ use anyhow::{Context, Result, anyhow, bail};
 use prostir_proto::discovery::{Answer, FindSecret, MAX_ANSWER, MAX_QUERY, QueryRef, flags};
 use prostir_proto::handshake::{self, First};
 use prostir_proto::link::tcp::{Accepted, NoiseTcp, Plain};
-use prostir_proto::link::{Closer, Link, RecordReceiver, RecordSender};
-use prostir_proto::packet::{self, FRAGMENT, lane};
+use prostir_proto::link::{Class, Closer, Link, RecordReceiver, RecordSender};
+use prostir_proto::packet::{self, CURSOR_KIND, FRAGMENT, lane};
 use prostir_proto::request::Outcome;
 use prostir_proto::secure::{Identity, TrustStore};
 use prostir_proto::state::{
@@ -149,6 +149,11 @@ pub struct PcConfig {
     /// with fields this build does not know would send (see `prostir_proto`, "The
     /// tail"); empty for none.
     pub tail: Vec<u8>,
+    /// Delivers the lanes in an order of their own both ways, from the welcome on,
+    /// with this seed (see `prostir_proto::link::shuffle`): as a transport with a
+    /// stream for each lane may, keeping the order of each lane and none between
+    /// them. `None`: in the order sent, as TCP does.
+    pub shuffle: Option<u64>,
 }
 
 /// Something the fake PC saw or did, when.
@@ -249,6 +254,8 @@ enum Cmd {
     Goodbye(u8),
     /// A message with bytes after its fields, in the control lane.
     WithTail(HostMsg, Vec<u8>),
+    /// Removes a monitor (`false`) or brings it back.
+    Monitor(DisplayId, bool),
 }
 
 /// The session in progress, for [`FakePc`]'s methods.
@@ -454,6 +461,18 @@ impl FakePc {
         self.shared.command(Cmd::RestartWithoutKeyframe(id))
     }
 
+    /// Removes monitor `id`: the `Displays` without it, then the end of its stream in
+    /// its lane. `false` without a session.
+    pub fn remove_monitor(&self, id: DisplayId) -> bool {
+        self.shared.command(Cmd::Monitor(id, false))
+    }
+
+    /// Brings back monitor `id` removed before: the `Displays` with it, then its
+    /// stream from the start, in a new generation. `false` without a session.
+    pub fn add_monitor(&self, id: DisplayId) -> bool {
+        self.shared.command(Cmd::Monitor(id, true))
+    }
+
     /// Hangs up without a word, as a PC that lost the network would.
     pub fn drop_connection(&self) -> bool {
         match lock(&self.shared.current).as_ref() {
@@ -577,6 +596,8 @@ struct Streaming {
     broken_next: bool,
     /// When a keyframe asked for last went out.
     answered: Option<Instant>,
+    /// Listed in `Displays` and streaming (see [`FakePc::remove_monitor`]).
+    shown: bool,
 }
 
 fn session(
@@ -620,6 +641,10 @@ fn session(
             language: "en".into(),
         },
     )?;
+    // Packets from here on: lanes to shuffle.
+    if let Some(seed) = config.shuffle {
+        (sender, receiver) = crate::shuffled(sender, receiver, seed, Duration::from_secs(10))?;
+    }
     let mut packets = ClientMsg::assembler();
     let parts = match ClientMsg::recv(&mut *receiver, &mut packets)? {
         ClientMsg::Open { parts } => parts,
@@ -758,7 +783,18 @@ fn pc_state(config: &PcConfig, picked: &[usize]) -> PcState {
 
 /// Sends `msg` whole in `lane`.
 fn send(tx: &mut dyn RecordSender, lane: u8, msg: HostMsg) -> std::io::Result<()> {
-    packet::send_whole(tx, lane, msg.encode()?, FRAGMENT)
+    let class = class_of(&msg);
+    packet::send_whole(tx, lane, class, msg.encode()?, FRAGMENT)
+}
+
+/// What `msg` may go through on the way, as the PC app says it: frames and sound may
+/// be lost, only the newest place of the pointer counts, the rest must arrive.
+fn class_of(msg: &HostMsg) -> Class {
+    match msg {
+        HostMsg::Frame { .. } | HostMsg::Audio { .. } => Class::Droppable,
+        HostMsg::CursorAt { .. } => Class::Latest(CURSOR_KIND),
+        _ => Class::Reliable,
+    }
 }
 
 /// The tag of the `Displays` part, as the protocol gives it.
@@ -783,7 +819,7 @@ fn send_with_tail(
     msg.write(&mut bytes)?;
     bytes.extend_from_slice(tail);
     let longer = packet::Encoded::new(bytes[0], &[], bytes.split_off(5))?;
-    packet::send_whole(tx, lane, longer, FRAGMENT)
+    packet::send_whole(tx, lane, class_of(msg), longer, FRAGMENT)
 }
 
 /// Streams every picked clip at its frame rate and does what is asked, until the
@@ -810,6 +846,7 @@ fn stream_until_over(
             next_due: start,
             broken_next: false,
             answered: None,
+            shown: true,
         })
         .collect();
     for s in &streams {
@@ -821,7 +858,7 @@ fn stream_until_over(
         let now = Instant::now();
         let due = streams
             .iter()
-            .filter(|_| worn)
+            .filter(|s| worn && s.shown)
             .map(|s| s.next_due)
             .chain([next_ping])
             .min()
@@ -878,6 +915,26 @@ fn stream_until_over(
                 }
             }
             Ok(Cmd::WithTail(msg, tail)) => send_with_tail(tx, lane::CONTROL, &msg, &tail)?,
+            Ok(Cmd::Monitor(id, shown)) => {
+                let Some(k) = streams.iter().position(|s| s.id == id && s.shown != shown) else {
+                    continue;
+                };
+                streams[k].shown = shown;
+                send(tx, lane::CONTROL, displays_shown(config, picked, &streams))?;
+                let s = &mut streams[k];
+                if shown {
+                    s.generation = shared.next_generation();
+                    (s.seq, s.unit, s.broken_next, s.answered) = (0, 0, false, None);
+                    s.next_due = Instant::now();
+                    start_stream(tx, config, s, shared)?;
+                } else {
+                    let end = HostMsg::StreamEnd {
+                        id,
+                        generation: s.generation,
+                    };
+                    send(tx, s.lane, end)?;
+                }
+            }
             Ok(Cmd::Goodbye(reason)) => {
                 send(tx, lane::CONTROL, HostMsg::Goodbye { reason })?;
                 let _ = tx.finish();
@@ -905,7 +962,7 @@ fn stream_until_over(
             continue;
         }
         for s in &mut streams {
-            if s.next_due > now {
+            if !s.shown || s.next_due > now {
                 continue;
             }
             send_frame(tx, config, s, shared)?;
@@ -916,6 +973,14 @@ fn stream_until_over(
             }
         }
     }
+}
+
+/// The `Displays` of the monitors shown.
+fn displays_shown(config: &PcConfig, picked: &[usize], streams: &[Streaming]) -> HostMsg {
+    let mut part = pc_state(config, picked).displays.unwrap_or_default();
+    part.displays
+        .retain(|d| streams.iter().any(|s| s.id == d.id && s.shown));
+    HostMsg::Displays { part }
 }
 
 fn start_stream(
@@ -1076,6 +1141,7 @@ mod tests {
             name: "Fake".into(),
             find_secret: [7; 32],
             tail: Vec::new(),
+            shuffle: None,
         })
         .unwrap();
         (pc, Keys::load(&dir.join("headset")).unwrap())
@@ -1261,6 +1327,7 @@ mod tests {
             name: "Fake".into(),
             find_secret: [7; 32],
             tail: Vec::new(),
+            shuffle: None,
         })
         .unwrap();
         let mut keys = Keys::load(&dir.join("headset")).unwrap();

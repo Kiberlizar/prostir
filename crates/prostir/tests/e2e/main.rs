@@ -20,6 +20,7 @@ mod headset_net;
 mod headsets;
 mod input;
 mod keyframes;
+mod lanes;
 mod link;
 mod mcp;
 mod measure;

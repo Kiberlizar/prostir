@@ -1,9 +1,9 @@
 //! Requests from the headset, commands from the PC, and the one reply each gets.
 //!
-//! A request or command is an envelope: the asking side's [`ReqId`], a `u8` kind, then
-//! the kind's fields. A kind the reader does not know reads as [`Asked::Unknown`] with
-//! its fields skipped, and is answered with [`ErrorCode::UNSUPPORTED`], so "exactly
-//! one reply" holds between any two versions.
+//! A request or command is an envelope: the asking side's [`ReqId`](crate::state::ReqId),
+//! a `u8` kind, then the kind's fields. A kind the reader does not know reads as
+//! [`Asked::Unknown`] with its fields skipped, and is answered with
+//! [`ErrorCode::UNSUPPORTED`], so "exactly one reply" holds between any two versions.
 //!
 //! The envelope runs to the end of its message, so the bytes after a known kind's
 //! fields are the message's tail (see the crate root): a later version may add a field
@@ -100,7 +100,9 @@ impl Angles {
     /// within ±90°, the ranges of a [`crate::state::Spot`] (else it answers
     /// `BAD_ARGUMENT`).
     pub fn in_range(&self) -> bool {
-        self.yaw.abs() <= crate::state::MAX_YAW && self.pitch.abs() <= crate::state::MAX_PITCH
+        // `unsigned_abs`: `i32::MIN.abs()` overflows.
+        self.yaw.unsigned_abs() <= crate::state::MAX_YAW.unsigned_abs()
+            && self.pitch.unsigned_abs() <= crate::state::MAX_PITCH.unsigned_abs()
     }
 }
 
@@ -373,6 +375,21 @@ mod tests {
         };
         assert!(at.in_range());
         assert!(!Angles { yaw: 18_001, ..at }.in_range());
+        // The most negative angles, whose `abs()` overflows: out of range.
+        assert!(
+            !Angles {
+                yaw: i32::MIN,
+                ..at
+            }
+            .in_range()
+        );
+        assert!(
+            !Angles {
+                pitch: i32::MIN,
+                ..at
+            }
+            .in_range()
+        );
         assert!(
             !Angles {
                 pitch: -9_001,

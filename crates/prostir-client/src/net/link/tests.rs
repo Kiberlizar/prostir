@@ -12,7 +12,7 @@ use std::time::Duration;
 
 use prostir_proto::HeadsetGoodbye;
 use prostir_proto::link::memory;
-use prostir_proto::link::{Link, PeerInfo, Via};
+use prostir_proto::link::{Class, Link, PeerInfo, Via};
 use prostir_proto::packet::{self, lane};
 use prostir_proto::secure::{Identity, Pairing, confirmation};
 use prostir_proto::state::{HeadsetState, PcInfo, PcState};
@@ -120,6 +120,7 @@ impl Rig {
                 pc_shows_code: false,
                 host_file: None,
                 busy: Vec::new(),
+                setup_within: SETUP_WITHIN,
                 shared: shared.clone(),
             },
             addr,
@@ -144,7 +145,14 @@ impl Rig {
     /// The PC says `msg`.
     fn pc_says(&mut self, msg: HostMsg) {
         let msg = msg.encode().unwrap();
-        packet::send_whole(&mut *self.pc.sender, lane::CONTROL, msg, 1200).unwrap();
+        packet::send_whole(
+            &mut *self.pc.sender,
+            lane::CONTROL,
+            Class::Reliable,
+            msg,
+            1200,
+        )
+        .unwrap();
     }
 
     /// The PC's snapshot of itself, which names it `name`.
@@ -280,7 +288,8 @@ fn pairing_news_carries_the_forgets_counted_when_the_pairing_began() {
             };
             let say = |link: &mut Link, msg: HostMsg| {
                 let msg = msg.encode().unwrap();
-                packet::send_whole(&mut *link.sender, lane::CONTROL, msg, 1200).unwrap();
+                packet::send_whole(&mut *link.sender, lane::CONTROL, Class::Reliable, msg, 1200)
+                    .unwrap();
             };
             say(&mut link, HostMsg::PairMsg { msg: mine });
             let secret = pairing.finish(&theirs).unwrap();
@@ -324,4 +333,328 @@ fn pairing_news_carries_the_forgets_counted_when_the_pairing_began() {
         // The network thread keeps the PC only if nothing was forgotten since.
         assert_eq!(*forgets == shared.forgets(pc), !forget, "forgot: {forget}");
     }
+}
+
+/// The PC shows the code, and the code is typed the moment the menu asks for it (a
+/// script types that fast): the pairing takes it. A code typed before is forgotten
+/// before the menu is asked, never after, or the code typed at once would be lost and
+/// the pairing would wait for one that never comes.
+///
+/// The test holds the typed code (its lock) while the pairing starts, so a forget that
+/// comes after the asking waits behind the code typed meanwhile, as it can in a real
+/// connection.
+#[test]
+fn a_code_typed_as_soon_as_asked_is_the_one_taken() {
+    let Rig {
+        mut conn,
+        mut wire,
+        pc: mut link,
+        shared,
+        events,
+        ..
+    } = Rig::new("typed-at-once");
+    conn.d.pc_shows_code = true;
+    let current = Arc::clone(&conn.current);
+    let own = shared.identity.public;
+    // The PC, as the PC app pairs when it shows the code.
+    let script = std::thread::spawn(move || {
+        let mut packets = ClientMsg::assembler();
+        let mut recv = |link: &mut Link| ClientMsg::recv(&mut *link.receiver, &mut packets);
+        assert!(matches!(
+            recv(&mut link).unwrap(),
+            ClientMsg::PairBegin {
+                headset_shows: false,
+                ..
+            }
+        ));
+        let (pairing, mine) = Pairing::start(CODE);
+        let ClientMsg::PairMsg { msg: theirs } = recv(&mut link).unwrap() else {
+            panic!("no pairing message");
+        };
+        let say = |link: &mut Link, msg: HostMsg| {
+            let msg = msg.encode().unwrap();
+            packet::send_whole(&mut *link.sender, lane::CONTROL, Class::Reliable, msg, 1200)
+                .unwrap();
+        };
+        say(&mut link, HostMsg::PairMsg { msg: mine });
+        let secret = pairing.finish(&theirs).unwrap();
+        assert!(matches!(
+            recv(&mut link).unwrap(),
+            ClientMsg::PairConfirm { .. }
+        ));
+        let headset = PeerInfo {
+            key: own,
+            binding: Vec::new(),
+            via: Via::Network,
+        };
+        let tag = confirmation(&secret, "pc", &headset, &PC_KEY);
+        say(&mut link, HostMsg::PairResult { tag: Some(tag) });
+        link
+    });
+    let mut typed = current.state.lock().unwrap();
+    let (done_tx, done) = mpsc::channel();
+    let _pairing = std::thread::spawn(move || {
+        let paired = pair(&mut conn, &mut wire);
+        let _ = done_tx.send(paired.map_err(|e| e.to_string()));
+    });
+    // Asked while the code is held: typed at once, before the connection goes on.
+    let asked = |e: NetEvent| matches!(e, NetEvent::Pairing { code: None, .. });
+    if events
+        .recv_timeout(Duration::from_millis(200))
+        .is_ok_and(asked)
+    {
+        typed.code = Some(CODE.into());
+        drop(typed);
+    } else {
+        drop(typed);
+        assert!(asked(events.recv_timeout(Duration::from_secs(10)).unwrap()));
+        current.submit(CODE.into());
+    }
+    let paired = done
+        .recv_timeout(Duration::from_secs(5))
+        .expect("the code typed at once was lost: the pairing still waits");
+    assert_eq!(paired, Ok(true));
+    let _link = script.join().unwrap();
+}
+
+/// While the user types the PC's code, only what a PC sends while it pairs is kept
+/// (its SPAKE2 message, a refusal): anything else from a PC not trusted yet ends the
+/// wait at once, so it cannot fill the memory in the minutes the code may take.
+#[test]
+fn waiting_for_the_code_keeps_only_pairing_messages() {
+    let mut rig = Rig::new("wait-code");
+    for seq in 0..50 {
+        rig.pc_says(HostMsg::Ping { seq });
+    }
+    rig.pc.closer.close();
+    assert!(matches!(wait_code(&rig.conn, &mut rig.wire), Typed::Gone));
+    assert!(
+        rig.wire.pending.is_empty(),
+        "{} kept",
+        rig.wire.pending.len()
+    );
+
+    // The PC's message, then its result: kept, and the wait ends at the result.
+    let mut rig = Rig::new("wait-code-pairing");
+    rig.pc_says(HostMsg::PairMsg { msg: [5; 33] });
+    rig.pc_says(HostMsg::PairMsg { msg: [6; 33] });
+    assert!(matches!(wait_code(&rig.conn, &mut rig.wire), Typed::Gone));
+    assert_eq!(rig.wire.pending.len(), 1, "one SPAKE2 message only");
+    let mut rig = Rig::new("wait-code-refused");
+    rig.pc_says(HostMsg::PairMsg { msg: [5; 33] });
+    rig.pc_says(HostMsg::PairResult { tag: None });
+    assert!(matches!(
+        wait_code(&rig.conn, &mut rig.wire),
+        Typed::PcGaveUp
+    ));
+}
+
+/// A refusal to pair is a few texts and its result: a PC that sends more texts before
+/// the result is cut off, so it cannot keep the menu showing them.
+#[test]
+fn a_refusal_takes_a_few_texts_at_most() {
+    for (texts, refused) in [
+        (1, true),
+        (REFUSAL_MESSAGES, true),
+        (REFUSAL_MESSAGES + 2, false),
+    ] {
+        let mut rig = Rig::new(&format!("refusal-{texts}"));
+        for _ in 0..texts {
+            rig.pc_says(HostMsg::Error { text: "No".into() });
+        }
+        rig.pc_says(HostMsg::PairResult { tag: None });
+        let said = pc_refused(&mut rig.conn, &mut rig.wire, true);
+        assert_eq!(said.is_ok(), refused, "{texts} texts: {said:?}");
+    }
+}
+
+/// Frame `seq` of display 1, generation 1, `bytes` long.
+fn frame(seq: u32, keyframe: bool, bytes: usize) -> HostMsg {
+    HostMsg::Frame {
+        id: DisplayId(1),
+        generation: Gen(1),
+        seq,
+        pts_us: 0,
+        keyframe,
+        data: vec![0; bytes],
+    }
+}
+
+fn start(generation: u32) -> HostMsg {
+    HostMsg::StreamStart {
+        id: DisplayId(1),
+        generation: Gen(generation),
+        w: 640,
+        h: 360,
+        codec: prostir_proto::Codec::H264,
+    }
+}
+
+/// The numbers of the frames kept before the snapshot.
+fn kept(early: &Early) -> Vec<u32> {
+    early
+        .msgs
+        .iter()
+        .filter_map(|m| match m {
+            HostMsg::Frame { seq, .. } => Some(*seq),
+            _ => None,
+        })
+        .collect()
+}
+
+/// Before the snapshot, a frame beyond what is kept is lost: the frames after it are
+/// of no use until a keyframe, so they are dropped too, and the stream is marked to
+/// ask for a keyframe; a keyframe is kept again.
+#[test]
+fn frames_after_one_lost_before_the_snapshot_wait_for_a_keyframe() {
+    let now = Instant::now();
+    let mut early = Early::default();
+    early.keep(start(1), now).unwrap();
+    early.keep(frame(0, true, 10), now).unwrap();
+    early.keep(frame(1, false, EARLY_FRAME_BYTES), now).unwrap();
+    early.keep(frame(2, false, 10), now).unwrap();
+    assert_eq!(kept(&early), [0], "nothing after the frame lost");
+    assert_eq!(early.lost, [(DisplayId(1), Gen(1))]);
+    early.keep(frame(3, true, 10), now).unwrap();
+    early.keep(frame(4, false, 10), now).unwrap();
+    assert_eq!(kept(&early), [0, 3, 4], "from the next keyframe on");
+    assert!(early.lost.is_empty());
+}
+
+/// However small the frames, no more are kept than a set number: each costs memory
+/// besides its data.
+#[test]
+fn tiny_frames_before_the_snapshot_are_counted() {
+    let now = Instant::now();
+    let mut early = Early::default();
+    early.keep(start(1), now).unwrap();
+    early.keep(frame(0, true, 1), now).unwrap();
+    for seq in 1..(EARLY_FRAMES as u32 * 4) {
+        early.keep(frame(seq, false, 1), now).unwrap();
+    }
+    assert_eq!(kept(&early).len(), EARLY_FRAMES);
+}
+
+/// Runs the session of `rig` on a thread of its own while `pc` (the PC's side) runs on
+/// this one; the session's outcome.
+fn with_session(rig: &mut Rig, pc: impl FnOnce(&mut Link)) -> io::Result<()> {
+    let Rig {
+        conn,
+        wire,
+        pc: link,
+        ..
+    } = rig;
+    std::thread::scope(|s| {
+        let session = s.spawn(|| session(conn, wire, None));
+        pc(link);
+        session.join().unwrap()
+    })
+}
+
+/// Whether the headset sent the PC a message `want` picks within 5 s (it pings every
+/// second meanwhile).
+fn headset_sent(link: &mut Link, want: impl Fn(&ClientMsg) -> bool) -> bool {
+    let mut packets = ClientMsg::assembler();
+    packets.set_limits(ClientMsg::limits(true));
+    let until = Instant::now() + Duration::from_secs(5);
+    while let Some(left) = until.checked_duration_since(Instant::now()) {
+        link.receiver.set_idle_limit(Some(left));
+        match ClientMsg::recv(&mut *link.receiver, &mut packets) {
+            Ok(msg) if want(&msg) => return true,
+            Ok(_) => {}
+            Err(_) => return false,
+        }
+    }
+    false
+}
+
+/// A frame lost before the snapshot (more than is kept), and one after it: once the
+/// session runs, the stream asks the PC for a keyframe at once, and the frame after
+/// the lost one never reaches the decoder.
+#[test]
+fn a_frame_lost_before_the_snapshot_asks_for_a_keyframe() {
+    let mut rig = Rig::new("early-lost");
+    let say = |link: &mut Link, msg: HostMsg| {
+        let msg = msg.encode().unwrap();
+        packet::send_whole(&mut *link.sender, 2, Class::Reliable, msg, 60_000).unwrap();
+    };
+    let _ = with_session(&mut rig, |link| {
+        say(link, start(1));
+        say(link, frame(0, true, 10));
+        say(link, frame(1, false, EARLY_FRAME_BYTES));
+        say(link, frame(2, false, 10));
+        let state = PcState::default();
+        let snapshot = state.snapshot().unwrap().encode().unwrap();
+        packet::send_whole(&mut *link.sender, 0, Class::Reliable, snapshot, 1200).unwrap();
+        assert!(
+            headset_sent(link, |m| matches!(
+                m,
+                ClientMsg::RequestKeyframe {
+                    id: DisplayId(1),
+                    generation: Gen(1)
+                }
+            )),
+            "no keyframe asked for"
+        );
+        link.sender.finish().unwrap();
+    });
+    let frames = rig
+        .events
+        .try_iter()
+        .find_map(|e| match e {
+            NetEvent::StreamStart { frames, .. } => Some(frames),
+            _ => None,
+        })
+        .expect("the stream started");
+    let mut seqs = Vec::new();
+    while let crate::frames::Taken::Frame(f) = frames.take() {
+        seqs.push(f.seq);
+    }
+    assert_eq!(seqs, [0], "only the keyframe before the loss");
+}
+
+/// The start of an older generation that comes after a newer one (its lane was
+/// slower) is skipped: the newer stream goes on.
+#[test]
+fn a_start_older_than_the_stream_is_skipped() {
+    let mut rig = Rig::new("older-start");
+    rig.pc_sends_snapshot("Desk");
+    rig.pc_says(start(5));
+    rig.pc_says(start(4));
+    rig.pc.sender.finish().unwrap();
+    let _ = session(&mut rig.conn, &mut rig.wire, None);
+    let streams: Vec<String> = rig
+        .events
+        .try_iter()
+        .filter_map(|e| match e {
+            NetEvent::StreamStart { generation, .. } => Some(format!("start {}", generation.0)),
+            NetEvent::StreamEnd { .. } => Some("end".into()),
+            _ => None,
+        })
+        .collect();
+    // The last one is the session's end, which ends every stream.
+    assert_eq!(streams, ["start 5", "end"]);
+}
+
+/// A PC that streams (which it does only after its snapshot) but whose snapshot does
+/// not come is let go once a PC's setup time passed from its first stream message.
+#[test]
+fn a_pc_that_streams_without_a_snapshot_is_let_go() {
+    let mut rig = Rig::new("no-snapshot");
+    rig.conn.d.setup_within = Duration::from_millis(300);
+    rig.pc_says(start(1));
+    let began = Instant::now();
+    let (tx, rx) = mpsc::channel();
+    let Rig { conn, wire, pc, .. } = &mut rig;
+    std::thread::scope(|s| {
+        s.spawn(|| {
+            let _ = tx.send(session(conn, wire, None));
+        });
+        let outcome = rx.recv_timeout(Duration::from_secs(5));
+        // Let a session that still waits end, so the scope can.
+        pc.closer.close();
+        let outcome = outcome.expect("the session still waits for the snapshot");
+        assert_eq!(outcome.unwrap_err().kind(), io::ErrorKind::TimedOut);
+    });
+    assert!(began.elapsed() < Duration::from_secs(2));
 }

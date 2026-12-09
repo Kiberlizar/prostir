@@ -397,13 +397,8 @@ mod tests {
     #[test]
     fn whatever_comes_in_goes_out_within() {
         let b = Bounds::default();
-        let mut seed: u64 = 7;
-        let mut f = || {
-            seed = seed
-                .wrapping_mul(6_364_136_223_846_793_005)
-                .wrapping_add(1_442_695_040_888_963_407);
-            ((seed >> 40) as f32) / (1u64 << 24) as f32
-        };
+        let mut rng = crate::test_rng::Rng(7);
+        let mut f = || rng.unit();
         for _ in 0..2000 {
             let position = Vec3::new(f() * 20.0 - 10.0, f() * 12.0 - 5.0, f() * 20.0 - 10.0);
             let rotation = Quat::from_euler(glam::EulerRot::YXZ, f() * 6.3, f() * 1.0 - 0.5, 0.0);

@@ -210,7 +210,7 @@ fn choose<K: Copy + Ord>(
 /// too wide for the row's circle (not on a wall, where a row has room along it).
 /// `size`: how large new monitors are made, its width next to its neighbour's as
 /// [`Size::beside`] says. `None` without monitors, for a monitor `any` leaves out, or
-/// where the row with it would take more than [`AROUND`].
+/// where the row with it would take more than `AROUND`.
 pub fn into_row<K: Copy + Ord>(
     monitors: &[Monitor<K>],
     frame: &Frame,

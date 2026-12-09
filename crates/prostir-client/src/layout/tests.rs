@@ -105,11 +105,9 @@ fn presets_never_overlap() {
         (3840, 2160),
         (1440, 2560),
     ];
-    let mut seed = 0x1234_u64;
+    let mut rng = Rng(0x1234);
     for case in 0..2000 {
-        seed = seed
-            .wrapping_mul(6364136223846793005)
-            .wrapping_add(1442695040888963407);
+        let seed = rng.step();
         let n = 1 + (seed >> 33) as usize % 10;
         let mons: Vec<(u32, u32, u32)> = (0..n)
             .map(|i| {
@@ -1018,19 +1016,15 @@ fn with_a_full_row_new_monitors_share_one_row_over_it() {
     assert_eq!(row_of(&rows, 104), row_of(&rows, 105), "{rows:?}");
 }
 
-/// A small seeded generator, so a failing case comes back the same.
-struct Rng(u64);
+use crate::test_rng::Rng;
 
-impl Rng {
-    fn next(&mut self) -> u64 {
-        self.0 = self
-            .0
-            .wrapping_mul(6364136223846793005)
-            .wrapping_add(1442695040888963407);
-        self.0 >> 33
-    }
-
+/// What these tests draw.
+trait Float {
     /// `lo..hi`.
+    fn float(&mut self, lo: f32, hi: f32) -> f32;
+}
+
+impl Float for Rng {
     fn float(&mut self, lo: f32, hi: f32) -> f32 {
         lo + (hi - lo) * (self.next() as f32 / (1u64 << 31) as f32)
     }

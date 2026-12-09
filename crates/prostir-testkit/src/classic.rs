@@ -8,7 +8,9 @@ use std::net::{Shutdown, TcpStream};
 use std::sync::{Arc, Mutex};
 use std::time::Duration;
 
-use prostir_proto::link::{Closer, Link, LinkInfo, PeerInfo, RecordReceiver, RecordSender, Via};
+use prostir_proto::link::{
+    Class, Closer, Link, LinkInfo, PeerInfo, RecordReceiver, RecordSender, Via,
+};
 use snow::TransportState;
 
 const NOISE: &str = "Noise_XX_25519_AESGCM_BLAKE2s";
@@ -113,7 +115,7 @@ struct Half {
 }
 
 impl RecordSender for Half {
-    fn send(&mut self, parts: &[&[u8]]) -> io::Result<()> {
+    fn send(&mut self, _lane: u8, _class: Class, parts: &[&[u8]]) -> io::Result<()> {
         let plain = parts.concat();
         let mut sealed = vec![0u8; plain.len() + 16];
         let n = self

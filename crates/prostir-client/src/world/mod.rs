@@ -840,7 +840,10 @@ impl World {
     /// desk arrangement too, which cinema keeps aside; what a hand held of it is let
     /// go. Streams that came before the list said what they are are placed now, and
     /// monitors without a place get one. `head`: where it is and where it looks. The
-    /// displays gone, whose streams the app ends.
+    /// displays gone. Their streams stay until each one's end comes: the list and the
+    /// streams come in lanes of their own, so a list that left a display out may come
+    /// after the display came back and its stream started anew, and only the stream's
+    /// own lane says when it is over.
     pub fn listed(
         &mut self,
         pc: PcId,
@@ -928,7 +931,6 @@ impl World {
         }
         for id in &self.gone {
             self.placements.remove(id);
-            self.streams.remove(id);
             for h in &mut self.held {
                 if *h == Some(Thing::Display(*id)) {
                     *h = None;
@@ -4860,9 +4862,11 @@ impl World {
     }
 
     /// The compositor's filters for monitor `id`'s layer, by the scale it is shown at
-    /// (see `clarity::quality`); both until its place is known.
+    /// (see `clarity::quality`); as for a scale not known until its place is known.
     pub fn layer_quality(&self, id: DisplayKey) -> Quality {
-        self.clear.get(&id).map_or(Quality::BOTH, |c| c.quality)
+        self.clear
+            .get(&id)
+            .map_or_else(|| clarity::quality(None, &self.dev, None), |c| c.quality)
     }
 
     /// How many of the headset's pixels a pixel of monitor `id`'s stream takes at its

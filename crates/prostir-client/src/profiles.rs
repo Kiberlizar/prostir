@@ -1371,15 +1371,11 @@ mod tests {
     /// that is not one), what is saved is read back whole: nothing passed over.
     #[test]
     fn any_profile_saved_reads_back() {
-        struct Rng(u64);
-        impl Rng {
-            fn next(&mut self) -> u64 {
-                self.0 = self
-                    .0
-                    .wrapping_mul(6364136223846793005)
-                    .wrapping_add(1442695040888963407);
-                self.0 >> 33
-            }
+        use crate::test_rng::Rng;
+        trait Float {
+            fn float(&mut self) -> f32;
+        }
+        impl Float for Rng {
             fn float(&mut self) -> f32 {
                 match self.next() % 12 {
                     0 => f32::NAN,

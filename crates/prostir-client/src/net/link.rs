@@ -14,7 +14,8 @@ use std::collections::{HashMap, VecDeque};
 use std::io;
 use std::net::{Ipv4Addr, Shutdown, SocketAddr, TcpStream};
 use std::path::PathBuf;
-use std::sync::Arc;
+use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::{Arc, mpsc};
 use std::time::{Duration, Instant};
 
 use log::{info, warn};
@@ -54,8 +55,28 @@ const PAIR_ATTEMPTS: u32 = 3;
 /// After the PC's words of refusal, how long its answer that ends the attempt is
 /// waited for.
 const REFUSAL_ENDS_WITHIN: Duration = Duration::from_secs(2);
+/// The most texts (and messages of a newer PC) a refusal to pair takes before its
+/// `PairResult`: the PC sends one.
+const REFUSAL_MESSAGES: usize = 4;
+/// The most starts and ends of streams kept from before the PC's snapshot (see
+/// [`Early`]): two for each lane a stream can have.
+const EARLY_STARTS: usize = 64;
+/// The most bytes of frames kept from before the PC's snapshot, each frame counted
+/// with [`EARLY_FRAME_COST`] more; a frame beyond is dropped, and its stream waits for
+/// a keyframe.
+const EARLY_FRAME_BYTES: usize = 16 << 20;
+/// What a frame kept costs besides its data (the message around it), so that many
+/// tiny frames cannot hold more memory than a few large ones.
+const EARLY_FRAME_COST: usize = 256;
+/// The most frames kept from before the PC's snapshot, however small.
+const EARLY_FRAMES: usize = 1024;
 /// The version said of a PC that answered with an older handshake, which says none.
 const OLDER_PC: &str = "0.1.x";
+/// From the connection to the PC's welcome, whatever the PC sends meanwhile (a byte
+/// of the handshake now and then, records with nothing in them): as long as the PC
+/// gives a headset (its `SETUP_TIME`). Each read alone waits at most 10 s, so without
+/// it a PC could hold the dial for ever.
+pub const SETUP_WITHIN: Duration = Duration::from_secs(10);
 
 /// A dial the core asked for, with what the network thread knew then.
 pub(super) struct Dial {
@@ -72,6 +93,9 @@ pub(super) struct Dial {
     /// The addresses of the connections already open: never dialed twice (a second
     /// connection from this headset would replace the first on the PC).
     pub busy: Vec<SocketAddr>,
+    /// From the connection to the PC's welcome (see [`SETUP_WITHIN`]), and from a message
+    /// of its streams that came before its snapshot to the snapshot (see `Early`).
+    pub setup_within: Duration,
     pub shared: Arc<Shared>,
 }
 
@@ -180,6 +204,7 @@ fn connection(d: Dial, stream: TcpStream) {
         }),
         Err(_) => return d.shared.tell(NetEvent::Missed { step: d.step }),
     };
+    let deadline = Deadline::start(closer.clone(), d.setup_within);
     let current = Arc::new(Current::new(closer));
     d.shared.note(Inbox::Opened {
         step: d.step,
@@ -197,7 +222,7 @@ fn connection(d: Dial, stream: TcpStream) {
         claimed: None,
         told: false,
     };
-    match before_trust(&mut conn, stream) {
+    match before_trust(&mut conn, stream, deadline) {
         Ok(Some((wire, language))) => {
             let pc = PcId::of(&wire.peer.key);
             conn.pc = Some(pc);
@@ -209,7 +234,8 @@ fn connection(d: Dial, stream: TcpStream) {
             });
             // The rest in a thread of the PC's own (its name: the first bytes of its
             // number, as long as the system shows).
-            let name = format!("link-{}", &pc.to_string()[..10]);
+            let id = pc.to_string();
+            let name = format!("link-{}", id.get(..10).unwrap_or(&id));
             let started = std::thread::Builder::new().name(name).spawn(move || {
                 let mut wire = wire;
                 let outcome = session(&mut conn, &mut wire, language);
@@ -231,7 +257,80 @@ fn connection(d: Dial, stream: TcpStream) {
 /// The encrypted link and the versions, then pairing if the PC is not trusted and the
 /// user agreed: the link, once the PC is trusted (`None`: it is not, or the versions
 /// differ).
-fn before_trust(conn: &mut Conn, stream: TcpStream) -> io::Result<Option<(Wire, Option<Lang>)>> {
+fn before_trust(
+    conn: &mut Conn,
+    stream: TcpStream,
+    deadline: Deadline,
+) -> io::Result<Option<(Wire, Option<Lang>)>> {
+    let welcomed = until_welcome(conn, stream);
+    match welcomed {
+        // The welcome came: pairing has times of its own.
+        Ok(Some(_)) => drop(deadline),
+        Err(_) if deadline.passed() => {
+            return Err(io::Error::new(
+                io::ErrorKind::TimedOut,
+                format!(
+                    "the PC did not welcome this headset within {} s",
+                    conn.d.setup_within.as_secs()
+                ),
+            ));
+        }
+        _ => {}
+    }
+    let Some((mut wire, language, trusted)) = welcomed? else {
+        return Ok(None);
+    };
+    // A PC we have never paired with: pair only once the user said so in the menu,
+    // and never on our own (a hostile PC on the network could keep guessing codes).
+    if !trusted && !pair_if_approved(conn, &mut wire, OfferWhy::New)? {
+        return Ok(None);
+    }
+    Ok(Some((wire, language)))
+}
+
+/// Closes the connection unless dropped within `within` of its start (see
+/// [`SETUP_WITHIN`]).
+struct Deadline {
+    /// Dropped: the deadline is off.
+    _off: mpsc::Sender<()>,
+    passed: Arc<AtomicBool>,
+}
+
+impl Deadline {
+    fn start(closer: Closer, within: Duration) -> Self {
+        let (off, wait) = mpsc::channel::<()>();
+        let passed = Arc::new(AtomicBool::new(false));
+        let mark = passed.clone();
+        let watch = move || {
+            if wait.recv_timeout(within) == Err(mpsc::RecvTimeoutError::Timeout) {
+                warn!("the PC did not welcome this headset in time: closing the connection");
+                mark.store(true, Ordering::SeqCst);
+                closer.close();
+            }
+        };
+        // Without a thread of its own, each read's timeout is all there is.
+        if let Err(e) = std::thread::Builder::new()
+            .name("net-setup".into())
+            .spawn(watch)
+        {
+            warn!("no deadline for the connection's setup: {e}");
+        }
+        Self { _off: off, passed }
+    }
+
+    /// Whether it passed and closed the connection.
+    fn passed(&self) -> bool {
+        self.passed.load(Ordering::SeqCst)
+    }
+}
+
+/// The encrypted link and the versions: the link, the PC's language and whether the
+/// PC is trusted, once it welcomed this headset (`None`: the versions differ, or it
+/// is not a PC to talk to).
+fn until_welcome(
+    conn: &mut Conn,
+    stream: TcpStream,
+) -> io::Result<Option<(Wire, Option<Lang>, bool)>> {
     stream.set_read_timeout(Some(Duration::from_secs(10)))?;
     let shared = conn.d.shared.clone();
     let Link {
@@ -293,7 +392,7 @@ fn before_trust(conn: &mut Conn, stream: TcpStream) -> io::Result<Option<(Wire, 
         Answer::Incompatible { protocol, app } => {
             shared.tell(NetEvent::Incompatible {
                 pc_newer: prostir_proto::peer_is_newer(protocol, &app),
-                pc_app: app,
+                pc_app: peer_version(&app),
             });
             conn.ended.incompatible = true;
             noise_closer.close();
@@ -302,19 +401,14 @@ fn before_trust(conn: &mut Conn, stream: TcpStream) -> io::Result<Option<(Wire, 
     };
     // From here on, packets.
     let feedback = Feedback::start(sender, noise_closer, &shared)?;
-    let mut wire = Wire {
+    let wire = Wire {
         receiver,
         packets: HostMsg::assembler(),
         pending: VecDeque::new(),
         feedback,
         peer,
     };
-    // A PC we have never paired with: pair only once the user said so in the menu,
-    // and never on our own (a hostile PC on the network could keep guessing codes).
-    if !trusted && !pair_if_approved(conn, &mut wire, OfferWhy::New)? {
-        return Ok(None);
-    }
-    Ok(Some((wire, language)))
+    Ok(Some((wire, language, trusted)))
 }
 
 /// Pairs if the user agreed to (`true` once paired); otherwise asks them (saying
@@ -343,17 +437,37 @@ fn read(wire: &mut Wire) -> io::Result<HostMsg> {
     }
 }
 
-/// Whether the PC is still there, looking at the connection for a moment: what
-/// arrives meanwhile is kept for [`read`].
+/// Whether the PC is still there, looking at the connection for a moment while the
+/// user types its code: what arrives meanwhile is kept for [`read`]. Only what a PC
+/// sends while it pairs is kept: its SPAKE2 message (once), or a refusal (`Error`,
+/// `PairResult`), which ends the wait. Anything else from a PC not trusted yet is the
+/// end of the connection, so it cannot fill the memory in the minutes the code takes.
 fn alive(wire: &mut Wire) -> bool {
     wire.receiver.set_idle_limit(Some(LOOK_EVERY));
     let alive = match wire.receiver.recv() {
         Ok(record) => match wire.packets.push(record).map_err(io::Error::from) {
             Ok(Some(m)) => match HostMsg::from_message(m) {
-                Ok(msg) => {
-                    wire.pending.extend(msg);
-                    true
+                Ok(Some(msg)) => {
+                    let pairs = match &msg {
+                        HostMsg::PairMsg { .. } => !wire
+                            .pending
+                            .iter()
+                            .any(|m| matches!(m, HostMsg::PairMsg { .. })),
+                        HostMsg::PairResult { .. } | HostMsg::Error { .. } => true,
+                        _ => false,
+                    };
+                    if pairs {
+                        wire.pending.push_back(msg);
+                    } else {
+                        warn!(
+                            "the PC sent {} while pairing: the connection ends",
+                            brief(&msg)
+                        );
+                    }
+                    pairs
                 }
+                // A message of a newer PC, skipped.
+                Ok(None) => true,
                 Err(_) => false,
             },
             Ok(None) => true,
@@ -374,9 +488,9 @@ enum Typed {
     Gone,
 }
 
-/// Waits for the code the user types, looking at the connection meanwhile.
+/// Waits for the code the user types, looking at the connection meanwhile. A code
+/// typed before the user was asked is forgotten by then (see `pair`).
 fn wait_code(conn: &Conn, wire: &mut Wire) -> Typed {
-    conn.current.forget_code();
     let deadline = Instant::now() + CODE_WITHIN;
     loop {
         match conn.current.code_within(Duration::from_millis(10)) {
@@ -399,6 +513,28 @@ fn wait_code(conn: &Conn, wire: &mut Wire) -> Typed {
     }
 }
 
+/// The app version a PC that is not trusted yet says it has, as the menu shows it:
+/// version-like characters only, and short (as the PC keeps a headset's).
+fn peer_version(app: &str) -> String {
+    app.chars()
+        .filter(|c| c.is_ascii_alphanumeric() || ".+-".contains(*c))
+        .take(24)
+        .collect()
+}
+
+/// A pairing code as it is shown: its first three digits apart (`123 456`).
+fn spaced(code: &str) -> String {
+    match code.split_at_checked(3) {
+        Some((a, b)) if !b.is_empty() => format!("{a} {b}"),
+        _ => code.to_owned(),
+    }
+}
+
+/// A message from a PC not trusted yet, short, for the log.
+fn brief(msg: &HostMsg) -> String {
+    format!("{msg:?}").chars().take(80).collect()
+}
+
 /// A line of the PC's before trust, as the menu shows it: short plain text.
 fn short_text(text: &str) -> String {
     text.chars().filter(|c| !c.is_control()).take(160).collect()
@@ -409,17 +545,44 @@ fn short_text(text: &str) -> String {
 /// refusal, and the user is asked again (not a wrong code, and no new request on
 /// its own, which the PC would only refuse again).
 fn pc_refused(conn: &mut Conn, wire: &mut Wire, pc_shows: bool) -> io::Result<bool> {
-    // What it said, up to its answer (a moment for it: the PC sends both together).
+    // What it said, up to its answer (a moment for it: the PC sends both together):
+    // a few texts at most, and messages of a newer PC among them, then the
+    // connection ends, so a PC cannot keep the menu showing its texts.
     wire.receiver.set_idle_limit(Some(REFUSAL_ENDS_WITHIN));
+    let mut skipped = 0;
     loop {
-        match read(wire) {
-            Ok(HostMsg::PairResult { .. }) => break,
-            Ok(HostMsg::Error { text }) => {
-                conn.d.shared.tell(NetEvent::HostError(short_text(&text)));
+        let msg = match wire.pending.pop_front() {
+            Some(msg) => Some(Some(msg)),
+            None => match wire.receiver.recv() {
+                Ok(record) => match wire.packets.push(record).map_err(io::Error::from)? {
+                    Some(m) => Some(HostMsg::from_message(m)?),
+                    // A packet of a message still coming.
+                    None => None,
+                },
+                Err(e) if e.kind() == io::ErrorKind::TimedOut => break,
+                Err(e) => return Err(e),
+            },
+        };
+        match msg {
+            None => {}
+            Some(Some(HostMsg::PairResult { .. })) => break,
+            Some(msg @ (Some(HostMsg::Error { .. }) | None)) => {
+                skipped += 1;
+                if skipped > REFUSAL_MESSAGES {
+                    return Err(io::Error::new(
+                        io::ErrorKind::InvalidData,
+                        format!(
+                            "more than {REFUSAL_MESSAGES} messages from the PC before its answer"
+                        ),
+                    ));
+                }
+                if let Some(HostMsg::Error { text }) = msg {
+                    conn.d.shared.tell(NetEvent::HostError(short_text(&text)));
+                }
             }
-            Ok(other) => return Err(io::Error::other(format!("unexpected {other:?}"))),
-            Err(e) if e.kind() == io::ErrorKind::TimedOut => break,
-            Err(e) => return Err(e),
+            Some(Some(other)) => {
+                return Err(io::Error::other(format!("unexpected {}", brief(&other))));
+            }
         }
     }
     info!("pairing with {}: the PC did not take part", conn.addr);
@@ -455,6 +618,10 @@ fn pair(conn: &mut Conn, wire: &mut Wire) -> io::Result<bool> {
             name: shared.name.clone(),
         })?;
         let code = if pc_shows {
+            // A code typed for an earlier attempt goes before the user is asked, not
+            // after: a code typed the moment the menu asks would be lost, and the
+            // pairing would wait for one that never comes.
+            conn.current.forget_code();
             shared.tell(NetEvent::Pairing {
                 step,
                 key,
@@ -472,7 +639,7 @@ fn pair(conn: &mut Conn, wire: &mut Wire) -> io::Result<bool> {
                 step,
                 key,
                 addr,
-                code: Some(format!("{} {}", &code[..3], &code[3..])),
+                code: Some(spaced(&code)),
             });
             code
         };
@@ -575,6 +742,103 @@ fn ask_held(streams: &mut Streams<'_>, feedback: &Feedback, now: Instant) -> io:
     Ok(())
 }
 
+/// What the PC sent in the lanes of its streams and sound before its snapshot. It
+/// sends them after the snapshot, but the lanes are not ordered with each other, so
+/// they may come first: the starts, ends and frames of streams are kept and taken
+/// once the snapshot is, sound is dropped (none plays before the session).
+#[derive(Default)]
+struct Early {
+    msgs: VecDeque<HostMsg>,
+    starts: usize,
+    frames: usize,
+    /// The frames' bytes, each with [`EARLY_FRAME_COST`] more.
+    frame_bytes: usize,
+    /// Streams that lost a frame here: their frames after it are of no use until a
+    /// keyframe, and they ask for one once the session runs.
+    lost: Vec<(DisplayId, Gen)>,
+    /// When the first of these came: the snapshot, sent before it, is due soon after.
+    since: Option<Instant>,
+}
+
+impl Early {
+    /// Keeps `msg`, if it is one to keep; an error for more starts and ends of streams
+    /// than a PC sends.
+    fn keep(&mut self, msg: HostMsg, now: Instant) -> io::Result<()> {
+        self.since.get_or_insert(now);
+        match &msg {
+            HostMsg::StreamStart { .. } | HostMsg::StreamEnd { .. } => {
+                if self.starts >= EARLY_STARTS {
+                    return Err(io::Error::new(
+                        io::ErrorKind::InvalidData,
+                        "too many streams started before the snapshot",
+                    ));
+                }
+                self.starts += 1;
+            }
+            HostMsg::Frame {
+                id,
+                generation,
+                keyframe,
+                data,
+                ..
+            } => {
+                let stream = (*id, *generation);
+                let broken = self.lost.contains(&stream);
+                // After a frame lost, only a keyframe is of use.
+                if broken && !keyframe {
+                    return Ok(());
+                }
+                let bytes = self
+                    .frame_bytes
+                    .saturating_add(data.len())
+                    .saturating_add(EARLY_FRAME_COST);
+                if bytes > EARLY_FRAME_BYTES || self.frames >= EARLY_FRAMES {
+                    if !broken {
+                        self.lost.push(stream);
+                    }
+                    return Ok(());
+                }
+                if broken {
+                    self.lost.retain(|s| *s != stream);
+                }
+                self.frame_bytes = bytes;
+                self.frames += 1;
+            }
+            _ => return Ok(()),
+        }
+        self.msgs.push_back(msg);
+        Ok(())
+    }
+
+    /// How much longer the snapshot is waited for, once a message of the streams came
+    /// before it: `within` from that one (`None`: none came).
+    fn left(&self, now: Instant, within: Duration) -> Option<Duration> {
+        self.since
+            .map(|since| within.saturating_sub(now.saturating_duration_since(since)))
+    }
+}
+
+/// The streams that lost a frame before the snapshot ask for a keyframe now, once
+/// their starts were taken: their frames up to one are dropped.
+fn ask_lost(
+    lost: &mut Vec<(DisplayId, Gen)>,
+    streams: &mut Streams<'_>,
+    feedback: &Feedback,
+    now: Instant,
+) -> io::Result<()> {
+    for (id, generation) in lost.drain(..) {
+        if let Some(slot) = streams
+            .slots
+            .get_mut(&id)
+            .filter(|s| s.generation == generation)
+            && slot.keyframe.lost(now)
+        {
+            feedback.send(ClientMsg::RequestKeyframe { id, generation })?;
+        }
+    }
+    Ok(())
+}
+
 /// A trusted PC's session: `Open`, its snapshot, then everything it sends until the
 /// connection ends.
 fn session(conn: &mut Conn, wire: &mut Wire, language: Option<Lang>) -> io::Result<()> {
@@ -588,9 +852,26 @@ fn session(conn: &mut Conn, wire: &mut Wire, language: Option<Lang>) -> io::Resu
     wire.feedback.send(open.clone())?;
     // The PC is trusted from here: its snapshot may be as big as it needs.
     wire.packets.set_limits(HostMsg::limits(true));
+    let mut early = Early::default();
     let snapshot = loop {
+        // A PC that streams sent its snapshot already: it is not waited for longer
+        // than it takes a PC to set up a headset.
+        if let Some(left) = early.left(Instant::now(), conn.d.setup_within) {
+            if left.is_zero() {
+                return Err(io::Error::new(
+                    io::ErrorKind::TimedOut,
+                    "the PC streamed but sent no snapshot",
+                ));
+            }
+            wire.receiver.set_idle_limit(Some(left));
+        }
         match read(wire)? {
             HostMsg::Snapshot { parts } => break parts,
+            // Sent after the snapshot, in other lanes (see `Early`).
+            msg @ (HostMsg::StreamStart { .. }
+            | HostMsg::StreamEnd { .. }
+            | HostMsg::Frame { .. }
+            | HostMsg::Audio { .. }) => early.keep(msg, Instant::now())?,
             // A PC this headset trusts no longer knows it: one of its own that forgot
             // it, not a new one.
             HostMsg::PairingRequired => {
@@ -653,6 +934,8 @@ fn session(conn: &mut Conn, wire: &mut Wire, language: Option<Lang>) -> io::Resu
     for part in state.parts() {
         shared.tell(NetEvent::Part(pc, part));
     }
+    // The newest generation of each display's stream that started in this session.
+    let mut newest: HashMap<DisplayId, Gen> = HashMap::new();
     let mut streams = Streams {
         pc,
         shared: &shared,
@@ -693,7 +976,16 @@ fn session(conn: &mut Conn, wire: &mut Wire, language: Option<Lang>) -> io::Resu
             idle = wanted;
             wire.receiver.set_idle_limit(Some(idle));
         }
-        let msg = match HostMsg::recv(&mut *wire.receiver, &mut wire.packets) {
+        let received = match early.msgs.pop_front() {
+            Some(msg) => Ok(msg),
+            None => {
+                if let Err(e) = ask_lost(&mut early.lost, &mut streams, &feedback, Instant::now()) {
+                    break Err(e);
+                }
+                HostMsg::recv(&mut *wire.receiver, &mut wire.packets)
+            }
+        };
+        let msg = match received {
             Ok(m) => m,
             // Cut short for an ask held back, not silence yet.
             Err(e) if e.kind() == io::ErrorKind::TimedOut && heard.elapsed() < SILENCE => {
@@ -777,6 +1069,16 @@ fn session(conn: &mut Conn, wire: &mut Wire, language: Option<Lang>) -> io::Resu
                 h,
                 codec,
             } => {
+                // A start of an older generation that came after a newer one (its
+                // lane, which the newer one no longer uses, was slower) is over.
+                if newest.get(&id).is_some_and(|g| generation < *g) {
+                    info!(
+                        "stream {} {generation:?}: older than the one started, skipped",
+                        id.0
+                    );
+                    continue;
+                }
+                newest.insert(id, generation);
                 info!("stream {} {generation:?}: {w}x{h} {codec:?}", id.0);
                 if streams.slots.remove(&id).is_some() {
                     shared.tell(NetEvent::StreamEnd { pc, id });

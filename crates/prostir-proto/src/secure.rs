@@ -171,7 +171,7 @@ pub fn from_hex<const N: usize>(s: &str) -> Option<[u8; N]> {
 
 /// Short human-readable form of a key, for logs and lists.
 pub fn fingerprint(key: &[u8; 32]) -> String {
-    to_hex(&key[..6])
+    to_hex(key.get(..6).unwrap_or(key))
 }
 
 /// A short number for the device whose key is `key`: the first 8 bytes of the key's
@@ -181,7 +181,9 @@ pub fn key_id(key: &[u8; 32]) -> [u8; 8] {
     use sha2::Digest as _;
     let digest = Sha256::digest(key);
     let mut out = [0; 8];
-    out.copy_from_slice(&digest[..8]);
+    for (o, d) in out.iter_mut().zip(digest) {
+        *o = d;
+    }
     out
 }
 
@@ -313,11 +315,7 @@ pub struct Pairing(Spake2<Ed25519Group>);
 impl Pairing {
     /// Starts pairing with `code`; send the returned message to the other side.
     pub fn start(code: &str) -> (Self, [u8; PAIR_MSG_LEN]) {
-        let digits: String = code.chars().filter(char::is_ascii_digit).collect();
-        let (state, msg) = Spake2::<Ed25519Group>::start_symmetric(
-            &Password::new(digits.as_bytes()),
-            &SpakeId::new(b"prostir pairing v1"),
-        );
+        let (state, msg) = begin(code, Spake2::<Ed25519Group>::start_symmetric);
         let msg = msg
             .try_into()
             .expect("an Ed25519 SPAKE2 message is 33 bytes");
@@ -331,6 +329,21 @@ impl Pairing {
             .finish(peer_msg)
             .map_err(|_| err("bad pairing message"))
     }
+}
+
+/// The SPAKE2 exchange keyed by `code`, the way the protocol runs it (its ASCII digits
+/// as the password, the symmetric mode, the identity string), with the random scalar
+/// drawn by `start`: from the system's randomness, or from a fixed seed in the test
+/// that pins the bytes of a pairing.
+fn begin(
+    code: &str,
+    start: impl FnOnce(&Password, &SpakeId) -> (Spake2<Ed25519Group>, Vec<u8>),
+) -> (Spake2<Ed25519Group>, Vec<u8>) {
+    let digits: String = code.chars().filter(char::is_ascii_digit).collect();
+    start(
+        &Password::new(digits.as_bytes()),
+        &SpakeId::new(b"prostir pairing v1"),
+    )
 }
 
 /// Tag proving knowledge of the pairing key, bound to this connection and to `role`.
@@ -636,6 +649,99 @@ mod tests {
             "d693b35a1f421e0c1843dc615b8c6be03bbbf7260a6c3b6f3cc072f1de238c2e"
         );
         assert_eq!(tag, confirmation(b"shared key", "headset", &low, &[2; 32]));
+    }
+
+    /// Randomness that hands out the bytes of a seed in order and has no more: a
+    /// pairing started with it comes out the same every time, and a library that drew
+    /// more than its seed (or drew in another way) would fail the test that uses it.
+    struct Seeded<'a>(&'a [u8]);
+
+    impl rand_core::RngCore for Seeded<'_> {
+        fn next_u32(&mut self) -> u32 {
+            rand_core::impls::next_u32_via_fill(self)
+        }
+
+        fn next_u64(&mut self) -> u64 {
+            rand_core::impls::next_u64_via_fill(self)
+        }
+
+        fn fill_bytes(&mut self, dest: &mut [u8]) {
+            let (now, rest) = self.0.split_at(dest.len());
+            dest.copy_from_slice(now);
+            self.0 = rest;
+        }
+
+        fn try_fill_bytes(&mut self, dest: &mut [u8]) -> Result<(), rand_core::Error> {
+            self.fill_bytes(dest);
+            Ok(())
+        }
+    }
+
+    impl rand_core::CryptoRng for Seeded<'_> {}
+
+    /// One side of a pairing whose random scalar comes from `seed` (the library takes
+    /// 64 bytes and reduces them modulo the group's order), and its message.
+    fn seeded(code: &str, seed: &[u8; 64]) -> (Pairing, Vec<u8>) {
+        let (state, msg) = begin(code, |password, id| {
+            Spake2::<Ed25519Group>::start_symmetric_with_rng(password, id, Seeded(seed))
+        });
+        (Pairing(state), msg)
+    }
+
+    /// The bytes of a pairing are part of the protocol: a PC and a headset of different
+    /// builds, and of different versions of the `spake2` crate, have to make the same
+    /// messages and derive the same key and tags from them. Each side's random scalar
+    /// comes from a fixed seed, and each side finishes with the other's message as the
+    /// vectors have it, not as this build made it: a PC of this build pairs with a
+    /// headset of the build that wrote the vectors, and the other way round. PROTOCOL.md
+    /// has the same values. None of them may change without a new protocol revision.
+    #[test]
+    fn a_pairing_is_the_same_in_every_build() {
+        const PC_MSG: &str = "53af2dac35655f40f511bc2ac6b4261f8dc9e60ddd4cf3d8aa5e4d4c259b1d0ace";
+        const HEADSET_MSG: &str =
+            "531e2cd860ff8408050b8a35dceb14ac1abd0b94f0fe1392126ea4f827f2b473b5";
+        const KEY: &str = "5e5facc988da3b07f4c0a982babde224cdbef25f5a1f6051d87f5ec1c30e7592";
+        const HEADSET_TAG: &str =
+            "5cad7c5cc68bb70c78155b70512a8caf7a7213c701d72a1da48fe718393cafd5";
+        const PC_TAG: &str = "f0ecbfec058ffa304fb7c76c7b36e2b3b08dcae836e47b6d8a0c25204be3bc55";
+        let pc_seed: [u8; 64] = std::array::from_fn(|i| i as u8);
+        let headset_seed: [u8; 64] = std::array::from_fn(|i| 0x40 + i as u8);
+        // The code as the PC reads it from a dialog, and as the headset shows it.
+        let (pc, pc_msg) = seeded("123456", &pc_seed);
+        let (headset, headset_msg) = seeded("123 456", &headset_seed);
+        assert_eq!(to_hex(&pc_msg), PC_MSG);
+        assert_eq!(to_hex(&headset_msg), HEADSET_MSG);
+
+        let pc_key = pc
+            .finish(&from_hex::<PAIR_MSG_LEN>(HEADSET_MSG).unwrap())
+            .unwrap();
+        let headset_key = headset
+            .finish(&from_hex::<PAIR_MSG_LEN>(PC_MSG).unwrap())
+            .unwrap();
+        assert_eq!(to_hex(&pc_key), KEY);
+        assert_eq!(to_hex(&headset_key), KEY);
+
+        // The connection: both long-term keys and the handshake hash.
+        let (pc_static, headset_static) = ([1; 32], [2; 32]);
+        let peer = |key| PeerInfo {
+            key,
+            binding: vec![4; 32],
+            via: Via::Network,
+        };
+        let (of_pc, of_headset) = (peer(pc_static), peer(headset_static));
+        let headset_tag = confirmation(&headset_key, "headset", &of_pc, &headset_static);
+        let pc_tag = confirmation(&pc_key, "pc", &of_headset, &pc_static);
+        assert_eq!(to_hex(&headset_tag), HEADSET_TAG);
+        assert_eq!(to_hex(&pc_tag), PC_TAG);
+        // What each side checks the other's tag against.
+        assert_eq!(
+            headset_tag,
+            confirmation(&pc_key, "headset", &of_headset, &pc_static)
+        );
+        assert_eq!(
+            pc_tag,
+            confirmation(&headset_key, "pc", &of_pc, &headset_static)
+        );
     }
 
     /// A key's fingerprint is the hex of its first six bytes: what the lists show and

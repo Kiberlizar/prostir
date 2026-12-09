@@ -1,10 +1,16 @@
-//! The transport: a reliable, ordered pipe of **records** (pieces of bytes up to
-//! [`MAX_RECORD`]) to one peer, already encrypted and authenticated. It knows nothing
-//! of messages, packets or priorities.
+//! The transport: carries **records** (pieces of bytes up to [`MAX_RECORD`]) to one
+//! peer, already encrypted and authenticated. It knows nothing of messages or
+//! priorities. The sender names each record's lane and [`Class`]; what a transport
+//! must keep is the order of the records of one lane. Records of different lanes may
+//! overtake each other, so nothing above it relies on an order between lanes (see
+//! `PROTOCOL.md`, "Layers").
 //!
 //! * [`tcp::NoiseTcp`]: one TCP connection (Wi-Fi, or USB through `adb reverse`) with a
-//!   Noise `XX` handshake and ML-KEM-768 ([`kem`]) together.
+//!   Noise `XX` handshake and ML-KEM-768 ([`kem`]) together. One stream: every record
+//!   in the order sent, lane and class ignored.
 //! * [`memory`]: a pair of linked ends in one process, for tests.
+//! * `shuffle` (feature `test-support`): for tests, records of different lanes in an
+//!   order of their own, as a transport with a stream per lane may deliver them.
 //!
 //! Everything blocks (no async runtime): each half lives on a thread of its own.
 //! Accepting connections stays outside: a transport is built from a connection that
@@ -12,6 +18,8 @@
 
 pub mod kem;
 pub mod memory;
+#[cfg(any(test, feature = "test-support"))]
+pub mod shuffle;
 pub mod tcp;
 
 use std::io::{self, Read, Write};
@@ -21,12 +29,43 @@ use std::time::{Duration, Instant};
 /// Most bytes in one record: a Noise message (65535 bytes) less its 16-byte tag.
 pub const MAX_RECORD: usize = 65535 - 16;
 
+/// The lane of the records before packets: the version handshake, in order (see
+/// [`crate::handshake`]). The packets' control lane is the same.
+pub const HANDSHAKE_LANE: u8 = 0;
+
+/// What a record's message may go through on the way, as its sender says. TCP takes
+/// every record the same way and ignores it; a transport with streams or datagrams
+/// (QUIC, say) picks by it how a record travels. No byte on the wire says it.
+///
+/// A class never loosens the order of a lane: whatever of a lane arrives, arrives in
+/// the order sent, so a message that may be missing still never comes before one sent
+/// ahead of it in its lane, nor after one sent behind it. Only whether it arrives
+/// depends on the class. The messages of a lane that may be missing are cut into
+/// packets of their own like any other; a transport that drops one drops all of its
+/// packets.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Class {
+    /// Must arrive: control messages, requests and replies, the start and end of a
+    /// stream.
+    Reliable,
+    /// Only the newest of its kind counts: the messages of one lane with the same key
+    /// are of one kind (where the mouse pointer is: one key; which frame of a display
+    /// was shown: the display's number as the key). One may be missing only if a newer
+    /// one of its kind arrives after it, and the newest one sent arrives.
+    Latest(u32),
+    /// May be lost: the receiver sees the gap and goes on (a slice of sound, a video
+    /// frame, after which it waits for a keyframe).
+    Droppable,
+}
+
 /// The sending half of a link.
 pub trait RecordSender: Send {
-    /// Sends one record made of `parts`, joined (at most [`MAX_RECORD`] bytes in all).
-    /// Waits until the network takes it; an error (a write blocked for 5 s, say)
-    /// means the connection is over.
-    fn send(&mut self, parts: &[&[u8]]) -> io::Result<()>;
+    /// Sends one record made of `parts`, joined (at most [`MAX_RECORD`] bytes in all),
+    /// in `lane`: records of one lane arrive in the order sent, records of different
+    /// lanes in any order (one TCP connection keeps them all in order). `class` says
+    /// what its message may go through (see [`Class`]). Waits until the network takes
+    /// it; an error (a write blocked for 5 s, say) means the connection is over.
+    fn send(&mut self, lane: u8, class: Class, parts: &[&[u8]]) -> io::Result<()>;
 
     /// Sends no more: the peer reads the end of the connection after the last record,
     /// while this side still receives (so it can read what the peer sends until it
@@ -165,8 +204,8 @@ pub struct StreamWriter<'a>(pub &'a mut dyn RecordSender);
 
 impl Write for StreamWriter<'_> {
     fn write(&mut self, data: &[u8]) -> io::Result<usize> {
-        let chunk = &data[..data.len().min(MAX_RECORD)];
-        self.0.send(&[chunk])?;
+        let chunk = data.get(..MAX_RECORD).unwrap_or(data);
+        self.0.send(HANDSHAKE_LANE, Class::Reliable, &[chunk])?;
         Ok(chunk.len())
     }
 
@@ -189,8 +228,8 @@ impl Read for StreamReader<'_> {
                 Err(e) => return Err(e),
             }
         }
-        let n = out.len().min(self.record.len() - self.pos);
-        out[..n].copy_from_slice(&self.record[self.pos..self.pos + n]);
+        let mut rest = self.record.get(self.pos..).unwrap_or_default();
+        let n = rest.read(out)?;
         self.pos += n;
         Ok(n)
     }
@@ -204,9 +243,10 @@ mod tests {
     #[test]
     fn a_stream_runs_across_records() {
         let (mut a, mut b) = memory::pair(8);
-        a.sender.send(&[b"hel", b"lo"]).unwrap();
-        a.sender.send(&[]).unwrap();
-        a.sender.send(&[b" world"]).unwrap();
+        let mut send = |parts: &[&[u8]]| a.sender.send(0, Class::Reliable, parts).unwrap();
+        send(&[b"hel", b"lo"]);
+        send(&[]);
+        send(&[b" world"]);
         a.closer.close();
         let mut stream = StreamReader::new(&mut *b.receiver);
         let mut hello = [0u8; 5];

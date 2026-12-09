@@ -114,6 +114,29 @@ pub(super) struct Shared {
     pub mic: Arc<crate::displays::MicTap>,
 }
 
+/// Tells the control loop that the session's connection ended once the reader thread
+/// stops, however it stops: also when it panics, or the session would stay in the
+/// control loop's list. The panic itself is in the log already (the panic hook).
+struct ReportEnd {
+    id: SessionId,
+    events: EventSink,
+    /// Why reading stopped; nothing when the thread unwinds (or the control loop is
+    /// gone).
+    why: Option<std::io::Error>,
+}
+
+impl Drop for ReportEnd {
+    fn drop(&mut self) {
+        let why = self
+            .why
+            .take()
+            .unwrap_or_else(|| std::io::Error::other("the session's reader stopped abnormally"));
+        // Once the control loop is gone (the reader's own way out when a send fails),
+        // this goes nowhere.
+        self.events.send(Event::SessionEnded(self.id, why));
+    }
+}
+
 /// The reader thread: what is instant is answered here, not in the control loop
 /// (which may wait on a desktop tool for a while), so the round trip is the
 /// network's, and the microphone goes to the PC as it comes; the rest goes to the
@@ -135,13 +158,18 @@ pub(super) fn spawn_reader(
     std::thread::Builder::new()
         .name("net-reader".into())
         .spawn(move || {
+            let mut end = ReportEnd {
+                id,
+                events,
+                why: None,
+            };
             // A stereo microphone's piece in mono, kept between pieces.
             let mut mono = Vec::new();
             loop {
                 let msg = match ClientMsg::recv(&mut *receiver, &mut packets) {
                     Ok(msg) => msg,
                     Err(e) => {
-                        events.send(Event::SessionEnded(id, e));
+                        end.why = Some(e);
                         return;
                     }
                 };
@@ -185,7 +213,7 @@ pub(super) fn spawn_reader(
                             ClientMsg::UpEnd { up } => ups.end(*up),
                             _ => {}
                         }
-                        if !events.send(Event::Headset(id, Instant::now(), msg)) {
+                        if !end.events.send(Event::Headset(id, Instant::now(), msg)) {
                             return;
                         }
                     }
@@ -193,4 +221,72 @@ pub(super) fn spawn_reader(
             }
         })?;
     Ok(())
+}
+
+#[cfg(test)]
+mod tests {
+    use std::io;
+    use std::sync::mpsc::RecvTimeoutError;
+
+    use prostir_proto::link::RecordReceiver;
+
+    use super::*;
+
+    /// A connection whose reading has a bug.
+    struct Panics;
+
+    impl RecordReceiver for Panics {
+        fn recv(&mut self) -> io::Result<&[u8]> {
+            panic!("a bug while reading");
+        }
+
+        fn set_idle_limit(&mut self, _: Option<Duration>) {}
+    }
+
+    /// A connection the headset closed.
+    struct Closed;
+
+    impl RecordReceiver for Closed {
+        fn recv(&mut self) -> io::Result<&[u8]> {
+            Err(io::ErrorKind::UnexpectedEof.into())
+        }
+
+        fn set_idle_limit(&mut self, _: Option<Duration>) {}
+    }
+
+    fn read(receiver: Box<dyn RecordReceiver>) -> std::sync::mpsc::Receiver<Event> {
+        let (events, rx) = crate::events::channel();
+        let shared = Shared {
+            outbox: Arc::new(outbox::Outbox::default()),
+            router: Arc::new(Router::new()),
+            ups: Arc::new(ups::Ups::new(false, false)),
+            mic: Arc::new(crate::displays::MicTap::default()),
+        };
+        spawn_reader(7, receiver, ClientMsg::assembler(), shared, events).unwrap();
+        rx
+    }
+
+    #[test]
+    fn a_reader_that_panics_still_ends_its_session() {
+        let rx = read(Box::new(Panics));
+        match rx.recv_timeout(Duration::from_secs(10)) {
+            // The reason says the reader ended abnormally, not that the connection did.
+            Ok(Event::SessionEnded(7, e)) => assert_eq!(e.kind(), io::ErrorKind::Other),
+            _ => panic!("the control loop was not told the session ended"),
+        }
+    }
+
+    #[test]
+    fn a_reader_that_ends_says_so_once() {
+        let rx = read(Box::new(Closed));
+        match rx.recv_timeout(Duration::from_secs(10)) {
+            Ok(Event::SessionEnded(7, e)) => assert_eq!(e.kind(), io::ErrorKind::UnexpectedEof),
+            _ => panic!("no SessionEnded for the closed connection"),
+        }
+        // The reader is gone with its sink: nothing more can come.
+        assert!(matches!(
+            rx.recv_timeout(Duration::from_secs(10)),
+            Err(RecvTimeoutError::Disconnected)
+        ));
+    }
 }

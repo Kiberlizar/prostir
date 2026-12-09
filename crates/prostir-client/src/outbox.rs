@@ -21,10 +21,10 @@
 
 use std::collections::VecDeque;
 use std::io;
-use std::sync::{Condvar, Mutex};
+use std::sync::{Condvar, Mutex, MutexGuard, PoisonError};
 use std::time::{Duration, Instant};
 
-use prostir_proto::link::RecordSender;
+use prostir_proto::link::{Class, RecordSender};
 use prostir_proto::packet::{Encoded, FRAGMENT, Outgoing, lane};
 use prostir_proto::stats::{Histogram, Pings};
 use prostir_proto::{ClientMsg, HeadsetGoodbye};
@@ -58,16 +58,25 @@ fn is_input(msg: &ClientMsg) -> bool {
     )
 }
 
-/// Messages it costs little to lose when the network is stuck.
-fn lossy(msg: &ClientMsg) -> bool {
-    matches!(msg, ClientMsg::Up { .. } | ClientMsg::FrameShown { .. })
+/// What a message may go through on the way (see [`Class`]): the microphone's sound
+/// may be lost, only the newest acknowledgement counts, the rest must arrive. Those
+/// that are not [`Class::Reliable`] cost little to lose when the network is stuck.
+fn class(msg: &ClientMsg) -> Class {
+    match msg {
+        ClientMsg::Up { .. } => Class::Droppable,
+        // One kind for each display: a newer acknowledgement of another display does
+        // not make this one useless.
+        ClientMsg::FrameShown { id, .. } => Class::Latest(id.0),
+        _ => Class::Reliable,
+    }
 }
 
 #[derive(Default)]
 struct State {
     control: VecDeque<Encoded>,
-    /// The sound lane's messages, each with whether it may be dropped.
-    lossy: VecDeque<(Encoded, bool)>,
+    /// The sound lane's messages, each with its class: all but the reliable ones may
+    /// be dropped.
+    lossy: VecDeque<(Encoded, Class)>,
     pings: Pings,
     /// When the next ping is due; `None` until the session is open.
     next_ping: Option<Instant>,
@@ -133,27 +142,28 @@ impl Outbox {
     /// stream stay): what goes out after a stall is the newest sound. An error means
     /// the session is over, or the message cannot be sent at all.
     pub fn push(&self, msg: ClientMsg) -> io::Result<()> {
-        let (sound, is_lossy) = (in_sound_lane(&msg), lossy(&msg));
+        let (sound, class) = (in_sound_lane(&msg), class(&msg));
+        let is_lossy = class != Class::Reliable;
         let body = if is_input(&msg) {
-            self.state.lock().unwrap().spare_input.pop()
+            lock(&self.state).spare_input.pop()
         } else {
             None
         };
         let msg = msg.encode_into(body.unwrap_or_default())?;
-        let mut s = self.state.lock().unwrap();
+        let mut s = lock(&self.state);
         if s.closed || s.leaving {
             return Err(io::ErrorKind::BrokenPipe.into());
         }
         if sound {
             if is_lossy && s.lossy.len() >= MAX_LOSSY {
-                match s.lossy.iter().position(|(_, lossy)| *lossy) {
+                match s.lossy.iter().position(|(_, c)| *c != Class::Reliable) {
                     Some(oldest) => {
                         s.lossy.remove(oldest);
                     }
                     None => return Ok(()),
                 }
             }
-            s.lossy.push_back((msg, is_lossy));
+            s.lossy.push_back((msg, class));
             s.lossy_max = s.lossy_max.max(s.lossy.len());
         } else {
             s.control.push_back(msg);
@@ -165,7 +175,7 @@ impl Outbox {
     /// An empty buffer for a slice of the microphone of `bytes`: one of the slices sent
     /// before when there is one, so recording needs no new memory for each.
     pub fn up_buffer(&self, bytes: usize) -> Vec<u8> {
-        let spare = self.state.lock().unwrap().spare.pop();
+        let spare = lock(&self.state).spare.pop();
         match spare {
             Some(mut b) => {
                 b.clear();
@@ -181,12 +191,12 @@ impl Outbox {
     pub fn sent(&self, msg: Encoded) {
         let tag = msg.tag();
         if tag == ClientMsg::UP_TAG {
-            let mut s = self.state.lock().unwrap();
+            let mut s = lock(&self.state);
             if s.spare.len() < SPARE_UP {
                 s.spare.push(msg.into_body());
             }
         } else if ClientMsg::INPUT_TAGS.contains(&tag) {
-            let mut s = self.state.lock().unwrap();
+            let mut s = lock(&self.state);
             if s.spare_input.len() < SPARE_INPUT {
                 s.spare_input.push(msg.into_body());
             }
@@ -195,14 +205,14 @@ impl Outbox {
 
     /// The session is open: pings start.
     pub fn start_pings(&self) {
-        let mut s = self.state.lock().unwrap();
+        let mut s = lock(&self.state);
         s.next_ping = Some(Instant::now());
         self.ready.notify_one();
     }
 
     /// The PC answered ping `seq`.
     pub fn pong(&self, seq: u32) {
-        let mut s = self.state.lock().unwrap();
+        let mut s = lock(&self.state);
         if let Some(rtt) = s.pings.pong(seq, Instant::now()) {
             s.round_trip.add(rtt);
         }
@@ -210,19 +220,19 @@ impl Outbox {
 
     /// The round trips since the last call.
     pub fn take_round_trips(&self) -> Histogram {
-        std::mem::take(&mut self.state.lock().unwrap().round_trip)
+        std::mem::take(&mut lock(&self.state).round_trip)
     }
 
     /// The most microphone sound and acknowledgements waiting at once since the last
     /// call.
     pub fn take_lossy_max(&self) -> usize {
-        std::mem::take(&mut self.state.lock().unwrap().lossy_max)
+        std::mem::take(&mut lock(&self.state).lossy_max)
     }
 
     /// Ends the session on purpose: the control messages waiting go out, then a
     /// goodbye saying `reason`, and nothing else.
     pub fn say_goodbye(&self, reason: HeadsetGoodbye) {
-        let mut s = self.state.lock().unwrap();
+        let mut s = lock(&self.state);
         if s.closed || s.leaving {
             return;
         }
@@ -241,18 +251,18 @@ impl Outbox {
     /// Waits until the session is over (the reader saw the PC close the connection),
     /// at most `within`.
     pub fn wait_closed(&self, within: Duration) {
-        let s = self.state.lock().unwrap();
+        let s = lock(&self.state);
         let _ = self.ready.wait_timeout_while(s, within, |s| !s.closed);
     }
 
     /// The writer sent the goodbye.
     pub fn said_goodbye(&self) -> bool {
-        self.state.lock().unwrap().leaving
+        lock(&self.state).leaving
     }
 
     /// The session is over: nothing more is taken or sent.
     pub fn close(&self) {
-        let mut s = self.state.lock().unwrap();
+        let mut s = lock(&self.state);
         s.closed = true;
         s.control.clear();
         s.lossy.clear();
@@ -262,7 +272,7 @@ impl Outbox {
     /// The lane to send the next packet in, waiting until there is one; `None` once
     /// closed. A message taken from the queues moves into `lanes`.
     pub fn next(&self, lanes: &mut Lanes) -> Option<Pick> {
-        let mut s = self.state.lock().unwrap();
+        let mut s = lock(&self.state);
         loop {
             if s.closed {
                 return None;
@@ -287,12 +297,23 @@ impl Outbox {
             s = match s.next_ping {
                 Some(at) => {
                     let wait = at.saturating_duration_since(now);
-                    self.ready.wait_timeout(s, wait).unwrap().0
+                    self.ready
+                        .wait_timeout(s, wait)
+                        .unwrap_or_else(PoisonError::into_inner)
+                        .0
                 }
-                None => self.ready.wait(s).unwrap(),
+                None => self.ready.wait(s).unwrap_or_else(PoisonError::into_inner),
             };
         }
     }
+}
+
+/// Takes a lock, also after a thread panicked while it held it. This is for the queue's
+/// `State`, which has no rule between its fields that a change cut short breaks: what
+/// a panic leaves is still a queue (at worst a ping or a message is lost), and the
+/// frame loop must not end because the writer did.
+fn lock<T>(m: &Mutex<T>) -> MutexGuard<'_, T> {
+    m.lock().unwrap_or_else(PoisonError::into_inner)
 }
 
 impl State {
@@ -300,7 +321,7 @@ impl State {
         if lanes.control.is_none()
             && let Some(msg) = self.control.pop_front()
         {
-            lanes.control = Some(Outgoing::new(lane::CONTROL, msg));
+            lanes.control = Some(Outgoing::new(lane::CONTROL, Class::Reliable, msg));
         }
         lanes.control.is_some().then_some(Pick::Control)
     }
@@ -310,9 +331,9 @@ impl State {
             return Some(pick);
         }
         if lanes.lossy.is_none()
-            && let Some((msg, _)) = self.lossy.pop_front()
+            && let Some((msg, class)) = self.lossy.pop_front()
         {
-            lanes.lossy = Some(Outgoing::new(lane::SOUND, msg));
+            lanes.lossy = Some(Outgoing::new(lane::SOUND, class, msg));
         }
         lanes.lossy.is_some().then_some(Pick::Lossy)
     }
@@ -353,7 +374,7 @@ mod tests {
         /// Sends what is waiting, without blocking.
         fn drain_into(&self, lanes: &mut Lanes, tx: &mut dyn RecordSender) {
             loop {
-                let pick = self.state.lock().unwrap().pick(lanes);
+                let pick = lock(&self.state).pick(lanes);
                 match pick {
                     Some(pick) => {
                         if let Some(done) = lanes.send(pick, tx).unwrap() {
@@ -427,17 +448,17 @@ mod tests {
             }
             let got: Vec<ClientMsg> = sent(&o).into_iter().map(|(_, m)| m).collect();
             assert_eq!(got, msgs);
-            assert_eq!(o.state.lock().unwrap().spare_input.len(), msgs.len());
+            assert_eq!(lock(&o.state).spare_input.len(), msgs.len());
         }
         for _ in 0..SPARE_INPUT * 2 {
             o.push(msgs[0].clone()).unwrap();
         }
         sent(&o);
-        assert_eq!(o.state.lock().unwrap().spare_input.len(), SPARE_INPUT);
+        assert_eq!(lock(&o.state).spare_input.len(), SPARE_INPUT);
         // Not a control message's.
         o.push(worn(false)).unwrap();
         sent(&o);
-        assert_eq!(o.state.lock().unwrap().spare_input.len(), SPARE_INPUT);
+        assert_eq!(lock(&o.state).spare_input.len(), SPARE_INPUT);
     }
 
     #[test]
@@ -480,6 +501,100 @@ mod tests {
                 ),
             ]
         );
+    }
+
+    /// Takes the records sent, with the lane and class said for each.
+    #[derive(Default)]
+    struct Said(Vec<(u8, Class, Vec<u8>)>);
+
+    impl RecordSender for Said {
+        fn send(&mut self, lane: u8, class: Class, parts: &[&[u8]]) -> io::Result<()> {
+            self.0.push((lane, class, parts.concat()));
+            Ok(())
+        }
+
+        fn finish(&mut self) -> io::Result<()> {
+            Ok(())
+        }
+
+        fn set_pace(&mut self, _bytes_per_sec: u64) {}
+
+        fn link_info(&mut self) -> Option<prostir_proto::link::LinkInfo> {
+            None
+        }
+    }
+
+    /// The writer tells the transport what each message may go through: control (the
+    /// input among it) and the start and end of an up stream must arrive, only the
+    /// newest acknowledgement of each display counts, the microphone's sound may be
+    /// lost.
+    #[test]
+    fn each_message_goes_in_its_class() {
+        let o = Outbox::default();
+        let up_start = ClientMsg::UpStart {
+            up: 0,
+            kind: UpKind::Mic,
+            format: UpFormat::Pcm16 {
+                rate: 48_000,
+                channels: 1,
+            },
+        };
+        let msgs = [
+            (up_start, Class::Reliable),
+            (
+                ClientMsg::Up {
+                    up: 0,
+                    seq: 0,
+                    at: 0,
+                    data: vec![1; 960],
+                },
+                Class::Droppable,
+            ),
+            (
+                ClientMsg::FrameShown {
+                    id: DisplayId(0),
+                    generation: Gen(1),
+                    seq: 5,
+                },
+                Class::Latest(0),
+            ),
+            (
+                ClientMsg::FrameShown {
+                    id: DisplayId(7),
+                    generation: Gen(1),
+                    seq: 9,
+                },
+                Class::Latest(7),
+            ),
+            (ClientMsg::UpEnd { up: 0 }, Class::Reliable),
+            (worn(true), Class::Reliable),
+            (
+                ClientMsg::MouseTo {
+                    id: DisplayId(0),
+                    u: 1,
+                    v: 2,
+                },
+                Class::Reliable,
+            ),
+        ];
+        for (m, _) in &msgs {
+            o.push(m.clone()).unwrap();
+        }
+        let mut said = Said::default();
+        o.drain_into(&mut Lanes::default(), &mut said);
+        let mut asm = ClientMsg::assembler();
+        asm.set_limits(ClientMsg::limits(true));
+        let mut got = Vec::new();
+        for (lane, class, record) in &said.0 {
+            assert_eq!(record[1], *lane, "the transport is told the packet's lane");
+            if let Some(m) = asm.push(record).unwrap() {
+                got.push((ClientMsg::from_message(m).unwrap().unwrap(), *class));
+            }
+        }
+        // Control first.
+        let mut want = msgs.to_vec();
+        want.rotate_left(5);
+        assert_eq!(got, want);
     }
 
     /// While the network is stuck, sound and acknowledgements beyond a limit are
@@ -544,7 +659,7 @@ mod tests {
     fn pings_start_with_the_session() {
         let o = Outbox::default();
         let mut lanes = Lanes::default();
-        let nothing = o.state.lock().unwrap().pick(&mut lanes);
+        let nothing = lock(&o.state).pick(&mut lanes);
         assert_eq!(nothing, None, "no ping before the session");
         o.start_pings();
         assert_eq!(o.next(&mut lanes), Some(Pick::Control));
@@ -591,6 +706,84 @@ mod tests {
         );
         assert!(o.said_goodbye());
         assert_eq!(o.next(&mut Lanes::default()), None, "done, without waiting");
+    }
+
+    /// Leaves the queue's lock poisoned, as a writer that panics while it holds the queue
+    /// does.
+    fn poison(o: &Outbox) {
+        let held = std::thread::scope(|s| {
+            s.spawn(|| {
+                let _held = o.state.lock();
+                panic!("the writer stopped while it held the queue");
+            })
+            .join()
+        });
+        assert!(held.is_err());
+        assert!(o.state.is_poisoned());
+    }
+
+    /// A thread that panics while it holds the queue (the writer, say) leaves its lock
+    /// poisoned: the frame loop still queues, the writer's next one still takes, and
+    /// the session still closes, instead of each panicking in turn.
+    #[test]
+    fn a_panic_while_the_queue_is_held_ends_nothing_else() {
+        let o = Outbox::default();
+        poison(&o);
+
+        o.push(worn(true)).unwrap();
+        o.start_pings();
+        o.pong(0);
+        let _ = (o.take_round_trips(), o.take_lossy_max());
+        drop(o.up_buffer(16));
+        let mut lanes = Lanes::default();
+        assert_eq!(o.next(&mut lanes), Some(Pick::Control));
+        let (mut headset, _pc) = memory::pair(4096);
+        let done = lanes.send(Pick::Control, &mut *headset.sender).unwrap();
+        o.sent(done.expect("one packet"));
+        o.say_goodbye(HeadsetGoodbye::Quit);
+        assert!(o.said_goodbye());
+        o.close();
+        o.wait_closed(Duration::ZERO);
+        assert_eq!(o.next(&mut lanes), None);
+    }
+
+    /// The writer's normal state is waiting in `next` with nothing queued and no pings.
+    /// When a message wakes it, the wait hands back the poison error of a lock that
+    /// another thread poisoned meanwhile, and the writer must go on with the message.
+    /// The writer starts first (it says so before it calls `next`), so that its wait
+    /// comes before the message; a message already queued would be taken with no wait.
+    #[test]
+    fn a_writer_waiting_on_a_poisoned_queue_wakes_for_a_message() {
+        let o = Outbox::default();
+        poison(&o);
+        let (running, started) = std::sync::mpsc::channel();
+        let picked = std::thread::scope(|s| {
+            let writer = s.spawn(|| {
+                running.send(()).unwrap();
+                o.next(&mut Lanes::default())
+            });
+            started.recv().unwrap();
+            o.push(worn(true)).unwrap();
+            writer.join()
+        });
+        assert_eq!(picked.unwrap(), Some(Pick::Control));
+    }
+
+    /// The same for the wait that ends by itself when the next ping is due.
+    #[test]
+    fn a_writer_waiting_for_a_ping_on_a_poisoned_queue_goes_on() {
+        let o = Outbox::default();
+        poison(&o);
+        o.start_pings();
+        let mut lanes = Lanes::default();
+        // The first ping is due at once.
+        assert_eq!(o.next(&mut lanes), Some(Pick::Control));
+        let (mut headset, _pc) = memory::pair(4096);
+        let done = lanes.send(Pick::Control, &mut *headset.sender).unwrap();
+        o.sent(done.expect("one packet"));
+        // The next one is a second away: the writer waits for it, and the wait ends on
+        // the poisoned lock.
+        assert_eq!(o.next(&mut lanes), Some(Pick::Control));
     }
 
     #[test]

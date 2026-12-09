@@ -1,5 +1,9 @@
 //! Encrypted connections and pairing on the PC side.
 
+// What a peer that is not trusted yet sends is read here: no index or slice that can
+// panic (`get` and the like instead), as in prostir-proto. The tests index freely.
+#![cfg_attr(not(test), warn(clippy::indexing_slicing))]
+
 use crate::i18n::t;
 use std::io;
 use std::net::TcpStream;
@@ -13,7 +17,7 @@ use log::{debug, info, warn};
 use prostir_proto::discovery::{FindSecret, new_secret};
 use prostir_proto::handshake::{self, First};
 use prostir_proto::link::tcp::{Accepted, LegacyLink, NoiseTcp};
-use prostir_proto::link::{Closer, Link, PeerInfo};
+use prostir_proto::link::{Class, Closer, Link, PeerInfo};
 use prostir_proto::packet::{self, Assembler, FRAGMENT, lane};
 use prostir_proto::secure::{self, Identity, Pairing, TrustStore, confirmation, tags_match};
 use prostir_proto::state::Part;
@@ -403,17 +407,19 @@ impl FindSecrets {
         let mut newest = [[0u8; 32]; crate::find::STALE_KEPT];
         let mut n = 0;
         while n < newest.len() {
-            let taken = &newest[..n];
+            let taken = newest.get(..n).unwrap_or_default();
             let next = self
                 .owed
                 .values()
                 .filter(|(s, _)| *s != self.current && !taken.contains(s))
                 .max_by_key(|(_, made)| *made);
-            let Some((secret, _)) = next else { break };
-            newest[n] = *secret;
+            let (Some((secret, _)), Some(slot)) = (next, newest.get_mut(n)) else {
+                break;
+            };
+            *slot = *secret;
             n += 1;
         }
-        crate::find::Secrets::with_stale(self.current, &newest[..n])
+        crate::find::Secrets::with_stale(self.current, newest.get(..n).unwrap_or_default())
     }
 
     /// The current secret changes to `new`: each headset of `off` (trusted, not in a
@@ -629,6 +635,7 @@ impl Connection {
         packet::send_whole(
             &mut *self.link.sender,
             lane::CONTROL,
+            Class::Reliable,
             msg.encode()?,
             FRAGMENT,
         )
@@ -942,7 +949,10 @@ fn obtain_code(
         }
     };
     drop(current);
-    let shown = format!("{} {}", &code[..3], &code[3..]);
+    let shown = match code.split_at_checked(3) {
+        Some((a, b)) => format!("{a} {b}"),
+        None => code.clone(),
+    };
     // Never into the log: whoever can read the journal could pair with it.
     info!("pairing code shown in the tray");
     tray.show(shown.clone());

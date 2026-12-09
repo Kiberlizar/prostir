@@ -10,6 +10,16 @@ use crate::ui::draw::shapes::{button, rect, text};
 use crate::ui::panel::Panel;
 use crate::ui::state::{OfferWhy, PairingView, UiState};
 
+/// How many of the PCs found the page with no PC yet lists, in its right column.
+pub(super) const FOUND_ON_WELCOME: usize = 5;
+
+/// How many of the PCs found the page of another version lists, under its texts in
+/// the left column. Those texts end low on the page, and under them come the list's
+/// heading, the PCs (60 px each), a blocked PC's three lines and Type IP, all above
+/// the error line: three PCs fit, a fourth would push Type IP into the error line.
+/// The state `update-found` of `ui::tests::overflow` checks it in every language.
+pub(super) const FOUND_UNDER_UPDATE: usize = 3;
+
 impl Panel {
     /// The code to type on the PC, or a keypad for the PC's code.
     pub(super) fn build_pairing(
@@ -119,14 +129,14 @@ impl Panel {
         y + 62.0
     }
 
-    /// PCs found on the network and a keypad for typing an address.
+    /// PCs found on the network (`most` of them) and a keypad for typing an address.
     pub(super) fn build_connection(
         &self,
         s: &UiState,
         items: &mut Vec<Item>,
-        lx: f32,
-        lw: f32,
+        (lx, lw): (f32, f32),
         mut y: f32,
+        most: usize,
     ) -> f32 {
         let l = &s.texts;
         y += 18.0;
@@ -229,7 +239,7 @@ impl Panel {
                 l.t("headset-connect-found"),
             ));
             y += 30.0;
-            for (i, (name, addr)) in s.found.iter().enumerate().take(5) {
+            for (i, (name, addr)) in s.found.iter().enumerate().take(most) {
                 let label = format!("{name}   {addr}");
                 items.push(button(
                     rect(lx, y, lw, 52.0),
@@ -334,7 +344,7 @@ pub(super) fn build_pair_offer(
 }
 
 /// The headset and the PC cannot talk: which one to update, and where (`headset`:
-/// where this build of the headset app is updated).
+/// where this build of the headset app is updated). Where the page goes on.
 pub(super) fn build_update(
     l: &Texts,
     items: &mut Vec<Item>,
@@ -343,7 +353,7 @@ pub(super) fn build_update(
     pc_newer: bool,
     pc_app: &str,
     headset: UpdateHint,
-) {
+) -> f32 {
     let ours = prostir_proto::app_version(env!("CARGO_PKG_VERSION"));
     let mut y = 180.0;
     let title = if pc_newer {
@@ -385,6 +395,7 @@ pub(super) fn build_update(
         MUTED,
         l.t("headset-update-connects-by-itself"),
     ));
+    y + 10.0
 }
 
 /// Prostir's site: the PC part, and which desktops it runs on (kept there, so a new

@@ -207,8 +207,9 @@
   it. What you placed or resized yourself stays as it is. On other headsets the size
   is as before.
 - Each monitor's picture is smoothed by the headset only while it is shown smaller than
-  the headset's pixels, and sharpened always; before, it was smoothed always, which
-  blurs a picture shown at full size.
+  the headset's pixels, and never sharpened by the headset (its sharpening drew halos
+  and a light disc where you look); before, it was smoothed always, which blurs a
+  picture shown at full size.
 - The magnet (stick together) no longer folds one monitor over another, hangs one in
   front of or behind another as you see them, or lays two monitors that stand almost in
   one plane over each other. A monitor dropped over the seam between two glued ones is
@@ -524,6 +525,10 @@
   A USB setup left behind after Prostir quit no longer stops the headset from finding
   the PC on Wi-Fi, and Prostir takes its USB setup away when it quits. The PC notices a
   headset plugged in at once, with no check every few seconds.
+- When the PC runs another version of Prostir, the headset's page that says which side
+  to update also offers "Change PC" and lists the other PCs found, with "Type IP", so
+  another PC can be picked meanwhile. After "Change PC" the headset does not dial that
+  PC again over the USB cable until you pick one.
 - A PC picked in the menu, or paired with over USB, no longer holds the headset to
   that address: once its session is open, the headset finds the PC again over Wi-Fi
   when the cable is pulled, or at its new address when it gets one.

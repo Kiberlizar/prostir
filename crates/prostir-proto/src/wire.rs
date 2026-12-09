@@ -1,5 +1,5 @@
 //! How protocol values become bytes: the [`Wire`] trait for the types, and
-//! [`wire_struct!`] and [`wire_enum!`] for structs and enums made of them.
+//! `wire_struct!` and `wire_enum!` for structs and enums made of them.
 //!
 //! * Integers are little-endian; `i32` is two's complement.
 //! * A `bool` is one byte, 0 or 1.
@@ -86,10 +86,7 @@ impl<'a> Reader<'a> {
 
     /// The next `n` bytes.
     pub fn take(&mut self, n: usize) -> Result<&'a [u8], WireError> {
-        if self.buf.len() < n {
-            return Err(WireError::Truncated);
-        }
-        let (head, tail) = self.buf.split_at(n);
+        let (head, tail) = self.buf.split_at_checked(n).ok_or(WireError::Truncated)?;
         self.buf = tail;
         Ok(head)
     }
@@ -135,7 +132,7 @@ pub trait Wire: Sized {
 }
 
 /// A string or a list: a `u16` count, then the items. Each field of such a type states
-/// the most it may hold (`#[wire(max = N)]` in [`wire_struct!`] and [`wire_enum!`]), so
+/// the most it may hold (`#[wire(max = N)]` in `wire_struct!` and `wire_enum!`), so
 /// a field without a limit does not compile.
 pub trait Limited: Sized {
     /// Fails with [`WireError::TooLong`] for more than `max` (or a `u16`) holds.
@@ -333,6 +330,10 @@ impl Rest for String {
 
 /// Fails to compile when two tags are the same.
 #[doc(hidden)]
+#[allow(
+    clippy::indexing_slicing,
+    reason = "run at compile time: an index out of range fails the build"
+)]
 pub const fn assert_distinct(tags: &[u8]) {
     let mut i = 0;
     while i < tags.len() {
@@ -348,6 +349,10 @@ pub const fn assert_distinct(tags: &[u8]) {
 /// Fails to compile when a field that is not late follows a late one: a late field
 /// may be missing only together with every field after it.
 #[doc(hidden)]
+#[allow(
+    clippy::indexing_slicing,
+    reason = "run at compile time: an index out of range fails the build"
+)]
 pub const fn assert_late_last(late: &[bool]) {
     let mut i = 1;
     while i < late.len() {
@@ -362,6 +367,10 @@ pub const fn assert_late_last(late: &[bool]) {
 /// Fails to compile when a field whose value has late fields (see [`Wire::HAS_LATE`])
 /// is not the last: what follows it would be read in its place where it ends early.
 #[doc(hidden)]
+#[allow(
+    clippy::indexing_slicing,
+    reason = "run at compile time: an index out of range fails the build"
+)]
 pub const fn assert_nested_last(nested: &[bool]) {
     let mut i = 0;
     while i + 1 < nested.len() {
@@ -374,6 +383,10 @@ pub const fn assert_nested_last(nested: &[bool]) {
 /// late fields) make a value whose bytes may end early: one is late, or the last one's
 /// value has late fields.
 #[doc(hidden)]
+#[allow(
+    clippy::indexing_slicing,
+    reason = "run at compile time: an index out of range fails the build"
+)]
 pub const fn has_late(late: &[bool], nested: &[bool]) -> bool {
     let mut i = 0;
     while i < late.len() {
@@ -543,7 +556,10 @@ macro_rules! wire_struct {
                     len,
                     max: usize::from(u16::MAX),
                 })?;
-                out[start..start + 2].copy_from_slice(&count.to_le_bytes());
+                // The two bytes written for it above.
+                if let Some(at) = out.get_mut(start..start + 2) {
+                    at.copy_from_slice(&count.to_le_bytes());
+                }
                 Ok(())
             }
 

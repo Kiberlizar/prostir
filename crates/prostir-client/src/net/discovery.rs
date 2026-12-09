@@ -440,7 +440,9 @@ fn ask_once(
             }
         };
         // Only an answer to this query counts.
-        let Some(answer) = AnswerRef::read(&buf[..n]).filter(|x| x.nonce == a.query.nonce) else {
+        let Some(answer) =
+            AnswerRef::read(buf.get(..n).unwrap_or_default()).filter(|x| x.nonce == a.query.nonce)
+        else {
             continue;
         };
         let addr = SocketAddr::new(from.ip(), answer.port);

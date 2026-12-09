@@ -10,7 +10,7 @@
 //! (pw-loopback when the session ends, say) would not stop. A handler is reset in a
 //! started program.
 
-use std::os::fd::{AsRawFd, FromRawFd, OwnedFd};
+use std::os::fd::{AsRawFd, OwnedFd};
 use std::sync::atomic::{AtomicI32, Ordering};
 use std::time::Duration;
 
@@ -54,13 +54,9 @@ pub fn name(signal: libc::c_int) -> &'static str {
 /// The pipe, and the handler for `signals`: the end to read them from. Once per
 /// process.
 pub fn install(signals: &[libc::c_int]) -> std::io::Result<OwnedFd> {
-    let mut fds = [0; 2];
-    // SAFETY: pipe2 fills the two descriptors, owned right below.
-    if unsafe { libc::pipe2(fds.as_mut_ptr(), libc::O_CLOEXEC) } != 0 {
-        return Err(std::io::Error::last_os_error());
-    }
-    // SAFETY: new descriptors nothing else owns.
-    let (read, write) = unsafe { (OwnedFd::from_raw_fd(fds[0]), OwnedFd::from_raw_fd(fds[1])) };
+    // Close-on-exec, as std makes every descriptor.
+    let (read, write) = std::io::pipe()?;
+    let (read, write) = (OwnedFd::from(read), OwnedFd::from(write));
     // A burst of signals never blocks the handler: what does not fit is dropped (one
     // is enough).
     // SAFETY: plain fcntl on a valid descriptor.

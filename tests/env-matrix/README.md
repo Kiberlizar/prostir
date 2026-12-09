@@ -76,3 +76,13 @@ configuration without a monitor of RecordVirtual (headless, its stream not read)
 After the review fixes: 48.7, 49.8 and 51.2 pass; 46.2 passed in 4 of 6 runs. When it
 fails, the monitor's own stream (the pointer in its metadata) never sends a first picture
 on the still headless screen, not even after its stream starts over.
+
+2026-12-09: AMD with Mutter is untested for padded rows. The container checks draw in
+software (`EM_SOFTWARE_GL`), so no GPU lays out the rows there; `scripts/check-gnome.sh`
+on the host (2026-12-03) checks the frames' size, not their pixels. BGRx rows of 1280,
+1920 and 2560 pixels (5120, 7680 and 10240 bytes) are multiples of 256 already, so no
+row is padded at those widths: a future AMD check should use a width such as 1366
+(5464 bytes) to see any padding at all. The PipeWire reader takes each plane's stride
+and offset from its chunk; the unit test `a_padded_buffer_reads_by_its_own_stride_and_offset`
+gives it a buffer whose rows are longer than its pixels and whose picture starts past
+the start of its memory.

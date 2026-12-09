@@ -6,15 +6,18 @@ fn d(n: u32) -> DisplayId {
     DisplayId(n)
 }
 
-/// Takes the records the writer sends, and reads them back as the headset would.
+/// Takes the records the writer sends, with the lane and class it says for each, and
+/// reads them back as the headset would.
 #[derive(Default)]
 pub(crate) struct Capture {
     records: Vec<Vec<u8>>,
+    said: Vec<(u8, Class)>,
 }
 
 impl RecordSender for Capture {
-    fn send(&mut self, parts: &[&[u8]]) -> io::Result<()> {
+    fn send(&mut self, lane: u8, class: Class, parts: &[&[u8]]) -> io::Result<()> {
         self.records.push(parts.concat());
+        self.said.push((lane, class));
         Ok(())
     }
 
@@ -33,6 +36,25 @@ impl Capture {
     /// The lane of each packet sent so far.
     fn lanes(&self) -> Vec<u8> {
         self.records.iter().map(|r| r[1]).collect()
+    }
+
+    /// Each message the packets make, with the class its packets were sent in (the
+    /// same for all of them), in the order they completed.
+    fn classes(&self) -> Vec<(HostMsg, Class)> {
+        let mut asm = HostMsg::assembler();
+        asm.set_limits(HostMsg::limits(true));
+        let mut out = Vec::new();
+        let mut of_lane: BTreeMap<u8, Vec<Class>> = BTreeMap::new();
+        for (r, &(lane, class)) in self.records.iter().zip(&self.said) {
+            assert_eq!(r[1], lane, "the transport is told the packet's lane");
+            of_lane.entry(lane).or_default().push(class);
+            if let Some(m) = asm.push(r).unwrap() {
+                let classes = of_lane.remove(&lane).unwrap();
+                assert!(classes.iter().all(|c| *c == class), "{classes:?}");
+                out.push((HostMsg::from_message(m).unwrap().unwrap(), class));
+            }
+        }
+        out
     }
 
     /// The messages the packets make, in the order they completed.
@@ -66,6 +88,70 @@ fn send(o: &Outbox, lanes: &mut Lanes, out: &mut Capture, n: usize) {
         };
         lanes.send(pick, out).unwrap();
     }
+}
+
+/// The writer tells the transport what each message may go through: control must
+/// arrive, only the newest place of the pointer counts, sound and frames may be lost,
+/// and a stream's start and end must arrive, in its lane.
+#[test]
+fn each_message_goes_in_its_class() {
+    let o = Outbox::default();
+    let (mut lanes, mut out) = (Lanes::default(), Capture::default());
+    let start = HostMsg::StreamStart {
+        id: d(2),
+        generation: Gen(1),
+        w: 640,
+        h: 360,
+        codec: prostir_proto::Codec::H264,
+    };
+    o.control(start);
+    send(&o, &mut lanes, &mut out, 100);
+    assert!(o.video(d(2), true, frame(2, true, 2 * FRAGMENT)));
+    o.audio(HostMsg::Audio {
+        seq: 0,
+        at: 0,
+        pcm: vec![1; 4],
+    });
+    o.cursor(HostMsg::CursorAt {
+        display: Some(d(2)),
+        u: 1,
+        v: 2,
+        shape: 0,
+    });
+    o.control(HostMsg::PairingRequired);
+    send(&o, &mut lanes, &mut out, 100);
+    o.control(HostMsg::StreamEnd {
+        id: d(2),
+        generation: Gen(1),
+    });
+    send(&o, &mut lanes, &mut out, 100);
+    let said: Vec<(&str, Class)> = out
+        .classes()
+        .iter()
+        .map(|(m, class)| {
+            let name = match m {
+                HostMsg::StreamStart { .. } => "start",
+                HostMsg::Frame { .. } => "frame",
+                HostMsg::Audio { .. } => "sound",
+                HostMsg::CursorAt { .. } => "pointer",
+                HostMsg::PairingRequired => "control",
+                HostMsg::StreamEnd { .. } => "end",
+                other => panic!("{other:?}"),
+            };
+            (name, *class)
+        })
+        .collect();
+    assert_eq!(
+        said,
+        [
+            ("start", Class::Reliable),
+            ("control", Class::Reliable),
+            ("pointer", Class::Latest(CURSOR_KIND)),
+            ("sound", Class::Droppable),
+            ("frame", Class::Droppable),
+            ("end", Class::Reliable),
+        ]
+    );
 }
 
 #[test]

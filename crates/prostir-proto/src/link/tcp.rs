@@ -44,7 +44,9 @@ use std::time::{Duration, Instant};
 use snow::{HandshakeState, StatelessTransportState};
 
 use super::kem::{self, KeyPair};
-use super::{Closer, Link, LinkInfo, MAX_RECORD, PeerInfo, RecordReceiver, RecordSender, Via};
+use super::{
+    Class, Closer, Link, LinkInfo, MAX_RECORD, PeerInfo, RecordReceiver, RecordSender, Via,
+};
 use crate::handshake::{self, First};
 use crate::secure::Identity;
 use crate::{HostMsg, PROTOCOL_VERSION};
@@ -257,8 +259,21 @@ fn read_frame(mut s: &TcpStream, buf: &mut [u8]) -> io::Result<usize> {
     let mut len = [0u8; 2];
     s.read_exact(&mut len).map_err(timeouts)?;
     let len = usize::from(u16::from_be_bytes(len));
-    s.read_exact(&mut buf[..len]).map_err(timeouts)?;
+    s.read_exact(first_mut(buf, len)?).map_err(timeouts)?;
     Ok(len)
+}
+
+/// The first `len` bytes of a handshake buffer: an error where it is shorter (it never
+/// is: each holds the largest Noise message).
+fn first(buf: &[u8], len: usize) -> io::Result<&[u8]> {
+    buf.get(..len)
+        .ok_or_else(|| err(format!("a handshake message of {len} bytes")))
+}
+
+/// The same as [`first`], to write into.
+fn first_mut(buf: &mut [u8], len: usize) -> io::Result<&mut [u8]> {
+    buf.get_mut(..len)
+        .ok_or_else(|| err(format!("a handshake message of {len} bytes")))
 }
 
 /// The suite's handshake state, before its first message.
@@ -298,11 +313,14 @@ fn connect_with(
     let mut buf = vec![0u8; MAX_NOISE];
     let mut payload = vec![0u8; MAX_NOISE];
     // -> suite, e, payload(ek)
-    buf[0] = SUITE;
+    let (suite, noise) = buf
+        .split_first_mut()
+        .ok_or_else(|| err("no handshake buffer"))?;
+    *suite = SUITE;
     let n = hs
-        .write_message(kem.encapsulation_key(), &mut buf[1..])
+        .write_message(kem.encapsulation_key(), noise)
         .map_err(err)?;
-    send_frame(&stream, &buf[..1 + n])?;
+    send_frame(&stream, first(&buf, 1 + n)?)?;
     // <- e, ee, s, es, payload(ct)
     let len = read_frame(&stream, &mut buf)?;
     if len == LEGACY_SECOND || len == 0 {
@@ -313,18 +331,20 @@ fn connect_with(
             "the PC's handshake message is {len} bytes, not {SECOND}"
         )));
     }
-    let n = hs.read_message(&buf[..len], &mut payload).map_err(err)?;
+    let n = hs
+        .read_message(first(&buf, len)?, &mut payload)
+        .map_err(err)?;
     if n != kem::CIPHERTEXT {
         return Err(err(format!(
             "the PC's handshake carried {n} bytes, not a ciphertext"
         )));
     }
-    let secret = kem.decapsulate(&payload[..n])?;
+    let secret = kem.decapsulate(first(&payload, n)?)?;
     hs.set_psk(3, secret.bytes()).map_err(err)?;
     drop(secret);
     // -> s, se, psk, payload()
     let n = hs.write_message(&[], &mut buf).map_err(err)?;
-    send_frame(&stream, &buf[..n])?;
+    send_frame(&stream, first(&buf, n)?)?;
     let link = transport(stream, hs, options, via, every)?;
     log::info!(
         "handshake with the PC (X25519 and ML-KEM-768): {:.1} ms",
@@ -347,12 +367,12 @@ fn accept_with(
     let mut payload = vec![0u8; MAX_NOISE];
     let len = read_frame(&stream, &mut buf)?;
     if len == LEGACY_FIRST {
-        let hs = legacy(&stream, identity, &buf[..len])?;
+        let hs = legacy(&stream, identity, first(&buf, len)?)?;
         let link = transport(stream, hs, options, via, every)?;
         return Ok(Accepted::Legacy(LegacyLink(link)));
     }
-    let first = match buf[..len].split_first() {
-        Some((&SUITE, first)) => first,
+    let message = match first(&buf, len)?.split_first() {
+        Some((&SUITE, message)) => message,
         other => {
             // An empty frame: a newer headset reads it as "update the PC".
             let _ = send_frame(&stream, &[]);
@@ -372,25 +392,26 @@ fn accept_with(
     }
     let mut hs = hybrid(identity, false, chance)?;
     // -> suite, e, payload(ek)
-    let n = hs.read_message(first, &mut payload).map_err(err)?;
+    let n = hs.read_message(message, &mut payload).map_err(err)?;
     if n != kem::ENCAPSULATION_KEY {
         return Err(err(format!(
             "the headset's handshake carried {n} bytes, not an ML-KEM key"
         )));
     }
+    let key = first(&payload, n)?;
     let (ciphertext, secret) = match &chance.encaps {
-        Some(coin) => kem::encapsulate_with(&payload[..n], coin),
-        None => kem::encapsulate(&payload[..n]),
+        Some(coin) => kem::encapsulate_with(key, coin),
+        None => kem::encapsulate(key),
     }?;
     hs.set_psk(3, secret.bytes()).map_err(err)?;
     drop(secret);
     // <- e, ee, s, es, payload(ct)
     let n = hs.write_message(&ciphertext, &mut buf).map_err(err)?;
-    send_frame(&stream, &buf[..n])?;
+    send_frame(&stream, first(&buf, n)?)?;
     // -> s, se, psk, payload()
     let len = read_frame(&stream, &mut buf)?;
     let read = match len {
-        THIRD => hs.read_message(&buf[..len], &mut payload).ok(),
+        THIRD => hs.read_message(first(&buf, len)?, &mut payload).ok(),
         _ => None,
     };
     if read != Some(0) {
@@ -419,9 +440,10 @@ fn legacy(stream: &TcpStream, identity: &Identity, first: &[u8]) -> io::Result<H
     // XX: -> e ; <- e, ee, s, es ; -> s, se
     hs.read_message(first, &mut payload).map_err(err)?;
     let n = hs.write_message(&[], &mut buf).map_err(err)?;
-    send_frame(stream, &buf[..n])?;
+    send_frame(stream, self::first(&buf, n)?)?;
     let len = read_frame(stream, &mut buf)?;
-    hs.read_message(&buf[..len], &mut payload).map_err(err)?;
+    hs.read_message(self::first(&buf, len)?, &mut payload)
+        .map_err(err)?;
     Ok(hs)
 }
 
@@ -570,7 +592,8 @@ struct TcpSender {
 }
 
 impl RecordSender for TcpSender {
-    fn send(&mut self, parts: &[&[u8]]) -> io::Result<()> {
+    /// One stream for every lane, in the order sent: lane and class change nothing.
+    fn send(&mut self, _lane: u8, _class: Class, parts: &[&[u8]]) -> io::Result<()> {
         let len: usize = parts.iter().map(|p| p.len()).sum();
         if len > MAX_RECORD {
             return Err(io::Error::new(
@@ -578,16 +601,24 @@ impl RecordSender for TcpSender {
                 "record too large",
             ));
         }
+        let too_large = || io::Error::new(io::ErrorKind::InvalidInput, "record too large");
         let mut at = 0;
         for p in parts {
-            self.plain[at..at + p.len()].copy_from_slice(p);
+            self.plain
+                .get_mut(at..at + p.len())
+                .ok_or_else(too_large)?
+                .copy_from_slice(p);
             at += p.len();
         }
-        let n = self.seal.seal(&self.plain[..len], &mut self.record[2..])?;
-        self.record[..2].copy_from_slice(&(n as u16).to_be_bytes());
+        let plain = self.plain.get(..len).ok_or_else(too_large)?;
+        let [l0, l1, sealed @ ..] = &mut *self.record else {
+            return Err(too_large());
+        };
+        let n = self.seal.seal(plain, sealed)?;
+        [*l0, *l1] = u16::try_from(n).map_err(|_| too_large())?.to_be_bytes();
         // One write: length and ciphertext leave together.
         (&self.stream)
-            .write_all(&self.record[..2 + n])
+            .write_all(self.record.get(..2 + n).ok_or_else(too_large)?)
             .map_err(timeouts)
     }
 
@@ -621,7 +652,11 @@ impl TcpReceiver {
     /// Reads until `self.record[..want]` is there.
     fn fill(&mut self, want: usize) -> io::Result<()> {
         while self.got < want {
-            match (&self.stream).read(&mut self.record[self.got..want]) {
+            let into = self
+                .record
+                .get_mut(self.got..want)
+                .ok_or_else(|| err("a record longer than its buffer"))?;
+            match (&self.stream).read(into) {
                 Ok(0) if self.got == 0 => {
                     // A clean end between records is a normal close.
                     return Err(io::Error::new(
@@ -642,11 +677,20 @@ impl TcpReceiver {
 impl RecordReceiver for TcpReceiver {
     fn recv(&mut self) -> io::Result<&[u8]> {
         self.fill(2)?;
-        let len = 2 + usize::from(u16::from_be_bytes([self.record[0], self.record[1]]));
+        let [l0, l1, ..] = *self.record else {
+            return Err(err("no buffer for a record"));
+        };
+        let len = 2 + usize::from(u16::from_be_bytes([l0, l1]));
         self.fill(len)?;
         self.got = 0;
-        let n = self.open.open(&self.record[2..len], &mut self.plain)?;
-        Ok(&self.plain[..n])
+        let sealed = self
+            .record
+            .get(2..len)
+            .ok_or_else(|| err("a record longer than its buffer"))?;
+        let n = self.open.open(sealed, &mut self.plain)?;
+        self.plain
+            .get(..n)
+            .ok_or_else(|| err("a record longer than its buffer"))
     }
 
     fn set_idle_limit(&mut self, idle: Option<Duration>) {
@@ -897,12 +941,12 @@ mod tests {
         let big: Vec<u8> = (0..MAX_RECORD).map(|i| (i % 251) as u8).collect();
         for n in 0..20usize {
             let record = &big[..(n * 997) % 3000];
-            h.sender.send(&[record]).unwrap();
+            h.sender.send(0, Class::Reliable, &[record]).unwrap();
             assert_eq!(p.receiver.recv().unwrap(), record);
             // The PC sends twice as many: the two directions cross their limits at
             // different times.
             for _ in 0..2 {
-                p.sender.send(&[&big[n..]]).unwrap();
+                p.sender.send(0, Class::Reliable, &[&big[n..]]).unwrap();
                 assert_eq!(h.receiver.recv().unwrap(), &big[n..]);
             }
         }
@@ -949,7 +993,7 @@ mod tests {
             let mut link = connect_every(s, &headset, EVERY).unwrap();
             for n in 0..TAMPERED + 3 {
                 link.sender
-                    .send(&[format!("record {n}").as_bytes()])
+                    .send(0, Class::Reliable, &[format!("record {n}").as_bytes()])
                     .unwrap();
             }
             link
@@ -974,11 +1018,13 @@ mod tests {
         assert_eq!(h.peer.binding, p.peer.binding, "the same connection");
         assert_eq!((h.peer.via, p.peer.via), (Via::Usb, Via::Usb));
         let big: Vec<u8> = (0..MAX_RECORD).map(|i| (i % 251) as u8).collect();
-        h.sender.send(&[&big[..10], &big[10..]]).unwrap();
-        h.sender.send(&[]).unwrap();
+        h.sender
+            .send(0, Class::Reliable, &[&big[..10], &big[10..]])
+            .unwrap();
+        h.sender.send(0, Class::Reliable, &[]).unwrap();
         assert_eq!(p.receiver.recv().unwrap(), big);
         assert_eq!(p.receiver.recv().unwrap(), b"");
-        p.sender.send(&[b"pong"]).unwrap();
+        p.sender.send(0, Class::Reliable, &[b"pong"]).unwrap();
         assert_eq!(h.receiver.recv().unwrap(), b"pong");
         // Done sending: the other side reads the end, and can still answer.
         p.sender.finish().unwrap();
@@ -986,10 +1032,13 @@ mod tests {
             h.receiver.recv().unwrap_err().kind(),
             io::ErrorKind::UnexpectedEof
         );
-        h.sender.send(&[b"bye"]).unwrap();
+        h.sender.send(0, Class::Reliable, &[b"bye"]).unwrap();
         assert_eq!(p.receiver.recv().unwrap(), b"bye");
         // One byte more than a record holds is refused, not cut.
-        let err = h.sender.send(&[&big, b"x"]).unwrap_err();
+        let err = h
+            .sender
+            .send(0, Class::Reliable, &[&big, b"x"])
+            .unwrap_err();
         assert_eq!(err.kind(), io::ErrorKind::InvalidInput);
         // Silence, then a clean close.
         p.receiver.set_idle_limit(Some(Duration::from_millis(20)));
@@ -1045,7 +1094,9 @@ mod tests {
                 Arc::new(Plain),
             )
             .unwrap();
-            link.sender.send(&[b"held half way"]).unwrap();
+            link.sender
+                .send(0, Class::Reliable, &[b"held half way"])
+                .unwrap();
             link
         });
         let (s, _) = l.accept().unwrap();

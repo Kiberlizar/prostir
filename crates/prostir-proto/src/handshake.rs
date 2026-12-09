@@ -84,13 +84,25 @@ pub enum Answer {
     Incompatible { protocol: u32, app: String },
 }
 
+/// How many messages the headset skips before the PC's answer at most: an `Error`
+/// before `Incompatible` (one, from every PC so far) and messages of a newer PC. A PC
+/// that sends more holds the headset with nothing to show: the connection ends.
+pub const MAX_BEFORE_ANSWER: usize = 4;
+
 /// The headset reads the PC's answer. The text of an `Error` before `Incompatible` is
-/// for headsets older than `Incompatible`, and skipped. A welcome that does not end
-/// its record is an error: the packets after it would start in the middle.
+/// for headsets older than `Incompatible`, and skipped, as are messages of a newer PC,
+/// up to [`MAX_BEFORE_ANSWER`] of them together. A welcome that does not end its
+/// record is an error: the packets after it would start in the middle.
 pub fn read_answer(rx: &mut dyn RecordReceiver) -> io::Result<Answer> {
     let mut stream = StreamReader::new(rx);
+    let mut skipped = 0;
     loop {
-        match HostMsg::read_setup(&mut stream)? {
+        let Some(msg) = HostMsg::read_setup_one(&mut stream)? else {
+            skipped += 1;
+            check_skipped(skipped)?;
+            continue;
+        };
+        match msg {
             HostMsg::Welcome { version, language } if stream.at_record_end() => {
                 return Ok(Answer::Welcome { version, language });
             }
@@ -103,7 +115,10 @@ pub fn read_answer(rx: &mut dyn RecordReceiver) -> io::Result<Answer> {
             HostMsg::Incompatible { protocol, app } => {
                 return Ok(Answer::Incompatible { protocol, app });
             }
-            HostMsg::Error { .. } => {}
+            HostMsg::Error { .. } => {
+                skipped += 1;
+                check_skipped(skipped)?;
+            }
             other => {
                 return Err(io::Error::new(
                     io::ErrorKind::InvalidData,
@@ -114,10 +129,21 @@ pub fn read_answer(rx: &mut dyn RecordReceiver) -> io::Result<Answer> {
     }
 }
 
+/// An error once more than [`MAX_BEFORE_ANSWER`] messages came before the answer.
+fn check_skipped(skipped: usize) -> io::Result<()> {
+    if skipped > MAX_BEFORE_ANSWER {
+        return Err(io::Error::new(
+            io::ErrorKind::InvalidData,
+            format!("more than {MAX_BEFORE_ANSWER} messages from the PC before its answer"),
+        ));
+    }
+    Ok(())
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::link::memory;
+    use crate::link::{Class, memory};
     use crate::packet::{self, lane};
 
     /// The hello and the welcome keep the bytes of protocol 1, each in its record, and
@@ -132,7 +158,14 @@ mod tests {
         assert_eq!(pc.receiver.recv().unwrap(), expected);
         send_hello(&mut *headset.sender, "0.2.0").unwrap();
         let open = ClientMsg::Open { parts: Vec::new() }.encode().unwrap();
-        packet::send_whole(&mut *headset.sender, lane::CONTROL, open, packet::FRAGMENT).unwrap();
+        packet::send_whole(
+            &mut *headset.sender,
+            lane::CONTROL,
+            Class::Reliable,
+            open,
+            packet::FRAGMENT,
+        )
+        .unwrap();
         assert_eq!(
             read_first(&mut *pc.receiver).unwrap(),
             First::Hello {
@@ -154,7 +187,14 @@ mod tests {
         };
         send_from_pc(&mut *pc.sender, &welcome).unwrap();
         let snapshot = HostMsg::Snapshot { parts: Vec::new() }.encode().unwrap();
-        packet::send_whole(&mut *pc.sender, lane::CONTROL, snapshot, packet::FRAGMENT).unwrap();
+        packet::send_whole(
+            &mut *pc.sender,
+            lane::CONTROL,
+            Class::Reliable,
+            snapshot,
+            packet::FRAGMENT,
+        )
+        .unwrap();
         assert_eq!(
             read_answer(&mut *headset.receiver).unwrap(),
             Answer::Welcome {
@@ -182,7 +222,10 @@ mod tests {
         }
         .write(&mut hello)
         .unwrap();
-        headset.sender.send(&[&hello, &[0, 0]]).unwrap();
+        headset
+            .sender
+            .send(0, Class::Reliable, &[&hello, &[0, 0]])
+            .unwrap();
         assert!(matches!(
             read_first(&mut *pc.receiver).unwrap(),
             First::Hello { alone: false, .. }
@@ -190,7 +233,7 @@ mod tests {
         // Protocol 1 pairing first: whether the headset shows the code, its name.
         let mut old = vec![109, 11, 0, 0, 0, 1];
         old.extend_from_slice(b"Meta Quest");
-        headset.sender.send(&[&old]).unwrap();
+        headset.sender.send(0, Class::Reliable, &[&old]).unwrap();
         assert_eq!(read_first(&mut *pc.receiver).unwrap(), First::Other);
     }
 
@@ -212,8 +255,12 @@ mod tests {
         .unwrap();
         for cut in [1, 5, 7, bytes.len() - 1] {
             let (mut pc, mut headset) = memory::pair(16);
-            pc.sender.send(&[&bytes[..cut]]).unwrap();
-            pc.sender.send(&[&bytes[cut..]]).unwrap();
+            pc.sender
+                .send(0, Class::Reliable, &[&bytes[..cut]])
+                .unwrap();
+            pc.sender
+                .send(0, Class::Reliable, &[&bytes[cut..]])
+                .unwrap();
             assert_eq!(
                 read_answer(&mut *headset.receiver).unwrap(),
                 Answer::Incompatible {
@@ -230,8 +277,43 @@ mod tests {
         }
         .write(&mut welcome)
         .unwrap();
-        pc.sender.send(&[&welcome, &[1]]).unwrap();
+        pc.sender
+            .send(0, Class::Reliable, &[&welcome, &[1]])
+            .unwrap();
         let err = read_answer(&mut *headset.receiver).unwrap_err();
         assert_eq!(err.kind(), io::ErrorKind::InvalidData);
+    }
+
+    /// Up to four errors and messages of a newer PC before the answer are skipped; one
+    /// more ends the connection, so a PC cannot keep the headset reading for ever.
+    #[test]
+    fn the_headset_skips_a_few_messages_before_the_answer() {
+        let mut error = Vec::new();
+        HostMsg::Error { text: "x".into() }
+            .write(&mut error)
+            .unwrap();
+        // Tag 99: no message of this build.
+        let unknown = [99, 2, 0, 0, 0, 7, 7];
+        let mut answer = Vec::new();
+        HostMsg::Incompatible {
+            protocol: 3,
+            app: "0.3.0".into(),
+        }
+        .write(&mut answer)
+        .unwrap();
+        for before in 0..=MAX_BEFORE_ANSWER + 1 {
+            let (mut pc, mut headset) = memory::pair(16);
+            for i in 0..before {
+                let msg: &[u8] = if i % 2 == 0 { &error } else { &unknown };
+                pc.sender.send(0, Class::Reliable, &[msg]).unwrap();
+            }
+            pc.sender.send(0, Class::Reliable, &[&answer]).unwrap();
+            let read = read_answer(&mut *headset.receiver);
+            if before <= MAX_BEFORE_ANSWER {
+                assert!(matches!(read, Ok(Answer::Incompatible { .. })), "{before}");
+            } else {
+                assert_eq!(read.unwrap_err().kind(), io::ErrorKind::InvalidData);
+            }
+        }
     }
 }
