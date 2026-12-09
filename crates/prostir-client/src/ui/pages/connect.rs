@@ -10,6 +10,16 @@ use crate::ui::draw::shapes::{button, rect, text};
 use crate::ui::panel::Panel;
 use crate::ui::state::{OfferWhy, PairingView, UiState};
 
+/// How many of the PCs found the page with no PC yet lists, in its right column.
+pub(super) const FOUND_ON_WELCOME: usize = 5;
+
+/// How many of the PCs found the page of another version lists, under its texts in
+/// the left column. Those texts end low on the page, and under them come the list's
+/// heading, the PCs (60 px each), a blocked PC's three lines and Type IP, all above
+/// the error line: three PCs fit, a fourth would push Type IP into the error line.
+/// The state `update-found` of `ui::tests::overflow` checks it in every language.
+pub(super) const FOUND_UNDER_UPDATE: usize = 3;
+
 impl Panel {
     /// The code to type on the PC, or a keypad for the PC's code.
     pub(super) fn build_pairing(

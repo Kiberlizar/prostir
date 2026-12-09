@@ -64,7 +64,7 @@ page/uk/offer-pc-refused pixels=2ca87e74a69e38f6 items=2f829bc0d5e46dc6
 page/uk/offer-pc-refused-shows pixels=3873dea0db2d3836 items=81d3a54e2cd5bcf0
 page/uk/update-pc-newer-true pixels=af5d1ada45dda0a5 items=07d8babc7985e39a
 page/uk/update-pc-newer-false pixels=5f6eae6bef145f8a items=6432167568fbbcc6
-page/uk/update-found pixels=a09ed82956dddc61 items=86c6778adef57920
+page/uk/update-found pixels=a93b676dd5be80da items=6646ac270deb4a35
 page/uk/update-keypad pixels=004c3c030f8932c5 items=12ac6663bcb926ec
 page/uk/intro pixels=1d56f82bf7bd8588 items=cfcd67a6fda035e0
 page/uk/offline-new-pc pixels=6c1bee0f6a5168e4 items=65d12d542ba5c579
@@ -137,7 +137,7 @@ page/en/offer-pc-refused pixels=8ef2b8a5bb7884bd items=e97e11ae19cff016
 page/en/offer-pc-refused-shows pixels=49c74165333d0629 items=40877f6e1f75ad8c
 page/en/update-pc-newer-true pixels=95571a19ceedbeb9 items=baa7fde7cb6601ad
 page/en/update-pc-newer-false pixels=328a4d1aeefe2118 items=88444be003bb9754
-page/en/update-found pixels=3e7e4835fbe7b724 items=36022d32ddd103d1
+page/en/update-found pixels=dabcc0fe47aea830 items=f907475b142fb951
 page/en/update-keypad pixels=c9625c20d51b348d items=1d123cbdd3ef652d
 page/en/intro pixels=cf090b4d88735489 items=98dd02d1bd698e66
 page/en/offline-new-pc pixels=033c516979445c8a items=8c60e371c6165d2f
@@ -210,7 +210,7 @@ page/qps/offer-pc-refused pixels=fc8d411340db2b92 items=566a6da4b3293926
 page/qps/offer-pc-refused-shows pixels=3c0e4bf31930020c items=ec92817f3bb4168e
 page/qps/update-pc-newer-true pixels=7f4966773fd6a164 items=0c28dd4fc8fb5ca9
 page/qps/update-pc-newer-false pixels=d1823d35d5c354c6 items=394715a1fb30f2c8
-page/qps/update-found pixels=bf3b9f9669944c9d items=98171f732ceabe70
+page/qps/update-found pixels=74b032a782d90a75 items=f6a27de9481a4de5
 page/qps/update-keypad pixels=95643a8c18a34585 items=b154787dc31fd9ea
 page/qps/intro pixels=91f5fc11c5b03f2b items=28181ed1ea3972f8
 page/qps/offline-new-pc pixels=6ee2f68ea6bd1d3e items=ee83d184909719c5
@@ -295,10 +295,10 @@ page/uk/update-pc-newer-false/error-0 items=3221a3c09b7e28dd
 page/uk/update-pc-newer-false/error-1 items=6209e236f43b2c42
 page/uk/update-pc-newer-false/error-2 items=0a7a596af5843024
 page/uk/update-pc-newer-false/error-3 items=149e8baf9d8a03fe
-page/uk/update-found/error-0 items=ffaa41f63f33b226
-page/uk/update-found/error-1 items=fb7e581dd6a4d038
-page/uk/update-found/error-2 items=25b537521d8e290c
-page/uk/update-found/error-3 items=62325d75e8b94d79
+page/uk/update-found/error-0 items=92669ea88f221f25
+page/uk/update-found/error-1 items=c205cf2ae8628201
+page/uk/update-found/error-2 items=954ba72e4ce6a7de
+page/uk/update-found/error-3 items=be141b413f1277c3
 page/uk/update-keypad/error-0 items=50ae9a28ef712510
 page/uk/update-keypad/error-1 items=932a8e07c4dc57c1
 page/uk/update-keypad/error-2 items=08a4f4c09962d888
@@ -407,10 +407,10 @@ page/en/update-pc-newer-false/error-0 items=befe7b23d85a14d4
 page/en/update-pc-newer-false/error-1 items=a62bba7e3a2e39a5
 page/en/update-pc-newer-false/error-2 items=69b3abbf79d12e7d
 page/en/update-pc-newer-false/error-3 items=41851e3b21f7816f
-page/en/update-found/error-0 items=dee331c703f30898
-page/en/update-found/error-1 items=2c8acb1a836dc0f6
-page/en/update-found/error-2 items=7015f7016e553b92
-page/en/update-found/error-3 items=b39e4cc5294ac602
+page/en/update-found/error-0 items=8d6ffd74531766e4
+page/en/update-found/error-1 items=c17846f6f33fc8fe
+page/en/update-found/error-2 items=ecbb66dfede6d0cd
+page/en/update-found/error-3 items=cee6ecdd0637b0eb
 page/en/update-keypad/error-0 items=0b05b0191d85d9a3
 page/en/update-keypad/error-1 items=f556d9cde24e189c
 page/en/update-keypad/error-2 items=afe04b73cb669a8c
@@ -519,10 +519,10 @@ page/qps/update-pc-newer-false/error-0 items=2fe66ba61710bcbf
 page/qps/update-pc-newer-false/error-1 items=8d915e71925d73bc
 page/qps/update-pc-newer-false/error-2 items=269ea12064b76115
 page/qps/update-pc-newer-false/error-3 items=66d3a6a2bdabb2c9
-page/qps/update-found/error-0 items=1b7ac27f66968200
-page/qps/update-found/error-1 items=c540930963289257
-page/qps/update-found/error-2 items=03e228fa35a2a72b
-page/qps/update-found/error-3 items=d5638c0e4a89b268
+page/qps/update-found/error-0 items=d31b10418b3aedf0
+page/qps/update-found/error-1 items=ff1d4256bd7f16e7
+page/qps/update-found/error-2 items=dc33d625eb66d80e
+page/qps/update-found/error-3 items=dcf493dabec445d5
 page/qps/update-keypad/error-0 items=bd6bd8130d56b1ce
 page/qps/update-keypad/error-1 items=d40f6c85497cf98e
 page/qps/update-keypad/error-2 items=8d253b20dabddd73
@@ -2411,7 +2411,7 @@ pointing/uk/offer-pc-refused pointed=9945d9ee5c358522 hits=3d582227a70d31fd
 pointing/uk/offer-pc-refused-shows pointed=6a52916af9a337b2 hits=3d582227a70d31fd
 pointing/uk/update-pc-newer-true pointed=2a1aa2ff6bb40cf0 hits=f72ee1facf02edc0
 pointing/uk/update-pc-newer-false pointed=3bcc691cbe78992f hits=f72ee1facf02edc0
-pointing/uk/update-found pointed=6d93b7030beca5cd hits=6c07a2c47fa42fd7
+pointing/uk/update-found pointed=e3d207eb1440d6a7 hits=6c07a2c47fa42fd7
 pointing/uk/update-keypad pointed=f840762637acdb96 hits=16aa13af86bc81e7
 pointing/uk/intro pointed=b2a5a93030fefb45 hits=cee0fd8f4edac334
 pointing/uk/offline-new-pc pointed=8f2a301e3ff53082 hits=f373ec4adb257b9d
@@ -2484,7 +2484,7 @@ pointing/en/offer-pc-refused pointed=9f8ee6a686868616 hits=3d582227a70d31fd
 pointing/en/offer-pc-refused-shows pointed=365d88bab80f5b2e hits=3d582227a70d31fd
 pointing/en/update-pc-newer-true pointed=25333293dd9e5bcb hits=f72ee1facf02edc0
 pointing/en/update-pc-newer-false pointed=7e548f354027baf6 hits=f72ee1facf02edc0
-pointing/en/update-found pointed=22c3b6b5664d8b9f hits=6c07a2c47fa42fd7
+pointing/en/update-found pointed=8c8a1b673f00f6ba hits=6c07a2c47fa42fd7
 pointing/en/update-keypad pointed=4370d2c4551b3b0b hits=16aa13af86bc81e7
 pointing/en/intro pointed=423a9163a8a53b02 hits=cee0fd8f4edac334
 pointing/en/offline-new-pc pointed=2efe368303da85eb hits=d1f860f32e97a7d1

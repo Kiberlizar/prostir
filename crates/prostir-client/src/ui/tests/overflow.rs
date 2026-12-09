@@ -149,7 +149,8 @@ pub(super) fn overflow_states() -> Vec<(String, UiState)> {
             update.update = Some((pc_newer, "0.12.3".into()));
             states.push((format!("{lc}/update-pc-newer-{pc_newer}"), update));
         }
-        // Another version, and other PCs found meanwhile: more than fit under it.
+        // Another version, and other PCs found meanwhile: more than fit under it, a
+        // blocked one's lines (its name as long as it is shown) and Type IP.
         let mut update = sample_state();
         update.texts = lang.clone();
         update.host = None;
@@ -157,6 +158,7 @@ pub(super) fn overflow_states() -> Vec<(String, UiState)> {
         update.found = (1..=5)
             .map(|n| (format!("workstation-{n}"), format!("192.168.1.{n}")))
             .collect();
+        update.unreachable = Some("a-very-long-workstation-name.example.lan".into());
         states.push((format!("{lc}/update-found"), update.clone()));
         update.ip_input = Some("192.168.100.200".into());
         states.push((format!("{lc}/update-keypad"), update));

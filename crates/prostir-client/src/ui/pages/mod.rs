@@ -5,7 +5,10 @@ use crate::ui::action::{Action, Tab};
 use crate::ui::colors::{BOX_SOFT, DANGER, GOOD, MUTED, RULE, TEXT, WAIT};
 use crate::ui::draw::item::{Item, Style};
 use crate::ui::draw::shapes::{button, in_column, rect, text};
-use crate::ui::pages::connect::{build_intro, build_pair_offer, build_update, build_welcome};
+use crate::ui::pages::connect::{
+    FOUND_ON_WELCOME, FOUND_UNDER_UPDATE, build_intro, build_pair_offer, build_update,
+    build_welcome,
+};
 use crate::ui::pages::monitor_options::build_monitor_options;
 use crate::ui::pages::monitors::monitor_list;
 use crate::ui::pages::profiles::build_profiles;
@@ -115,8 +118,7 @@ impl Panel {
             let y = build_update(l, items, lx, whole, *pc_newer, pc_app, s.update_from);
             in_column(&mut items[at..], lx, whole);
             let below = items.len();
-            // As many PCs as fit under the page's texts, with a blocked one's lines.
-            self.build_connection(s, items, (lx, lw), y, 3);
+            self.build_connection(s, items, (lx, lw), y, FOUND_UNDER_UPDATE);
             in_column(&mut items[below..], lx, lw);
             return;
         }
@@ -130,7 +132,7 @@ impl Panel {
             build_welcome(l, items, lx, lw, 150.0);
             in_column(&mut items[at..], lx, lw);
             let right = items.len();
-            self.build_connection(s, items, (rx, rw), 150.0, 5);
+            self.build_connection(s, items, (rx, rw), 150.0, FOUND_ON_WELCOME);
             in_column(&mut items[right..], rx, rw);
             return;
         }
