@@ -58,7 +58,7 @@ impl Brain {
         let Accepted { conn, open, from } = accepted;
         let key = conn.link.peer.key;
         // Forgotten after its connection was set up (the tray's item came first).
-        if !self.security.trusted.lock().unwrap().contains(&key) {
+        if !self.store.peers().contains(&key) {
             info!("the headset from {from} was forgotten meanwhile: turning it away");
             return turn_away(
                 conn,
@@ -103,7 +103,7 @@ impl Brain {
         }
         // What the new session has of the jobs only one headset can have.
         self.arrivals.connected(key);
-        let order = self.in_order(Some((key, self.store.wanted().access_of(&key))));
+        let order = self.in_order(Some((key, self.store.access_of(&key))));
         let roles = brain::roles(&order, self.roles, self.mic_busy());
         let standing = Standing {
             main: roles.main == Some(key),
@@ -132,12 +132,12 @@ impl Brain {
                 session.set_answers(self.answers.clone());
                 // Right after the snapshot: what it asks for this PC with.
                 session.send(HostMsg::FindSecret {
-                    secret: self.security.find_secret(),
+                    secret: self.store.find_secret(),
                 });
                 // An older secret kept valid for it is needed no more. (Should the
                 // session break before it arrives, the headset still reaches the PC by
                 // its last address and gets it then.)
-                self.security.gave_find_secret(&key);
+                self.store.gave_find_secret(&key);
                 let via = session.api_session().via;
                 if via == api::Via::Wifi {
                     self.wifi = look_at_wifi();
@@ -333,9 +333,7 @@ impl Brain {
         }
         self.headset_left(&key, why);
         // Seen until now (a forgotten headset's time goes with it).
-        if self.security.trusted.lock().unwrap().contains(&key) {
-            self.store.headset_seen(&key, unix_now(), None);
-        }
+        self.store.headset_seen(&key, unix_now(), None);
         let displays = self.displays.as_mut()?;
         self.arrivals.left(key);
         let taken_off = session.taken_off_for().is_some();

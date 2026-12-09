@@ -48,7 +48,7 @@
 //!
 //! Forgetting a headset makes a new find secret: the forgotten one can no longer make a
 //! tag. A trusted headset that was off then still asks with the old secret, so the old
-//! one stays valid for it (see `pairing::FindSecrets`) until its next session gives it
+//! one stays valid for it (see `store::peers`) until its next session gives it
 //! the new one, or until it is forgotten too. A forgotten headset gains nothing from
 //! that: its tags may get an answer while the old secret lives, but the PC no longer
 //! trusts its key in the handshake.
@@ -435,10 +435,13 @@ pub fn spawn(
             // The addresses told to the control loop lately, and when.
             let mut told: VecDeque<(SocketAddr, Instant)> = VecDeque::with_capacity(16);
             loop {
-                let open = || Open {
-                    paired: !security.trusted.lock().unwrap().is_empty(),
-                    pairing: pairing.get(),
-                    secrets: security.find_secrets(),
+                let open = || {
+                    let trust = security.trust.now();
+                    Open {
+                        paired: trust.paired(),
+                        pairing: pairing.get(),
+                        secrets: trust.secrets(),
+                    }
                 };
 
                 let asker = match answer_one(&socket, &mut responder, open) {

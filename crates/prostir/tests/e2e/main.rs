@@ -71,8 +71,8 @@ pub fn connect(pc: &Pc, keys: &mut Keys) -> FakeHeadset {
 pub fn session(name: &str, options: &Options) -> (TestDir, Pc, Keys, FakeHeadset) {
     let dir = TestDir::new(name);
     if options.input {
-        // As this version keeps them: a `settings.txt` there (the access line goes in
-        // it) means no `monitors.txt` is moved over.
+        // As this version keeps them: a `settings.txt` there means no `monitors.txt` is
+        // moved over (the access line goes in `headsets.txt`).
         dir.save_screens("next 200\nrow\nscreen 0 640x360\nscreen 1 480x272\n");
         dir.save_settings("mirror off\n");
     } else {

@@ -109,7 +109,6 @@ struct Brain {
     set_primary: bool,
     store: Store,
     control: Control,
-    security: Arc<pairing::Security>,
     /// For the sessions' readers.
     events: EventSink,
     displays: Option<Displays>,
@@ -459,9 +458,14 @@ impl Brain {
                     self.code_tried();
                 }
             }
-            Event::Paired { name } => {
+            Event::Paired { key, name } => {
                 info!("a headset paired: the pairing window closes");
-                self.door.paired(name);
+                self.store.pair(key, &name);
+                self.door.paired(if name.is_empty() {
+                    i18n::t("pc-pairing-headset").into()
+                } else {
+                    name
+                });
                 self.code_tried();
             }
             Event::WrongCode => {
@@ -1171,7 +1175,7 @@ fn full_with(
     // Prostir ran for this user before (0.1, which kept no choice about autostart),
     // looked at before the store writes anything.
     let ran_before = store::config_dir().is_some_and(|d| !store::first_start(&d));
-    let mut store = Store::open(store::config_dir(), run);
+    let mut store = Store::open(store::config_dir(), run)?;
     store.start_with(&args.monitors);
     // Starting with the session is on by default: the first start turns it on, and
     // the choice is kept, so turned off it stays off through every update.
@@ -1198,7 +1202,7 @@ fn full_with(
         platform::keep_adb_reverse(port);
     }
 
-    let security = Arc::new(pairing::Security::load()?);
+    let security = Arc::new(pairing::Security::load(store.trust())?);
     let pairing_open = find::PairingOpen::default();
     if let Some(udp) = sockets.udp {
         let responder = find::Responder::new(port, platform::hostname());
@@ -1217,7 +1221,7 @@ fn full_with(
     let listening = listen::spawn(
         sockets.tcp,
         sockets.first,
-        security.clone(),
+        security,
         tray.clone(),
         events.clone(),
     )?;
@@ -1242,7 +1246,6 @@ fn full_with(
         !args.keep_primary,
         store,
         control,
-        security,
         events,
         outlet,
         door,

@@ -44,8 +44,9 @@ pub enum Event {
     /// The PC began or stopped showing a pairing code, or a headset began or stopped
     /// waiting for its code to be typed in the settings window.
     Pairing,
-    /// A headset paired, named so: the pairing window closes.
-    Paired { name: String },
+    /// The headset with key `key` paired, named so (empty: no name given): trusted
+    /// from now on, and the pairing window closes.
+    Paired { key: [u8; 32], name: String },
     /// A pairing attempt failed: the codes did not match.
     WrongCode,
     /// A headset that is not one of this PC's asked for it (`crate::find`).

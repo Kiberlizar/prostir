@@ -120,15 +120,8 @@ impl Brain {
                 }
             }
             TrayCommand::ForgetHeadsets => {
-                let mut trusted = self.security.trusted.lock().unwrap();
-                info!("forgetting {} paired headset(s)", trusted.len());
-                if let Err(e) = trusted.clear() {
-                    warn!("cannot forget headsets: {e}");
-                }
-                drop(trusted);
-                self.keep_seen_of_paired();
                 // None trusted is left: no old secret stays valid.
-                self.security.new_find_secret(&[], |_| true);
+                self.store.forget_all();
                 let keys: Vec<[u8; 32]> = self.sessions.keys().copied().collect();
                 self.end_sessions(
                     keys,

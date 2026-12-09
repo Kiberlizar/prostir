@@ -242,7 +242,7 @@ impl Session {
         let via = via_name(peer.via);
         // What the headset said about itself; without it there is no session.
         let headset = HeadsetState::from_open(open).context("the headset's Open")?;
-        let configured = store.wanted().access_of(&peer.key);
+        let configured = store.access_of(&peer.key);
         let main = standing.main && configured.is_main();
         let standing = Standing {
             main,

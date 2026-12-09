@@ -394,7 +394,8 @@ fn only_the_main_headset_that_shows_its_arrangement() {
     dir.save_monitors(TWO_MONITORS);
     let mut keys = dir.pair();
     let key = prostir_proto::secure::to_hex(&keys.identity.public);
-    dir.save_settings(&format!("access {key} guest input\n"));
+    dir.save_settings("");
+    dir.add_to_headsets(&format!("access {key} guest input\n"));
     let pc = Pc::start(&dir, &Options::default());
     let state = FakeHeadset::state_with_scene(sample_scene());
     let mut guest = FakeHeadset::connect_saying(pc.addr, &mut keys, &state).unwrap();

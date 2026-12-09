@@ -144,7 +144,7 @@ fn the_pc_answers_everyone_until_paired_then_only_its_own() {
     ]) {
         assert_eq!(ctl.code, 0, "{ctl:?}");
         pc.wait_log(SOON, "a new find secret");
-        assert_ne!(dir.find_secret(), first);
+        dir.new_find_secret(first, SOON);
         let old = asks(to, &other, "").expect("the old secret, still owed to it");
         assert!(old.from_pc(&first), "answered with the old secret's tag");
         let mut headset = connect(&pc, &mut other);

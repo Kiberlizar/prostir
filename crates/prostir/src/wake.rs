@@ -104,10 +104,10 @@ pub fn new_headset_notice() -> Option<Notice> {
 /// the full program: this is how a sleeping PC wakes for its headset.
 pub struct Sorter {
     responder: Responder,
-    trust: PathBuf,
-    /// The PC's find secret's file (the full program makes a new one when it forgets a
-    /// headset), and the older ones still owed next to it.
-    secret: PathBuf,
+    /// The PC's settings directory: who is trusted and the find secrets are read
+    /// from its files (the full program changes them when it pairs or forgets a
+    /// headset).
+    dir: PathBuf,
     /// Who may get an answer, as the files said lately: read again after
     /// [`OPEN_KEPT_FOR`], so a stream of queries does not read the files for each.
     open: Option<(Instant, find::Open)>,
@@ -121,13 +121,11 @@ const OPEN_KEPT_FOR: Duration = Duration::from_secs(1);
 impl Sorter {
     pub fn new(port: u16) -> Result<Self> {
         let dir = crate::pairing::config_dir();
-        let secret = crate::pairing::find_secret_file(&dir);
         // Made here on the first start, as the full program would.
-        crate::pairing::load_find_secret(&secret)?;
+        crate::store::peers::load_find_secret(&dir.join(crate::store::peers::FIND_SECRET))?;
         Ok(Self {
             responder: Responder::new(port, crate::platform::hostname()),
-            trust: dir.join("paired_headsets"),
-            secret,
+            dir,
             open: None,
             notice: None,
         })
@@ -135,32 +133,21 @@ impl Sorter {
 
     /// Who may get an answer now. An unreadable file closes the door rather than
     /// opening it: everyone answered would be the wrong way to fail.
-    fn open(trust: &std::path::Path, secret: &std::path::Path) -> find::Open {
-        let trusted = prostir_proto::secure::TrustStore::try_load(trust);
-        let secrets = crate::pairing::load_find_secrets(secret);
-        match (trusted, secrets) {
-            (Ok(trusted), Ok(mut secrets)) => {
-                secrets.owed.retain(|key, _| trusted.contains(key));
-                find::Open {
-                    paired: !trusted.is_empty(),
-                    pairing: false,
-                    secrets: secrets.valid(),
-                }
-            }
-            (trusted, secrets) => {
-                if let Err(e) = &trusted {
-                    warn!("discovery: {e}");
-                }
-                if let Err(e) = &secrets {
-                    warn!("discovery: {e:#}");
-                }
+    fn open(dir: &std::path::Path) -> find::Open {
+        match crate::store::peers::read_trust(dir) {
+            Ok(trust) => find::Open {
+                paired: trust.paired(),
+                pairing: false,
+                secrets: trust.secrets(),
+            },
+            Err(e) => {
+                warn!("discovery: {e:#}");
+                let current = crate::store::peers::read_find_secret(dir)
+                    .unwrap_or_else(|_| prostir_proto::discovery::new_secret());
                 find::Open {
                     paired: true,
                     pairing: false,
-                    secrets: find::Secrets::new(
-                        secrets
-                            .map_or_else(|_| prostir_proto::discovery::new_secret(), |s| s.current),
-                    ),
+                    secrets: find::Secrets::new(current),
                 }
             }
         }
@@ -170,13 +157,13 @@ impl Sorter {
     /// own headsets asked. A stranger it does not answer brings the notice, once a
     /// minute at most however many programs ask (see `door::notice_due`).
     pub fn query(&mut self, udp: &std::net::UdpSocket) -> Option<Wake> {
-        let (trust, secret, kept) = (&self.trust, &self.secret, &mut self.open);
+        let (dir, kept) = (&self.dir, &mut self.open);
         let open = || {
             let now = Instant::now();
             match *kept {
                 Some((at, open)) if now.saturating_duration_since(at) < OPEN_KEPT_FOR => open,
                 _ => {
-                    let open = Self::open(trust, secret);
+                    let open = Self::open(dir);
                     *kept = Some((now, open));
                     open
                 }

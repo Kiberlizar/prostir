@@ -1,7 +1,7 @@
 //! What the PC keeps between runs, with one owner: the settings (`settings.txt`), the
-//! set of screens with the rows the headset shows them in (`screens.txt`) and when
-//! each paired headset was last seen (`headsets.txt`), all plain `key value` text in
-//! `~/.config/prostir/`.
+//! set of screens with the rows the headset shows them in (`screens.txt`), the
+//! headsets it trusts with all it keeps of each (`headsets.txt`, see [`peers`]) and its
+//! find secret (`find_secret`), all plain text in `~/.config/prostir/`.
 //!
 //! - What is kept is what the person wants, not what came out of it: the codec chosen
 //!   stays chosen when the graphics card made another one.
@@ -13,7 +13,12 @@
 //!   hands the text to a thread of its own that writes it (the latest of each file)
 //!   atomically and durably. A crash loses at most that one pass; a half-written file
 //!   is a temporary file beside the old one (`<file>.tmp.<process>.<number>`),
-//!   removed on the next start.
+//!   removed on the next start. The files are written in one order, `headsets.txt`
+//!   first and `find_secret` last, and a write that fails stops the ones after it
+//!   (they are tried again with the next change): `settings.txt` loses the `access`
+//!   lines of an earlier build only once `headsets.txt` holds them, and a forgotten
+//!   headset's secret changes only once it is forgotten on disk. Nothing of it is
+//!   written on the control loop's thread.
 //! - The first start of this version moves the settings of 0.1 over from
 //!   `monitors.txt` (and the counter switch from `count`), which stay as they are for
 //!   a downgrade to read; 0.1's `count-notice`, and `count` unless it is off, go once
@@ -26,6 +31,7 @@
 use std::collections::BTreeMap;
 use std::fmt::Write as _;
 use std::path::{Path, PathBuf};
+use std::sync::Arc;
 use std::sync::mpsc::{self, Receiver, Sender};
 use std::time::Duration;
 
@@ -33,19 +39,22 @@ use log::{info, warn};
 use prostir_api::Counting;
 use prostir_layout::desk::Entry;
 use prostir_proto::Codec;
-use prostir_proto::state::{Access, perms, role};
+use prostir_proto::discovery::FindSecret;
+use prostir_proto::state::Access;
 
 use crate::displays::MONITORS_NO_LIMITS;
 use crate::platform::MonitorSpec;
 use crate::screen::ScreenId;
 
+pub mod peers;
 mod screens;
 mod settings;
 
+pub use peers::{Peers, Trust, TrustView, perm_words};
 pub use screens::{LEGACY_LAPTOP, Physical, PhysicalKey, SavedScreens, startup_set};
 use screens::{migrate, parse_screens, screens_text};
-pub use settings::{Settings, is_word, perm_words};
-use settings::{hex, parse_settings, settings_text};
+pub use settings::{Settings, is_word};
+use settings::{parse_settings, settings_text};
 
 /// The file format this version writes. 3: clearer text is written only when chosen;
 /// 4: the quality too (see `settings::parse_settings`).
@@ -91,12 +100,8 @@ pub struct Run {
 struct Kept {
     version: u32,
     unknown: Vec<String>,
-    /// Headsets with a mistyped `access` line: their line stays as it was, among the
-    /// unknown ones, for the user to put right, and they have no rights meanwhile,
-    /// whatever other line they have.
-    mistyped: std::collections::BTreeSet<String>,
-    /// The well-formed `access` lines of those headsets, written back as they were.
-    beside_mistyped: BTreeMap<String, Access>,
+    /// The `access` lines of an earlier build's `settings.txt`, for `headsets.txt`.
+    old_access: Vec<String>,
 }
 
 impl Kept {
@@ -121,44 +126,33 @@ pub struct Seen {
     pub app: String,
 }
 
-/// The file `headsets.txt`: `seen KEY SECONDS [APP]`, a line for each headset, KEY its
-/// whole key in hex. Lines it cannot read are left out.
-fn parse_seen_headsets(text: &str) -> BTreeMap<String, Seen> {
-    text.lines()
-        .filter_map(|line| {
-            let mut words = line.split_whitespace();
-            if words.next()? != "seen" {
-                return None;
-            }
-            let key = words.next()?;
-            if key.len() != 64 || !key.bytes().all(|b| b.is_ascii_hexdigit()) {
-                return None;
-            }
-            let at = words.next()?.parse().ok()?;
-            let app = words.next().unwrap_or_default().to_owned();
-            Some((key.to_ascii_lowercase(), Seen { at, app }))
-        })
-        .collect()
+/// A file to write (`Some` text) or remove (`None`), and where it comes in the order
+/// the files are written in (see the module's notes).
+struct Write {
+    rank: u8,
+    path: PathBuf,
+    text: Option<String>,
 }
 
-fn seen_headsets_text(seen: &BTreeMap<String, Seen>) -> String {
-    seen.iter()
-        .map(|(key, s)| {
-            let app: String = s.app.chars().filter(|c| !c.is_whitespace()).collect();
-            if app.is_empty() {
-                format!("seen {key} {}\n", s.at)
-            } else {
-                format!("seen {key} {} {app}\n", s.at)
-            }
-        })
-        .collect()
+/// The order the files are written in: a file the others depend on first.
+mod rank {
+    pub const HEADSETS: u8 = 0;
+    pub const SETTINGS: u8 = 1;
+    pub const SCREENS: u8 = 2;
+    pub const FIND_SECRET: u8 = 3;
+    /// The files of earlier builds, once `headsets.txt` holds what they did.
+    pub const OLD: u8 = 4;
 }
 
 /// The writes waiting for the writer thread, the latest of each file.
 enum Job {
-    Write(PathBuf, String),
+    Write(Vec<Write>),
     /// Says when everything before it is on disk.
     Sync(Sender<()>),
+    /// Holds the writer until the sender is dropped: for the tests that look at what
+    /// is on disk before it writes.
+    #[cfg(test)]
+    Hold(Receiver<()>),
     Stop,
 }
 
@@ -172,6 +166,47 @@ fn write_durably(path: &Path, text: &str) -> std::io::Result<()> {
     std::fs::File::open(dir)?.sync_all()
 }
 
+/// Removes the file at `path`, for good: gone is gone after a power cut too.
+fn remove_durably(path: &Path) -> std::io::Result<()> {
+    match std::fs::remove_file(path) {
+        Ok(()) => {}
+        Err(e) if e.kind() == std::io::ErrorKind::NotFound => return Ok(()),
+        Err(e) => return Err(e),
+    }
+    let dir = path.parent().unwrap_or_else(|| Path::new("."));
+    std::fs::File::open(dir)?.sync_all()
+}
+
+/// Adds `writes` to those waiting: the latest of each file, in the order of their
+/// ranks.
+fn merge(waiting: &mut Vec<Write>, writes: Vec<Write>) {
+    for w in writes {
+        match waiting.iter_mut().find(|o| o.path == w.path) {
+            Some(old) => *old = w,
+            None => waiting.push(w),
+        }
+    }
+    waiting.sort_by_key(|w| w.rank);
+}
+
+/// Writes what waits, in order, up to the first write that fails: that one and those
+/// after it keep waiting.
+fn write_in_order(waiting: &mut Vec<Write>) {
+    let done = waiting
+        .iter()
+        .take_while(|w| {
+            let written = match &w.text {
+                Some(text) => write_durably(&w.path, text),
+                None => remove_durably(&w.path),
+            };
+            written
+                .inspect_err(|e| warn!("cannot save {}: {e}", w.path.display()))
+                .is_ok()
+        })
+        .count();
+    waiting.drain(..done);
+}
+
 fn spawn_writer() -> Option<(Sender<Job>, Receiver<()>)> {
     let (tx, jobs) = mpsc::channel::<Job>();
     let (done_tx, done) = mpsc::channel();
@@ -179,25 +214,25 @@ fn spawn_writer() -> Option<(Sender<Job>, Receiver<()>)> {
         .name("store-writer".into())
         .spawn(move || {
             let mut stop = false;
+            // What is still to write, the latest of each file: a write that failed
+            // stays, with those after it, and is tried again with the next job.
+            let mut waiting: Vec<Write> = Vec::new();
             while !stop {
                 let Ok(first) = jobs.recv() else { break };
-                // The latest text of each file.
-                let mut latest: BTreeMap<PathBuf, String> = BTreeMap::new();
                 let mut synced = Vec::new();
-                for job in std::iter::once(first).chain(jobs.try_iter()) {
+                let mut next = Some(first);
+                while let Some(job) = next.take().or_else(|| jobs.try_recv().ok()) {
                     match job {
-                        Job::Write(path, text) => {
-                            latest.insert(path, text);
-                        }
+                        Job::Write(writes) => merge(&mut waiting, writes),
                         Job::Sync(done) => synced.push(done),
+                        #[cfg(test)]
+                        Job::Hold(until) => {
+                            let _ = until.recv();
+                        }
                         Job::Stop => stop = true,
                     }
                 }
-                for (path, text) in latest {
-                    if let Err(e) = write_durably(&path, &text) {
-                        warn!("cannot save {}: {e}", path.display());
-                    }
-                }
+                write_in_order(&mut waiting);
                 for done in synced {
                     let _ = done.send(());
                 }
@@ -228,13 +263,14 @@ pub fn first_start(dir: &Path) -> bool {
         "screens.txt",
         "monitors.txt",
         "identity",
-        "paired_headsets",
+        peers::FILE,
+        peers::OLD_TRUST,
     ]
     .iter()
     .all(|name| !dir.join(name).exists())
 }
 
-/// The settings and the set of screens, owned by the main loop.
+/// The settings, the set of screens and the paired headsets, owned by the main loop.
 pub struct Store {
     /// `~/.config/prostir`; none: nothing is saved (no home directory).
     dir: Option<PathBuf>,
@@ -248,17 +284,28 @@ pub struct Store {
     run: Run,
     settings_changed: bool,
     screens_changed: bool,
-    /// When each paired headset last had a session (`headsets.txt`), by its key in
-    /// hex.
-    seen: BTreeMap<String, Seen>,
-    seen_changed: bool,
+    /// The headsets the PC trusts (`headsets.txt`).
+    peers: Peers,
+    peers_changed: bool,
+    /// The files of earlier builds that `headsets.txt` takes the place of, removed
+    /// once it is written.
+    old_files: Vec<&'static str>,
+    /// The PC's find secret (`find_secret`).
+    find: FindSecret,
+    find_changed: bool,
+    /// Who is trusted and which find secrets are valid, for the threads that set
+    /// connections up and answer queries: replaced on every change of either.
+    trust: Arc<Trust>,
     writer: Option<(Sender<Job>, Receiver<()>)>,
 }
 
 impl Store {
-    /// The store of `dir` (moving the settings of 0.1 over), with what holds for this
-    /// run only.
-    pub fn open(dir: Option<PathBuf>, run: Run) -> Self {
+    /// The store of `dir` (moving the settings of 0.1 over, and the paired headsets of
+    /// earlier builds into `headsets.txt`), with what holds for this run only. An
+    /// error when the paired headsets or the find secret are there but cannot be read
+    /// (see [`peers::load`]).
+    pub fn open(dir: Option<PathBuf>, run: Run) -> anyhow::Result<Self> {
+        let find = prostir_proto::discovery::new_secret();
         let mut store = Self {
             dir,
             settings: Settings::default(),
@@ -270,13 +317,50 @@ impl Store {
             run,
             settings_changed: false,
             screens_changed: false,
-            seen: BTreeMap::new(),
-            seen_changed: false,
+            peers: Peers::default(),
+            peers_changed: false,
+            old_files: Vec::new(),
+            find,
+            find_changed: false,
+            trust: Arc::new(Trust::new(TrustView::of(&Peers::default(), find))),
             writer: None,
         };
         store.load();
+        store.load_peers()?;
         store.writer = store.dir.as_ref().and_then(|_| spawn_writer());
-        store
+        Ok(store)
+    }
+
+    /// The paired headsets and the find secret, with the `access` lines of an earlier
+    /// build's `settings.txt` (gone from it once `headsets.txt` has them).
+    fn load_peers(&mut self) -> anyhow::Result<()> {
+        if let Some(dir) = self.dir.clone() {
+            let loaded = peers::load(&dir)?;
+            self.peers = loaded.peers;
+            self.peers_changed = loaded.write;
+            self.old_files = loaded.old_files;
+            self.find = peers::load_find_secret(&dir.join(peers::FIND_SECRET))?;
+        }
+        let old_access = std::mem::take(&mut self.settings_kept.old_access);
+        for line in &old_access {
+            self.peers_changed |= self.peers.take_old_access(line);
+        }
+        if !old_access.is_empty() {
+            info!("the rights of the paired headsets move from settings.txt to headsets.txt");
+            self.settings_changed = true;
+        }
+        self.publish_trust();
+        Ok(())
+    }
+
+    /// Who is trusted now, for the threads that set connections up and answer
+    /// queries.
+    pub fn trust(&self) -> Arc<Trust> {
+        Arc::clone(&self.trust)
+    }
+
+    fn publish_trust(&self) {
+        self.trust.replace(TrustView::of(&self.peers, self.find));
     }
 
     /// A number for a new screen, never given before: from the block reserved on disk,
@@ -307,10 +391,6 @@ impl Store {
         }
     }
 
-    fn path(&self, name: &str) -> Option<PathBuf> {
-        self.dir.as_ref().map(|d| d.join(name))
-    }
-
     fn load(&mut self) {
         let Some(dir) = self.dir.clone() else { return };
         // A write cut short leaves its temporary file; the real one is whole.
@@ -318,15 +398,15 @@ impl Store {
         for name in [
             "settings.txt",
             "screens.txt",
-            "headsets.txt",
+            peers::FILE,
+            peers::FIND_SECRET,
+            peers::OLD_TRUST,
+            peers::OLD_OWED,
             "monitors.txt",
         ] {
             prostir_proto::secure::remove_leftovers(&dir.join(name));
         }
         let read = |name: &str| std::fs::read_to_string(dir.join(name)).ok();
-        if let Some(text) = read("headsets.txt") {
-            self.seen = parse_seen_headsets(&text);
-        }
         let (settings, screens) = (read("settings.txt"), read("screens.txt"));
         if settings.is_none() && screens.is_none() {
             // 0.1's counter switch had a file of its own, written only when the person
@@ -405,16 +485,89 @@ impl Store {
         self.settings_changed |= self.settings != before;
     }
 
-    /// The input right of the headset with key `key`, as the person at the PC chose
-    /// it: kept in its `access` line. `None` for a headset whose line is mistyped,
-    /// which stays as it was for the person to put right; else whether it changed.
+    /// The headsets the PC trusts.
+    pub fn peers(&self) -> &Peers {
+        &self.peers
+    }
+
+    /// The role and rights of the headset with key `key`.
+    pub fn access_of(&self, key: &[u8; 32]) -> Access {
+        self.peers.access_of(key)
+    }
+
+    /// The input right of paired headset `key`, as the person at the PC chose it:
+    /// kept in its `access` line. `None` for a headset not paired or whose line is
+    /// mistyped, which stays as it was for the person to put right; else whether it
+    /// changed.
     pub fn set_input(&mut self, key: &[u8; 32], on: bool) -> Option<bool> {
-        if self.settings_kept.mistyped.contains(&hex(key)) {
+        let changed = self.peers.set_input(key, on)?;
+        self.peers_changed |= changed;
+        Some(changed)
+    }
+
+    /// Headset `key` paired, named `name` (none given: `headset`): trusted from now on.
+    pub fn pair(&mut self, key: [u8; 32], name: &str) {
+        let name = if name.is_empty() { "headset" } else { name };
+        if self.peers.pair(key, name) {
+            self.peers_changed = true;
+            self.publish_trust();
+        }
+    }
+
+    /// Forgets paired headset `key`: trusted no more, and nothing of it kept. It can no
+    /// longer find the PC either: the find secret is made anew, and the one before
+    /// stays valid for each headset still trusted that `in_session` says has no
+    /// session (the new one reaches those in a session now). The new secret; none
+    /// when `key` was not paired.
+    pub fn forget(
+        &mut self,
+        key: &[u8; 32],
+        in_session: impl Fn(&[u8; 32]) -> bool,
+    ) -> Option<FindSecret> {
+        if !self.peers.forget(key) {
             return None;
         }
-        let mut changed = false;
-        self.change(|s| changed = s.set_input(key, on));
-        Some(changed)
+        info!("forgot headset {}", prostir_proto::secure::fingerprint(key));
+        self.peers.renew(self.find, |k| !in_session(k));
+        Some(self.new_find_secret())
+    }
+
+    /// Forgets every paired headset; no old find secret stays valid. The new secret.
+    pub fn forget_all(&mut self) -> FindSecret {
+        info!("forgetting {} paired headset(s)", self.peers.len());
+        self.peers.forget_all();
+        self.new_find_secret()
+    }
+
+    fn new_find_secret(&mut self) -> FindSecret {
+        self.find = prostir_proto::discovery::new_secret();
+        self.peers_changed = true;
+        self.find_changed = true;
+        self.publish_trust();
+        info!(
+            "a new find secret: a forgotten headset can no longer find this PC ({} old \
+             one(s) still valid for headsets not connected)",
+            self.peers.secrets(self.find).stale().len()
+        );
+        self.find
+    }
+
+    /// The find secret now.
+    pub fn find_secret(&self) -> FindSecret {
+        self.find
+    }
+
+    /// Headset `key` got the current find secret in its session: the older one it had
+    /// is valid no more.
+    pub fn gave_find_secret(&mut self, key: &[u8; 32]) {
+        if self.peers.gave_find_secret(key) {
+            info!(
+                "headset {} has the current find secret now",
+                prostir_proto::secure::fingerprint(key)
+            );
+            self.peers_changed = true;
+            self.publish_trust();
+        }
     }
 
     /// Video quality chosen while running: from now on it holds, over the command line.
@@ -477,62 +630,72 @@ impl Store {
         }
     }
 
-    /// Headset `key` has a session now, or its session ended: seen now, with its app
-    /// (`app`, from its hello; none keeps the one known).
+    /// Paired headset `key` has a session now, or its session ended: seen now, with
+    /// its app (`app`, from its hello; none keeps the one known). One not paired (it
+    /// was forgotten meanwhile) is not kept.
     pub fn headset_seen(&mut self, key: &[u8; 32], at: u64, app: Option<&str>) {
-        let seen = self.seen.entry(hex(key)).or_default();
-        seen.at = at;
-        if let Some(app) = app.filter(|a| !a.is_empty()) {
-            app.clone_into(&mut seen.app);
-        }
-        self.seen_changed = true;
+        self.peers_changed |= self.peers.seen(key, at, app);
     }
 
     /// When headset `key` last had a session, and its app then, if known.
     pub fn last_seen(&self, key: &[u8; 32]) -> Option<&Seen> {
-        self.seen.get(&hex(key))
-    }
-
-    /// Forgets when the headsets not in `paired` were seen (they were forgotten).
-    pub fn keep_seen_of(&mut self, paired: &[[u8; 32]]) {
-        let keep: Vec<String> = paired.iter().map(hex).collect();
-        let before = self.seen.len();
-        self.seen.retain(|key, _| keep.contains(key));
-        self.seen_changed |= self.seen.len() != before;
+        self.peers.last_seen(key)
     }
 
     /// Hands what changed to the writer thread.
     pub fn flush(&mut self) {
-        let mut jobs = Vec::new();
-        if std::mem::take(&mut self.seen_changed)
-            && let Some(path) = self.path("headsets.txt")
-        {
-            jobs.push((path, seen_headsets_text(&self.seen)));
-        }
-        if std::mem::take(&mut self.settings_changed)
-            && let Some(path) = self.path("settings.txt")
-        {
-            jobs.push((path, settings_text(&self.settings, &self.settings_kept)));
-        }
-        if std::mem::take(&mut self.screens_changed)
-            && let Some(path) = self.path("screens.txt")
-        {
-            let text = screens_text(&self.screens, &self.screens_kept, self.reserved);
-            jobs.push((path, text));
-        }
-        for (path, text) in jobs {
-            match &self.writer {
-                Some((tx, _)) => {
-                    let _ = tx.send(Job::Write(path, text));
-                }
-                // Without the thread, here and now.
-                None => {
-                    if let Err(e) = write_durably(&path, &text) {
-                        warn!("cannot save {}: {e}", path.display());
-                    }
-                }
+        let mut writes = Vec::new();
+        let mut write = |rank, name: &str, text: Option<String>| {
+            if let Some(dir) = &self.dir {
+                writes.push(Write {
+                    rank,
+                    path: dir.join(name),
+                    text,
+                });
+            }
+        };
+        if std::mem::take(&mut self.peers_changed) {
+            write(rank::HEADSETS, peers::FILE, Some(self.peers.text()));
+            for old in std::mem::take(&mut self.old_files) {
+                write(rank::OLD, old, None);
             }
         }
+        if std::mem::take(&mut self.settings_changed) {
+            let text = settings_text(&self.settings, &self.settings_kept);
+            write(rank::SETTINGS, "settings.txt", Some(text));
+        }
+        if std::mem::take(&mut self.screens_changed) {
+            let text = screens_text(&self.screens, &self.screens_kept, self.reserved);
+            write(rank::SCREENS, "screens.txt", Some(text));
+        }
+        if std::mem::take(&mut self.find_changed) {
+            let text = peers::find_secret_text(&self.find);
+            write(rank::FIND_SECRET, peers::FIND_SECRET, Some(text));
+        }
+        if writes.is_empty() {
+            return;
+        }
+        match &self.writer {
+            Some((tx, _)) => {
+                let _ = tx.send(Job::Write(writes));
+            }
+            // Without the thread, here and now.
+            None => {
+                let mut waiting = Vec::new();
+                merge(&mut waiting, writes);
+                write_in_order(&mut waiting);
+            }
+        }
+    }
+
+    /// Holds the writer thread until the sender returned is dropped.
+    #[cfg(test)]
+    fn hold_writer(&self) -> Sender<()> {
+        let (tx, rx) = mpsc::channel();
+        if let Some((writer, _)) = &self.writer {
+            let _ = writer.send(Job::Hold(rx));
+        }
+        tx
     }
 
     /// Writes what is left and waits for it (at most [`CLOSE_WAIT`]).

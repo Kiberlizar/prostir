@@ -11,7 +11,7 @@ use std::process::{Child, Command, Stdio};
 use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant};
 
-use prostir_proto::secure::{Identity, TrustStore};
+use prostir_proto::secure::Identity;
 use prostir_testkit::Keys;
 
 /// One of the places for tests that run at once: at most [`jobs`] tests run their PC
@@ -149,9 +149,8 @@ impl TestDir {
         let pc = Identity::load_or_create(&self.config().join("prostir/identity")).unwrap();
         let mut keys = self.keys_of(name);
         keys.trusted.add(pc.public, "fake PC").unwrap();
-        TrustStore::load(&self.config().join("prostir/paired_headsets"))
-            .add(keys.identity.public, name)
-            .unwrap();
+        let key = prostir_proto::secure::to_hex(&keys.identity.public);
+        self.add_to_headsets(&format!("paired {key} {name}\n"));
         // And the find secret its first session would give it.
         keys.learn_find_secret(pc.public, self.find_secret())
             .unwrap();
@@ -176,6 +175,24 @@ impl TestDir {
         secret
     }
 
+    /// The PC's find secret once it is no longer `old`, within `within`: the PC writes
+    /// it on a thread of its own, shortly after it says so.
+    pub fn new_find_secret(
+        &self,
+        old: prostir_proto::discovery::FindSecret,
+        within: Duration,
+    ) -> prostir_proto::discovery::FindSecret {
+        let until = Instant::now() + within;
+        loop {
+            let now = self.find_secret();
+            if now != old {
+                return now;
+            }
+            assert!(Instant::now() < until, "the find secret did not change");
+            std::thread::sleep(Duration::from_millis(20));
+        }
+    }
+
     /// The PC's key (made on first use), as headsets know it.
     pub fn pc_key(&self) -> [u8; 32] {
         Identity::load_or_create(&self.config().join("prostir/identity"))
@@ -186,9 +203,15 @@ impl TestDir {
     /// Makes the PC forget every headset it paired with (the tray's "Forget paired
     /// headsets").
     pub fn forget_headsets(&self) {
-        TrustStore::load(&self.config().join("prostir/paired_headsets"))
-            .clear()
-            .unwrap();
+        self.save("headsets.txt", "version 4\n");
+    }
+
+    /// Adds `lines` to what the PC keeps of its paired headsets (`headsets.txt`, as
+    /// this version keeps it): `access KEY guest input`, say.
+    pub fn add_to_headsets(&self, lines: &str) {
+        let before = self.saved("headsets.txt");
+        let head = if before.is_empty() { "version 4\n" } else { "" };
+        self.save("headsets.txt", &format!("{head}{before}{lines}"));
     }
 
     /// The monitor set the PC app starts with, as 0.1 saved it (`monitors.txt`, moved
@@ -213,9 +236,7 @@ impl TestDir {
     /// its `access` line with every other right of a headset without one.
     pub fn allow_input(&self, name: &str) {
         let key = prostir_proto::secure::to_hex(&self.keys_of(name).identity.public);
-        let before = self.saved("settings.txt");
-        let text = format!("{before}access {key} main input mic changes private\n");
-        self.save("settings.txt", &text);
+        self.add_to_headsets(&format!("access {key} main input mic changes private\n"));
     }
 
     fn save(&self, name: &str, text: &str) {
@@ -289,7 +310,7 @@ pub struct Options {
     /// Started as systemd starts it, by `systemd-socket-activate` holding its sockets.
     pub activate: Option<Activate>,
     /// The fake headset (`headset`) has the input right, as once allowed on the PC: its
-    /// `access` line goes into `settings.txt` (after what is there).
+    /// `access` line goes into `headsets.txt` (after what is there).
     pub input: bool,
 }
 

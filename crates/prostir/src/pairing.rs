@@ -14,12 +14,11 @@ use std::time::{Duration, Instant};
 
 use anyhow::{Context, Result, bail};
 use log::{debug, info, warn};
-use prostir_proto::discovery::{FindSecret, new_secret};
 use prostir_proto::handshake::{self, First};
 use prostir_proto::link::tcp::{Accepted, LegacyLink, NoiseTcp};
 use prostir_proto::link::{Class, Closer, Link, PeerInfo};
 use prostir_proto::packet::{self, Assembler, FRAGMENT, lane};
-use prostir_proto::secure::{self, Identity, Pairing, TrustStore, confirmation, tags_match};
+use prostir_proto::secure::{self, Identity, Pairing, confirmation, tags_match};
 use prostir_proto::state::Part;
 use prostir_proto::{ClientMsg, HostMsg, PROTOCOL_VERSION};
 
@@ -374,151 +373,13 @@ pub fn config_dir() -> PathBuf {
         .join("prostir")
 }
 
-/// The PC's key and the headsets it trusts, shared by the connections being set up
-/// (each on a thread of its own) and the control loop, which forgets them.
+/// The PC's key and who it trusts, shared by the connections being set up (each on a
+/// thread of its own) and the find thread. Who is trusted is the store's (the control
+/// loop's): these threads read the latest view of it, and a headset paired here goes
+/// to the control loop as [`crate::events::Event::Paired`].
 pub struct Security {
     pub identity: Identity,
-    pub trusted: Mutex<TrustStore>,
-    /// What the trusted headsets' discovery tags for this PC are made with (see
-    /// `prostir_proto::discovery` and `crate::find`): given to them in the session,
-    /// made anew when the PC forgets a headset.
-    pub find: Mutex<FindSecrets>,
-    /// Where the find secret is kept.
-    find_file: PathBuf,
-}
-
-/// The PC's find secret, and the older ones still owed: a trusted headset that was not
-/// in a session when the secret changed asks with the one it has, which stays valid for
-/// it until its next session gives it the current one, or it is forgotten (step 7 note,
-/// 8.1, question 35).
-#[derive(Debug, Clone, Default, PartialEq, Eq)]
-pub struct FindSecrets {
-    pub current: FindSecret,
-    /// The secret each such headset (by its key) still has, and when it stopped being
-    /// the current one (a number that grows with each new secret).
-    pub owed: std::collections::BTreeMap<[u8; 32], (FindSecret, u64)>,
-}
-
-impl FindSecrets {
-    /// What a query may be answered by: the current secret and those still owed, the
-    /// newest [`crate::find::STALE_KEPT`] of them (a headset that has an older one
-    /// reaches the PC by its last address). Nothing new is made.
-    pub fn valid(&self) -> crate::find::Secrets {
-        let mut newest = [[0u8; 32]; crate::find::STALE_KEPT];
-        let mut n = 0;
-        while n < newest.len() {
-            let taken = newest.get(..n).unwrap_or_default();
-            let next = self
-                .owed
-                .values()
-                .filter(|(s, _)| *s != self.current && !taken.contains(s))
-                .max_by_key(|(_, made)| *made);
-            let (Some((secret, _)), Some(slot)) = (next, newest.get_mut(n)) else {
-                break;
-            };
-            *slot = *secret;
-            n += 1;
-        }
-        crate::find::Secrets::with_stale(self.current, newest.get(..n).unwrap_or_default())
-    }
-
-    /// The current secret changes to `new`: each headset of `off` (trusted, not in a
-    /// session, so it does not get `new` now) keeps the one it has valid.
-    fn renew(&mut self, new: FindSecret, off: impl IntoIterator<Item = [u8; 32]>) {
-        let made = self.owed.values().map(|(_, m)| m + 1).max().unwrap_or(1);
-        let old = std::mem::replace(&mut self.current, new);
-        for key in off {
-            self.owed.entry(key).or_insert((old, made));
-        }
-    }
-}
-
-/// The file of the find secret, in `dir`.
-pub fn find_secret_file(dir: &std::path::Path) -> PathBuf {
-    dir.join("find_secret")
-}
-
-/// The file of the find secrets still owed, next to `secret_file`: a line
-/// `<headset key hex> <secret hex> <when>` for each headset that has an older one (when:
-/// a number that grows with each new secret). A file of its own, so `find_secret`
-/// stays as earlier builds read it.
-pub fn owed_file(secret_file: &std::path::Path) -> PathBuf {
-    secret_file.with_file_name("find_secret_owed")
-}
-
-/// The find secret kept in `path`, made on first use. A file that is there but does
-/// not read is an error, as for the PC's key: a new one would leave every headset
-/// unable to find the PC without a word.
-pub fn load_find_secret(path: &std::path::Path) -> Result<FindSecret> {
-    match std::fs::read_to_string(path) {
-        Ok(text) => {
-            let secret = secure::from_hex::<32>(text.trim());
-            secret.ok_or_else(|| {
-                anyhow::anyhow!(
-                    "{} is no find secret (move it away to make a new one; headsets get it at \
-                     their next session)",
-                    path.display()
-                )
-            })
-        }
-        Err(e) if e.kind() == io::ErrorKind::NotFound => save_find_secret(path, new_secret()),
-        Err(e) => Err(anyhow::anyhow!("cannot read {}: {e}", path.display())),
-    }
-}
-
-/// The find secrets in `path` and the ones owed next to it (see [`owed_file`]). The
-/// owed ones are read leniently: a line that does not read is left out (that headset
-/// then finds the PC by its last address until its next session).
-pub fn load_find_secrets(path: &std::path::Path) -> Result<FindSecrets> {
-    let current = load_find_secret(path)?;
-    let owed = match std::fs::read_to_string(owed_file(path)) {
-        Ok(text) => text
-            .lines()
-            .filter_map(|line| {
-                let mut fields = line.split_whitespace();
-                let key = secure::from_hex::<32>(fields.next()?)?;
-                let secret = secure::from_hex::<32>(fields.next()?)?;
-                let made = fields.next().and_then(|m| m.parse().ok()).unwrap_or(0);
-                Some((key, (secret, made)))
-            })
-            .collect(),
-        Err(_) => std::collections::BTreeMap::new(),
-    };
-    Ok(FindSecrets { current, owed })
-}
-
-fn save_find_secret(path: &std::path::Path, secret: FindSecret) -> Result<FindSecret> {
-    if let Some(dir) = path.parent() {
-        std::fs::create_dir_all(dir)?;
-    }
-    secure::write_atomic(path, format!("{}\n", secure::to_hex(&secret)).as_bytes())
-        .with_context(|| format!("cannot write {}", path.display()))?;
-    Ok(secret)
-}
-
-/// Keeps the secrets still owed next to `path` (no file while none is).
-fn save_owed(path: &std::path::Path, secrets: &FindSecrets) -> Result<()> {
-    use std::fmt::Write as _;
-    let file = owed_file(path);
-    if secrets.owed.is_empty() {
-        return match std::fs::remove_file(&file) {
-            Err(e) if e.kind() != io::ErrorKind::NotFound => {
-                Err(anyhow::anyhow!("cannot remove {}: {e}", file.display()))
-            }
-            _ => Ok(()),
-        };
-    }
-    let mut text = String::new();
-    for (key, (secret, made)) in &secrets.owed {
-        let _ = writeln!(
-            text,
-            "{} {} {made}",
-            secure::to_hex(key),
-            secure::to_hex(secret)
-        );
-    }
-    secure::write_atomic(&file, text.as_bytes())
-        .with_context(|| format!("cannot write {}", file.display()))
+    pub trust: Arc<crate::store::Trust>,
 }
 
 #[cfg(test)]
@@ -535,98 +396,14 @@ impl Security {
 }
 
 impl Security {
-    pub fn load() -> Result<Self> {
-        let dir = config_dir();
-        let find_file = find_secret_file(&dir);
+    /// The PC's key (made on first use), and `trust`, the store's.
+    pub fn load(trust: Arc<crate::store::Trust>) -> Result<Self> {
+        let path = config_dir().join("identity");
         // A write cut short leaves its temporary file; the real one is whole.
-        for file in [
-            dir.join("identity"),
-            dir.join("paired_headsets"),
-            find_file.clone(),
-            owed_file(&find_file),
-        ] {
-            secure::remove_leftovers(&file);
-        }
-        let identity =
-            Identity::load_or_create(&dir.join("identity")).context("cannot load the PC's key")?;
+        secure::remove_leftovers(&path);
+        let identity = Identity::load_or_create(&path).context("cannot load the PC's key")?;
         info!("PC key {}", secure::fingerprint(&identity.public));
-        // Unreadable, it would read as no headset at all: everyone answered.
-        let trusted = TrustStore::try_load(&dir.join("paired_headsets"))
-            .context("cannot read the paired headsets")?;
-        let mut find = load_find_secrets(&find_file)?;
-        // Owed only to headsets still trusted.
-        find.owed.retain(|key, _| trusted.contains(key));
-        Ok(Self {
-            identity,
-            trusted: Mutex::new(trusted),
-            find: Mutex::new(find),
-            find_file,
-        })
-    }
-
-    /// A new find secret, after the PC forgot the headsets `forgotten`: queries made
-    /// with the old one get no answer any more, but from the trusted headsets for whom
-    /// `in_session` is false (they get the new one at their next session, and until
-    /// then the one they have stays valid). The new one: the headsets in a session
-    /// get it now ([`Security::gave_find_secret`]).
-    pub fn new_find_secret(
-        &self,
-        forgotten: &[[u8; 32]],
-        in_session: impl Fn(&[u8; 32]) -> bool,
-    ) -> FindSecret {
-        let trusted: Vec<[u8; 32]> = self
-            .trusted
-            .lock()
-            .unwrap()
-            .entries()
-            .iter()
-            .map(|(key, _)| *key)
-            .filter(|key| !forgotten.contains(key))
-            .collect();
-        let secret = new_secret();
-        let mut find = self.find.lock().unwrap();
-        // Owed to trusted headsets only: one forgotten is owed nothing.
-        find.owed.retain(|key, _| trusted.contains(key));
-        find.renew(secret, trusted.into_iter().filter(|key| !in_session(key)));
-        // The old secret kept for the headsets that were off first, then the new one:
-        // cut short between the two, the files lose nothing a headset holds.
-        if let Err(e) = save_owed(&self.find_file, &find) {
-            warn!("{e:#}");
-        }
-        if let Err(e) = save_find_secret(&self.find_file, secret) {
-            warn!("{e:#}");
-        }
-        info!(
-            "a new find secret: a forgotten headset can no longer find this PC ({} old \
-             one(s) still valid for headsets not connected)",
-            find.valid().stale().len()
-        );
-        secret
-    }
-
-    /// Headset `key` got the current find secret in its session: the older one it had
-    /// is valid no more.
-    pub fn gave_find_secret(&self, key: &[u8; 32]) {
-        let mut find = self.find.lock().unwrap();
-        if find.owed.remove(key).is_some() {
-            info!(
-                "headset {} has the current find secret now",
-                secure::fingerprint(key)
-            );
-            if let Err(e) = save_owed(&self.find_file, &find) {
-                warn!("{e:#}");
-            }
-        }
-    }
-
-    /// The find secret now.
-    pub fn find_secret(&self) -> FindSecret {
-        self.find.lock().unwrap().current
-    }
-
-    /// What a query may be answered by now.
-    pub fn find_secrets(&self) -> crate::find::Secrets {
-        self.find.lock().unwrap().valid()
+        Ok(Self { identity, trust })
     }
 }
 
@@ -664,12 +441,15 @@ impl Connection {
 /// session, with the parts of the headset's state its `Open` carried. The caller
 /// answers `Snapshot` once it can serve the session (its monitors made, its writer
 /// running), or an `Error` saying why it cannot.
+/// A headset paired here goes to the control loop through `events`, which trusts it
+/// from then on.
 pub fn accept(
     stream: TcpStream,
     security: &Security,
     tray: Option<&tray::Handle>,
+    events: &crate::events::EventSink,
 ) -> Result<(Connection, Vec<Part>)> {
-    accept_within(stream, security, tray, SETUP_TIME)
+    accept_within(stream, security, tray, events, SETUP_TIME)
 }
 
 /// As [`accept`], with `setup` for everything up to `Open` (but pairing).
@@ -677,6 +457,7 @@ fn accept_within(
     stream: TcpStream,
     security: &Security,
     tray: Option<&tray::Handle>,
+    events: &crate::events::EventSink,
     setup: Duration,
 ) -> Result<(Connection, Vec<Part>)> {
     // A vanished headset does not hold the PC (the transport also gives up a write
@@ -769,9 +550,12 @@ fn accept_within(
         app: headset_app,
     };
     let mut attempts = 0;
+    // Paired on this connection: trusted, though the control loop may not have said
+    // so yet (it gets the pairing before this connection).
+    let mut paired_here = false;
     loop {
         match conn.recv()? {
-            ClientMsg::Open { parts } if security.trusted.lock().unwrap().contains(&peer.key) => {
+            ClientMsg::Open { parts } if paired_here || security.trust.now().trusts(&peer.key) => {
                 conn.link.receiver.set_idle_limit(None);
                 drop(deadline);
                 return Ok((conn, parts));
@@ -874,29 +658,25 @@ fn accept_within(
                     }
                     Some(true) => {
                         LIMITER.lock().unwrap().succeeded();
-                        tell(crate::events::Event::Paired {
-                            name: if name.is_empty() {
-                                t("pc-pairing-headset").into()
-                            } else {
-                                name.clone()
-                            },
-                        });
                         *PC_CODE.lock().unwrap() = None;
                         tray_code.hide();
-                        let label = if name.is_empty() {
-                            "headset".into()
-                        } else {
-                            name
-                        };
-                        security.trusted.lock().unwrap().add(peer.key, &label)?;
+                        let label = if name.is_empty() { "headset" } else { &name };
                         info!("paired with {label} ({})", secure::fingerprint(&peer.key));
                         notify(
                             t("pc-pairing-headset-paired"),
                             &crate::i18n::f(
                                 "pc-pairing-can-connect-now",
-                                &[("name", label.as_str().into())],
+                                &[("name", label.into())],
                             ),
                         );
+                        // Trusted from now on: the control loop keeps it.
+                        paired_here = true;
+                        if !events.send(crate::events::Event::Paired {
+                            key: peer.key,
+                            name,
+                        }) {
+                            bail!("the program is quitting");
+                        }
                     }
                     Some(false) => {
                         warn!("pairing failed: the codes did not match");

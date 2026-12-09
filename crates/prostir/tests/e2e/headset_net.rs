@@ -726,7 +726,7 @@ fn a_stale_secret_still_finds_the_pc() {
     };
     assert_eq!(ctl.code, 0, "{ctl:?}");
     pc.wait_log(SOON, "a new find secret");
-    assert_ne!(dir.find_secret(), old);
+    dir.new_find_secret(old, SOON);
     let headset_dir = dir.path().join("headset");
     let (mut net, rx, _) = headset_asking(&headset_dir, Some(pc.discovery.unwrap().port()));
     let heard = ask(&net, &rx, 1, Some(pc.addr));

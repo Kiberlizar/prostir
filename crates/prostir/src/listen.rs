@@ -195,7 +195,7 @@ fn set_up(
         .name("setup".into())
         .spawn(move || {
             let _setup = setup;
-            match pairing::accept(stream, &security, tray.as_ref()) {
+            match pairing::accept(stream, &security, tray.as_ref(), &events) {
                 Ok((conn, open)) => {
                     let accepted = Accepted { conn, open, from };
                     events.send(Event::Accepted(Box::new(accepted)));

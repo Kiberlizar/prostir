@@ -4,8 +4,8 @@
 //! Usage: prostir-trust HEADSET_DIR PC_DIR
 //!
 //! `HEADSET_DIR` gets the headset's `identity` and `paired_hosts` (as the headset app
-//! keeps them), `PC_DIR` the PC app's `identity` and `paired_headsets` (as in its
-//! settings directory, `prostir/` under `XDG_CONFIG_HOME`). Keys there are kept; missing
+//! keeps them), `PC_DIR` the PC app's `identity` and a `paired` line in its
+//! `headsets.txt` (as in its settings directory, `prostir/` under `XDG_CONFIG_HOME`). Keys there are kept; missing
 //! ones are made. Prints both fingerprints. The PC app's own settings of this user are
 //! refused: a test's headset is never made trusted there.
 
@@ -51,11 +51,31 @@ fn main() -> Result<()> {
     if !trusted.contains(&pc.public) {
         trusted.add(pc.public, "Prostir selftest PC")?;
     }
-    let mut paired = TrustStore::load(&pc_dir.join("paired_headsets"));
-    if !paired.contains(&headset.public) {
-        paired.add(headset.public, "Prostir selftest")?;
-    }
+    pc_trusts(&pc_dir.join("headsets.txt"), &headset.public)?;
     println!("headset {}", secure::fingerprint(&headset.public));
     println!("pc {}", secure::fingerprint(&pc.public));
+    Ok(())
+}
+
+/// Has the PC app's `headsets.txt` at `file` trust the headset with key `key`, as
+/// after pairing: a `paired` line, unless there is one.
+fn pc_trusts(file: &std::path::Path, key: &[u8; 32]) -> Result<()> {
+    let text = match std::fs::read_to_string(file) {
+        Ok(text) => text,
+        Err(e) if e.kind() == std::io::ErrorKind::NotFound => String::new(),
+        Err(e) => return Err(e).with_context(|| format!("reading {}", file.display())),
+    };
+    let key = secure::to_hex(key);
+    let paired = text.lines().any(|line| {
+        let mut words = line.split_whitespace();
+        words.next() == Some("paired") && words.next() == Some(key.as_str())
+    });
+    if !paired {
+        // As the PC app writes it: its format's version first.
+        let head = if text.is_empty() { "version 4\n" } else { "" };
+        let text = format!("{head}{text}paired {key} Prostir selftest\n");
+        secure::write_atomic(file, text.as_bytes())
+            .with_context(|| format!("writing {}", file.display()))?;
+    }
     Ok(())
 }

@@ -116,7 +116,7 @@ impl Brain {
     pub(crate) fn ask_input(&mut self, key: [u8; 32]) -> bool {
         // Asked already: no need to look at the settings (this comes with every message
         // of a headset without the right).
-        if self.input_asks.asked(&key) || self.store.wanted().access_of(&key).may(perms::INPUT) {
+        if self.input_asks.asked(&key) || self.store.access_of(&key).may(perms::INPUT) {
             return false;
         }
         self.input_asks.ask(key);
@@ -158,7 +158,7 @@ impl Brain {
                 prostir_proto::secure::fingerprint(key),
                 if on { "allowed" } else { "not allowed" }
             );
-            let access = self.store.wanted().access_of(key);
+            let access = self.store.access_of(key);
             if let Some(s) = self.sessions.get_mut(key) {
                 s.set_configured(access);
             }
