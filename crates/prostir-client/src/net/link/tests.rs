@@ -335,6 +335,87 @@ fn pairing_news_carries_the_forgets_counted_when_the_pairing_began() {
     }
 }
 
+/// The PC shows the code, and the code is typed the moment the menu asks for it (a
+/// script types that fast): the pairing takes it. A code typed before is forgotten
+/// before the menu is asked, never after, or the code typed at once would be lost and
+/// the pairing would wait for one that never comes.
+///
+/// The test holds the typed code (its lock) while the pairing starts, so a forget that
+/// comes after the asking waits behind the code typed meanwhile, as it can in a real
+/// connection.
+#[test]
+fn a_code_typed_as_soon_as_asked_is_the_one_taken() {
+    let Rig {
+        mut conn,
+        mut wire,
+        pc: mut link,
+        shared,
+        events,
+        ..
+    } = Rig::new("typed-at-once");
+    conn.d.pc_shows_code = true;
+    let current = Arc::clone(&conn.current);
+    let own = shared.identity.public;
+    // The PC, as the PC app pairs when it shows the code.
+    let script = std::thread::spawn(move || {
+        let mut packets = ClientMsg::assembler();
+        let mut recv = |link: &mut Link| ClientMsg::recv(&mut *link.receiver, &mut packets);
+        assert!(matches!(
+            recv(&mut link).unwrap(),
+            ClientMsg::PairBegin {
+                headset_shows: false,
+                ..
+            }
+        ));
+        let (pairing, mine) = Pairing::start(CODE);
+        let ClientMsg::PairMsg { msg: theirs } = recv(&mut link).unwrap() else {
+            panic!("no pairing message");
+        };
+        let say = |link: &mut Link, msg: HostMsg| {
+            let msg = msg.encode().unwrap();
+            packet::send_whole(&mut *link.sender, lane::CONTROL, msg, 1200).unwrap();
+        };
+        say(&mut link, HostMsg::PairMsg { msg: mine });
+        let secret = pairing.finish(&theirs).unwrap();
+        assert!(matches!(
+            recv(&mut link).unwrap(),
+            ClientMsg::PairConfirm { .. }
+        ));
+        let headset = PeerInfo {
+            key: own,
+            binding: Vec::new(),
+            via: Via::Network,
+        };
+        let tag = confirmation(&secret, "pc", &headset, &PC_KEY);
+        say(&mut link, HostMsg::PairResult { tag: Some(tag) });
+        link
+    });
+    let mut typed = current.state.lock().unwrap();
+    let (done_tx, done) = mpsc::channel();
+    let _pairing = std::thread::spawn(move || {
+        let paired = pair(&mut conn, &mut wire);
+        let _ = done_tx.send(paired.map_err(|e| e.to_string()));
+    });
+    // Asked while the code is held: typed at once, before the connection goes on.
+    let asked = |e: NetEvent| matches!(e, NetEvent::Pairing { code: None, .. });
+    if events
+        .recv_timeout(Duration::from_millis(200))
+        .is_ok_and(asked)
+    {
+        typed.code = Some(CODE.into());
+        drop(typed);
+    } else {
+        drop(typed);
+        assert!(asked(events.recv_timeout(Duration::from_secs(10)).unwrap()));
+        current.submit(CODE.into());
+    }
+    let paired = done
+        .recv_timeout(Duration::from_secs(5))
+        .expect("the code typed at once was lost: the pairing still waits");
+    assert_eq!(paired, Ok(true));
+    let _link = script.join().unwrap();
+}
+
 /// While the user types the PC's code, only what a PC sends while it pairs is kept
 /// (its SPAKE2 message, a refusal): anything else from a PC not trusted yet ends the
 /// wait at once, so it cannot fill the memory in the minutes the code may take.
