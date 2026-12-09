@@ -20,7 +20,10 @@ to send it. You do not need to know Rust.
 ## Start a language
 
 1. Pick the code of the language: two or three lowercase letters (`pl`, `es`, `fr`), or
-   with a region when it matters (`pt-BR`). Use a hyphen, not an underscore.
+   with a region when it matters (`pt-BR`). Use a hyphen, not an underscore, and the usual
+   case (`pt-BR`, not `pt-br`). A name that is no language code (`uk-old.ftl`, a copy kept
+   as `pl-2.ftl`) is refused when the project is built, with a message that says so; keep
+   such copies outside `lang/`.
 2. Copy English and name the copy after the code:
 
    ```sh
@@ -116,8 +119,16 @@ language needs missing is refused, and the message says which form is missing an
 which number: "the plural lacks [few] (as for 2) and [many] (as for 5)". A form the
 language does not use is harmless.
 
-A selector is not always a plural. `{ $kind -> [video] ... *[other] ... }` picks between
-words; keep its keys as in English.
+A plural of English stays a plural: if English picks the form by a number, so does your
+text, with the forms your language needs (a language with one form writes `*[other]` only).
+Leaving the choice out, or writing only `*[other]` for a language that has more forms, is
+refused, and so is a key that is not a plural form (`[uno]`).
+
+A selector is not always a plural. `{ $answer -> [yes] ... [no] ... *[other] ... }` picks
+between words that the program passes in, so its keys are English's: write `[yes]`, not
+`[sí]`; the program never passes `sí`, and the default would always show. The checks refuse
+a key English's choice does not have. You may leave out a key (its text then comes from the
+default), and translate everything after the `]`.
 
 ## Tone
 
@@ -224,8 +235,14 @@ translation, **as they were when the translation was last recorded**. They are i
 `crates/prostir-lang/stamps/<code>.txt`, a file next to the code and not in your language
 file, so a translator edits only the `.ftl`. A message is "changed in English" when English
 no longer has the recorded fingerprint and the translation still has its own, that is,
-nobody has updated the translation since English moved. When you edit the message, it stops
-being listed; the next recording writes it down.
+nobody has updated the translation since English moved.
+
+When the translation was edited since the recording and English changed too, nothing can
+tell whether the edit followed English or mended something else (a typo, say). Such a
+message is listed apart, as *edited, and English changed too*, for whoever merges it to read
+once and then record. So the sequence for a message is: it is listed as changed in English;
+the translator edits it; it is listed as to check until the next recording, which writes it
+down and ends the listing.
 
 Recording is done by whoever merges a translation or changes English:
 
@@ -249,7 +266,17 @@ Name the translators in a comment at the top of the file, before the first messa
 Names are separated by commas, and a name can be a nickname. The headset app shows them on
 its Help page ("Translation: Anna Kowalska, Jan Nowak"), and the settings window shows them
 under the language choice in Look, for the language shown. Write the names in letters the
-font has (see below), and keep it to a dozen names or fewer.
+font has (see below). A name with a character that draws nothing (a direction mark, a
+zero-width character), a name of more than sixty letters, and names past the twelfth are left
+out.
+
+The line is for people's names only, and everyone who uses the language sees it. Anything
+else about the translation, for instance that a machine made it and nobody has read it
+through yet, goes in a line of its own, which is not shown:
+
+```text
+# Translation status: machine translation, not read by a person yet
+```
 
 ## What the font can show
 

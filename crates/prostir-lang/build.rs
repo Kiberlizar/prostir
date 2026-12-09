@@ -16,8 +16,9 @@ use std::path::{Path, PathBuf};
 /// The language every other one falls back to; it comes first in the list.
 const FALLBACK: &str = "en";
 
-/// The longest language code the headset keeps (`ca-ES-valencia`).
-const CODE_MAX: usize = 15;
+// What a language code may be, shared with the tests (`src/code.rs`).
+#[path = "src/code.rs"]
+mod code;
 
 fn main() -> Result<(), String> {
     let manifest = std::env::var_os("CARGO_MANIFEST_DIR")
@@ -32,6 +33,7 @@ fn main() -> Result<(), String> {
     // removed or edited builds the list again.
     println!("cargo:rerun-if-changed=../../lang");
     println!("cargo:rerun-if-changed=build.rs");
+    println!("cargo:rerun-if-changed=src/code.rs");
 
     let lang = manifest.join("../../lang");
     let base = codes_in(&lang)?;
@@ -95,20 +97,26 @@ fn main() -> Result<(), String> {
 }
 
 /// The codes of the `<code>.ftl` files of `dir`, checked: each is a language code the
-/// programs can use. Other files (an editor's backup, a note) and folders are left alone.
+/// programs can use (`uk-old.ftl` is refused: it is no language, and would become one in
+/// the lists). Other files (an editor's backup, a note), the hidden ones (`.#uk.ftl`, an
+/// editor's lock, `._uk.ftl`) and folders are left alone.
 fn codes_in(dir: &Path) -> Result<Vec<String>, String> {
     let shown = dir.file_name().and_then(|n| n.to_str()).unwrap_or("lang");
     let entries = std::fs::read_dir(dir).map_err(|e| format!("{}: {e}", dir.display()))?;
     let mut codes = Vec::new();
     for entry in entries {
         let path = entry.map_err(|e| e.to_string())?.path();
-        if !path.is_file() || path.extension().is_none_or(|e| e != "ftl") {
+        let hidden = path
+            .file_name()
+            .and_then(|n| n.to_str())
+            .is_some_and(|n| n.starts_with('.'));
+        if hidden || !path.is_file() || path.extension().is_none_or(|e| e != "ftl") {
             continue;
         }
         let Some(code) = path.file_stem().and_then(|s| s.to_str()) else {
             return Err(format!("{shown}/{}: the name is not text", path.display()));
         };
-        if let Some(why) = bad_code(code) {
+        if let Some(why) = code::problem(code) {
             return Err(format!(
                 "{shown}/{code}.ftl: {why}; name the file after the language, like uk.ftl or pt-BR.ftl"
             ));
@@ -117,20 +125,6 @@ fn codes_in(dir: &Path) -> Result<Vec<String>, String> {
     }
     codes.sort();
     Ok(codes)
-}
-
-/// Why `code` cannot name a language, if it cannot: the programs keep it as letters,
-/// digits and hyphens, from a letter, and the headset in at most [`CODE_MAX`] of them.
-fn bad_code(code: &str) -> Option<&'static str> {
-    if code.len() > CODE_MAX {
-        Some("the language code is too long")
-    } else if !code.starts_with(|c: char| c.is_ascii_alphabetic()) {
-        Some("a language code starts with a letter")
-    } else if !code.bytes().all(|b| b.is_ascii_alphanumeric() || b == b'-') {
-        Some("a language code has letters, digits and hyphens only (pt-BR, not pt_BR)")
-    } else {
-        None
-    }
 }
 
 /// `path` with `/` between its parts, as `include_str!` reads it on every system.

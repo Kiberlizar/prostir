@@ -722,8 +722,16 @@ window-hs-input-ask = { $name } хоче керувати мишею й клав
 window-hs-input-allow = Дозволити
 window-hs-input-later = Не зараз
 window-ago-now = щойно
-window-ago-minutes = { $n } хв тому
-window-ago-hours = { $n } год тому
+window-ago-minutes = { $n ->
+    [one] { $n } хв тому
+    [few] { $n } хв тому
+   *[many] { $n } хв тому
+}
+window-ago-hours = { $n ->
+    [one] { $n } год тому
+    [few] { $n } год тому
+   *[many] { $n } год тому
+}
 window-ago-days = { $n ->
     [one] { $n } день тому
     [few] { $n } дні тому

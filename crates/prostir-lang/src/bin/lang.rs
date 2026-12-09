@@ -145,23 +145,33 @@ fn overview(
     covers: &dyn Fn(char) -> bool,
 ) -> bool {
     say!(
-        "{:<8} {:<20} {:>12} {:>8} {:>8} {:>8}  ready",
+        "{:<8} {:<20} {:>12} {:>8} {:>8} {:>8} {:>6} {:>6}  ready",
         "code",
         "language",
         "translated",
         "missing",
         "english",
-        "changed"
+        "changed",
+        "check",
+        "new"
     );
     let mut clean = true;
     let mut details = Vec::new();
     for file in files.iter().filter(|f| f.code != FALLBACK) {
         let (s, dev) = full_status(root, english, file, covers);
-        let changed = if s.stamped {
-            s.stale.len().to_string()
-        } else {
-            "?".to_owned()
+        // What the stamps say; none yet: not known.
+        let known = |n: usize| {
+            if s.stamped {
+                n.to_string()
+            } else {
+                "?".to_owned()
+            }
         };
+        let (changed, check, new) = (
+            known(s.stale.len()),
+            known(s.to_check.len()),
+            known(s.unrecorded),
+        );
         let ready = if s.ready() && dev.is_empty() {
             "yes".to_owned()
         } else if !s.problems.is_empty() || !dev.is_empty() {
@@ -170,7 +180,7 @@ fn overview(
             "no, lacks the first menus".to_owned()
         };
         say!(
-            "{:<8} {:<20} {:>12} {:>8} {:>8} {:>8}  {ready}",
+            "{:<8} {:<20} {:>12} {:>8} {:>8} {:>8} {:>6} {:>6}  {ready}",
             file.code,
             if s.name.is_empty() {
                 "(unnamed)"
@@ -180,7 +190,9 @@ fn overview(
             format!("{} of {}", s.translated, s.total),
             s.missing.len(),
             s.same_as_english.len(),
-            changed
+            changed,
+            check,
+            new
         );
         if !s.problems.is_empty() || !dev.is_empty() {
             clean = false;
@@ -189,8 +201,9 @@ fn overview(
     }
     say!(
         "\nmissing: shown in English. english: the same as English (not translated yet, or the same word). \
-         changed: translated before English was last changed (? : no stamps yet, see TRANSLATING.md).\n\
-         `cargo lang CODE` says which."
+         changed: translated before English was last changed. check: edited since stamped, and English changed too, \
+         so look at it and run `cargo lang stamp CODE`. new: translated messages the stamps do not know yet \
+         (? : no stamps yet, see TRANSLATING.md).\n`cargo lang CODE` says which."
     );
     for (code, problems, dev) in details {
         say!("\n{code}: what is wrong");
@@ -228,11 +241,13 @@ fn detail(
         s.same_as_english.len()
     );
     if s.stamped {
+        say!("  changed in English since translated: {}", s.stale.len());
         say!(
-            "  changed in English since translated: {} ({} not recorded yet)",
-            s.stale.len(),
-            s.unrecorded
+            "  edited since stamped, and English changed too (check it, then `cargo lang stamp {}`): {}",
+            file.code,
+            s.to_check.len()
         );
+        say!("  translated, not in the stamps yet: {}", s.unrecorded);
     } else {
         say!(
             "  changed in English since translated: not known, the language has no stamps yet (cargo lang stamp {})",
@@ -266,6 +281,7 @@ fn detail(
         print_findings(&format!("dev/{}.ftl", file.code), &dev);
     }
     list("Changed in English since translated", &s.stale, all);
+    list("Edited, and English changed too: check", &s.to_check, all);
     list("Missing from the first menus", &first_menus(&s), all);
     list("Missing", &s.missing, all);
     list("The same as English", &s.same_as_english, all);

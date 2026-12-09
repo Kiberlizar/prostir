@@ -2,7 +2,7 @@
 # For each translated message of uk.ftl: its id, the fingerprint of the English text
 # and the fingerprint of the translation, as they were when this was written. `cargo lang`
 # reports a message as changed in English when English no longer has the first one and
-# the translation still has the second.
+# the translation still has the second, and as to check when both have changed.
 headset-add-limit-together 5ad76facc400cdbb 554428ec15b0363b
 headset-add-monitor 054305dbe01cc281 4bcc0b34a5be35e4
 headset-adding-monitor edcb01d5e42816e1 17d8b21a6eab4b42
@@ -379,6 +379,8 @@ pc-cli-about-long b7ad1b38d58a693e 7ce74dad53542c7b
 pc-cli-ctl 42cca999a5c6b45e ae664ca7aa1bc889
 pc-cli-mcp 6939ebe2c63e6bb3 bf8011c4605d4c89
 pc-cli-serve dda6f7eafa27fe18 16416529979dcbe6
+pc-control-headsets-forgotten-not-saved 22e05d6ba5b36e27 e64b6632ba1b9a68
+pc-control-headsets-forgotten-not-saved-title 37767479617df37f d906a76465d85452
 pc-control-no-headset-is-connected 0788e5f88bb683d3 1725894116474bee
 pc-ctl-added-id 51fb25653924cede 375b50ff08439117
 pc-ctl-connected 5640e701e61ecb83 4901d2e6f674c698
@@ -481,10 +483,11 @@ pc-limit-windows c7f0d10137030335 bae43c5ff6c10842
 pc-local-a-length-is-a-number-of-metres 4482ad5ac99ed8c4 8b912438dcf8a3f0
 pc-local-a-profile-s-name-is-too eee400b848a344fe aad16edc0b9e441d
 pc-local-a-screenshot-is-taken-while-the b0697a8a9d574b50 746641308248b527
-pc-local-access-line-mistyped 02f0c6e4bd2733e1 75e3d5e2ed42a452
+pc-local-access-line-mistyped ab2a0c8369388283 5ec4b7e8221ba700
 pc-local-an-angle-is-out-of-range 3f673807d363fd26 c134e75323f6dc61
 pc-local-api-prostir-is-quitting 123259d4da3e0fbf 1315e8d839459cc0
 pc-local-commands-from-the-pc-go-to c0d965f5feaa3606 5c9b6a0c7d9ebdfa
+pc-local-forgetting-not-saved fef163232f71388f b719c7e2df25b147
 pc-local-give-both-angles-or-neither 21f2c4f05c2bd871 2f2b3ee93323ffff
 pc-local-give-the-angles-a-distance-or-a-width 5f106dd28dffa21b c665cd92127c5a77
 pc-local-it-did-not-work 0e84e379b697ce7f 62175e818c4763c8
@@ -603,8 +606,8 @@ pc-worker-run-outputs-its-output-on-the-desktop-is 3dadc9d32abe8a18 45a287563f31
 pc-worker-run-outputs-screen-sharing c8840400e43f14e1 b5582a69f94c679e
 pc-worker-run-tests-kept-h-264-hevc-did-not 735d6c79781ca7ca bdde8e382a137d01
 window-ago-days 8f10c136a5b008f4 7733864b21f727fe
-window-ago-hours 6f3571a99bc5a602 d20313be480d9918
-window-ago-minutes 8999f09fa927b3d8 4c0e59a1f25534d1
+window-ago-hours 6f3571a99bc5a602 282d70151538bd5e
+window-ago-minutes 8999f09fa927b3d8 bf6363f8aa7d8b1d
 window-ago-now d2635aa706650c63 2f9a1fb307145617
 window-close-note 0599d88221ed12f9 178f4558a8de74f4
 window-close-note-title f1e985d516a0e33d 98bea456f130ea95

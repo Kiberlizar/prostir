@@ -819,3 +819,79 @@ fn the_font_covers_what_the_built_in_languages_write() {
         assert!(!font.covers(c), "{c:?}");
     }
 }
+
+/// The messages of the real English that pick between words the program passes in:
+/// a key of English that is written another way is never picked.
+#[test]
+fn a_word_key_that_is_not_english_fails() {
+    let text = format!(
+        "{POLISH}pc-ctl-display-state = {{ $state ->\n    [running] działa\n    [paused] wstrzymany\n   *[other] {{ \"\" }}\n}}{{ $shown ->\n    [tak] , widoczny\n   *[none] {{ \"\" }}\n}}{{ $primary ->\n   *[no] {{ \"\" }}\n}}\n"
+    );
+    let found = the_finding("pl", &text);
+    assert!(
+        found.starts_with(
+            "line 2: pc-ctl-display-state: the choice on { $shown } has the key [tak], which English's choice does not have ([yes], [no], [none])"
+        ),
+        "{found}"
+    );
+    // The keys of English, some of them left out, are right.
+    let ok = format!(
+        "{POLISH}pc-ctl-display-state = {{ $state ->\n    [running] działa\n   *[other] {{ \"\" }}\n}}{{ $shown ->\n    [yes] , widoczny\n   *[none] {{ \"\" }}\n}}{{ $primary ->\n   *[no] {{ \"\" }}\n}}\n"
+    );
+    assert!(findings("pl", &ok).is_empty());
+}
+
+/// A plural that English has is not dropped, nor kept as `*[other]` alone, nor written with
+/// keys that are no plural forms, in a language that has more than one form.
+#[test]
+fn a_plural_of_english_is_kept_in_a_language_that_needs_forms() {
+    let dropped = format!("{POLISH}window-ago-minutes = {{ $n }} min temu\n");
+    let found = the_finding("pl", &dropped);
+    assert!(
+        found.starts_with(
+            "line 2: window-ago-minutes: English picks the form by the number { $n } and this text does not"
+        ) && found.contains("[one] (1), [few] (2), [many] (5)"),
+        "{found}"
+    );
+    let only_other =
+        format!("{POLISH}window-ago-minutes = {{ $n ->\n   *[other] {{ $n }} min temu\n}}\n");
+    let found = the_finding("pl", &only_other);
+    assert!(
+        found.contains("the plural lacks [one] (as for 1), [few] (as for 2) and [many] (as for 5)"),
+        "{found}"
+    );
+    let words = format!(
+        "{POLISH}window-ago-minutes = {{ $n ->\n    [uno] {{ $n }} minuta\n   *[other] {{ $n }} minut\n}}\n"
+    );
+    let found = the_finding("pl", &words);
+    assert!(found.contains("[uno] is not a plural form"), "{found}");
+    // The three forms written alike, as for an abbreviation: right.
+    let alike = format!(
+        "{POLISH}window-ago-minutes = {{ $n ->\n    [one] {{ $n }} min temu\n    [few] {{ $n }} min temu\n   *[many] {{ $n }} min temu\n}}\n"
+    );
+    assert!(findings("pl", &alike).is_empty());
+    // A language with one form has nothing to choose between.
+    assert!(findings("ja", &format!("{POLISH}window-ago-minutes = {{ $n }}\n")).is_empty());
+}
+
+/// An editor that saves a UTF-8 mark at the start of the file does not change what the file
+/// says or where its lines are.
+#[test]
+fn a_file_with_a_byte_order_mark_is_the_same_file() {
+    let with = format!("\u{feff}# Translators: Anna\n{POLISH}pc-ctl-window = okno\n");
+    assert!(findings("pl", &with).is_empty());
+    assert_eq!(prostir_lang::translators(&with), ["Anna"]);
+}
+
+/// The names of the files of `lang/` are language codes the programs read as written.
+#[test]
+fn every_file_is_named_after_a_language_code() {
+    for file in files() {
+        assert_eq!(
+            prostir_lang::code::problem(&file.0),
+            None,
+            "lang/{}.ftl",
+            file.0
+        );
+    }
+}

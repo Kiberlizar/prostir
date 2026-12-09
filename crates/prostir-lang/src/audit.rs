@@ -24,8 +24,8 @@ use fluent_syntax::ast::{
 };
 use unic_langid::LanguageIdentifier;
 
-use crate::NAME_ID;
 use crate::credit::translators;
+use crate::{NAME_ID, strip_bom};
 
 /// The forms of a plural, as Fluent and the CLDR name them.
 const FORMS: [&str; 6] = ["zero", "one", "two", "few", "many", "other"];
@@ -70,6 +70,7 @@ pub struct Rules<'a> {
 /// message `text` lacks is not wrong (it is shown in English); see [`crate::status`] for
 /// what is lacking.
 pub fn audit(english: &str, text: &str, rules: &Rules<'_>) -> Vec<Finding> {
+    let (english, text) = (strip_bom(english), strip_bom(text));
     let mut found = Vec::new();
     let (resource, errors) = match fluent_syntax::parser::parse(text) {
         Ok(r) => (r, Vec::new()),
@@ -173,10 +174,8 @@ pub fn audit(english: &str, text: &str, rules: &Rules<'_>) -> Vec<Finding> {
                 "{what}. Keep each `.attribute =` line of English, with the same name"
             )));
         }
-        for keys in &facts.plurals {
-            if let Some(what) = plural_problem(rules.code, &forms, keys) {
-                found.push(at(what));
-            }
+        for what in selector_problems(rules.code, &forms, &facts.selectors, &en.selectors) {
+            found.push(at(what));
         }
         if let Some(covers) = rules.covers {
             let missing = missing_glyphs(&facts.text, covers);
@@ -275,7 +274,7 @@ fn plural_problem(code: &str, forms: &[(&'static str, u32)], keys: &[String]) ->
         .collect();
     Some(format!(
         "the plural lacks {}: the language {code} has the forms {} for whole numbers. Add a line for each form, and mark the one for the other numbers with `*`; where two forms read the same in the language, write the same text on both lines",
-        lacking.join(" and "),
+        and_list(&lacking),
         needs.join(", ")
     ))
 }
@@ -411,10 +410,149 @@ struct Facts {
     references: BTreeSet<String>,
     /// The names of the attributes.
     attributes: BTreeSet<String>,
-    /// The identifier keys of each selector that has a plural form among them.
-    plurals: Vec<Vec<String>>,
+    /// Each choice (`{ $n -> [one] ... *[other] ... }`) of the text, in the order they come.
+    selectors: Vec<Selector>,
     /// The text itself, with what is chosen between and the literal strings in braces.
     text: String,
+}
+
+/// A choice in a text: what it is made on and the words it chooses between.
+struct Selector {
+    /// What is chosen on: `$n` for a placeholder (also inside `NUMBER($n)`), `-term.attr` for
+    /// an attribute of a term. Empty when it is a literal.
+    on: String,
+    /// The identifier keys (`one`, `few`, `video`); the number keys (`[0]`) are not held to
+    /// anything.
+    keys: Vec<String>,
+}
+
+impl Selector {
+    /// Whether it picks a form of a plural: a key that is one of the CLDR forms other than
+    /// `other`. `[other]` alone says nothing: every choice has a default. One that picks
+    /// between words (`[video]` and a default `*[other]`) is not a plural.
+    fn is_plural(&self) -> bool {
+        self.keys
+            .iter()
+            .any(|k| k != "other" && FORMS.contains(&k.as_str()))
+    }
+}
+
+/// What a choice is made on, as the file writes it.
+fn selected_on(i: &InlineExpression<&str>) -> String {
+    match i {
+        InlineExpression::VariableReference { id } => format!("${}", id.name),
+        InlineExpression::FunctionReference { arguments, .. } => arguments
+            .positional
+            .first()
+            .map_or_else(String::new, selected_on),
+        InlineExpression::TermReference { id, attribute, .. } => match attribute {
+            Some(a) => format!("-{}.{}", id.name, a.name),
+            None => format!("-{}", id.name),
+        },
+        InlineExpression::MessageReference { id, attribute } => match attribute {
+            Some(a) => format!("{}.{}", id.name, a.name),
+            None => id.name.to_owned(),
+        },
+        InlineExpression::Placeable { expression } => match &**expression {
+            Expression::Inline(inner) => selected_on(inner),
+            Expression::Select { selector, .. } => selected_on(selector),
+        },
+        InlineExpression::StringLiteral { .. } | InlineExpression::NumberLiteral { .. } => {
+            String::new()
+        }
+    }
+}
+
+/// `a`, `a and b`, `a, b and c`.
+fn and_list(items: &[String]) -> String {
+    match items {
+        [] => String::new(),
+        [only] => only.clone(),
+        [head @ .., last] => format!("{} and {last}", head.join(", ")),
+    }
+}
+
+/// What a choice is made on, as a translator reads it: `{ $n }`.
+fn show_on(on: &str) -> String {
+    if on.is_empty() {
+        "a fixed value".to_owned()
+    } else {
+        format!("{{ {on} }}")
+    }
+}
+
+/// What is wrong with the choices of a text, against those of the English one. Each choice
+/// is matched with the English one made on the same placeholder (the first with the first).
+///
+/// - A plural of English is a plural here too, with the forms the language needs: one that
+///   keeps only `[other]`, or is left out, is found where the language has more than one
+///   form; a key that is not a form (`[uno]`) is found.
+/// - A choice between words keeps English's words as keys: the program picks by them, so
+///   `[sí]` for `[yes]` would never be picked and the default would always show.
+/// - A plural English does not have is checked the same way (a language may need one where
+///   English has none).
+fn selector_problems(
+    code: &str,
+    forms: &[(&'static str, u32)],
+    ours: &[Selector],
+    english: &[Selector],
+) -> Vec<String> {
+    let mut found = Vec::new();
+    let mut seen: BTreeMap<&str, usize> = BTreeMap::new();
+    for s in ours {
+        let n = seen.entry(s.on.as_str()).or_insert(0);
+        let en = english.iter().filter(|e| e.on == s.on).nth(*n);
+        *n += 1;
+        match en {
+            Some(e) if e.is_plural() => found.extend(plural_problem(code, forms, &s.keys)),
+            Some(e) => {
+                let wrong: Vec<String> = s
+                    .keys
+                    .iter()
+                    .filter(|k| !e.keys.contains(k))
+                    .map(|k| format!("[{k}]"))
+                    .collect();
+                if !wrong.is_empty() {
+                    found.push(format!(
+                        "the choice on {} has the {} {}, which English's choice does not have ({}): the program picks by the words of English, so keep them as they are and translate only the text after each",
+                        show_on(&s.on),
+                        if wrong.len() == 1 { "key" } else { "keys" },
+                        wrong.join(", "),
+                        e.keys
+                            .iter()
+                            .map(|k| format!("[{k}]"))
+                            .collect::<Vec<_>>()
+                            .join(", ")
+                    ));
+                }
+            }
+            None if s.is_plural() => found.extend(plural_problem(code, forms, &s.keys)),
+            None => {}
+        }
+    }
+    if forms.len() > 1 {
+        for (on, count) in english.iter().filter(|e| e.is_plural()).fold(
+            BTreeMap::<&str, usize>::new(),
+            |mut m, e| {
+                *m.entry(e.on.as_str()).or_default() += 1;
+                m
+            },
+        ) {
+            let have = ours.iter().filter(|s| s.on == on).count();
+            if have < count {
+                found.push(format!(
+                    "English picks the form by the number {} and this text does not: the language {code} has the forms {} for whole numbers. Write a line for each form (the same text on two of them where the language reads them alike), and mark the one for the other numbers with `*`",
+                    show_on(on),
+                    forms
+                        .iter()
+                        .map(|(form, example)| format!("[{form}] ({example})"))
+                        .collect::<Vec<_>>()
+                        .join(", ")
+                ));
+            }
+        }
+    }
+    found
 }
 
 fn facts_of(m: &Message<&str>) -> Facts {
@@ -459,15 +597,10 @@ fn visit_expression(e: &Expression<&str>, facts: &mut Facts) {
                     VariantKey::NumberLiteral { .. } => None,
                 })
                 .collect();
-            // A selector with a plural form among its keys is a plural; one that picks
-            // between words (`[video]` and a default `*[other]`) is not held to the
-            // language's forms. `[other]` alone says nothing: every selector has a default.
-            if keys
-                .iter()
-                .any(|k| k != "other" && FORMS.contains(&k.as_str()))
-            {
-                facts.plurals.push(keys);
-            }
+            facts.selectors.push(Selector {
+                on: selected_on(selector),
+                keys,
+            });
             for v in variants {
                 visit_pattern(&v.value, facts);
             }
@@ -590,6 +723,16 @@ mod tests {
     }
 
     #[test]
+    fn a_byte_order_mark_at_the_start_is_not_a_finding() {
+        // The first line, the one the mark sits on, is read as it is without it.
+        let with = "\u{feff}language-name = Polski\nhello = Cześć, { $name }\n";
+        assert_eq!(problems("pl", with), Vec::<String>::new());
+        // And the lines are still those of the file.
+        let found = one("pl", "\u{feff}language-name = Polski\nhelo = Cześć\n");
+        assert!(found.starts_with("line 2: helo: "), "{found}");
+    }
+
+    #[test]
     fn a_message_english_does_not_have_is_found() {
         let found = one("pl", "language-name = Polski\nhelo = Cześć\n");
         assert!(
@@ -684,6 +827,110 @@ mod tests {
         };
         // `[other]` alone is a form every language has.
         assert!(audit(en, pl, &rules).is_empty());
+    }
+
+    /// English with a choice between words, as `kind` and `files` are in the real file.
+    const EN_CHOICES: &str = "language-name = English\n\
+        saved = { $answer ->\n    [yes] Saved\n    [no] Not saved\n   *[other] Unknown\n}\n\
+        files = { $n ->\n    [one] { $n } file\n   *[other] { $n } files\n}\n";
+
+    fn choices(code: &str, text: &str) -> Vec<String> {
+        audit(EN_CHOICES, text, &rules(code))
+            .into_iter()
+            .map(|f| f.to_string())
+            .collect()
+    }
+
+    #[test]
+    fn a_word_key_that_english_does_not_have_is_found() {
+        // `[si]` for `[yes]` is never picked: the default would always show.
+        let all = choices(
+            "es",
+            "language-name = Español\n\
+             saved = { $answer ->\n    [si] Guardado\n    [no] No guardado\n   *[other] Desconocido\n}\n",
+        );
+        assert_eq!(all.len(), 1, "{all:#?}");
+        assert!(
+            all[0].starts_with("line 2: saved: the choice on { $answer } has the key [si]"),
+            "{all:#?}"
+        );
+        assert!(all[0].contains("([yes], [no], [other])"), "{all:#?}");
+        // A key with an accent is no Fluent identifier at all: the line is refused as such.
+        let accent = choices(
+            "es",
+            "language-name = Español\nsaved = { $answer ->\n    [sí] Guardado\n   *[other] Desconocido\n}\n",
+        );
+        assert!(
+            accent.iter().any(|f| f.contains("does not read as Fluent")),
+            "{accent:#?}"
+        );
+        // The keys of English, with fewer of them, are fine.
+        assert!(
+            choices(
+                "es",
+                "language-name = Español\nsaved = { $answer ->\n    [yes] Guardado\n   *[other] Desconocido\n}\n"
+            )
+            .is_empty()
+        );
+    }
+
+    #[test]
+    fn a_plural_with_keys_that_are_not_forms_is_found() {
+        // `[uno]` is no plural form, whatever the language calls it.
+        let all = choices(
+            "es",
+            "language-name = Español\nfiles = { $n ->\n    [uno] { $n } archivo\n   *[other] { $n } archivos\n}\n",
+        );
+        assert_eq!(all.len(), 1, "{all:#?}");
+        assert!(all[0].contains("[uno] is not a plural form"), "{all:#?}");
+        assert!(
+            all[0].contains("[zero], [one], [two], [few], [many], [other]"),
+            "{all:#?}"
+        );
+    }
+
+    #[test]
+    fn a_plural_english_has_is_kept_with_the_languages_forms() {
+        // Only the default: right for a language with one form, wrong for one with more.
+        let only_other = "language-name = X\nfiles = { $n ->\n   *[other] { $n } plików\n}\n";
+        let all = choices("pl", only_other);
+        assert_eq!(all.len(), 1, "{all:#?}");
+        assert!(
+            all[0].contains(
+                "the plural lacks [one] (as for 1), [few] (as for 2) and [many] (as for 5)"
+            ),
+            "{all:#?}"
+        );
+        assert!(choices("ja", only_other.replace("plików", "files").as_str()).is_empty());
+        // The choice left out altogether.
+        let left_out = "language-name = X\nfiles = { $n } plików\n";
+        let all = choices("pl", left_out);
+        assert_eq!(all.len(), 1, "{all:#?}");
+        assert!(
+            all[0].starts_with(
+                "line 2: files: English picks the form by the number { $n } and this text does not"
+            ) && all[0].contains("[one] (1), [few] (2), [many] (5)"),
+            "{all:#?}"
+        );
+        assert!(
+            choices("ja", left_out).is_empty(),
+            "one form: no choice to make"
+        );
+    }
+
+    #[test]
+    fn a_plural_may_be_written_where_english_has_none() {
+        let en = "language-name = English\nfiles = { $n } files\n";
+        let pl = "language-name = Polski\nfiles = { $n ->\n    [one] { $n } plik\n   *[other] { $n } plików\n}\n";
+        let all: Vec<String> = audit(en, pl, &rules("pl"))
+            .iter()
+            .map(ToString::to_string)
+            .collect();
+        assert_eq!(all.len(), 1, "{all:#?}");
+        assert!(
+            all[0].contains("the plural lacks [few] (as for 2) and [many] (as for 5)"),
+            "{all:#?}"
+        );
     }
 
     #[test]

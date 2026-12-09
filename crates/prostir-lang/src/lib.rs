@@ -20,6 +20,7 @@
 #![forbid(unsafe_code)]
 
 pub mod audit;
+pub mod code;
 pub mod credit;
 pub mod font;
 mod plural;
@@ -185,7 +186,11 @@ impl Catalog {
         for dir in self.dirs.iter().rev() {
             let path = dir.join(format!("{code}.ftl"));
             match read_capped(&path, FILE_MAX).map(String::from_utf8) {
-                Ok(Ok(text)) => out.push((path.display().to_string(), Cow::Owned(text), true)),
+                Ok(Ok(text)) => out.push((
+                    path.display().to_string(),
+                    Cow::Owned(strip_bom(&text).to_owned()),
+                    true,
+                )),
                 Ok(Err(_)) => log::warn!("{}: not UTF-8 text, not used", path.display()),
                 Err(e) if e.kind() == std::io::ErrorKind::NotFound => {}
                 Err(e) => log::warn!("{}: not used: {e}", path.display()),
@@ -279,7 +284,7 @@ impl Catalog {
                     );
                 }
             }
-            let resource = match FluentResource::try_new(text.into_owned()) {
+            let resource = match FluentResource::try_new(strip_bom(&text).to_owned()) {
                 Ok(r) => r,
                 Err((r, errors)) => {
                     for e in errors {
@@ -518,6 +523,13 @@ impl Report {
     }
 }
 
+/// `text` without the byte order mark that an editor (Notepad, for one) may put at the
+/// start of a UTF-8 file: Fluent would read it as part of the first line, and the first
+/// message or comment of the file would be lost.
+pub fn strip_bom(text: &str) -> &str {
+    text.strip_prefix('\u{feff}').unwrap_or(text)
+}
+
 /// Compares the ids of `file` with those of `reference`, both `.ftl` text.
 pub fn check(reference: &str, file: &str) -> Report {
     let (ref_ids, _) = ids(reference);
@@ -541,7 +553,7 @@ pub fn check(reference: &str, file: &str) -> Report {
 /// the text, in its attributes or in any variant of a selector. Those can be rendered
 /// once, up front; the others only with their values.
 pub fn plain_ids(text: &str) -> Vec<String> {
-    let resource = match FluentResource::try_new(text.to_owned()) {
+    let resource = match FluentResource::try_new(strip_bom(text).to_owned()) {
         Ok(r) => r,
         Err((r, _)) => r,
     };
@@ -598,7 +610,7 @@ pub fn messages(text: &str) -> (BTreeMap<String, String>, Vec<String>) {
 }
 
 fn ids(text: &str) -> (BTreeMap<String, String>, Vec<String>) {
-    let (resource, errors) = match FluentResource::try_new(text.to_owned()) {
+    let (resource, errors) = match FluentResource::try_new(strip_bom(text).to_owned()) {
         Ok(r) => (r, Vec::new()),
         Err((r, e)) => (r, e.iter().map(ToString::to_string).collect()),
     };
@@ -773,6 +785,31 @@ mod tests {
         assert_eq!(uk.t("only-en"), "Тепер і тут");
         assert_eq!(uk.f("hello", &[("name", "Jo".into())]), "Привіт, Jo");
         assert_eq!(uk.problems().len(), 1, "{:?}", uk.problems());
+        std::fs::remove_dir_all(&dir).unwrap();
+    }
+
+    /// A file saved with a byte order mark (Notepad does) is read as it would be without:
+    /// its first message is not lost, and neither is its credit.
+    #[test]
+    fn a_byte_order_mark_at_the_start_of_a_file_is_ignored() {
+        let dir = std::env::temp_dir().join(format!("prostir-lang-bom-{}", std::process::id()));
+        std::fs::create_dir_all(&dir).unwrap();
+        std::fs::write(
+            dir.join("de.ftl"),
+            "\u{feff}# Translators: Anna\nlanguage-name = Deutsch\nhello = Hallo, { $name }\n",
+        )
+        .unwrap();
+        let c = catalog(vec![dir.clone()]);
+        let de = c.load("de");
+        assert_eq!(de.t(NAME_ID), "Deutsch");
+        assert_eq!(de.f("hello", &[("name", "Jo".into())]), "Hallo, Jo");
+        assert!(de.problems().is_empty(), "{:?}", de.problems());
+        assert_eq!(de.translators(), ["Anna"]);
+        assert_eq!(
+            messages("\u{feff}a = A\n").0.get("a").map(String::as_str),
+            Some("A")
+        );
+        assert!(check("a = A\n", "\u{feff}a = A\n").extra.is_empty());
         std::fs::remove_dir_all(&dir).unwrap();
     }
 

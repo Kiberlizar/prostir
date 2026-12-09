@@ -11,8 +11,10 @@
 //! fingerprint of the English text and one of the translation, as they were when the
 //! stamp was made. A message is older than its English when the English fingerprint is no
 //! longer the stamp's and the translation still is (nobody has touched it since): English
-//! moved on and the translation did not. When the translation was edited after the stamp,
-//! it counts as brought up to date, and the next `cargo lang stamp` records it.
+//! moved on and the translation did not. When the translation was edited after the stamp
+//! and English changed too, the edit may have followed English or may have been something
+//! else (a typo), and nothing here can tell which: it is reported as *to check*, until
+//! whoever checks it runs `cargo lang stamp`, which records it.
 //!
 //! The stamps are kept apart from the language files on purpose: a translator edits one
 //! `.ftl` file and nothing else, and does not need to know that stamps exist. Whoever
@@ -26,7 +28,7 @@ use fluent_syntax::ast::{Entry, Message, Resource};
 
 use crate::audit::{Finding, Rules, audit};
 use crate::credit::translators;
-use crate::{NAME_ID, TESTS_ONLY};
+use crate::{NAME_ID, TESTS_ONLY, strip_bom};
 
 /// The menus a person sees first. A language is ready when it has every message of
 /// these: the part of English's file (`### ...`) and the group in it (`## ...`) as English
@@ -101,7 +103,7 @@ impl Stamps {
              # For each translated message of {code}.ftl: its id, the fingerprint of the English text\n\
              # and the fingerprint of the translation, as they were when this was written. `cargo lang`\n\
              # reports a message as changed in English when English no longer has the first one and\n\
-             # the translation still has the second.\n"
+             # the translation still has the second, and as to check when both have changed.\n"
         );
         for (id, s) in &self.0 {
             let _ = writeln!(out, "{id} {} {}", s.english, s.translation);
@@ -150,7 +152,7 @@ pub fn fingerprint(text: &str) -> String {
 /// (so that spacing and line breaks that mean nothing do not count) and without the
 /// comment above it (a note for translators may change without the text changing).
 pub fn fingerprints(text: &str) -> BTreeMap<String, String> {
-    let resource = match fluent_syntax::parser::parse(text) {
+    let resource = match fluent_syntax::parser::parse(strip_bom(text)) {
         Ok(r) => r,
         Err((r, _)) => r,
     };
@@ -190,7 +192,7 @@ pub struct Group {
 
 /// The groups of `english`, in the order of the file.
 pub fn groups(english: &str) -> Vec<Group> {
-    let resource = match fluent_syntax::parser::parse(english) {
+    let resource = match fluent_syntax::parser::parse(strip_bom(english)) {
         Ok(r) => r,
         Err((r, _)) => r,
     };
@@ -243,6 +245,9 @@ pub struct Status {
     pub same_as_english: Vec<String>,
     /// The ids whose English changed after they were translated; see the module's text.
     pub stale: Vec<String>,
+    /// The ids whose translation was edited since the stamp and whose English changed
+    /// too: the edit may not have followed English, so someone looks, then stamps.
+    pub to_check: Vec<String>,
     /// Whether there is a record of when each was translated (the stamps).
     pub stamped: bool,
     /// How many translated messages the stamps do not know yet.
@@ -272,6 +277,7 @@ pub fn status(english: &str, text: &str, rules: &Rules<'_>, stamps: Option<&Stam
     let mut missing = Vec::new();
     let mut same = Vec::new();
     let mut stale = Vec::new();
+    let mut to_check = Vec::new();
     let mut unrecorded = 0;
     let mut translated = 0;
     let mut total = 0;
@@ -288,10 +294,12 @@ pub fn status(english: &str, text: &str, rules: &Rules<'_>, stamps: Option<&Stam
         if let Some(stamps) = stamps {
             match stamps.0.get(id) {
                 None => unrecorded += 1,
-                Some(s) if s.translation == *now_tr && s.english != *now_en => {
-                    stale.push(id.clone());
-                }
-                Some(_) => {}
+                // English is as it was: nothing to follow.
+                Some(s) if s.english == *now_en => {}
+                // English moved on and nobody touched the translation.
+                Some(s) if s.translation == *now_tr => stale.push(id.clone()),
+                // English moved on and the translation was edited since the stamp.
+                Some(_) => to_check.push(id.clone()),
             }
         }
     }
@@ -330,6 +338,7 @@ pub fn status(english: &str, text: &str, rules: &Rules<'_>, stamps: Option<&Stam
         missing,
         same_as_english: same,
         stale,
+        to_check,
         stamped: stamps.is_some(),
         unrecorded,
         lacking_first_menus: lacking,
@@ -416,12 +425,16 @@ mod tests {
         let en2 = EN.replace("pair-title = Pair\n", "pair-title = Pair this PC\n");
         let s = status(&en2, pl, &rules(), Some(&stamps));
         assert_eq!(s.stale, ["pair-title"]);
-        // The translator updates it: no longer old, and stamping records it.
+        // The translator updates it: no longer old, but it is not taken as up to date either:
+        // the edit may not have followed English. It is for someone to check; stamping then
+        // records it.
         let pl2 = pl.replace("Paruj", "Paruj ten komputer");
         let s = status(&en2, &pl2, &rules(), Some(&stamps));
         assert!(s.stale.is_empty(), "{s:?}");
+        assert_eq!(s.to_check, ["pair-title"]);
         let again = stamps.updated(&en2, &pl2, false);
-        assert!(status(&en2, &pl2, &rules(), Some(&again)).stale.is_empty());
+        let s = status(&en2, &pl2, &rules(), Some(&again));
+        assert!(s.stale.is_empty() && s.to_check.is_empty(), "{s:?}");
         // Stamping while the translation is still the old one leaves it reported.
         let kept = stamps.updated(&en2, pl, false);
         assert_eq!(
@@ -431,6 +444,27 @@ mod tests {
         // A change that needs no new translation is accepted for all at once.
         let all = stamps.updated(&en2, pl, true);
         assert!(status(&en2, pl, &rules(), Some(&all)).stale.is_empty());
+    }
+
+    #[test]
+    fn an_edit_while_english_changed_is_to_check_and_an_edit_alone_is_not() {
+        let pl = "language-name = Polski\npair-title = Paruj\npair-code = Kod { $code }\n";
+        let stamps = Stamps::default().updated(EN, pl, false);
+        // A typo mended while English is as it was: nothing to check, nothing old.
+        let typo = pl.replace("Paruj", "Parouj");
+        let s = status(EN, &typo, &rules(), Some(&stamps));
+        assert!(s.stale.is_empty() && s.to_check.is_empty(), "{s:?}");
+        // The same edit when English changed in the meantime: someone looks.
+        let en2 = EN.replace("pair-title = Pair\n", "pair-title = Pair this PC\n");
+        let s = status(&en2, &typo, &rules(), Some(&stamps));
+        assert!(s.stale.is_empty(), "{s:?}");
+        assert_eq!(s.to_check, ["pair-title"]);
+        // Only the message that changed is listed; the other is as it was.
+        assert_eq!(s.unrecorded, 0);
+        // Stamping, once looked at, records it.
+        let looked_at = stamps.updated(&en2, &typo, false);
+        let s = status(&en2, &typo, &rules(), Some(&looked_at));
+        assert!(s.stale.is_empty() && s.to_check.is_empty(), "{s:?}");
     }
 
     #[test]

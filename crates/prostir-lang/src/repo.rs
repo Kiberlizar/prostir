@@ -78,7 +78,9 @@ fn ftl_files(dir: &Path) -> Result<Vec<(String, String)>, String> {
 fn read(path: &Path) -> Result<String, String> {
     let bytes = crate::read_capped(path, crate::FILE_MAX)
         .map_err(|e| format!("{}: {e}", path.display()))?;
-    String::from_utf8(bytes).map_err(|_| format!("{}: not UTF-8 text", path.display()))
+    String::from_utf8(bytes)
+        .map(|text| crate::strip_bom(&text).to_owned())
+        .map_err(|_| format!("{}: not UTF-8 text", path.display()))
 }
 
 /// The characters of the headset's font, read from the checkout at `root`.
