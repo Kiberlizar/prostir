@@ -12,13 +12,27 @@
 //!
 //! A thread that holds a lock takes only locks of a lower level (a larger number), and
 //! never two of one level: never two outboxes at once, never the router while it holds
-//! an outbox. Below all of these come the locks inside an encoder's pause and gate and
-//! GStreamer's own, and the event channel: whoever holds them takes none of the above.
+//! an outbox.
+//!
+//! Above them all come GStreamer's locks and an encoder's own: the appsink's callback
+//! holds its sink pad's stream lock, and for a new size `last_size` (see `encoder.rs`),
+//! while it hands a frame or a size to the router, which takes `Router::inner`. So a
+//! thread holding any lock of these levels never calls into GStreamer and never takes
+//! an encoder's own locks (`last_size`, `tuning`, `probe`): the router asks an encoder
+//! for a keyframe (`Keyframer::ask`) or a faster preset (`Keyframer::slow_down`) only
+//! after letting go of `Router::inner`. Below them all come an encoder's pause and gate
+//! (`encoder::Pause`, `Gate`, which the router sets while it holds `Router::inner`, and
+//! the capture's wake-up they call) and the event channel: whoever holds those takes
+//! nothing of the above.
 //!
 //! [`Ordered`] is a mutex that knows its level. Built with debug assertions (the unit
 //! tests and `cargo e2e`), each thread keeps the levels it holds, and taking a lock out
-//! of order panics at once, naming both, instead of deadlocking one day under load. A
-//! release build keeps nothing: the guard is the mutex's own.
+//! of order is said at once, naming both levels and the thread, on stderr and in the
+//! log, and ends the program (`abort`) instead of deadlocking one day under load. Not a
+//! panic: on an encoder's thread the appsink's callback runs under `catch_unwind`
+//! (gstreamer-app), which makes a panic an element error, so it would look like an
+//! encoder that broke and restarts. A release build keeps nothing: the guard is the
+//! mutex's own.
 //!
 //! A poisoned lock is taken all the same (see CONTRIBUTING.md, "Mutex poisoning"):
 //! every section under these locks assigns whole values, so a panic in one leaves the
@@ -108,23 +122,21 @@ thread_local! {
 }
 
 impl Held {
-    /// Notes `level` as held by this thread; panics if it holds one at or below it.
+    /// Notes `level` as held by this thread; ends the program if it holds one at or
+    /// below it (see the module's comment).
     #[cfg(debug_assertions)]
     fn enter(level: Level) -> Self {
-        HELD.with(|held| {
+        let top = HELD.with(|held| {
             let mut held = held.borrow_mut();
-            if let Some(top) = held.iter().max().copied()
-                && top >= level
-            {
-                // Let go first, so the panic's own unwinding finds nothing amiss.
-                drop(held);
-                panic!(
-                    "lock order: {level:?} taken while {top:?} is held (see locks.rs: a \
-                     thread takes only lower levels)"
-                );
+            let top = held.iter().max().copied().filter(|top| *top >= level);
+            if top.is_none() {
+                held.push(level);
             }
-            held.push(level);
+            top
         });
+        if let Some(top) = top {
+            out_of_order(level, top);
+        }
         Self { level }
     }
 
@@ -137,14 +149,36 @@ impl Held {
 #[cfg(debug_assertions)]
 impl Drop for Held {
     fn drop(&mut self) {
-        // Guards may go in any order: the last note of this level goes.
-        HELD.with(|held| {
-            let mut held = held.borrow_mut();
-            if let Some(i) = held.iter().rposition(|l| *l == self.level) {
+        // Guards may go in any order: the last note of this level goes. A guard let go
+        // while the thread's own storage is torn down has nothing left to note in.
+        let _ = HELD.try_with(|held| {
+            if let Ok(mut held) = held.try_borrow_mut()
+                && let Some(i) = held.iter().rposition(|l| *l == self.level)
+            {
                 held.remove(i);
             }
         });
     }
+}
+
+/// The words of a lock taken out of order: `level` while `top` is held, on `thread`.
+#[cfg(debug_assertions)]
+fn out_of_order_text(level: Level, top: Level, thread: &str) -> String {
+    format!(
+        "lock order: {level:?} taken while {top:?} is held, on thread {thread} (see \
+         locks.rs: a thread takes only lower levels)"
+    )
+}
+
+/// Says that `level` was taken while `top` is held, on stderr and in the log, and ends
+/// the program at once: whatever thread this is, nothing can catch it.
+#[cfg(debug_assertions)]
+fn out_of_order(level: Level, top: Level) -> ! {
+    let current = std::thread::current();
+    let text = out_of_order_text(level, top, current.name().unwrap_or("unnamed"));
+    log::error!("{text}");
+    eprintln!("{text}");
+    std::process::abort();
 }
 
 #[cfg(test)]
@@ -170,27 +204,132 @@ mod tests {
         assert_eq!(*r + *outbox.lock(), 4);
     }
 
-    /// The router taken while an outbox is held is out of order: a debug build says so
-    /// at once.
+    /// Which violation [`violation_child`] commits, in a process of its own.
+    #[cfg(debug_assertions)]
+    const CHILD: &str = "PROSTIR_LOCKS_CHILD";
+
+    /// Run as a process of its own by the tests below (else it does nothing): takes
+    /// locks out of order as `CHILD` says. A debug build ends the process there; were
+    /// the violation swallowed, the process would end well, which those tests refuse.
     #[cfg(debug_assertions)]
     #[test]
-    #[should_panic(expected = "lock order: Router taken while Outbox is held")]
-    fn the_router_under_an_outbox_panics() {
+    fn violation_child() {
+        let Ok(which) = std::env::var(CHILD) else {
+            return;
+        };
         let router = Ordered::new(Level::Router, ());
         let outbox = Ordered::new(Level::Outbox, ());
-        let _o = outbox.lock();
-        let _r = router.lock();
+        match which.as_str() {
+            "router-under-outbox" => {
+                let _o = outbox.lock();
+                let _r = router.lock();
+            }
+            "two-outboxes" => {
+                let other = Ordered::new(Level::Outbox, ());
+                let _a = outbox.lock();
+                let _b = other.lock();
+            }
+            // As on an encoder's thread: gstreamer-app runs the appsink's callback
+            // under `catch_unwind` and makes a panic an element error.
+            "in-callback" => {
+                let caught = std::thread::Builder::new()
+                    .name("appsink-callback".into())
+                    .spawn(move || {
+                        std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
+                            let _o = outbox.lock();
+                            let _r = router.lock();
+                        }))
+                        .is_err()
+                    })
+                    .unwrap()
+                    .join()
+                    .unwrap();
+                eprintln!("the violation was swallowed (caught: {caught})");
+            }
+            other => panic!("no such violation: {other}"),
+        }
+    }
+
+    /// Runs [`violation_child`] committing `which` in a process of its own: what it
+    /// wrote on stderr, once it ended, and how.
+    #[cfg(debug_assertions)]
+    fn violation(which: &str) -> (std::process::ExitStatus, String) {
+        let out = std::process::Command::new(std::env::current_exe().unwrap())
+            .args([
+                "locks::tests::violation_child",
+                "--exact",
+                "--nocapture",
+                "--test-threads=1",
+            ])
+            .env(CHILD, which)
+            .output()
+            .unwrap();
+        (
+            out.status,
+            String::from_utf8_lossy(&out.stderr).into_owned(),
+        )
+    }
+
+    /// Asserts that the process ended at once (aborted, not a test that passed or
+    /// failed), having said `text`.
+    #[cfg(debug_assertions)]
+    fn assert_aborted(status: std::process::ExitStatus, stderr: &str, text: &str) {
+        assert!(!status.success(), "{stderr}");
+        #[cfg(unix)]
+        {
+            use std::os::unix::process::ExitStatusExt;
+            assert_eq!(status.signal(), Some(6), "aborted: {status:?}, {stderr}");
+        }
+        assert!(stderr.contains(text), "{stderr}");
+        assert!(!stderr.contains("swallowed"), "{stderr}");
+    }
+
+    /// The router taken while an outbox is held is out of order: a debug build says so,
+    /// with both levels and the thread, and ends the program.
+    #[cfg(debug_assertions)]
+    #[test]
+    fn the_router_under_an_outbox_aborts() {
+        let (status, stderr) = violation("router-under-outbox");
+        assert_aborted(
+            status,
+            &stderr,
+            "lock order: Router taken while Outbox is held, on thread locks::tests::violation_child",
+        );
     }
 
     /// Two locks of one level at once are out of order too (two outboxes).
     #[cfg(debug_assertions)]
     #[test]
-    #[should_panic(expected = "lock order: Outbox taken while Outbox is held")]
-    fn two_outboxes_at_once_panic() {
-        let one = Ordered::new(Level::Outbox, ());
-        let two = Ordered::new(Level::Outbox, ());
-        let _a = one.lock();
-        let _b = two.lock();
+    fn two_outboxes_at_once_abort() {
+        let (status, stderr) = violation("two-outboxes");
+        assert_aborted(
+            status,
+            &stderr,
+            "lock order: Outbox taken while Outbox is held",
+        );
+    }
+
+    /// A violation on a thread whose work runs under `catch_unwind` (an encoder's
+    /// appsink callback) is not swallowed: the program still ends, saying so.
+    #[cfg(debug_assertions)]
+    #[test]
+    fn a_violation_under_catch_unwind_is_not_swallowed() {
+        let (status, stderr) = violation("in-callback");
+        assert_aborted(
+            status,
+            &stderr,
+            "lock order: Router taken while Outbox is held, on thread appsink-callback",
+        );
+    }
+
+    /// What a violation says names both levels and the thread.
+    #[cfg(debug_assertions)]
+    #[test]
+    fn a_violation_names_both_levels_and_the_thread() {
+        assert!(
+            out_of_order_text(Level::Router, Level::Outbox, "encoder-7")
+                .starts_with("lock order: Router taken while Outbox is held, on thread encoder-7")
+        );
     }
 
     /// A thread that panicked holding a lock leaves it usable: the next one takes it,
