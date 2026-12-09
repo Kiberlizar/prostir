@@ -638,6 +638,38 @@ fn a_start_older_than_the_stream_is_skipped() {
     assert_eq!(streams, ["start 5", "end"]);
 }
 
+/// However the session ends, each of its streams is told ended, and in the order of
+/// their displays: the table of the streams has an order, so what the core is told does
+/// not differ from one run to the next.
+#[test]
+fn the_streams_of_a_session_end_in_the_order_of_their_displays() {
+    let mut rig = Rig::new("ends-in-order");
+    rig.pc_sends_snapshot("Desk");
+    // Eight displays, started in an order of their own: a table with no order of its
+    // own would end them in another order at most once in forty thousand runs.
+    let displays = [8, 3, 6, 1, 7, 2, 5, 4];
+    for id in displays {
+        rig.pc_says(HostMsg::StreamStart {
+            id: DisplayId(id),
+            generation: Gen(1),
+            w: 640,
+            h: 360,
+            codec: prostir_proto::Codec::H264,
+        });
+    }
+    rig.pc.sender.finish().unwrap();
+    let _ = session(&mut rig.conn, &mut rig.wire, None);
+    let ended: Vec<u32> = rig
+        .events
+        .try_iter()
+        .filter_map(|e| match e {
+            NetEvent::StreamEnd { id, .. } => Some(id.0),
+            _ => None,
+        })
+        .collect();
+    assert_eq!(ended, [1, 2, 3, 4, 5, 6, 7, 8]);
+}
+
 /// A PC that streams (which it does only after its snapshot) but whose snapshot does
 /// not come is let go once a PC's setup time passed from its first stream message.
 #[test]

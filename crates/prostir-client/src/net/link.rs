@@ -10,7 +10,7 @@
     reason = "the network thread is part of the shell: its sockets, files and clock are its own"
 )]
 
-use std::collections::{HashMap, VecDeque};
+use std::collections::{BTreeMap, VecDeque};
 use std::io;
 use std::net::{Ipv4Addr, Shutdown, SocketAddr, TcpStream};
 use std::path::PathBuf;
@@ -721,13 +721,13 @@ impl Drop for StreamSlot {
 struct Streams<'a> {
     pc: PcId,
     shared: &'a Shared,
-    slots: HashMap<DisplayId, StreamSlot>,
+    slots: BTreeMap<DisplayId, StreamSlot>,
 }
 
 impl Drop for Streams<'_> {
     fn drop(&mut self) {
         let pc = self.pc;
-        for (id, slot) in self.slots.drain() {
+        for (id, slot) in std::mem::take(&mut self.slots) {
             drop(slot);
             self.shared.tell(NetEvent::StreamEnd { pc, id });
         }
@@ -941,11 +941,11 @@ fn session(conn: &mut Conn, wire: &mut Wire, language: Option<Lang>) -> io::Resu
         shared.tell(NetEvent::Part(pc, part));
     }
     // The newest generation of each display's stream that started in this session.
-    let mut newest: HashMap<DisplayId, Gen> = HashMap::new();
+    let mut newest: BTreeMap<DisplayId, Gen> = BTreeMap::new();
     let mut streams = Streams {
         pc,
         shared: &shared,
-        slots: HashMap::new(),
+        slots: BTreeMap::new(),
     };
     let mut media = shared.media.open();
     // Recording only while a PC program records from the headset microphone, the

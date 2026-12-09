@@ -33,10 +33,6 @@ pub mod layout;
 #[cfg(feature = "preview")]
 pub mod metrics;
 pub mod model;
-#[expect(
-    clippy::disallowed_types,
-    reason = "the network threads are the shell: they key their tables by what the PC sends and nothing there is replayed from a seed"
-)]
 pub mod net;
 pub mod note;
 pub mod outbox;
