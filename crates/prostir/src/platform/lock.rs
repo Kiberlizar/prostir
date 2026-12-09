@@ -184,7 +184,7 @@ mod tests {
     #[test]
     fn let_go_while_a_starting_program_shares_it() {
         use std::io::Read;
-        use std::os::fd::{AsRawFd, FromRawFd};
+        use std::os::fd::AsRawFd;
         use std::os::unix::process::CommandExt;
         use std::process::Command;
         let dir = std::env::temp_dir().join(format!("prostir-lock-fork-{}", std::process::id()));
@@ -192,16 +192,7 @@ mod tests {
         let path = dir.join("prostir.lock");
         let held = take(&path, "watcher").unwrap();
         // The child says it runs (before its exec, with the lock's file) on a pipe.
-        let mut fds = [0; 2];
-        // SAFETY: pipe2 fills the two descriptors, owned right below.
-        assert_eq!(unsafe { libc::pipe2(fds.as_mut_ptr(), libc::O_CLOEXEC) }, 0);
-        // SAFETY: new descriptors nothing else owns.
-        let (mut said, says) = unsafe {
-            (
-                std::fs::File::from_raw_fd(fds[0]),
-                std::fs::File::from_raw_fd(fds[1]),
-            )
-        };
+        let (mut said, says) = std::io::pipe().unwrap();
         let says_fd = says.as_raw_fd();
         let starting = std::thread::spawn(move || {
             let mut cmd = Command::new("true");
