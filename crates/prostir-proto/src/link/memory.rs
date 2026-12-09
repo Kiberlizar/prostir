@@ -7,7 +7,7 @@ use std::io;
 use std::sync::{Arc, Condvar, Mutex};
 use std::time::{Duration, Instant};
 
-use super::{Closer, Link, LinkInfo, PeerInfo, RecordReceiver, RecordSender, Via};
+use super::{Class, Closer, Link, LinkInfo, PeerInfo, RecordReceiver, RecordSender, Via};
 
 /// A send waits at most this long for room, like a TCP write timeout.
 const WRITE_LIMIT: Duration = Duration::from_secs(5);
@@ -80,7 +80,7 @@ impl Pipe {
 struct Sender(Arc<Pipe>);
 
 impl RecordSender for Sender {
-    fn send(&mut self, parts: &[&[u8]]) -> io::Result<()> {
+    fn send(&mut self, _lane: u8, _class: Class, parts: &[&[u8]]) -> io::Result<()> {
         let record = parts.concat();
         if record.len() > super::MAX_RECORD {
             return Err(io::Error::new(
@@ -167,11 +167,11 @@ mod tests {
     #[test]
     fn records_arrive_in_order_and_a_full_pipe_waits() {
         let (mut a, mut b) = pair(2);
-        a.sender.send(&[b"one"]).unwrap();
-        a.sender.send(&[b"tw", b"o"]).unwrap();
+        a.sender.send(0, Class::Reliable, &[b"one"]).unwrap();
+        a.sender.send(0, Class::Reliable, &[b"tw", b"o"]).unwrap();
         // Full: the third send waits until the other side reads.
         let sender = std::thread::spawn(move || {
-            a.sender.send(&[b"three"]).unwrap();
+            a.sender.send(0, Class::Reliable, &[b"three"]).unwrap();
             a
         });
         std::thread::sleep(Duration::from_millis(50));
@@ -198,15 +198,18 @@ mod tests {
     #[test]
     fn closing_wakes_blocked_calls() {
         let (mut a, mut b) = pair(1);
-        a.sender.send(&[b"x"]).unwrap();
+        a.sender.send(0, Class::Reliable, &[b"x"]).unwrap();
         let closer = a.closer.clone();
-        let blocked_send = std::thread::spawn(move || a.sender.send(&[b"y"]));
+        let blocked_send = std::thread::spawn(move || a.sender.send(0, Class::Reliable, &[b"y"]));
         let blocked_recv = std::thread::spawn(move || a.receiver.recv().map(<[u8]>::to_vec));
         std::thread::sleep(Duration::from_millis(50));
         closer.close();
         assert!(blocked_send.join().unwrap().is_err());
         assert!(blocked_recv.join().unwrap().is_err());
         assert_eq!(b.receiver.recv().unwrap(), b"x");
-        assert!(b.sender.send(&[b"z"]).is_err(), "nobody reads any more");
+        assert!(
+            b.sender.send(0, Class::Reliable, &[b"z"]).is_err(),
+            "nobody reads any more"
+        );
     }
 }

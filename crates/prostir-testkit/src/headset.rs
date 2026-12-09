@@ -10,7 +10,7 @@ use anyhow::{Context, Result, anyhow, bail};
 use prostir_proto::discovery::FindSecret;
 use prostir_proto::handshake::{self, Answer};
 use prostir_proto::link::tcp::{NoiseTcp, Plain, SocketOptions};
-use prostir_proto::link::{Closer, Link, PeerInfo, RecordReceiver, RecordSender};
+use prostir_proto::link::{Class, Closer, Link, PeerInfo, RecordReceiver, RecordSender};
 use prostir_proto::packet::{self, Assembler, FRAGMENT, lane};
 use prostir_proto::request::{Asked, Command, Outcome, Request};
 use prostir_proto::secure::{Identity, Pairing, TrustStore, confirmation, tags_match};
@@ -1351,9 +1351,13 @@ impl FakeHeadset {
         self.shared.cut_mid_message.store(true, Ordering::Relaxed);
     }
 
-    /// Sends `record` as it is, a broken packet say.
+    /// Sends `record` as it is, a broken packet say, in the lane it names.
     pub fn send_record(&self, record: &[u8]) -> Result<()> {
-        self.writer.lock().unwrap().send(&[record])?;
+        let lane = record.get(1).copied().unwrap_or(lane::CONTROL);
+        self.writer
+            .lock()
+            .unwrap()
+            .send(lane, Class::Reliable, &[record])?;
         Ok(())
     }
 
@@ -1447,11 +1451,10 @@ impl Drop for FakeHeadset {
     }
 }
 
-/// Sends `msg` whole: up streams in the sound lane, everything else in the control
-/// one.
+/// Sends `msg` whole in its lane and class.
 fn send(tx: &mut dyn RecordSender, msg: ClientMsg) -> std::io::Result<()> {
-    let lane = lane_of(&msg);
-    packet::send_whole(tx, lane, msg.encode()?, FRAGMENT)
+    let (lane, class) = (lane_of(&msg), class_of(&msg));
+    packet::send_whole(tx, lane, class, msg.encode()?, FRAGMENT)
 }
 
 /// Sends `msg` whole with `tail` after its fields, in the lane it goes in.
@@ -1460,7 +1463,7 @@ fn send_with_tail(tx: &mut dyn RecordSender, msg: &ClientMsg, tail: &[u8]) -> st
     msg.write(&mut bytes)?;
     bytes.extend_from_slice(tail);
     let longer = packet::Encoded::new(bytes[0], &[], bytes.split_off(5))?;
-    packet::send_whole(tx, lane_of(msg), longer, FRAGMENT)
+    packet::send_whole(tx, lane_of(msg), class_of(msg), longer, FRAGMENT)
 }
 
 /// The lane `msg` goes in: up streams in the sound lane, everything else in the
@@ -1469,6 +1472,15 @@ fn lane_of(msg: &ClientMsg) -> u8 {
     match msg {
         ClientMsg::UpStart { .. } | ClientMsg::Up { .. } | ClientMsg::UpEnd { .. } => lane::SOUND,
         _ => lane::CONTROL,
+    }
+}
+
+/// What `msg` may go through on the way, as the headset app says it.
+fn class_of(msg: &ClientMsg) -> Class {
+    match msg {
+        ClientMsg::Up { .. } => Class::Droppable,
+        ClientMsg::FrameShown { .. } => Class::Latest,
+        _ => Class::Reliable,
     }
 }
 

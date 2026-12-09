@@ -26,7 +26,14 @@ impl Headset {
 
     fn send(&mut self, msg: ClientMsg) {
         let msg = msg.encode().unwrap();
-        packet::send_whole(&mut *self.link.sender, lane::CONTROL, msg, FRAGMENT).unwrap();
+        packet::send_whole(
+            &mut *self.link.sender,
+            lane::CONTROL,
+            Class::Reliable,
+            msg,
+            FRAGMENT,
+        )
+        .unwrap();
     }
 
     fn recv(&mut self) -> io::Result<HostMsg> {

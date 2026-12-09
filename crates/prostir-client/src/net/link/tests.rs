@@ -12,7 +12,7 @@ use std::time::Duration;
 
 use prostir_proto::HeadsetGoodbye;
 use prostir_proto::link::memory;
-use prostir_proto::link::{Link, PeerInfo, Via};
+use prostir_proto::link::{Class, Link, PeerInfo, Via};
 use prostir_proto::packet::{self, lane};
 use prostir_proto::secure::{Identity, Pairing, confirmation};
 use prostir_proto::state::{HeadsetState, PcInfo, PcState};
@@ -145,7 +145,14 @@ impl Rig {
     /// The PC says `msg`.
     fn pc_says(&mut self, msg: HostMsg) {
         let msg = msg.encode().unwrap();
-        packet::send_whole(&mut *self.pc.sender, lane::CONTROL, msg, 1200).unwrap();
+        packet::send_whole(
+            &mut *self.pc.sender,
+            lane::CONTROL,
+            Class::Reliable,
+            msg,
+            1200,
+        )
+        .unwrap();
     }
 
     /// The PC's snapshot of itself, which names it `name`.
@@ -281,7 +288,8 @@ fn pairing_news_carries_the_forgets_counted_when_the_pairing_began() {
             };
             let say = |link: &mut Link, msg: HostMsg| {
                 let msg = msg.encode().unwrap();
-                packet::send_whole(&mut *link.sender, lane::CONTROL, msg, 1200).unwrap();
+                packet::send_whole(&mut *link.sender, lane::CONTROL, Class::Reliable, msg, 1200)
+                    .unwrap();
             };
             say(&mut link, HostMsg::PairMsg { msg: mine });
             let secret = pairing.finish(&theirs).unwrap();

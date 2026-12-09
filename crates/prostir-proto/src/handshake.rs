@@ -143,7 +143,7 @@ fn check_skipped(skipped: usize) -> io::Result<()> {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::link::memory;
+    use crate::link::{Class, memory};
     use crate::packet::{self, lane};
 
     /// The hello and the welcome keep the bytes of protocol 1, each in its record, and
@@ -158,7 +158,14 @@ mod tests {
         assert_eq!(pc.receiver.recv().unwrap(), expected);
         send_hello(&mut *headset.sender, "0.2.0").unwrap();
         let open = ClientMsg::Open { parts: Vec::new() }.encode().unwrap();
-        packet::send_whole(&mut *headset.sender, lane::CONTROL, open, packet::FRAGMENT).unwrap();
+        packet::send_whole(
+            &mut *headset.sender,
+            lane::CONTROL,
+            Class::Reliable,
+            open,
+            packet::FRAGMENT,
+        )
+        .unwrap();
         assert_eq!(
             read_first(&mut *pc.receiver).unwrap(),
             First::Hello {
@@ -180,7 +187,14 @@ mod tests {
         };
         send_from_pc(&mut *pc.sender, &welcome).unwrap();
         let snapshot = HostMsg::Snapshot { parts: Vec::new() }.encode().unwrap();
-        packet::send_whole(&mut *pc.sender, lane::CONTROL, snapshot, packet::FRAGMENT).unwrap();
+        packet::send_whole(
+            &mut *pc.sender,
+            lane::CONTROL,
+            Class::Reliable,
+            snapshot,
+            packet::FRAGMENT,
+        )
+        .unwrap();
         assert_eq!(
             read_answer(&mut *headset.receiver).unwrap(),
             Answer::Welcome {
@@ -208,7 +222,10 @@ mod tests {
         }
         .write(&mut hello)
         .unwrap();
-        headset.sender.send(&[&hello, &[0, 0]]).unwrap();
+        headset
+            .sender
+            .send(0, Class::Reliable, &[&hello, &[0, 0]])
+            .unwrap();
         assert!(matches!(
             read_first(&mut *pc.receiver).unwrap(),
             First::Hello { alone: false, .. }
@@ -216,7 +233,7 @@ mod tests {
         // Protocol 1 pairing first: whether the headset shows the code, its name.
         let mut old = vec![109, 11, 0, 0, 0, 1];
         old.extend_from_slice(b"Meta Quest");
-        headset.sender.send(&[&old]).unwrap();
+        headset.sender.send(0, Class::Reliable, &[&old]).unwrap();
         assert_eq!(read_first(&mut *pc.receiver).unwrap(), First::Other);
     }
 
@@ -238,8 +255,12 @@ mod tests {
         .unwrap();
         for cut in [1, 5, 7, bytes.len() - 1] {
             let (mut pc, mut headset) = memory::pair(16);
-            pc.sender.send(&[&bytes[..cut]]).unwrap();
-            pc.sender.send(&[&bytes[cut..]]).unwrap();
+            pc.sender
+                .send(0, Class::Reliable, &[&bytes[..cut]])
+                .unwrap();
+            pc.sender
+                .send(0, Class::Reliable, &[&bytes[cut..]])
+                .unwrap();
             assert_eq!(
                 read_answer(&mut *headset.receiver).unwrap(),
                 Answer::Incompatible {
@@ -256,7 +277,9 @@ mod tests {
         }
         .write(&mut welcome)
         .unwrap();
-        pc.sender.send(&[&welcome, &[1]]).unwrap();
+        pc.sender
+            .send(0, Class::Reliable, &[&welcome, &[1]])
+            .unwrap();
         let err = read_answer(&mut *headset.receiver).unwrap_err();
         assert_eq!(err.kind(), io::ErrorKind::InvalidData);
     }
@@ -282,9 +305,9 @@ mod tests {
             let (mut pc, mut headset) = memory::pair(16);
             for i in 0..before {
                 let msg: &[u8] = if i % 2 == 0 { &error } else { &unknown };
-                pc.sender.send(&[msg]).unwrap();
+                pc.sender.send(0, Class::Reliable, &[msg]).unwrap();
             }
-            pc.sender.send(&[&answer]).unwrap();
+            pc.sender.send(0, Class::Reliable, &[&answer]).unwrap();
             let read = read_answer(&mut *headset.receiver);
             if before <= MAX_BEFORE_ANSWER {
                 assert!(matches!(read, Ok(Answer::Incompatible { .. })), "{before}");

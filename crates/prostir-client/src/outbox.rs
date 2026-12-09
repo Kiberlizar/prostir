@@ -24,7 +24,7 @@ use std::io;
 use std::sync::{Condvar, Mutex};
 use std::time::{Duration, Instant};
 
-use prostir_proto::link::RecordSender;
+use prostir_proto::link::{Class, RecordSender};
 use prostir_proto::packet::{Encoded, FRAGMENT, Outgoing, lane};
 use prostir_proto::stats::{Histogram, Pings};
 use prostir_proto::{ClientMsg, HeadsetGoodbye};
@@ -58,16 +58,23 @@ fn is_input(msg: &ClientMsg) -> bool {
     )
 }
 
-/// Messages it costs little to lose when the network is stuck.
-fn lossy(msg: &ClientMsg) -> bool {
-    matches!(msg, ClientMsg::Up { .. } | ClientMsg::FrameShown { .. })
+/// What a message may go through on the way (see [`Class`]): the microphone's sound
+/// may be lost, only the newest acknowledgement counts, the rest must arrive. Those
+/// that are not [`Class::Reliable`] cost little to lose when the network is stuck.
+fn class(msg: &ClientMsg) -> Class {
+    match msg {
+        ClientMsg::Up { .. } => Class::Droppable,
+        ClientMsg::FrameShown { .. } => Class::Latest,
+        _ => Class::Reliable,
+    }
 }
 
 #[derive(Default)]
 struct State {
     control: VecDeque<Encoded>,
-    /// The sound lane's messages, each with whether it may be dropped.
-    lossy: VecDeque<(Encoded, bool)>,
+    /// The sound lane's messages, each with its class: all but the reliable ones may
+    /// be dropped.
+    lossy: VecDeque<(Encoded, Class)>,
     pings: Pings,
     /// When the next ping is due; `None` until the session is open.
     next_ping: Option<Instant>,
@@ -133,7 +140,8 @@ impl Outbox {
     /// stream stay): what goes out after a stall is the newest sound. An error means
     /// the session is over, or the message cannot be sent at all.
     pub fn push(&self, msg: ClientMsg) -> io::Result<()> {
-        let (sound, is_lossy) = (in_sound_lane(&msg), lossy(&msg));
+        let (sound, class) = (in_sound_lane(&msg), class(&msg));
+        let is_lossy = class != Class::Reliable;
         let body = if is_input(&msg) {
             self.state.lock().unwrap().spare_input.pop()
         } else {
@@ -146,14 +154,14 @@ impl Outbox {
         }
         if sound {
             if is_lossy && s.lossy.len() >= MAX_LOSSY {
-                match s.lossy.iter().position(|(_, lossy)| *lossy) {
+                match s.lossy.iter().position(|(_, c)| *c != Class::Reliable) {
                     Some(oldest) => {
                         s.lossy.remove(oldest);
                     }
                     None => return Ok(()),
                 }
             }
-            s.lossy.push_back((msg, is_lossy));
+            s.lossy.push_back((msg, class));
             s.lossy_max = s.lossy_max.max(s.lossy.len());
         } else {
             s.control.push_back(msg);
@@ -300,7 +308,7 @@ impl State {
         if lanes.control.is_none()
             && let Some(msg) = self.control.pop_front()
         {
-            lanes.control = Some(Outgoing::new(lane::CONTROL, msg));
+            lanes.control = Some(Outgoing::new(lane::CONTROL, Class::Reliable, msg));
         }
         lanes.control.is_some().then_some(Pick::Control)
     }
@@ -310,9 +318,9 @@ impl State {
             return Some(pick);
         }
         if lanes.lossy.is_none()
-            && let Some((msg, _)) = self.lossy.pop_front()
+            && let Some((msg, class)) = self.lossy.pop_front()
         {
-            lanes.lossy = Some(Outgoing::new(lane::SOUND, msg));
+            lanes.lossy = Some(Outgoing::new(lane::SOUND, class, msg));
         }
         lanes.lossy.is_some().then_some(Pick::Lossy)
     }
@@ -480,6 +488,91 @@ mod tests {
                 ),
             ]
         );
+    }
+
+    /// Takes the records sent, with the lane and class said for each.
+    #[derive(Default)]
+    struct Said(Vec<(u8, Class, Vec<u8>)>);
+
+    impl RecordSender for Said {
+        fn send(&mut self, lane: u8, class: Class, parts: &[&[u8]]) -> io::Result<()> {
+            self.0.push((lane, class, parts.concat()));
+            Ok(())
+        }
+
+        fn finish(&mut self) -> io::Result<()> {
+            Ok(())
+        }
+
+        fn set_pace(&mut self, _bytes_per_sec: u64) {}
+
+        fn link_info(&mut self) -> Option<prostir_proto::link::LinkInfo> {
+            None
+        }
+    }
+
+    /// The writer tells the transport what each message may go through: control (the
+    /// input among it) and the start and end of an up stream must arrive, only the
+    /// newest acknowledgement counts, the microphone's sound may be lost.
+    #[test]
+    fn each_message_goes_in_its_class() {
+        let o = Outbox::default();
+        let up_start = ClientMsg::UpStart {
+            up: 0,
+            kind: UpKind::Mic,
+            format: UpFormat::Pcm16 {
+                rate: 48_000,
+                channels: 1,
+            },
+        };
+        let msgs = [
+            (up_start, Class::Reliable),
+            (
+                ClientMsg::Up {
+                    up: 0,
+                    seq: 0,
+                    at: 0,
+                    data: vec![1; 960],
+                },
+                Class::Droppable,
+            ),
+            (
+                ClientMsg::FrameShown {
+                    id: DisplayId(0),
+                    generation: Gen(1),
+                    seq: 5,
+                },
+                Class::Latest,
+            ),
+            (ClientMsg::UpEnd { up: 0 }, Class::Reliable),
+            (worn(true), Class::Reliable),
+            (
+                ClientMsg::MouseTo {
+                    id: DisplayId(0),
+                    u: 1,
+                    v: 2,
+                },
+                Class::Reliable,
+            ),
+        ];
+        for (m, _) in &msgs {
+            o.push(m.clone()).unwrap();
+        }
+        let mut said = Said::default();
+        o.drain_into(&mut Lanes::default(), &mut said);
+        let mut asm = ClientMsg::assembler();
+        asm.set_limits(ClientMsg::limits(true));
+        let mut got = Vec::new();
+        for (lane, class, record) in &said.0 {
+            assert_eq!(record[1], *lane, "the transport is told the packet's lane");
+            if let Some(m) = asm.push(record).unwrap() {
+                got.push((ClientMsg::from_message(m).unwrap().unwrap(), *class));
+            }
+        }
+        // Control first.
+        let mut want = msgs.to_vec();
+        want.rotate_left(4);
+        assert_eq!(got, want);
     }
 
     /// While the network is stuck, sound and acknowledgements beyond a limit are

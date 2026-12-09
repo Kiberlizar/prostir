@@ -46,7 +46,7 @@ use prostir::settings::{Drag, Settings};
 use prostir::ui::Action;
 use prostir::view::View;
 use prostir::view::fx::{Effects, Loaded};
-use prostir_proto::link::{LinkInfo, RecordSender};
+use prostir_proto::link::{Class, LinkInfo, RecordSender};
 use prostir_proto::state::{
     Display, DisplayId, DisplayKind, DisplayState, Displays, HostCaps, Mode, permission,
 };
@@ -180,7 +180,7 @@ struct Loop {
 struct Sink;
 
 impl RecordSender for Sink {
-    fn send(&mut self, _: &[&[u8]]) -> std::io::Result<()> {
+    fn send(&mut self, _: u8, _: Class, _: &[&[u8]]) -> std::io::Result<()> {
         Ok(())
     }
     fn finish(&mut self) -> std::io::Result<()> {

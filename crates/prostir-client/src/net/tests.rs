@@ -806,6 +806,7 @@ fn refusing_pc(
     no_result: bool,
 ) -> (SocketAddr, [u8; 32], JoinHandle<Vec<String>>) {
     use prostir_proto::handshake;
+    use prostir_proto::link::Class;
     use prostir_proto::link::tcp::{Accepted, NoiseTcp, Plain};
     use prostir_proto::packet::{self, lane};
     let identity = Identity::load_or_create(&dir.join("pc-identity")).unwrap();
@@ -844,7 +845,13 @@ fn refusing_pc(
                 let n = if no_result { 1 } else { 2 };
                 for reply in replies.into_iter().take(n) {
                     let sent = reply.encode().and_then(|m| {
-                        packet::send_whole(&mut *link.sender, lane::CONTROL, m, 1200)
+                        packet::send_whole(
+                            &mut *link.sender,
+                            lane::CONTROL,
+                            Class::Reliable,
+                            m,
+                            1200,
+                        )
                     });
                     if sent.is_err() {
                         return asked;

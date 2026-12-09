@@ -8,6 +8,7 @@
 use libfuzzer_sys::fuzz_target;
 use prostir_fuzz::{Records, message};
 use prostir_proto::ClientMsg;
+use prostir_proto::link::Class;
 use prostir_proto::packet::{self, lane};
 use prostir_proto::state::HeadsetState;
 
@@ -15,7 +16,14 @@ use prostir_proto::state::HeadsetState;
 fn again(msg: &ClientMsg) -> ClientMsg {
     let mut out = Records::default();
     let encoded = msg.clone().encode().unwrap();
-    packet::send_whole(&mut out, lane::CONTROL, encoded, packet::FRAGMENT).unwrap();
+    packet::send_whole(
+        &mut out,
+        lane::CONTROL,
+        Class::Reliable,
+        encoded,
+        packet::FRAGMENT,
+    )
+    .unwrap();
     let mut packets = ClientMsg::assembler();
     packets.set_limits(ClientMsg::limits(true));
     let mut back = None;

@@ -17,7 +17,7 @@ use log::{debug, info, warn};
 use prostir_proto::discovery::{FindSecret, new_secret};
 use prostir_proto::handshake::{self, First};
 use prostir_proto::link::tcp::{Accepted, LegacyLink, NoiseTcp};
-use prostir_proto::link::{Closer, Link, PeerInfo};
+use prostir_proto::link::{Class, Closer, Link, PeerInfo};
 use prostir_proto::packet::{self, Assembler, FRAGMENT, lane};
 use prostir_proto::secure::{self, Identity, Pairing, TrustStore, confirmation, tags_match};
 use prostir_proto::state::Part;
@@ -635,6 +635,7 @@ impl Connection {
         packet::send_whole(
             &mut *self.link.sender,
             lane::CONTROL,
+            Class::Reliable,
             msg.encode()?,
             FRAGMENT,
         )

@@ -22,7 +22,7 @@ use anyhow::{Context, Result, anyhow, bail};
 use prostir_proto::discovery::{Answer, FindSecret, MAX_ANSWER, MAX_QUERY, QueryRef, flags};
 use prostir_proto::handshake::{self, First};
 use prostir_proto::link::tcp::{Accepted, NoiseTcp, Plain};
-use prostir_proto::link::{Closer, Link, RecordReceiver, RecordSender};
+use prostir_proto::link::{Class, Closer, Link, RecordReceiver, RecordSender};
 use prostir_proto::packet::{self, FRAGMENT, lane};
 use prostir_proto::request::Outcome;
 use prostir_proto::secure::{Identity, TrustStore};
@@ -758,7 +758,18 @@ fn pc_state(config: &PcConfig, picked: &[usize]) -> PcState {
 
 /// Sends `msg` whole in `lane`.
 fn send(tx: &mut dyn RecordSender, lane: u8, msg: HostMsg) -> std::io::Result<()> {
-    packet::send_whole(tx, lane, msg.encode()?, FRAGMENT)
+    let class = class_of(&msg);
+    packet::send_whole(tx, lane, class, msg.encode()?, FRAGMENT)
+}
+
+/// What `msg` may go through on the way, as the PC app says it: frames and sound may
+/// be lost, only the newest place of the pointer counts, the rest must arrive.
+fn class_of(msg: &HostMsg) -> Class {
+    match msg {
+        HostMsg::Frame { .. } | HostMsg::Audio { .. } => Class::Droppable,
+        HostMsg::CursorAt { .. } => Class::Latest,
+        _ => Class::Reliable,
+    }
 }
 
 /// The tag of the `Displays` part, as the protocol gives it.
@@ -783,7 +794,7 @@ fn send_with_tail(
     msg.write(&mut bytes)?;
     bytes.extend_from_slice(tail);
     let longer = packet::Encoded::new(bytes[0], &[], bytes.split_off(5))?;
-    packet::send_whole(tx, lane, longer, FRAGMENT)
+    packet::send_whole(tx, lane, class_of(msg), longer, FRAGMENT)
 }
 
 /// Streams every picked clip at its frame rate and does what is asked, until the

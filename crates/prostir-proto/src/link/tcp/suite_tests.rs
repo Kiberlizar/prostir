@@ -128,7 +128,7 @@ impl Run {
         let mut h = self.headset.unwrap();
         let mut p = tests::hybrid_link(self.pc.unwrap());
         assert_eq!(h.peer.binding, p.peer.binding);
-        h.sender.send(&[said]).unwrap();
+        h.sender.send(0, Class::Reliable, &[said]).unwrap();
         assert_eq!(p.receiver.recv().unwrap(), said);
         let binding = h.peer.binding.clone();
         h.closer.close();
