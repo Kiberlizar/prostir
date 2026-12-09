@@ -862,7 +862,7 @@ flowchart LR
   end
 ```
 
-The protocol is described in [PROTOCOL.md](PROTOCOL.md).
+The protocol is described in [PROTOCOL.md](PROTOCOL.md), and how the code is built in [ARCHITECTURE.md](ARCHITECTURE.md).
 
 The code is split into Rust crates, all in `crates/`:
 
