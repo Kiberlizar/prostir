@@ -87,12 +87,7 @@ pub fn message(packets: &mut Assembler, tag: u8, payload: &[u8]) -> Option<Messa
 /// A key pair for the handshake over loopback, made once.
 pub fn identity() -> &'static Identity {
     static ID: OnceLock<Identity> = OnceLock::new();
-    ID.get_or_init(|| {
-        let dir = std::env::temp_dir().join(format!("prostir-fuzz-{}", std::process::id()));
-        let id = Identity::load_or_create(&dir.join("key")).unwrap();
-        let _ = std::fs::remove_dir_all(dir);
-        id
-    })
+    ID.get_or_init(|| Identity::generate().unwrap())
 }
 
 /// A listener on loopback for the handshake targets, made once.

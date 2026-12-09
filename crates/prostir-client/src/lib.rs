@@ -23,6 +23,7 @@ pub mod commands;
 pub mod connecting;
 pub mod cursors;
 pub mod device;
+pub mod files;
 pub mod frames;
 pub mod ids;
 pub mod interaction;

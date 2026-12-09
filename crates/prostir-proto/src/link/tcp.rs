@@ -708,11 +708,8 @@ mod tests {
     use super::*;
     use std::net::TcpListener;
 
-    fn identity(tag: &str) -> Identity {
-        let dir = std::env::temp_dir().join(format!("prostir-tcp-{}-{tag}", std::process::id()));
-        let id = Identity::load_or_create(&dir.join("key")).unwrap();
-        std::fs::remove_dir_all(dir).unwrap();
-        id
+    fn identity(_tag: &str) -> Identity {
+        Identity::generate().unwrap()
     }
 
     /// A headset's link and a PC's, connected over loopback.

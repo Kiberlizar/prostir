@@ -13,6 +13,7 @@
 #![warn(clippy::unwrap_used, clippy::expect_used, clippy::clone_on_ref_ptr)]
 
 pub mod classic;
+pub mod files;
 pub mod find;
 mod headset;
 pub mod nal;

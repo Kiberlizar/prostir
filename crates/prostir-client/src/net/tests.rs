@@ -23,7 +23,6 @@ use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant};
 
 use prostir_proto::link::tcp::{Accepted, NoiseTcp, Plain};
-use prostir_proto::secure::Identity;
 use prostir_proto::state::HeadsetState;
 use prostir_proto::{HeadsetGoodbye, HostMsg};
 use prostir_testkit::pc::{Clip, FakePc, Happened, PcConfig, trust_each_other};
@@ -1083,7 +1082,7 @@ fn refusing_pc(
     use prostir_proto::link::Class;
     use prostir_proto::link::tcp::{Accepted, NoiseTcp, Plain};
     use prostir_proto::packet::{self, lane};
-    let identity = Identity::load_or_create(&dir.join("pc-identity")).unwrap();
+    let identity = crate::files::identity(&dir.join("pc-identity")).unwrap();
     let key = identity.public;
     let listener = TcpListener::bind((Ipv4Addr::LOCALHOST, 0)).unwrap();
     let addr = listener.local_addr().unwrap();
@@ -1502,7 +1501,7 @@ fn pairing_pc(dir: &Path, code: &'static str) -> (SocketAddr, [u8; 32], JoinHand
     use prostir_proto::link::tcp::{Accepted, NoiseTcp, Plain};
     use prostir_proto::packet::{self, lane};
     use prostir_proto::secure::{Pairing, confirmation, tags_match};
-    let identity = Identity::load_or_create(&dir.join("pc-identity")).unwrap();
+    let identity = prostir_files::identity(&dir.join("pc-identity")).unwrap();
     let key = identity.public;
     let listener = TcpListener::bind((Ipv4Addr::LOCALHOST, 0)).unwrap();
     let addr = listener.local_addr().unwrap();
@@ -1816,7 +1815,7 @@ fn deaf_pc(identity: &Path) -> (SocketAddr, [u8; 32], JoinHandle<(bool, Instant)
     use prostir_proto::link::tcp::{Accepted, NoiseTcp, Plain};
     use prostir_proto::packet::{self, lane};
     use prostir_proto::state::{PcInfo, PcState, os};
-    let identity = Identity::load_or_create(identity).unwrap();
+    let identity = prostir_files::identity(identity).unwrap();
     let key = identity.public;
     let listener = TcpListener::bind((Ipv4Addr::LOCALHOST, 0)).unwrap();
     let addr = listener.local_addr().unwrap();
@@ -2004,7 +2003,7 @@ fn a_refusing_pcs_version_is_cleaned() {
         stream
             .set_read_timeout(Some(Duration::from_secs(10)))
             .unwrap();
-        let id = Identity::load_or_create(&pc_dir.join("key")).unwrap();
+        let id = crate::files::identity(&pc_dir.join("key")).unwrap();
         let Accepted::Link(mut link) = NoiseTcp::accept(stream, &id, Arc::new(Plain)).unwrap()
         else {
             panic!("the classic suite");

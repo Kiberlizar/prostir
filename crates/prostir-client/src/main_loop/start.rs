@@ -203,7 +203,7 @@ pub fn start<'s>(
     // A write cut short leaves its temporary file; the real one is whole.
     let persisted = persist::File::ALL.map(persist::File::name);
     for name in persisted.into_iter().chain(["identity", "paired_hosts"]) {
-        prostir_proto::secure::remove_leftovers(&data_dir.join(name));
+        crate::files::remove_leftovers(&data_dir.join(name));
     }
     // The files are read here once; from now on the model in memory is what counts,
     // and the files' writer only writes them, off the frame. However this function

@@ -649,7 +649,7 @@ pub fn load_find_secret(path: &Path) -> Result<FindSecret> {
             if let Some(dir) = path.parent() {
                 std::fs::create_dir_all(dir)?;
             }
-            prostir_proto::secure::write_atomic(path, find_secret_text(&secret).as_bytes())
+            super::files::write_atomic(path, find_secret_text(&secret).as_bytes())
                 .map_err(|e| anyhow::anyhow!("cannot write {}: {e}", path.display()))?;
             Ok(secret)
         }

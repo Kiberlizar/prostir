@@ -400,8 +400,8 @@ impl Security {
     pub fn load(trust: Arc<crate::store::Trust>) -> Result<Self> {
         let path = config_dir().join("identity");
         // A write cut short leaves its temporary file; the real one is whole.
-        secure::remove_leftovers(&path);
-        let identity = Identity::load_or_create(&path).context("cannot load the PC's key")?;
+        crate::store::files::remove_leftovers(&path);
+        let identity = crate::store::files::identity(&path).context("cannot load the PC's key")?;
         info!("PC key {}", secure::fingerprint(&identity.public));
         Ok(Self { identity, trust })
     }

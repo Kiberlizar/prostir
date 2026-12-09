@@ -11,7 +11,6 @@ use std::process::{Child, Command, Stdio};
 use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant};
 
-use prostir_proto::secure::Identity;
 use prostir_testkit::Keys;
 
 /// One of the places for tests that run at once: at most [`jobs`] tests run their PC
@@ -146,7 +145,7 @@ impl TestDir {
 
     /// Makes the PC and another fake headset, `name`, trust each other.
     pub fn pair_headset(&self, name: &str) -> Keys {
-        let pc = Identity::load_or_create(&self.config().join("prostir/identity")).unwrap();
+        let pc = prostir_testkit::files::identity(&self.config().join("prostir/identity")).unwrap();
         let mut keys = self.keys_of(name);
         keys.trusted.add(pc.public, "fake PC").unwrap();
         let key = prostir_proto::secure::to_hex(&keys.identity.public);
@@ -171,7 +170,7 @@ impl TestDir {
         let secret = prostir_proto::discovery::new_secret();
         std::fs::create_dir_all(path.parent().unwrap()).unwrap();
         let hex = prostir_proto::secure::to_hex(&secret);
-        prostir_proto::secure::write_atomic(&path, format!("{hex}\n").as_bytes()).unwrap();
+        prostir_testkit::files::write(&path, &format!("{hex}\n")).unwrap();
         secret
     }
 
@@ -195,7 +194,7 @@ impl TestDir {
 
     /// The PC's key (made on first use), as headsets know it.
     pub fn pc_key(&self) -> [u8; 32] {
-        Identity::load_or_create(&self.config().join("prostir/identity"))
+        prostir_testkit::files::identity(&self.config().join("prostir/identity"))
             .unwrap()
             .public
     }

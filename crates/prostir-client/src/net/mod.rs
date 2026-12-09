@@ -42,6 +42,7 @@ use prostir_proto::state::{DisplayId, ErrorCode, Gen, HeadsetState, ReqId, Volum
 use prostir_proto::{ClientMsg, Codec, HeadsetGoodbye, HostMsg};
 
 use crate::connecting::Ended;
+use crate::files::TrustFile;
 use crate::frames::Frames;
 use crate::ids::PcId;
 use crate::lang::Lang;
@@ -366,7 +367,7 @@ impl Net {
         media: Arc<dyn MediaSource>,
         headset: HeadsetState,
     ) -> io::Result<Self> {
-        let identity = Identity::load_or_create(&config.identity_file)
+        let identity = crate::files::identity(&config.identity_file)
             .map_err(|e| io::Error::other(format!("the headset key: {e}")))?;
         info!("headset key {}", secure::fingerprint(&identity.public));
         let (tx, rx) = mpsc::channel();
@@ -681,7 +682,7 @@ struct Conn {
 /// The network thread: commands and news, in order, until the app closes.
 fn run(config: &Config, shared: &Arc<Shared>, inbox: &Receiver<Inbox>) {
     shared.media.raise_priority();
-    let mut trusted = TrustStore::load(&config.trust_file);
+    let mut trusted = TrustFile::load(&config.trust_file);
     shared.load_trusted(&trusted);
     shared.tell(NetEvent::Paired(paired(&trusted)));
     let mut conns: Vec<Conn> = Vec::new();
@@ -857,7 +858,7 @@ impl Here<'_> {
     fn command(
         &self,
         cmd: NetCmd,
-        trusted: &mut TrustStore,
+        trusted: &mut TrustFile,
         conns: &[Conn],
         threads: &mut Vec<JoinHandle<()>>,
     ) {
