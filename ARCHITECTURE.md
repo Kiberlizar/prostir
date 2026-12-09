@@ -1,14 +1,15 @@
 # Prostir architecture
 
-How Prostir is built, as the code does it today, so that a new contributor (a person or
-an agent) can add to it in the same way. It names real crates, modules and types; when
-this file and the code disagree, the code is right and this file needs a fix.
+How Prostir is built, so that a new contributor can add to it in the same way. It names
+real crates, modules and types. It describes the design that new code follows; where
+the code does not follow it yet, that is a defect of the code, tracked in the project's
+issues, and the design is not changed to fit it.
 
 Other documents: [README.md](README.md) (what it does), [PROTOCOL.md](PROTOCOL.md) (the
 wire protocol, the source for every byte), [LOCAL-API.md](LOCAL-API.md) (`prostir ctl`,
-D-Bus, MCP), [CONTRIBUTING.md](CONTRIBUTING.md) and [AGENTS.md](AGENTS.md) (how to send a
-change, the checks, the code rules). The `//!` comment at the top of each module says
-what that module owns and why; read it before changing the module.
+D-Bus, MCP) and [CONTRIBUTING.md](CONTRIBUTING.md) (how to send a change, the checks,
+the code rules). The `//!` comment at the top of each module says what that module owns
+and why; read it before changing the module.
 
 ## 1. The parts
 
@@ -28,7 +29,7 @@ local API.
  |  prostir (service)                 v         |     |  shell: main_loop, platform, |
  |  control loop <- events <- every thread      |     |         net threads, decoders|
  |  desk worker, encoders, router, sessions  ---+-TCP-+--> (Noise + ML-KEM records)  |
- |  platform/{linux,windows,fake}               |     |                              |
+ |  platform/{posix,linux,windows,fake}         |     |                              |
  +---------------------------------------------+     +------------------------------+
         shared: prostir-proto, prostir-layout, prostir-lang (both sides)
                 prostir-api (PC program and its clients)
@@ -36,8 +37,8 @@ local API.
 
 | Crate | Owns | Must not |
 |---|---|---|
-| `prostir-proto` | The wire format (`wire.rs`: the `Wire` trait, `wire_struct!`, `wire_enum!`), the messages (`HostMsg`, `ClientMsg` in `lib.rs`), the state parts (`state.rs`), requests and replies (`request.rs`), packets and lanes (`packet.rs`), the frozen version handshake (`handshake.rs`), the transport (`link/`: `NoiseTcp`, `memory` for tests), keys, trust and pairing (`secure.rs`), discovery (`discovery.rs`), the shared volume steps (`volume.rs`). | Know about desktops, threads of either app, or files other than the identity and trust stores. |
-| `prostir-layout` | Where monitors go, as pure functions both sides run: `space::see`, `rows::rows_of`, `desk::plan`, `circle::arrange`, `place::place_new`, `tidy::line_up`, `size::Size`; the deterministic maths in `m` (pure-Rust `libm`). | Any input or output, any OS code, any float function of the C library. |
+| `prostir-proto` | The wire format (`wire.rs`: the `Wire` trait, `wire_struct!`, `wire_enum!`), the messages (`HostMsg`, `ClientMsg` in `lib.rs`), the state parts (`state.rs`), requests and replies (`request.rs`), packets and lanes (`packet.rs`), the frozen version handshake (`handshake.rs`), the transport (`link/`: `NoiseTcp`, `memory` for tests), keys, the text formats of identity and trust, and pairing (`secure.rs`), discovery (`discovery.rs`), the shared volume steps (`volume.rs`). | Know about desktops, threads of either app, or files. |
+| `prostir-layout` | Where monitors go, as pure functions: `space::see`, `rows::rows_of`, `desk::plan`, `circle::arrange`, `place::place_new`, `tidy::line_up`, `size::Size`; the deterministic maths in `m` (pure-Rust `libm`). The PC alone lays out its desktop with `desk`; the headset runs `desk::plan` only to preview it. | Any input or output, any OS code, any float function of the C library. |
 | `prostir-api` | The local API's JSON types: `Request`, replies, events, the whole `State`. Lenient reading of state (unknown fields ignored), strict reading of requests. | Know any transport or user interface. |
 | `prostir-lang` | Fluent loading for all three programs: the built-in files (`BUILTIN`, from `lang/`), dropped-in files per domain, fallback to English message by message. | Hold texts in code. |
 | `prostir` | The PC program: the control loop (`main.rs`), sessions, the desktop's worker, encoders, the router, the outbox, pacing, pairing, discovery answers, the store, the local API service, `prostir ctl`, `prostir mcp`, and the platform layer (`src/platform/`). | Let anything but the control loop change the PC's state; let the core name an OS or a desktop outside `platform/`. |
@@ -55,26 +56,27 @@ local API.
    GStreamer source feeds it (a PipeWire node, a wlroots screencopy, the fake screen)
    and in which memory the frames live (`Memory::System`, `DmaBuf`, `D3D11`).
 2. **The gate.** Before the encoder each frame asks the stream's `encoder::gate::Gate`
-   whether it may pass (`Gate::turn`). The router sets the level from where the headsets
-   look (`router/priority.rs`: the monitor looked at gets every frame, the others half,
-   or 5 a second in Focus). The gate is atomics only: a frame takes no lock and no memory.
+   whether it may pass (`Gate::turn`). The control loop sets the level from where the
+   headsets look (`router/priority.rs`: the monitor looked at gets every frame, the
+   others half, or 5 a second in Focus). The gate is atomics only: a frame takes no
+   lock and no memory.
 3. **The encoder.** One GStreamer pipeline per output, its encoder chosen by
    `encoder::choice` so frames stay on the graphics card (VA-API takes DMA-BUFs; on
    Windows the card's own encoder takes D3D11 textures), from the encoders `probe.rs`
    found to work, with one CUDA context or D3D11 device per card (`encoder::gpu`). An
    encoder that does not open moves that output alone to the next encoder
    (`EncoderEvent::Unopened`).
-4. **The router.** Each encoded access unit goes, on the encoder's thread, to the shared
-   `router::Router`. A stream is encoded once and fans out to every session; what each
-   headset has of it (announced, frame numbers, waiting for a keyframe) is per session.
-   The last session takes the frame's bytes as they are, others a copy (one headset per
-   PC today, so no copy).
+4. **The router.** Each encoded access unit goes, on the encoder's thread, through the
+   routes the control loop published (`router`). A stream is encoded once and fans out
+   to every session; what each headset has of it (announced, frame numbers, waiting for
+   a keyframe) is per session. Every session gets the same frame bytes by reference;
+   none is copied.
 5. **The outbox.** `outbox::Outbox` queues per session, by priority: control, then the
    newest pointer position, then sound, then video, streams taking turns a packet each.
    Big frames go in packets of `FRAGMENT` bytes so sound waits at most one packet. A
    video frame that waited too long is dropped with the frames after it up to the next
-   keyframe. `prostir_proto::packet::Encoded` moves frame data into its body, so it is
-   copied once, into the record.
+   keyframe. The encoder's frame bytes are shared by reference from the encoder to the
+   writer; the one copy is encryption into the record.
 6. **The writer.** One writer thread per session takes `Outbox::next`, encrypts the
    record (`link::tcp`, buffers kept for the connection: sending allocates nothing) and
    sends it at the pace `pacing.rs` allows (round trip watched, BBR-like).
@@ -98,8 +100,10 @@ local API.
    `MouseTo`, buttons, wheel, touches, only to a PC that names the capability and gives
    the input right) as `Effect::Send`. The shell queues them in the headset's outbox
    (`outbox.rs`), whose writer thread sends them; the frame never waits on Wi-Fi.
-4. On the PC the session's reader thread hands the message to the control loop as
-   `Event::Headset`. The control loop passes input to the `input` thread, which owns the
+4. On the PC the session's reader hands input straight to the `input` thread, mapped
+   through the `InputRoute` the control loop publishes (which screens are where on the
+   desktop, which session has the input right, which headset is worn); the control loop
+   owns those rights and never sits on the input path. The `input` thread owns the
    desktop's virtual devices (`platform::Injector`), what each session holds down
    (`input::held`), and makes touches into mouse actions where the desktop has no touch
    (`input::touch_mouse`). Nothing stays pressed when a session ends or goes quiet.
@@ -107,23 +111,30 @@ local API.
 ## 3. State and threads on the PC
 
 **Single owner.** `Brain` in `main.rs` is the control loop and the one owner of the
-PC's state: the `Store` (settings), `Displays` (which screens exist and their states),
-the sessions (`BTreeMap<[u8; 32], Session>`), the `Door` (pairing window, when to
-leave), `Listening`, the local API's outlet. Nothing else changes these.
+PC's state: the `Store` (settings, and the paired headsets with their rights),
+`Displays` (which screens exist and their states), the sessions
+(`BTreeMap<[u8; 32], Session>`), the pairing queue and its limiter (`pairing`), the
+`Door` (pairing window, when to leave), `Listening`, the local API's outlet. Nothing
+else changes these.
 
 **One event channel.** Every other thread sends an `events::Event` through an
 `EventSink`: the listener (`Event::Accepted`), each session's reader (`Event::Headset`,
 `Event::SessionEnded`), the tray, the local API (`Event::Ctl` with its `Reply`), the
-signals, the desktop's worker (`Event::Desk`), the sound worker (`Event::SoundDevices`),
-the input thread (`Event::Input`), the sound watcher (`Event::Sound`). The control loop
-waits for the next event or its next deadline (`brain::earliest`), handles events for
-at most `TAKE_AT_ONCE`, and logs a pass longer than `BUSY`. Without a session it has no
-deadline and sleeps.
+signals, the desktop's worker (`Event::Desk`), the encoders (`Event::Encoder`), the
+sound worker (`Event::SoundDevices`), the input thread (`Event::Input`), the sound
+watcher (`Event::Sound`). The control loop waits for the next event or its next deadline
+(`brain::earliest`), handles events for at most `TAKE_AT_ONCE`, and logs a pass longer
+than `BUSY`. Without a session it has no deadline and sleeps. Nothing else carries news
+to an owner: no shared mailbox is read on a timer, and an encoder's failure reaches the
+control loop and the desktop's worker as events.
 
 **Pure rules apart from the loop.** The rules of the loop live in modules with no
 threads, files or clock: `brain.rs` (`Phase::Idle`, `Live`, `Lingering`, clocks, who may
-open a session), `door.rs`, `find::Responder`, `wake.rs`, `router/priority.rs`,
-`input::held`. They take the time as a parameter and are tested with made-up times.
+open a session), `door.rs`, `pairing` (the limiter, the queue), `find::Responder`,
+`wake.rs`, `router/priority.rs`, `input::held`. They take the time as a parameter and
+are tested with made-up times. The control loop itself is a state machine with the same
+shape as the headset's `Model`: events and the time in, effects out, built in unit tests
+without threads.
 
 **Workers take wanted state, not commands.** The control loop never calls the desktop
 or an encoder itself:
@@ -133,39 +144,47 @@ or an encoder itself:
   state; the `worker::inbox::Inbox` keeps only the newest one. The worker does the
   difference step by step and reports each step as `worker::Done` (one-off jobs are
   `Job`s with a `JobId`, answered as `Done::Job`). `Displays::desk_done` follows it.
+  The PC alone lays out its desktop (`worker/run/place.rs`, with `prostir_layout::desk`)
+  from the main headset's `Arrange`, and each session's `Displays` part says which
+  `Arrange` its `desk`s answer (`session::Arranged`).
 - The sound worker (`worker/sound.rs`, thread `sound`) does the same for the PC's sound
   to the headset and the headset's microphone on the PC.
 - The `input` thread owns the virtual input devices (see above).
 - The store's writer thread writes the files `Store::flush` hands it, once a pass.
 
 **Threads that only carry.** `listen` and one `setup` thread per incoming connection
-(handshake, pairing, which may wait for the person, never holding the PC); per session
-a reader (answers pings at once, forwards the rest) and a writer; `find` (discovery
-answers); the local API's `local-api` thread (sends states and replies in order, at
-most ten states a second) and zbus's own; `signals`; the tray; the encoder probes;
-`sound-events` (one `pactl subscribe`). Each sleeps in the kernel until something
-happens, so an idle PC is not woken.
+(handshake, pairing, which may wait for the person, never holding the PC; it asks the
+control loop for its turn to pair and hears the answer, and holds no pairing state of
+its own); per session a reader (answers pings at once, hands input to the `input`
+thread, forwards the rest) and a writer; `find` (discovery answers); the local API's
+`local-api` thread (sends states and replies in order, at most ten states a second) and
+zbus's own; `signals`; the tray; the encoder probes; `sound-events` (one `pactl
+subscribe`). Each sleeps in the kernel until something happens, so an idle PC is not
+woken.
 
-**The one shared structure.** The `Router` is shared (`Arc`) between the encoder
-threads and the control loop, with short `Mutex`-guarded sections, because frames are
-too many to go through the event channel. It keeps per-stream and per-session delivery
-state only; which streams and sessions exist is still the control loop's decision.
+**Shared structures, all on the data path.** Frames are too many for the event channel,
+so three things are shared, each with one writer of its decisions: the routes (`Arc`,
+replaced whole by the control loop when sessions or streams change), each stream's
+sender (its own small lock, taken by its encoder), and each session's `Outbox` (encoders
+and readers queue, its writer takes). They hold delivery state only. Which streams and
+sessions exist, who wears a headset, where it looks, and every policy (priorities,
+keyframe pacing, too-big decisions, the pointer) belong to the control loop. Locks are
+taken in one documented order and recover from poisoning.
 
 **How platform code plugs in.** The core reaches the OS only through
 `crate::platform`. Per desktop: the traits of `platform/contract.rs` (`Desktop`,
 `Output`, `Windows`, `WindowList`, `Pointer`, `CursorSource`, `OpenInput`, `Injector`),
 picked once per session by `platform::connect` and held as `Box<dyn Desktop>`. Per
-build (one OS): plain functions with the same names in `platform/linux/` and
-`platform/windows/`, re-exported by `platform/mod.rs` (`tray::spawn`, `audio`,
-`autostart`, `dialogs`, `sockets`, `watcher`, `keep_adb_reverse`, ...). `platform/fake/`
-is the smallest complete platform, built with the `fake-desktop` feature for the
-end-to-end tests.
+build (one OS): one trait, `platform::Os`, implemented once per OS (`linux`, `windows`,
+`fake`), so every build checks every signature (the tray, audio, autostart, dialogs,
+the sockets and their watcher, `adb reverse`, ...); what is POSIX and not Linux (signals,
+locks, processes) lives in `platform/posix`. `platform/fake/` is the smallest complete
+platform, built with the `fake-desktop` feature for the end-to-end tests.
 
 **Processes.** `prostir` opens the window; `prostir serve` is the service; when no
-headset needs it, the sockets wait with systemd's `prostir.socket` or the sockets'
-watcher (`wake.rs`, `platform/watcher.rs`), which starts the full program when a
-headset comes. The settings window is its own process so a crash there takes nothing
-else down.
+headset needs it, the sockets wait with systemd's `prostir.socket` or the platform's
+sockets watcher (`wake.rs`), which starts the full program when a headset comes. The
+settings window is its own process so a crash there takes nothing else down.
 
 ## 4. State and the loop on the headset
 
@@ -227,27 +246,40 @@ the pixels-per-degree table only).
   converts inside its own module.
 - **The core never asks which desktop it is**, and never sees a desktop's own names for
   outputs.
-- **Picking**: `platform::linux::desktop::connect` looks at the session (Hyprland,
-  Sway, GNOME, a wlroots desktop not supported yet with a clear `Unusable`, else KDE).
+- **Picking**: `platform::linux::desktop::connect` asks each backend of a registry
+  (`Backend { name, detect, connect }`); each backend detects its desktop positively,
+  and a desktop none of them knows is `Unusable` with its name.
 
 **Adding a desktop**: see the checklist in section 12. **Adding an OS**: create
-`platform/<os>/` giving every name `platform/linux/mod.rs` exports with the same
-signatures (the compiler refuses the build until all exist), select it with `cfg` in
-`platform/mod.rs`, and fill the parts one by one; `platform/windows/` is that skeleton
-today, with the reasons it is still mostly empty in its `//!`. On the headset, a new
-runtime or vendor extension goes into `platform/` and shows up only as fields of `Caps`.
+`platform/<os>/` with a type that implements `platform::Os` (the compiler refuses the
+build until every function exists), select it with `cfg` in `platform/mod.rs`, and fill
+the parts one by one; what is POSIX and not specific to one OS lives in
+`platform/posix`, which a Unix OS shares. On the headset, a new runtime or vendor
+extension goes into `platform/` and shows up only as fields of `Caps`.
 
 ## 6. Protocol rules
 
 Everything below is in [PROTOCOL.md](PROTOCOL.md) in full; the code in `prostir-proto`
 is the source of truth.
 
-**Framing.** After the Noise handshake, the transport carries records (`u16` big-endian
-length, AES-256-GCM ciphertext). After the version handshake each record is one packet
-(`flags`, `lane`, body); packets carry messages (`tag u8`, `length u32 LE`, payload)
-cut into pieces so urgent messages never wait behind a whole frame. Lane 0 control, 1
-sound and up streams, 2 to 31 one per video stream. Any packet out of place ends the
-connection; limits are checked before anything is allocated. PROTOCOL.md section 3.
+**Framing.** The message layer (tags, parts, requests, capabilities, generations) is
+the protocol and does not depend on the transport. A message (`tag u8`, `length u32 LE`,
+payload) is cut into pieces so urgent messages never wait behind a whole frame, each
+piece on a lane: 0 control, 1 sound and up streams, 2 to 31 one per video stream.
+Records and packets are how that is carried over TCP: after the Noise handshake the
+transport carries records (`u16` big-endian length, AES-256-GCM ciphertext), and after
+the version handshake each record is one packet (`flags`, `lane`, body). A receiver
+relies on order only within a lane, never between lanes. Over TCP any packet out of
+place ends the connection; limits are checked before anything is allocated.
+PROTOCOL.md section 3.
+
+**Who computes what.** A value both sides need is computed on one side and sent; the
+protocol never relies on both sides running the same floating-point algorithm. The
+headset sends where the person wants the monitors (`Arrange`, numbered by `seq`); the PC
+alone lays out the desktop and sends each monitor's `DeskRect` in `Displays`, with
+`arranged` naming the `Arrange` they answer. The headset shows those `DeskRect`s; its
+own plan of the desktop is only a preview on its map until the answer comes. Only the
+main headset's `Arrange` moves the desktop. PROTOCOL.md section 7.
 
 **State and requests.** Each side's state is cut into parts (`Displays`, `Prefs`, ...),
 each sent whole when it changes, all of them at the start in `Open` (headset) and
@@ -315,13 +347,14 @@ is told in their language.
   `tests/e2e/failures.rs`.
 - **Restart and crash.** The store writes atomically and durably on its own thread; a
   crash loses at most one pass, leftover temporary files are removed at the next
-  start, screen numbers are reserved in blocks on disk so none is given twice.
-  `platform::clean_up_after_crash` removes what a killed run left behind (Hyprland's
-  and Sway's outputs, the sound devices); KWin removes its virtual outputs itself, which
-  its desktop says as `DesktopCaps::cleans_up_after_crash`. The sockets' watcher starts a crashed
-  child again only for something new, after 2, 4, 8 up to 60 s. On the headset, files
-  are read once at start; a file of a newer format is set aside unread and never
-  overwritten (`persist::LoadError::Newer`).
+  start, screen numbers are reserved in blocks on disk so none is given twice. The PC's
+  trust, rights and find secrets of a paired headset are one record in the `Store`,
+  written by its thread. `platform::clean_up_after_crash` removes what a killed run left
+  behind (Hyprland's and Sway's outputs, the sound devices); KWin removes its virtual
+  outputs itself, which its desktop says as `DesktopCaps::cleans_up_after_crash`. The
+  sockets' watcher starts a crashed child again only for something new, after 2, 4, 8 up
+  to 60 s. On the headset, files are read once at start; a file of a newer format is set
+  aside unread and never overwritten (`persist::LoadError::Newer`).
 - **A hung external tool.** Other programs run through `platform::process::run` with a
   time limit. Encoder starts and stops run on a thread of their own and are left behind
   after their limit (`worker/timed.rs`). Encoder probes have `PROBE_TIMEOUT` each and
@@ -336,8 +369,13 @@ is told in their language.
   in its place; a layout the desktop refused is tried again when due. An encoder that
   does not open moves that output alone to the next encoder. A stream too big for one
   headset fails for that headset only.
-- **Panics.** The `input` thread wraps each pass in `catch_unwind`, lets go of every
-  held key and button, and goes on, so a bug never leaves a key pressed.
+- **Panics.** A panic ends only its own thread. Shared locks recover from poisoning;
+  every thread whose end matters reports it to its owner from a guard (also when it
+  panics); both programs log every panic at error level with the thread's name, place
+  and the first frames of its backtrace (`panic_log`, started first in `main`; on the
+  headset it goes to the Android log, where stderr goes nowhere). The `input` thread
+  additionally wraps each pass in `catch_unwind` and lets go of every held key and
+  button, so a bug never leaves a key pressed.
 - **On the headset**, video failures are typed (`video.rs`): a passing one recreates
   the codec after a pause growing from 0.2 s to 5 s and asks for a keyframe, never
   giving up; a lasting one is said once with its reason. A failure of the system (the
@@ -357,30 +395,34 @@ is told in their language.
   keyboard; on the headset `alloc_count.rs` logs allocations per frame and the selftest
   reports `alloc_per_frame`. New per-frame code gets a case there.
 - **The PC's hot paths reuse buffers.** Per frame, packet or input event: the transport
-  keeps its buffers for the connection; `Encoded` moves frame data, copied once into the
-  record; the outbox frees dropped frames after letting go of its lock (`unlock`); the
-  frame gate is atomics only; `std::mem::take` and put back instead of a new collection.
+  keeps its buffers for the connection; a frame's bytes are shared by reference, not
+  copied (section 2); the outbox frees dropped frames after letting go of its lock
+  (`unlock`); the frame gate is atomics only; `std::mem::take` and put back instead of a
+  new collection; a control loop pass runs only for events that can change state.
 - **Zero copy where it matters.** Frames stay on the GPU from the desktop to the encoder
   (`encoder::choice` ranks encoders by whether they take the frames as they are;
   `Memory::DmaBuf`, `D3D11`). On the headset MediaCodec decodes into the compositor's
   surface; the app never touches the pixels. One encoding per stream for all headsets.
-- **Nothing polls.** Threads sleep in the kernel until something happens (sockets,
-  signals, `pactl subscribe`, the worker's inbox); the control loop sleeps without a
-  deadline when idle.
+- **Nothing polls shared state.** Idle, every thread sleeps in the kernel (sockets,
+  signals, `pactl subscribe`, the worker's inbox) and the control loop has no deadline;
+  live, the control loop's one housekeeping timer is the only periodic work.
 - **Deterministic maths.** In `prostir-layout` and `prostir-client` the trigonometric,
   exponential and power functions come from `prostir_layout::m` (pure-Rust `libm`,
-  pinned exactly), never from `f32`/`f64` methods, which clippy refuses there. So the PC
-  and the headset agree on a layout to the pixel and seeded tests give the same desks
-  on every C library. x86 and ARM can still differ in a few `glam` operations: tests do
-  not depend on those bits. The sky's pixels (`background.rs`) are the one exception.
+  pinned exactly), never from `f32`/`f64` methods, which clippy refuses there. So seeded
+  tests give the same desks on every C library. Nothing between the PC and the headset
+  depends on these bits (section 6, "Who computes what"). x86 and ARM can still differ
+  in a few `glam` operations: tests do not depend on those bits. The sky's pixels
+  (`background.rs`) are the one exception. The headset's core iterates only ordered maps
+  (`BTreeMap`), so a seed or a recording replays the same way.
 
 ## 9. Persistence, texts and neutrality
 
 **Files on the PC** (`store/`, `~/.config/prostir/`): `settings.txt`, `screens.txt`,
 `headsets.txt`, plain `key value` lines, one owner (`Store`). Lines a version does not
 know are kept and written back. What is kept is what the person chose, not what came out
-of it. Command-line options hold for the run only. Identity and trust are
-`identity` and `paired_headsets` (`prostir_proto::secure`).
+of it. Command-line options hold for the run only. The identity and the paired headsets
+(key, name, rights, find secret owed) are kept by the `Store`; `prostir_proto::secure`
+gives only their text formats and the keys.
 
 **Files on the headset** (`persist.rs`, `persist/disk.rs`): `settings.txt`,
 `layout.txt`, `profiles.txt`, `keyboard.txt`. Each file has its own `format N`. New
@@ -413,8 +455,8 @@ run time.
 ## 10. Testing methodology
 
 - **Unit tests of pure rules** next to the code, with the time and every input passed
-  in: `brain`, `door`, `pacing`, `router/priority`, `input/held`, `session`, `pending`,
-  `video`, `presence`, `autoscale`, the `World`.
+  in: `brain`, `door`, `pairing`, `pacing`, `router/priority`, `input/held`, `session`,
+  `pending`, `video`, `presence`, `autoscale`, the `World`.
 - **Property tests with fixed seeds.** No property-testing crate: the generators are
   written here and seeded, so a failure comes back from its seed.
   `prostir-layout/tests/properties.rs` checks every layout invariant over thousands of
@@ -435,6 +477,8 @@ run time.
   `FrameInput` with the room it started in; `interaction/record/tests.rs` plays scripted
   and real recordings (`tests/input/*.rec`) and compares the journal of what the hands
   asked with `tests/input/*.expected`. `cargo run -p prostir-client --example replay`.
+- **The PC's control loop in unit tests**: built with fake sinks, driven by events with
+  made-up times, its effects compared.
 - **Fake desktop end to end.** `cargo e2e` builds the real PC program with
   `platform/fake` (monitors drawn in memory, a fake `pactl`, commands through
   `$XDG_RUNTIME_DIR/fake-desktop` such as `refuse-scale`, `unplug`, `sound-gone`,
@@ -445,6 +489,11 @@ run time.
   for the headset's network tests on Linux and its on-device selftest
   (`scripts/selftest-headset.sh`); `prostir-probe` against a real PC by hand.
 - **Real compositors** in containers: `tests/env-matrix/`.
+- **Dependencies.** `cargo deny check` (`deny.toml`, run by `.github/workflows/deny.yml`
+  when the dependencies change and every Monday) fails on a known vulnerability, a
+  yanked crate, an unmaintained one that is not listed, a licence that is not allowed
+  (no copyleft but Prostir's own crates) and a crate from anywhere but crates.io. An
+  exception in `deny.toml` carries its reason beside it.
 - **Every fix comes with a test that fails without it.** Revert the fix, see the test
   fail, put it back. A randomized or property test that fails is a bug to find, never a
   threshold to loosen without a stated reason.
@@ -455,8 +504,9 @@ run time.
   `Model`; files have one writer (`Store`'s thread, `persist::Saver`); the virtual input
   devices belong to the `input` thread; the desktop to the `desk` worker.
 - **Events over shared mutation.** Threads send events (`events::Event`, `app::Event`,
-  `NetEvent`, `worker::Done`) to the owner instead of locking its state. The `Router` is
-  the deliberate exception for frame delivery (section 3).
+  `NetEvent`, `worker::Done`) to the owner instead of locking its state. The data
+  path's shared structures (section 3) are the one exception, and they hold delivery
+  state, not decisions.
 - **Wanted state, not commands**, to workers: `worker::Wanted` and the sound worker's
   state, newest wins; the worker reconciles step by step.
 - **Pure core, I/O at the edges.** Rules take the time and inputs as parameters and
@@ -469,12 +519,14 @@ run time.
   person.
 - **Every wait has a limit**, and the limit's end is a state (`STUCK`, `GIVE_UP`,
   `PROBE_TIMEOUT`, the 20 s and 30 s answers to requests and commands).
-- **No hidden global state in the cores.** The headset's core keeps everything in the
-  `Model`; its only statics are the shell's allocation counter and the selftest's
-  switches. The PC has process-wide statics where the process is the real scope (the
-  language tables in `i18n`, the signal pipe, the encoder probes' results, the pairing
-  limiter and the code on screen in `pairing.rs`, the `adb reverse` bookkeeping in
-  `usb.rs`, the fake desktop's state). New state goes to an owner, not into a static.
+- **No hidden global state in the cores.** Process-wide statics are allowed only where
+  the process is the real scope: the language tables, the signal pipe, the headset's
+  allocation counter, and the fake desktop's state in tests. Pairing, USB forwarding,
+  encoder probes and caches belong to an owner and are passed explicitly. New state goes
+  to an owner, not into a static.
+- **Panics stay in their thread.** A panic ends only its own thread: shared locks
+  recover from poisoning, a thread whose end matters tells its owner from a guard, and
+  every panic is logged with its thread's name (section 7).
 - **Old data and old peers keep working**: unknown lines kept, unknown tags skipped,
   late fields with defaults, frozen samples and the frozen handshake.
 
@@ -531,7 +583,9 @@ Each of these starts with a short design note agreed in the issue (see CONTRIBUT
 2. Its `DesktopCaps` filled honestly; logical pixels across the contract; `NotYet`,
    `Unusable` and `InputRefused` where they apply; every external program through
    `platform::process::run` with a limit.
-3. Detected in `platform::linux::desktop::connect`, before KDE's fallback.
+3. Added to the registry of backends in `platform::linux::desktop`
+   (`Backend { name, detect, connect }`), its `detect` recognising the desktop
+   positively; a test that an unknown desktop is `Unusable`.
 4. What a crashed run leaves behind goes in `platform::clean_up_after_crash`, unless
    the desktop removes it itself (then `DesktopCaps::cleans_up_after_crash` says so).
 5. Contract tests beside it (as in `platform/contract.rs` and `gnome/tests.rs`), a check
