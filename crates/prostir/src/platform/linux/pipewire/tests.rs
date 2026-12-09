@@ -105,15 +105,16 @@ fn consumer() -> (gst::Pipeline, gst_app::AppSrc, Arc<Mutex<Vec<usize>>>) {
     (pipeline, appsrc, frames)
 }
 
-/// How long a stream that starts (or starts over) may take to give its first frames:
-/// connecting to the node and negotiating take a few milliseconds on a quiet machine,
-/// and more than a second on a loaded one (a test that counted the frames of the first
-/// second after resuming then saw none).
+/// How long a stream that starts (or starts over) may take to give its first frames.
+/// The limit is generous on purpose: the tests that wait for it check that the stream
+/// comes back at all, not how fast. Connecting to the node and negotiating take a few
+/// milliseconds on a quiet machine, and more than a second on a loaded one (a test that
+/// counted the frames of the first second after resuming then saw none).
 const STARTING: Duration = Duration::from_secs(10);
 
 /// The frames that came from now until `n` more came, or until `STARTING` passed (then
 /// fewer).
-fn frames_once(frames: &Mutex<Vec<usize>>, n: usize) -> Vec<usize> {
+fn frames_until(frames: &Mutex<Vec<usize>>, n: usize) -> Vec<usize> {
     let before = frames.lock().unwrap().len();
     let until = Instant::now() + STARTING;
     while frames.lock().unwrap().len() < before + n && Instant::now() < until {
@@ -155,7 +156,7 @@ fn a_pipewire_nodes_frames_reach_the_encoder() {
     assert_eq!(s.get::<&str>("format").unwrap(), "BGRx", "{caps}");
     assert_eq!(s.get::<i32>("width").unwrap(), 320);
 
-    let came = frames_once(&frames, 10);
+    let came = frames_until(&frames, 10);
     assert!(came.len() >= 10, "{} frames once started", came.len());
     // New pictures, not the last one again and again (a repeat is the same memory).
     assert!(came.windows(2).any(|w| w[0] != w[1]), "only repeats");
@@ -178,7 +179,7 @@ fn a_pipewire_nodes_frames_reach_the_encoder() {
     // period away: each picture sent sets when the next repeat is due, and asked at
     // any moment, a repeat due then could come in the same 100 ms (two pictures, not
     // one, on a loaded machine).
-    assert_eq!(frames_once(&frames, 1).len(), 1, "a repeat");
+    assert_eq!(frames_until(&frames, 1).len(), 1, "a repeat");
     let before = frames.lock().unwrap().len();
     pause.picture_again();
     std::thread::sleep(Duration::from_millis(100));
@@ -198,7 +199,7 @@ fn a_pipewire_nodes_frames_reach_the_encoder() {
     assert!(count_in(&frames, Duration::from_millis(700)).is_empty());
     // Resumed: the stream starts over and frames come.
     pause.set(false);
-    let came = frames_once(&frames, 10);
+    let came = frames_until(&frames, 10);
     assert!(came.len() >= 10, "{} frames after resuming", came.len());
     // The stream started over: new pictures, not repeats of the last one.
     assert!(
