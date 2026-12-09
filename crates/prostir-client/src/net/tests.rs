@@ -711,13 +711,14 @@ fn a_name_after_a_forget_does_not_bring_the_pc_back() {
     let _ = std::fs::remove_dir_all(&dir);
 }
 
-/// Pairing that began before a Forget of its PC and ended in the same moment (its news
-/// queued behind the Forget) does not bring the PC back: the Forget stands. A pairing
-/// that began after the Forget, and a Forget of another PC, change nothing for it.
+/// Pairing that ended before a Forget of its PC (its news queued behind the Forget)
+/// does not bring the PC back: the Forget stands. A pairing of a connection that took
+/// the PC after the Forget, and a Forget of another PC, change nothing for it.
 ///
 /// As in the test above, the network thread is held so that the order of the news is
-/// certain, and the news is given by the test; that a pairing takes the count when it
-/// begins is checked in `link`'s tests.
+/// certain, and the news is given by the test; that a pairing which ends after a
+/// Forget of its connection is not kept at all is checked in `registry`'s and `link`'s
+/// tests.
 #[test]
 fn a_pairing_that_began_before_a_forget_does_not_bring_the_pc_back() {
     let dir = temp_dir("forget-pairing");
@@ -728,16 +729,18 @@ fn a_pairing_that_began_before_a_forget_does_not_bring_the_pc_back() {
         _ => None,
     });
     assert!(list.is_empty(), "a PC not paired with yet");
-    let pairing_news = |forgets| Inbox::Trusted {
+    let pairing_news = || Inbox::Trusted {
         key: pc.key(),
         name: "Fake".into(),
-        forgets,
     };
-    // A pairing began now, then the Forget, and its news behind the Forget.
-    let began = net.shared.forgets(id);
+    // A connection took the PC, a stranger, and paired with it.
+    let first = Arc::new(Current::new(Closer::new(|| {})));
+    assert_eq!(net.shared.claim(&pc.key(), &first), Some(false));
+    assert!(net.shared.paired(&pc.key(), &first));
+    // Then the Forget, and the pairing's news behind the Forget.
     let go = net.hold();
     net.send(NetCmd::Forget(id));
-    net.shared.note(pairing_news(began));
+    net.shared.note(pairing_news());
     // Answered with the list once everything before it was done.
     net.send(NetCmd::Forget(PcId::of(&[42; 32])));
     drop(go);
@@ -751,8 +754,12 @@ fn a_pairing_that_began_before_a_forget_does_not_bring_the_pc_back() {
     assert!(last.iter().all(|p| p.pc != id), "the PC is back: {last:?}");
     let kept = std::fs::read_to_string(dir.join("headset/paired_hosts")).unwrap_or_default();
     assert!(kept.trim().is_empty(), "{kept:?}");
-    // A pairing that began after it: kept.
-    net.shared.note(pairing_news(net.shared.forgets(id)));
+    // A pairing of a connection that took the PC after it: kept.
+    net.shared.release(id);
+    let second = Arc::new(Current::new(Closer::new(|| {})));
+    assert_eq!(net.shared.claim(&pc.key(), &second), Some(false));
+    assert!(net.shared.paired(&pc.key(), &second));
+    net.shared.note(pairing_news());
     let list = wait(&rx, |e| match e {
         NetEvent::Paired(list) => Some(list),
         _ => None,

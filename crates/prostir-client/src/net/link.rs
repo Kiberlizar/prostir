@@ -604,8 +604,6 @@ fn pairing_name(addr: SocketAddr) -> String {
 fn pair(conn: &mut Conn, wire: &mut Wire) -> io::Result<bool> {
     let shared = conn.d.shared.clone();
     let (step, addr, key) = (conn.d.step, conn.addr, wire.peer.key);
-    // A Forget of this PC from here on stands, whenever the pairing ends.
-    let forgets = shared.forgets(PcId::of(&key));
     // The user needs time to read and type the code.
     wire.receiver.set_idle_limit(Some(CODE_WITHIN));
     for _ in 0..PAIR_ATTEMPTS {
@@ -666,11 +664,20 @@ fn pair(conn: &mut Conn, wire: &mut Wire) -> io::Result<bool> {
                 info!("paired with {addr} ({})", secure::fingerprint(&key));
                 // Named by its address for now; by its own name once its session says
                 // it (see `session`).
-                shared.note(Inbox::Trusted {
-                    key,
-                    name: pairing_name(addr),
-                    forgets,
-                });
+                // Trusted in the registry from this moment, unless the PC was forgotten
+                // while this connection had it: that Forget stands, whenever the
+                // pairing ended.
+                if shared.paired(&key, &conn.current) {
+                    shared.note(Inbox::Trusted {
+                        key,
+                        name: pairing_name(addr),
+                    });
+                } else {
+                    info!(
+                        "PC {} was forgotten while pairing: not kept",
+                        PcId::of(&key)
+                    );
+                }
                 conn.ended.paired = true;
                 wire.receiver.set_idle_limit(Some(Duration::from_secs(10)));
                 return Ok(true);

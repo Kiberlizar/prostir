@@ -458,13 +458,12 @@ enum Inbox {
         addr: SocketAddr,
         current: Arc<Current>,
     },
-    /// The user paired with the PC of `key`, which calls itself `name`. `forgets`: how
-    /// many times that PC was forgotten when the pairing began (see `Shared::forgets`);
-    /// a Forget since then stands, and this news is dropped.
+    /// The user paired with the PC of `key`, which calls itself `name`: kept if the
+    /// registry still trusts the PC (a Forget that came after the pairing made it
+    /// untrusted, and this news is dropped).
     Trusted {
         key: [u8; 32],
         name: String,
-        forgets: u32,
     },
     /// The PC of `key`, just paired with, gave its own name in its session: it is kept
     /// by that name, if it is still kept at all (a Forget may have come meanwhile).
@@ -554,21 +553,33 @@ impl Shared {
         lock(&self.registry).holder(pc)
     }
 
-    /// The trusted PCs are those of `store` from now on.
-    fn trusted_now(&self, store: &TrustStore) {
-        lock(&self.registry).set_trusted(store.entries().iter().map(|(k, _)| *k));
+    /// The PCs trusted at the start are those of `store`.
+    fn load_trusted(&self, store: &TrustStore) {
+        lock(&self.registry).load(store.entries().iter().map(|(k, _)| *k));
     }
 
-    /// How many times PC `pc` was forgotten so far.
-    fn forgets(&self, pc: PcId) -> u32 {
-        lock(&self.registry).forgets(pc)
+    /// The connection of `current`, which has the PC of `key`, paired with it: the PC
+    /// is trusted from now on, unless it was forgotten while the connection had it
+    /// (`false`).
+    fn paired(&self, key: &[u8; 32], current: &Arc<Current>) -> bool {
+        lock(&self.registry).paired(key, current)
     }
 
-    /// PC `pc` is forgotten and `store` is the file now: the PC is untrusted and what
-    /// pairing with it began before is stale, in one step. The connection that has it
-    /// is returned, to be left once the registry is let go.
-    fn forget(&self, pc: PcId, store: &TrustStore) -> Option<Arc<Current>> {
-        lock(&self.registry).forget(pc, store.entries().iter().map(|(k, _)| *k))
+    /// Whether the PC of `key` is trusted now.
+    fn trusts(&self, key: &[u8; 32]) -> bool {
+        lock(&self.registry).trusts(key)
+    }
+
+    /// The PC of `key` is not trusted: its file could not be written.
+    fn distrust(&self, key: &[u8; 32]) {
+        lock(&self.registry).distrust(key);
+    }
+
+    /// PC `pc` is forgotten: untrusted, and the connection that has it, if any, marked
+    /// so that it keeps nothing it pairs with, in one step. The connection is returned,
+    /// to be left once the registry is let go.
+    fn forget(&self, pc: PcId) -> Option<Arc<Current>> {
+        lock(&self.registry).forget(pc)
     }
 
     fn quitting(&self) -> bool {
@@ -671,7 +682,7 @@ struct Conn {
 fn run(config: &Config, shared: &Arc<Shared>, inbox: &Receiver<Inbox>) {
     shared.media.raise_priority();
     let mut trusted = TrustStore::load(&config.trust_file);
-    shared.trusted_now(&trusted);
+    shared.load_trusted(&trusted);
     shared.tell(NetEvent::Paired(paired(&trusted)));
     let mut conns: Vec<Conn> = Vec::new();
     let mut threads: Vec<JoinHandle<()>> = Vec::new();
@@ -710,14 +721,17 @@ fn run(config: &Config, shared: &Arc<Shared>, inbox: &Receiver<Inbox>) {
                 addr,
                 current,
             }),
-            Inbox::Trusted { key, name, forgets } if forgets == shared.forgets(PcId::of(&key)) => {
+            Inbox::Trusted { key, name } if shared.trusts(&key) => {
                 if let Err(e) = trusted.add(key, &name) {
                     warn!("cannot keep the PC paired with: {e}");
                 }
-                shared.trusted_now(&trusted);
+                // Not in the file after all: not trusted either.
+                if !trusted.contains(&key) {
+                    shared.distrust(&key);
+                }
                 shared.tell(NetEvent::Paired(paired(&trusted)));
             }
-            // The PC was forgotten after this pairing began: the Forget stands.
+            // The PC was forgotten after this pairing ended: the Forget stands.
             Inbox::Trusted { key, .. } => {
                 info!(
                     "PC {} was forgotten while pairing: not kept",
@@ -890,9 +904,12 @@ impl Here<'_> {
                     }
                 }
                 if let Some(why) = failed {
-                    // Still trusted: its session goes on, and the menu says why.
+                    // Still trusted (what could be removed is not): its session goes
+                    // on, and the menu says why.
                     if removed {
-                        shared.trusted_now(trusted);
+                        for key in keys.iter().filter(|k| !trusted.contains(k)) {
+                            shared.distrust(key);
+                        }
                         shared.tell(NetEvent::Paired(paired(trusted)));
                     }
                     shared.tell(NetEvent::ForgetFailed { pc, why });
@@ -901,10 +918,11 @@ impl Here<'_> {
                 // The PC is untrusted from this step, and the connection that has it
                 // found in the same one (by its key, not its name: two PCs may share
                 // one): a connection that took the PC before is returned here and left
-                // below, one that takes it later finds a stranger. Pairing news of this
-                // PC that is still queued behind this is from before the Forget (see
+                // below, and what it pairs with from now on is not kept; one that
+                // takes the PC later finds a stranger. Pairing news of this PC that is
+                // still queued behind this finds the PC untrusted and is dropped (see
                 // `Inbox::Trusted`).
-                let holder = shared.forget(pc, trusted);
+                let holder = shared.forget(pc);
                 shared.tell(NetEvent::Paired(paired(trusted)));
                 // Its find secret and last address: not asked for, nor dialed, again.
                 let mut known = lock(self.known);

@@ -18,7 +18,7 @@ use prostir_proto::secure::{Identity, Pairing, confirmation};
 use prostir_proto::state::{HeadsetState, PcInfo, PcState};
 
 use super::*;
-use crate::net::{Media, MediaSource, lock};
+use crate::net::{Media, MediaSource};
 
 /// No sound and no microphone: these sessions play nothing.
 struct Silent;
@@ -253,11 +253,11 @@ fn a_just_paired_pcs_session_names_it_by_a_rename() {
 }
 
 /// Pairing that ends in the same moment as a Forget of its PC (the Forget handled
-/// after the PC's confirmation came, before the news of the pairing): the news carries
-/// the count of Forgets from when the pairing began, so it is older than the Forget
-/// and the network thread drops it.
+/// after the PC's confirmation came): the connection had the PC when it was forgotten,
+/// so the registry keeps nothing of the pairing, and no news of it goes to the network
+/// thread. Without a Forget the PC is trusted and the news goes.
 #[test]
-fn pairing_news_carries_the_forgets_counted_when_the_pairing_began() {
+fn a_pairing_that_ends_after_a_forget_of_its_pc_is_not_kept() {
     for forget in [false, true] {
         let Rig {
             mut conn,
@@ -269,6 +269,8 @@ fn pairing_news_carries_the_forgets_counted_when_the_pairing_began() {
         } = Rig::new(&format!("pairing-{forget}"));
         let pc = PcId::of(&PC_KEY);
         let own = shared.identity.public;
+        // As `until_welcome` took the PC before pairing.
+        assert_eq!(shared.claim(&PC_KEY, &conn.current), Some(false));
         let (confirmed_tx, confirmed) = mpsc::channel();
         let (go, go_rx) = mpsc::channel::<()>();
         // The PC, as the PC app pairs: its end of the code, then its confirmation once
@@ -313,7 +315,7 @@ fn pairing_news_carries_the_forgets_counted_when_the_pairing_began() {
         confirmed.recv_timeout(Duration::from_secs(10)).unwrap();
         if forget {
             // As the network thread does it for the Forget command.
-            let _ = lock(&shared.registry).forget(pc, []);
+            let _ = shared.forget(pc);
         }
         go.send(()).unwrap();
         let (paired, _conn, _wire) = pairing.join().unwrap();
@@ -323,13 +325,15 @@ fn pairing_news_carries_the_forgets_counted_when_the_pairing_began() {
             .try_iter()
             .filter(|n| matches!(n, Inbox::Trusted { .. }))
             .collect();
-        let [Inbox::Trusted { key, forgets, .. }] = &news[..] else {
-            panic!("the news of the pairing: {} of them", news.len());
-        };
-        assert_eq!(*key, PC_KEY);
-        assert_eq!(*forgets, 0, "counted when the pairing began");
-        // The network thread keeps the PC only if nothing was forgotten since.
-        assert_eq!(*forgets == shared.forgets(pc), !forget, "forgot: {forget}");
+        if forget {
+            assert!(news.is_empty(), "news of a pairing that was forgotten");
+        } else {
+            let [Inbox::Trusted { key, .. }] = &news[..] else {
+                panic!("the news of the pairing: {} of them", news.len());
+            };
+            assert_eq!(*key, PC_KEY);
+        }
+        assert_eq!(shared.trusts(&PC_KEY), !forget, "forgot: {forget}");
     }
 }
 
