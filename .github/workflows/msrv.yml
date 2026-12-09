@@ -3,15 +3,22 @@ name: Minimum Rust
 # `rust-version` in Cargo.toml is the oldest Rust that distributions may build
 # Prostir with, while CI and releases use the newer one of rust-toolchain.toml. The
 # `incompatible_msrv` lint finds only uses of the standard library that are too new,
-# so this builds the whole workspace with that oldest Rust: when the declared version
-# or the dependencies change, and once a week (a dependency's update may need more).
+# so this builds the whole workspace with that oldest Rust.
+#
+# It runs on a pull request that changes the manifests, the lock file or this setup,
+# and on every push to main and dev/** that changes those or any crate, which is once
+# per merge: new code may use a language feature that is newer than the declared Rust,
+# and a pull request that touches only .rs files does not run this check. With
+# `--locked` the dependencies change only through a commit to Cargo.lock, which the
+# path filters cover. The weekly run is of main only, because a schedule runs on the
+# default branch; it checks main as it is when nothing was pushed.
 on:
   push:
     branches: [main, "dev/**"]
     paths:
       - "Cargo.lock"
       - "Cargo.toml"
-      - "crates/*/Cargo.toml"
+      - "crates/**"
       - "rust-toolchain.toml"
       - ".cargo/**"
       - ".github/workflows/msrv.yml"
@@ -69,3 +76,9 @@ jobs:
       - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
       - name: Check the workspace
         run: cargo check --workspace --all-targets --locked
+      # The builds that only some features make: the PC program with the fake desktop
+      # (what its end-to-end tests build) and the headset app's preview menu.
+      - name: Check the PC program with the fake desktop
+        run: cargo check -p prostir --no-default-features --features fake-desktop,prostir-proto/rekey-often --all-targets --locked
+      - name: Check the headset app with the preview menu
+        run: cargo check -p prostir-client --features preview --all-targets --locked
