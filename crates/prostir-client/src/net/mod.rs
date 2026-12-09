@@ -727,14 +727,24 @@ fn run(config: &Config, shared: &Arc<Shared>, inbox: &Receiver<Inbox>) {
                 current,
             }),
             Inbox::Trusted { key, name } if shared.trusts(&key) => {
-                if let Err(e) = trusted.add(key, &name) {
+                if let Err(e) = keep(config, &mut trusted, key, &name) {
                     warn!("cannot keep the PC paired with: {e}");
                 }
-                // Not in the file after all: not trusted either.
-                if !trusted.contains(&key) {
+                // Not in the file after all: not trusted either, and a connection that
+                // took the PC as trusted meanwhile (the pairing's own, or a later one
+                // that found the PC trusted in the registry) is left, so no session
+                // goes on with a PC that is neither trusted nor kept.
+                let unkept = !trusted.contains(&key);
+                let holder = if unkept {
                     shared.distrust(&key);
-                }
+                    shared.holder(PcId::of(&key))
+                } else {
+                    None
+                };
                 shared.tell(NetEvent::Paired(paired(&trusted)));
+                if let Some(current) = holder {
+                    current.leave(HeadsetGoodbye::Other);
+                }
             }
             // The PC was forgotten after this pairing ended: the Forget stands.
             Inbox::Trusted { key, .. } => {
@@ -808,6 +818,18 @@ fn run(config: &Config, shared: &Arc<Shared>, inbox: &Receiver<Inbox>) {
         warn!("{left} connection threads did not stop in time");
     }
     info!("network stopped");
+}
+
+/// Adds the PC of `key`, named `name`, to the trusted ones, in the file and in `trusted`
+/// or in neither. `TrustStore::add` alone leaves the PC in the store's memory when the
+/// file cannot be written, a PC trusted until the app restarts and not kept; here the
+/// change is made on a copy read from the file, which replaces `trusted` only once it
+/// is written, so the store never says what the file does not.
+fn keep(config: &Config, trusted: &mut TrustStore, key: [u8; 32], name: &str) -> io::Result<()> {
+    let mut next = TrustStore::try_load(&config.trust_file)?;
+    next.add(key, name)?;
+    *trusted = next;
+    Ok(())
 }
 
 /// The trusted PCs, for the core.

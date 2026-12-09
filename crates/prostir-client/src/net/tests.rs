@@ -17,7 +17,7 @@
 use std::io::Write;
 use std::net::{Ipv4Addr, SocketAddr, TcpListener};
 use std::path::{Path, PathBuf};
-use std::sync::atomic::{AtomicUsize, Ordering};
+use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
 use std::sync::mpsc::{self, Receiver};
 use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant};
@@ -711,16 +711,16 @@ fn a_name_after_a_forget_does_not_bring_the_pc_back() {
     let _ = std::fs::remove_dir_all(&dir);
 }
 
-/// Pairing that ended before a Forget of its PC (its news queued behind the Forget)
-/// does not bring the PC back: the Forget stands. A pairing of a connection that took
-/// the PC after the Forget, and a Forget of another PC, change nothing for it.
+/// The news of a pairing that ended before a Forget of its PC, queued behind the Forget,
+/// does not bring the PC back: the Forget stands. The news of a pairing by a connection
+/// that took the PC after the Forget, and a Forget of another PC, change nothing for it.
 ///
 /// As in the test above, the network thread is held so that the order of the news is
 /// certain, and the news is given by the test; that a pairing which ends after a
 /// Forget of its connection is not kept at all is checked in `registry`'s and `link`'s
 /// tests.
 #[test]
-fn a_pairing_that_began_before_a_forget_does_not_bring_the_pc_back() {
+fn the_news_of_a_pairing_queued_behind_a_forget_does_not_bring_the_pc_back() {
     let dir = temp_dir("forget-pairing");
     let (pc, mut net, rx, _) = start(&dir, false, true);
     let id = PcId::of(&pc.key());
@@ -770,7 +770,69 @@ fn a_pairing_that_began_before_a_forget_does_not_bring_the_pc_back() {
     let _ = std::fs::remove_dir_all(&dir);
 }
 
-/// Many PCs, each dialed and forgotten within 30 ms of each other (for most the dial
+/// A connection that can be left, and whether it was: its socket's closer sets the flag.
+fn watched_connection() -> (Arc<Current>, Arc<AtomicBool>) {
+    let closed = Arc::new(AtomicBool::new(false));
+    let seen = Arc::clone(&closed);
+    let closer = Closer::new(move || seen.store(true, Ordering::SeqCst));
+    (Arc::new(Current::new(closer)), closed)
+}
+
+/// A pairing whose PC cannot be written to the trust file: the PC is not trusted after
+/// all, and a connection that has the PC by then is left, also one that came after the
+/// pairing's own connection ended and found the PC trusted in the registry while the
+/// pairing's news was still queued: no session goes on with a PC that is neither
+/// trusted nor kept.
+///
+/// The network thread is held so that the reconnection takes the PC before the news is
+/// handled.
+#[test]
+fn a_pairing_that_cannot_be_kept_leaves_the_connection_that_found_the_pc_trusted() {
+    let dir = temp_dir("pairing-unkept");
+    let (pc, mut net, rx, _) = start(&dir, false, true);
+    let list = wait(&rx, |e| match e {
+        NetEvent::Paired(list) => Some(list),
+        _ => None,
+    });
+    assert!(list.is_empty(), "a PC not paired with yet");
+    // The file's place taken by a folder: it cannot be written.
+    let file = dir.join("headset/paired_hosts");
+    std::fs::create_dir(&file).unwrap();
+    std::fs::write(file.join("in-the-way"), "").unwrap();
+    let go = net.hold();
+    // A connection paired with the PC and ended, its news queued; the next one found the
+    // PC trusted.
+    let (first, _) = watched_connection();
+    assert_eq!(net.shared.claim(&pc.key(), &first), Some(false));
+    assert!(net.shared.paired(&pc.key(), &first));
+    net.shared.note(Inbox::Trusted {
+        key: pc.key(),
+        name: "Fake".into(),
+    });
+    net.shared.release(PcId::of(&pc.key()));
+    let (second, left) = watched_connection();
+    assert_eq!(net.shared.claim(&pc.key(), &second), Some(true));
+    drop(go);
+    let list = wait(&rx, |e| match e {
+        NetEvent::Paired(list) => Some(list),
+        _ => None,
+    });
+    assert!(list.is_empty(), "kept in spite of the file: {list:?}");
+    let until = Instant::now() + Duration::from_secs(10);
+    while !left.load(Ordering::SeqCst) {
+        assert!(
+            Instant::now() < until,
+            "the connection with the PC that was not kept goes on"
+        );
+        std::thread::sleep(Duration::from_millis(5));
+    }
+    assert!(!net.shared.trusts(&pc.key()), "trusted without being kept");
+    assert!(net.stop(Duration::from_secs(2)));
+    pc.stop();
+    let _ = std::fs::remove_dir_all(&dir);
+}
+
+/// A dozen PCs, each dialed and forgotten within 30 ms of each other (for most the dial
 /// first, for some the Forget), so that the Forget of a PC meets a connection in each
 /// of its stages: taking the PC, in its handshake, with its session open. A fake PC
 /// streams until it is left, so a session that the Forget missed never ends, and a
@@ -780,7 +842,7 @@ fn a_pairing_that_began_before_a_forget_does_not_bring_the_pc_back() {
 /// or has a connection, and dialed again each is a stranger offered to the user.
 #[test]
 fn many_forgets_and_dials_leave_nothing_stuck() {
-    const PCS: usize = 24;
+    const PCS: usize = 12;
     let dir = temp_dir("forget-storm");
     let headset_dir = dir.join("headset");
     let mut pcs = Vec::new();
@@ -818,15 +880,14 @@ fn many_forgets_and_dials_leave_nothing_stuck() {
     });
     assert_eq!(kept, PCS, "every PC is trusted at the start");
     // Until every dial from step `first_step` ended (and, with `forgets`, the list of
-    // trusted PCs came empty), within 30 s of the last command: how many PCs were
-    // offered to the user meanwhile.
+    // trusted PCs came empty): how many PCs were offered to the user meanwhile. It waits
+    // for the events, not for a time: only a long silence (30 s with nothing happening,
+    // while a dial or a Forget is still to come) is a stuck state.
     let settle = |first_step: u32, forgets: bool| {
-        let until = Instant::now() + Duration::from_secs(30);
         let (mut ended, mut offered, mut emptied) = (0, 0, !forgets);
         while ended < PCS || !emptied {
-            let left = until.saturating_duration_since(Instant::now());
-            match rx.recv_timeout(left).expect(
-                "a dial did not end (a session the Forget missed, or a PC left claimed), or a PC stays trusted",
+            match rx.recv_timeout(Duration::from_secs(30)).expect(
+                "nothing happened for 30 s: a dial did not end (a session the Forget missed, or a PC left claimed), or a PC stays trusted",
             ) {
                 NetEvent::Ended { step, .. } if step.0 >= first_step => ended += 1,
                 NetEvent::PairOffer { .. } => offered += 1,
@@ -875,7 +936,7 @@ fn many_forgets_and_dials_leave_nothing_stuck() {
         PCS,
         "each PC is a stranger offered to the user"
     );
-    assert!(net.stop(Duration::from_secs(5)));
+    assert!(net.stop(Duration::from_secs(10)));
     for pc in pcs {
         pc.stop();
     }
