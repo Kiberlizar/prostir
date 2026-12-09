@@ -201,11 +201,7 @@ fn a_note_sits_under_its_button() {
 #[test]
 fn notes_fit_under_every_button() {
     let mut problems = Vec::new();
-    for lang in [
-        crate::lang::builtin("uk"),
-        crate::lang::builtin("en"),
-        pseudo(),
-    ] {
+    for lang in every_language() {
         let mut pages = Vec::new();
         for tab in [
             Tab::Quick,
@@ -318,7 +314,7 @@ fn notes_fit_under_every_button() {
                         }
                         _ => true,
                     });
-                    if lang.lang().as_str() != "qps" && !whole {
+                    if matches!(lang.lang().as_str(), "en" | "uk") && !whole {
                         problems.push(format!("{lang:?}/{on:?}: note cut short"));
                     }
                 }

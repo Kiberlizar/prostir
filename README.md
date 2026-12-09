@@ -919,16 +919,19 @@ menu to a PNG (`TAB=monitors|look|controls|sound|language|pc|help`, `LANG_UI=en`
 
 Every text of the PC app, the settings window and the headset app is in one file per
 language in [`lang/`](lang/): `en.ftl` (English, complete, the language every other one
-falls back to) and `uk.ftl` (Ukrainian). They are [Fluent](https://projectfluent.org/)
-files, which handle plural forms and cases. An id starts with the program that shows the
-message: `pc-` (the PC app), `window-` (the settings window), `headset-` (the headset
-app); `language-name` names the language itself.
+falls back to), `uk.ftl` (Ukrainian) and any language added since. They are
+[Fluent](https://projectfluent.org/) files, which handle plural forms and cases. An id
+starts with the program that shows the message: `pc-` (the PC app), `window-` (the
+settings window), `headset-` (the headset app); `language-name` names the language itself.
 
-To add a language:
+**A new language is one file and no code.** [TRANSLATING.md](TRANSLATING.md) is the guide:
+how to start, plurals, tone, a glossary, checking, sending. `cargo lang` shows how far
+each language is and what is wrong in its file. In short:
 
 1. Copy `lang/en.ftl` to `lang/<code>.ftl` (`de.ftl`, `pt-BR.ftl`) and translate the
    text after each `=`. Keep the ids and the `{ $placeholders }`; a message you leave out
-   is shown in English. Set `language-name` to what the language calls itself.
+   is shown in English. Set `language-name` to what the language calls itself, and name
+   yourself in a `# Translators: ...` comment at the top. Run `cargo lang <code>`.
 2. To try it without building, put the file in the program's folder: the PC app (the
    tray, the notices, `prostir ctl`, `prostir --help`) and the settings window share one,
    `~/.local/share/prostir/lang/settings/<code>.ftl` (also under the folders of
@@ -937,7 +940,11 @@ To add a language:
    The PC app shows the language chosen in the settings window (under Look), else the
    one of the desktop, and changes it when the choice changes, with no restart; a
    terminal command speaks the language of the terminal (`LANGUAGE`, `LC_ALL`, `LANG`).
-3. To ship it, add the file to `lang/` and to `BUILTIN` in `crates/prostir-lang/src/lib.rs`.
+3. To ship it, send the file as a pull request: it is built into every program from
+   `lang/`, with nothing else to change, and appears in the language lists of the PC
+   app, the settings window and the headset. The headset's font (Noto Sans) has Latin,
+   Cyrillic and Greek letters; a language in another script is refused by the checks for
+   now.
 
 A message of the PC app is a whole sentence with its values as placeholders, never a
 piece to be joined to another (`cargo test -p prostir` checks that, and that the help
@@ -946,12 +953,16 @@ holds no text for a person: `crates/prostir/tests/texts.rs` finds one written as
 string, and the few that may stay are listed in `crates/prostir/texts-allow.txt`, each
 with why.
 
-`cargo test -p prostir-lang` checks the files: each parses, has only ids of English
-(Ukrainian has all of them) with the same placeholders, every id starts with a program's
-prefix, and each program's code names exactly the messages with its prefix (none missing
-from the file, none in the file that is never shown), and each call fills in the
-placeholders of its message. The long-dash check on the `.ftl` files (no text uses a long
-dash) lives in the same place, `crates/prostir-lang/tests/files.rs`.
+`cargo test -p prostir-lang` checks every file of `lang/`: each parses, names its
+language, has only ids of English (Ukrainian has all of them) with the same placeholders,
+terms and attributes, has the plural forms its language needs (Polish: one, few, many),
+uses only characters of the headset's font, every id starts with a program's prefix, and
+each program's code names exactly the messages with its prefix (none missing from the
+file, none in the file that is never shown), and each call fills in the placeholders of
+its message. A file with messages missing passes: the rest is English. The long-dash check
+on the `.ftl` files (no text uses a long dash) lives in the same place,
+`crates/prostir-lang/tests/files.rs`. The headset's menu tests and the PC's text tests run
+in every built-in language.
 
 ## Similar projects
 

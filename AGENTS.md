@@ -30,7 +30,7 @@ one Cargo workspace. Licence GPL-3.0-or-later with an additional permission
 | `crates/prostir-client` | Headset app. Core (model, rules, menu logic) runs on any OS; shell (`main_loop`, `platform`, decoders) is Android's. |
 | `crates/prostir-testkit` | Fake headset, fake PC, `prostir-probe`, `prostir-trust`. |
 | `crates/prostir-mac-probe` | One-off macOS API check. Not product code. |
-| `lang/` | All user-facing text: `en.ftl`, `uk.ftl`; `lang/dev/` for the headset's "For development" menu. |
+| `lang/` | All user-facing text, one Fluent file per language (`en.ftl`, `uk.ftl`, ...; a new `lang/<code>.ftl` is all a language needs); `lang/dev/` for the headset's "For development" menu. Guide: `TRANSLATING.md`; `cargo lang` shows where each language stands. |
 | `scripts/` | `build-apk.sh`, `install.sh`, `third-party-licenses.py`, `selftest-headset.sh`, and others. |
 | `.github/workflows/` | CI. The commands below are copied from it. |
 
@@ -125,7 +125,9 @@ every job of every workflow has passed, not the first one.
    (`crates/prostir/tests/texts.rs` fails on it; exceptions go in `texts-allow.txt` with a
    reason). Write for the end user: neutral labels ("Default", "Reset"), nothing from the
    conversation you are in ("as you asked", "our", "exactly this"). If you cannot write
-   Ukrainian well, say so in the report.
+   Ukrainian well, say so in the report. Adding or changing a language: `TRANSLATING.md`;
+   run `cargo lang` for how far each language is and what is wrong in its file (the
+   language files are tested by `cargo test -p prostir-lang`).
 4. **Neutrality of the headset.** Nothing in `crates/prostir-client` (`src`, `assets`,
    `lang`, `tests`) names a desktop, sound system, maker, headset or store (`kde`,
    `plasma`, `kwin`, `hyprland`, `gnome`, `sway`, `pipewire`, `meta`, `quest`, `horizon`,

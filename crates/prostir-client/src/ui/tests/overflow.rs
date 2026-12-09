@@ -5,12 +5,13 @@ use super::*;
 /// Every state `nothing_overflows` looks at, each with a name that says which: its
 /// language, its page and what is different in it. The golden test draws the same.
 pub(super) fn overflow_states() -> Vec<(String, UiState)> {
+    overflow_states_in(golden_languages())
+}
+
+/// The same in each of `languages`.
+pub(super) fn overflow_states_in(languages: Vec<Texts>) -> Vec<(String, UiState)> {
     let mut states: Vec<(String, UiState)> = Vec::new();
-    for lang in [
-        crate::lang::builtin("uk"),
-        crate::lang::builtin("en"),
-        pseudo(),
-    ] {
+    for lang in languages {
         let lc = lang.lang().as_str().to_owned();
         for tab in [
             Tab::Quick,
@@ -230,7 +231,10 @@ pub(super) fn overflow_states() -> Vec<(String, UiState)> {
 
 #[test]
 fn nothing_overflows() {
-    let states: Vec<UiState> = overflow_states().into_iter().map(|(_, st)| st).collect();
+    let states: Vec<UiState> = overflow_states_in(every_language())
+        .into_iter()
+        .map(|(_, st)| st)
+        .collect();
     let mut problems = Vec::new();
     for st in &states {
         let mut p = Panel::new();
@@ -238,9 +242,10 @@ fn nothing_overflows() {
         for o in p.overflows() {
             problems.push(format!("{:?}/{:?}: {o}", st.texts, st.tab));
         }
-        // The built-in languages fit as they are: nothing of theirs is drawn
-        // smaller.
-        if st.texts.lang().as_str() != "qps" {
+        // The languages the authors write fit as they are: nothing of theirs is drawn
+        // smaller. Another language may be: the menu makes a text that is too long
+        // smaller, down to a limit, and only what still does not fit is a problem.
+        if matches!(st.texts.lang().as_str(), "en" | "uk") {
             let sizes = |items: &[Item]| -> Vec<(String, f32)> {
                 items
                     .iter()
@@ -279,11 +284,7 @@ fn nothing_overflows() {
 /// fit.
 #[test]
 fn the_palm_menu_fits() {
-    for lang in [
-        crate::lang::builtin("uk"),
-        crate::lang::builtin("en"),
-        pseudo(),
-    ] {
+    for lang in every_language() {
         for (battery, twelve) in [
             (Some((100, true)), true),
             (Some((9, false)), false),
@@ -298,10 +299,10 @@ fn the_palm_menu_fits() {
             let mut p = Panel::wrist();
             p.set_state(&st);
             let mut problems = p.overflows();
-            // The built-in languages fit as they are: the battery, the date and
-            // "Menu" at their own sizes (the 12-hour clock is made smaller to fit
+            // The languages the authors write fit as they are: the battery, the date
+            // and "Menu" at their own sizes (the 12-hour clock is made smaller to fit
             // in any language, and so are the sectors' labels).
-            if lang.lang().as_str() != "qps" {
+            if matches!(lang.lang().as_str(), "en" | "uk") {
                 for item in &p.items {
                     if let Item::Text { text, size, .. } = item
                         && *text != *st.clock
@@ -314,6 +315,154 @@ fn the_palm_menu_fits() {
                 }
             }
             assert!(problems.is_empty(), "{lang:?}: {}", problems.join("\n"));
+        }
+    }
+}
+
+/// Every built-in language is in the menu's list of languages, named in itself, and the
+/// page that lists them (every page of it) fits in each language.
+#[test]
+fn every_built_in_language_is_listed_and_the_list_fits() {
+    let known: Vec<crate::lang::Known> = crate::lang::BUILTIN
+        .iter()
+        .map(|(code, _)| {
+            let texts = crate::lang::builtin(code);
+            crate::lang::Known {
+                lang: texts.lang(),
+                name: texts.t(prostir_lang::NAME_ID).to_owned(),
+            }
+        })
+        .collect();
+    let codes: Vec<&str> = known.iter().map(|k| k.lang.as_str()).collect();
+    let files: Vec<&str> = crate::lang::BUILTIN.iter().map(|(code, _)| *code).collect();
+    assert_eq!(codes, files);
+    assert!(
+        known.iter().all(|k| k.name != k.lang.as_str()),
+        "a language that does not name itself: {known:?}"
+    );
+    let mut problems = Vec::new();
+    for lang in every_language() {
+        for page in 0..3 {
+            let mut st = sample_state();
+            st.texts = lang.clone();
+            st.tab = Tab::Settings(Section::Language);
+            st.languages = known.clone().into();
+            st.language_page = page;
+            let mut p = Panel::new();
+            p.set_state(&st);
+            for o in p.overflows() {
+                problems.push(format!("{:?}/language page {page}: {o}", st.texts));
+            }
+        }
+    }
+    problems.dedup();
+    assert!(problems.is_empty(), "{}", problems.join("\n"));
+}
+
+/// A language whose file names its translators: the credit on the Help page fits, even
+/// with as many names as the file may carry, each as long as a name may be.
+#[test]
+fn the_translators_credit_fits_the_help_page() {
+    let names = |n: usize, len: usize| {
+        (0..n)
+            .map(|i| format!("{i:0>len$}"))
+            .collect::<Vec<_>>()
+            .join(", ")
+    };
+    let mut problems = Vec::new();
+    for (count, len) in [
+        (1, 12),
+        (3, 24),
+        (
+            prostir_lang::credit::NAMES_MAX,
+            prostir_lang::credit::NAME_MAX,
+        ),
+    ] {
+        let credited: &'static str = Box::leak(
+            format!(
+                "# Translators: {}\n{}",
+                names(count, len),
+                prostir_lang::builtin("uk").expect("a built-in language")
+            )
+            .into_boxed_str(),
+        );
+        let mut loader =
+            crate::lang::Loader::with(&[crate::lang::BUILTIN[0], ("uk", credited)], Vec::new());
+        #[expect(clippy::disallowed_methods, reason = "built-in files only, in a test")]
+        let texts = loader.load(crate::lang::Lang::new("uk").expect("a code"));
+        assert!(
+            texts.credit().is_some(),
+            "the names of the file are not credited"
+        );
+        for lang in [texts, crate::lang::builtin("en")] {
+            let mut st = sample_state();
+            st.texts = lang.clone();
+            st.tab = Tab::Settings(Section::Help);
+            let mut p = Panel::new();
+            p.set_state(&st);
+            for o in p.overflows() {
+                problems.push(format!("{count} names of {len}: {o}"));
+            }
+            // The credit is on the page, whole: the names are in what is drawn.
+            if lang.credit().is_some() {
+                let drawn: String = p
+                    .items
+                    .iter()
+                    .filter_map(|i| match i {
+                        Item::Text { text, .. } => Some(text.as_str()),
+                        _ => None,
+                    })
+                    .collect::<Vec<_>>()
+                    .join(" ");
+                let last = format!("{:0>len$}", count - 1);
+                if !drawn.contains(&last) {
+                    problems.push(format!("{count} names of {len}: the credit is not drawn"));
+                }
+            }
+        }
+    }
+    assert!(problems.is_empty(), "{}", problems.join("\n"));
+}
+
+/// What the checks of a language file take for a letter the headset's font has is what
+/// the font the menu draws with really has: the checks read the font's table of
+/// characters themselves, and this holds that reading to the font library's, for
+/// every character of the Basic Multilingual Plane, in both weights.
+#[test]
+fn the_checks_read_the_font_as_the_menu_does() {
+    for (name, bytes) in [
+        (
+            "NotoSans-Regular",
+            &include_bytes!("../../../assets/NotoSans-Regular.ttf")[..],
+        ),
+        (
+            "NotoSans-Medium",
+            &include_bytes!("../../../assets/NotoSans-Medium.ttf")[..],
+        ),
+    ] {
+        let ours = prostir_lang::font::Coverage::from_font(bytes).expect("a font");
+        let theirs =
+            fontdue::Font::from_bytes(bytes, fontdue::FontSettings::default()).expect("a font");
+        let mut differ = Vec::new();
+        for code in 0x20u32..=0xFFFF {
+            let Some(c) = char::from_u32(code) else {
+                continue;
+            };
+            if ours.covers(c) != (theirs.lookup_glyph_index(c) != 0) {
+                differ.push(format!("U+{code:04X}"));
+            }
+        }
+        assert!(
+            differ.is_empty(),
+            "{name}: the checks and the menu disagree about {} characters, among them {:?}",
+            differ.len(),
+            &differ[..differ.len().min(10)]
+        );
+        // And the letters the languages written so far need are there.
+        for c in
+            "aZ\u{e9}\u{f1}\u{142}\u{17c}\u{43f}\u{456}\u{491}\u{3a9}\u{a0}\u{201c}\u{2026}".chars()
+        {
+            assert!(ours.covers(c), "{name}: no glyph for {c:?}");
         }
     }
 }

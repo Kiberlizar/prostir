@@ -251,11 +251,7 @@ fn monitor_names_fit_their_tiles() {
         "Монітор із дуже довгою назвою на ПК 3",
         "Pre\u{301}sentation wall-12",
     ];
-    for lang in [
-        crate::lang::builtin("uk"),
-        crate::lang::builtin("en"),
-        pseudo(),
-    ] {
+    for lang in every_language() {
         let mut st = sample_state();
         st.texts = lang;
         st.tab = Tab::Monitors;

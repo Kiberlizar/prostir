@@ -595,19 +595,25 @@ fn the_help_fits_in_every_language() {
         ))
     };
     let mut helps = Vec::new();
-    for (name, texts) in [
-        ("en", {
+    // English and Ukrainian first (compared below), then every other built-in language,
+    // then the pseudo-language.
+    let mut codes = vec!["en", "uk"];
+    codes.extend(
+        prostir_lang::BUILTIN
+            .iter()
+            .map(|(code, _)| *code)
+            .filter(|code| !matches!(*code, "en" | "uk")),
+    );
+    let mut every: Vec<(&str, Texts)> = codes
+        .into_iter()
+        .map(|code| {
             let t = built_in();
-            t.use_language("en");
-            t
-        }),
-        ("uk", {
-            let t = built_in();
-            t.use_language("uk");
-            t
-        }),
-        ("pseudo", pseudo::texts()),
-    ] {
+            t.use_language(code);
+            (code, t)
+        })
+        .collect();
+    every.push(("pseudo", pseudo::texts()));
+    for (name, texts) in every {
         let help = help_with(&|id| texts.t(id).to_owned());
         for line in help.lines() {
             let width = line.chars().count();

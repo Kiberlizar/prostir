@@ -298,6 +298,9 @@ struct Loaded {
     /// What the person is told about the files, in this language: lines that could
     /// not be read, or no file at all for the language.
     warning: Option<String>,
+    /// Who translated the language, as a line of the Help page (`Translation: Anna,
+    /// Jan`), formatted when it was loaded; none when its files name nobody.
+    credit: Option<String>,
 }
 
 impl PartialEq for Texts {
@@ -333,6 +336,10 @@ impl Texts {
         } else {
             None
         };
+        let credit = (!strings.translators().is_empty()).then(|| {
+            let names = strings.translators().join(", ");
+            strings.f("headset-help-translators", &[("names", names.into())])
+        });
         Self(Arc::new(Loaded {
             lang,
             strings,
@@ -340,7 +347,14 @@ impl Texts {
             calendar,
             fixed,
             warning,
+            credit,
         }))
+    }
+
+    /// The line that names who translated this language (the files' comment at the top,
+    /// `# Translators: Anna, Jan`), if they name anyone: for the Help page.
+    pub fn credit(&self) -> Option<&str> {
+        self.0.credit.as_deref()
     }
 
     /// What to tell the person about this language's files, if anything (formatted
@@ -716,8 +730,7 @@ fn longer(text: &str) -> String {
 mod tests {
     use super::*;
 
-    const EN: &str = BUILTIN[0].1;
-    const UK: &str = BUILTIN[1].1;
+    const EN: &str = prostir_lang::ENGLISH;
 
     #[test]
     fn codes() {
@@ -785,7 +798,8 @@ mod tests {
     /// Both built-in files have every message, and nothing else.
     #[test]
     fn both_files_have_the_same_messages() {
-        for (name, file) in [("en", EN), ("uk", UK)] {
+        for name in ["en", "uk"] {
+            let file = prostir_lang::builtin(name).expect("a built-in language");
             let r = prostir_lang::check(EN, file);
             assert!(r.is_clean(), "{name}.ftl: {r:?}");
         }
@@ -940,7 +954,8 @@ mod tests {
             de.warning()
         );
         assert_eq!(loader.load(Lang::FALLBACK).warning(), None);
-        let gone = loader.load(Lang::new("pl").unwrap());
+        // A language no file of the repository has, so that one added there changes nothing.
+        let gone = loader.load(Lang::new("nl").unwrap());
         assert!(gone.warning().is_some(), "no file for it");
         std::fs::remove_dir_all(&dir).unwrap();
     }

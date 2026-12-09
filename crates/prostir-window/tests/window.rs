@@ -1880,3 +1880,32 @@ fn reset_asks_with_the_keyboard_on_its_button_and_the_question_does_not_outlive_
     press_as(&mut h, Some(Role::RadioButton), "Навколо вас");
     assert!(h.query_by_label(question).is_none());
 }
+
+/// A language file that names its translators in a comment at the top: the Look page,
+/// where the language is chosen, says who translated it; a language that names nobody
+/// has no such line.
+#[test]
+fn the_translators_are_named_beside_the_language() {
+    let dir = std::env::temp_dir().join(format!("prostir-window-credit-{}", std::process::id()));
+    std::fs::create_dir_all(&dir).unwrap();
+    std::fs::write(
+        dir.join("xx.ftl"),
+        "# Translators: Anna Kowalska, Jan Nowak\nlanguage-name = Testish\n",
+    )
+    .unwrap();
+    let (mut h, _) = window(
+        Mock::connected(),
+        Setup {
+            language: "xx",
+            lang_dirs: vec![dir.clone()],
+            ..Setup::default()
+        },
+    );
+    open(&mut h, Page::Look);
+    h.get_by_label("Translation: Anna Kowalska, Jan Nowak");
+    std::fs::remove_dir_all(&dir).unwrap();
+    // Ukrainian, written by the authors, names nobody.
+    let (mut h, _) = window(Mock::connected(), Setup::default());
+    open(&mut h, Page::Look);
+    assert_eq!(h.query_all_by_label_contains("Переклад:").count(), 0);
+}

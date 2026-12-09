@@ -23,5 +23,10 @@ unic-langid = "0.9"
 unicode-segmentation = "1"
 log.workspace = true
 
+[build-dependencies]
+# The same reading of a language code as the programs have, to refuse a file that is
+# named after no language.
+unic-langid = "0.9"
+
 [lints]
 workspace = true

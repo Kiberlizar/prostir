@@ -9,7 +9,10 @@
 # another way.
 #
 # A new language: copy this file as <code>.ftl (for example de.ftl), translate the text
-# after each "=", and put it in the folder of the program that should use it:
+# after each "=", delete the messages you leave in English, name yourself in a comment
+# at the top (a line of "Translators:", then the names, after the "#"), and run
+# `cargo lang <code>` to check it. TRANSLATING.md in the repository is the guide. To try a
+# file without building, put it in the folder of the program that should use it:
 #   PC app and settings window: ~/.local/share/prostir/lang/settings/
 #   headset app:                Android/data/dev.prostir.client/files/lang/
 # A file can keep only the messages of that program. A message is a whole sentence: its
@@ -836,6 +839,8 @@ window-look-palette-graphite = Neutral
 window-look-palette-desc = Prostir has a touch of blue. Neutral is grey only, so nothing tints the monitors.
 window-look-lang = Language
 window-look-lang-more = More languages: put a .ftl file into { $dir }
+# $names (String): the people who translated the language, separated by commas
+window-look-lang-credit = Translation: { $names }
 window-look-local = Prostir is not running: the choice holds while this window is open.
 window-look-file = Theme file
 window-look-file-ok = In use. Changes to the file show at once, no restart needed.
@@ -1227,6 +1232,8 @@ headset-hint-rest = Palm down: the hand rests and does not point. Palm sideways:
 headset-hint-controller = Controller: trigger presses, grip moves
 headset-hint-stick = Stick while holding: distance and size. A: line up
 headset-help-show-tips = Show the tips again
+# $names (String): the people who translated the language, separated by commas
+headset-help-translators = Translation: { $names }
 
 ## Around the monitors
 

@@ -2,3 +2,6 @@
 # and keys that change every 64 records (`prostir-proto/rekey-often`).
 [alias]
 e2e = "test -p prostir --no-default-features --features fake-desktop,prostir-proto/rekey-often --test e2e"
+
+# `cargo lang`: where each language stands, and what is wrong in its file (TRANSLATING.md).
+lang = "run -q -p prostir-lang --bin lang --"

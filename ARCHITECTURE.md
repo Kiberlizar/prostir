@@ -42,7 +42,7 @@ local API.
 | `prostir-files` | Writing a file atomically (`write_atomic`, `remove_leftovers`), loading the key (`identity`) and the file of trusted devices (`TrustFile`): for the PC, the headset's shell and the test tools. | Any rule of either app, threads; the headset's core never calls it. |
 | `prostir-layout` | Where monitors go, as pure functions: `space::see`, `rows::rows_of`, `desk::plan`, `circle::arrange`, `place::place_new`, `tidy::line_up`, `size::Size`; the deterministic maths in `m` (pure-Rust `libm`). The PC alone lays out its desktop with `desk`; the headset runs `desk::plan` only to preview it. | Any input or output, any OS code, any float function of the C library. |
 | `prostir-api` | The local API's JSON types: `Request`, replies, events, the whole `State`. Lenient reading of state (unknown fields ignored), strict reading of requests. | Know any transport or user interface. |
-| `prostir-lang` | Fluent loading for all three programs: the built-in files (`BUILTIN`, from `lang/`), dropped-in files per domain, fallback to English message by message. | Hold texts in code. |
+| `prostir-lang` | Fluent loading for all three programs: the built-in files (`BUILTIN`, which a build script lists from the files of `lang/`: a language is one file), dropped-in files per domain, fallback to English message by message; the checks of a language file (`audit`), its status (`status`, `cargo lang`) and the translators' credit. | Hold texts in code. |
 | `prostir` | The PC program: the control loop (`main.rs`), sessions, the desktop's worker, encoders, the router, the outbox, pacing, pairing, discovery answers, the store, the local API service, `prostir ctl`, `prostir mcp`, and the platform layer (`src/platform/`). | Let anything but the control loop change the PC's state; let the core name an OS or a desktop outside `platform/`. |
 | `prostir-window` | The settings window, a separate process (`prostir window`) that keeps no settings of its own: it shows the service's state and asks it for every change (`api::Client`, `link.rs` off the UI thread, `mock.rs` for tests). | Start inside the service process; own any setting. |
 | `prostir-client` | The headset app. The *core* (`app`, `world`, `layout`, `session`, `interaction`, `ui`, `view`, `layers`, `video`, `persist`, `caps`, ...) builds and is tested on any OS. The *shell* (`main_loop`, `platform`, the network threads in `net`, the decoders) is Android's. | In the core: read the clock, wait, spawn threads, touch files (`crates/prostir-client/clippy.toml` refuses it); name a desktop, maker, headset or store anywhere (`tests/neutrality.rs`). |
@@ -534,14 +534,26 @@ state. `store/tests.rs` and `persist/samples.rs` read them whole into spelled-ou
 and check that writing gives the same bytes. A new line in a file format is added to
 its sample.
 
-**Texts.** Every text a person reads is a Fluent message in `lang/en.ftl` and
-`lang/uk.ftl` (ids `pc-`, `window-`, `headset-`; `lang/dev/` for the headset's preview
-menu), a whole sentence with placeholders. Checks: `prostir-lang/tests/files.rs` (every
-language has every message with the same placeholders; every id the code names exists,
-every message is named), `crates/prostir/tests/texts.rs` and the window's and headset's
-`texts` tests (no text as a string in code; `texts-allow.txt` lists the exceptions with
-reasons; no long dashes). A pseudo-language (`i18n/pseudo.rs`, and the menu's overflow
-test) makes every text longer so a layout that fits it fits a wordier language.
+**Texts.** Every text a person reads is a Fluent message in a file of `lang/` (`en.ftl`,
+complete and the reference; `uk.ftl`; and any language added since; ids `pc-`, `window-`,
+`headset-`; `lang/dev/` for the headset's preview menu), a whole sentence with
+placeholders. A language is one file: `prostir-lang`'s build script lists `BUILTIN` from the
+files there are, and the language lists of all three programs come from it, so no Rust
+changes for a new language ([TRANSLATING.md](TRANSLATING.md)). Checks:
+`prostir-lang/tests/files.rs` runs `prostir_lang::audit` over every file (it parses and
+names its language; only messages English has, with its placeholders, terms and
+attributes; the plural forms its language needs; only characters the headset's font has;
+no long dashes; a partial file passes and the rest is English) and checks that every id
+the code names exists and every message is named. The headset's menu tests and the PC's
+text tests run in every built-in language, so a translation that does not fit fails there.
+`crates/prostir/tests/texts.rs` and the window's and headset's `texts` tests (no text as a
+string in code; `texts-allow.txt` lists the exceptions with reasons; no long dashes). A
+pseudo-language (`i18n/pseudo.rs`, and the menu's overflow test) makes every text longer so
+a layout that fits it fits a wordier language. `cargo lang` says where each language
+stands (translated, missing, changed in English since translated, ready for the menus a
+person sees first) with the checks of the tests. The credit of a translation is a
+`# Translators: ...` comment at the top of its file, shown on the headset's Help page and
+beside the language choice in the settings window.
 
 **Neutrality.** The headset's code, assets, texts and tests name no desktop, sound
 system, maker, headset or store (`crates/prostir-client/tests/neutrality.rs`);

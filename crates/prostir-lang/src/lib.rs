@@ -2,9 +2,11 @@
 //!
 //! The texts of all three programs (the PC app, the settings window, the headset app) are
 //! one file per language in `lang/` at the root of the repository, built into every
-//! program as [`BUILTIN`]; each program names its messages with its own prefix (`pc-`,
-//! `window-`, `headset-`). Every program that shows text uses the same loader with its
-//! own *domain*: the files built into the program, and more files dropped into a folder:
+//! program as [`BUILTIN`], a list the build script makes from the files there are (adding
+//! a language is adding `lang/<code>.ftl`, and nothing else); each program names its
+//! messages with its own prefix (`pc-`, `window-`, `headset-`). Every program that shows
+//! text uses the same loader with its own *domain*: the files built into the program, and
+//! more files dropped into a folder:
 //!
 //! - `$XDG_DATA_HOME/prostir/lang/<domain>/<code>.ftl` (`~/.local/share/...`),
 //! - `<dir>/prostir/lang/<domain>/<code>.ftl` for each of `$XDG_DATA_DIRS`.
@@ -16,6 +18,16 @@
 
 // Reads text files: no unsafe code at all.
 #![forbid(unsafe_code)]
+
+pub mod audit;
+pub mod code;
+pub mod credit;
+pub mod font;
+mod plural;
+pub mod repo;
+pub mod status;
+
+pub use credit::translators;
 
 use std::borrow::Cow;
 use std::collections::{BTreeMap, BTreeSet};
@@ -30,43 +42,27 @@ use fluent_syntax::ast::{
 use unic_langid::LanguageIdentifier;
 use unicode_segmentation::UnicodeSegmentation;
 
-/// The files built into every program: `lang/<code>.ftl` at the root of the repository,
-/// one per language, English (complete, behind every other one) and Ukrainian. The PC
-/// app, the settings window and the headset app share them; each uses the messages
-/// whose ids start with its own name (`pc-`, `window-`, `headset-`).
-#[cfg(not(feature = "preview"))]
-pub const BUILTIN: &[(&str, &str)] = &[
-    ("en", include_str!("../../../lang/en.ftl")),
-    ("uk", include_str!("../../../lang/uk.ftl")),
-];
+// `BUILTIN`: the files of `lang/`, listed by the build script (`build.rs`).
+include!(concat!(env!("OUT_DIR"), "/builtin.rs"));
 
-/// [`BUILTIN`] in the headset's preview build: with the texts of its "For development"
-/// part (`lang/dev/<code>.ftl`, one per language as well).
-#[cfg(feature = "preview")]
-pub const BUILTIN: &[(&str, &str)] = &[
-    (
-        "en",
-        concat!(
-            include_str!("../../../lang/en.ftl"),
-            "\n",
-            include_str!("../../../lang/dev/en.ftl")
-        ),
-    ),
-    (
-        "uk",
-        concat!(
-            include_str!("../../../lang/uk.ftl"),
-            "\n",
-            include_str!("../../../lang/dev/uk.ftl")
-        ),
-    ),
-];
+/// The text of the built-in language `code` (its `lang/<code>.ftl`), if there is one.
+pub fn builtin(code: &str) -> Option<&'static str> {
+    BUILTIN.iter().find(|(c, _)| *c == code).map(|(_, t)| *t)
+}
+
+/// The built-in English: the first of [`BUILTIN`], complete, and the reference of every
+/// other language.
+pub const ENGLISH: &str = BUILTIN[0].1;
 
 /// The language every other one falls back to; always built in.
 pub const FALLBACK: &str = "en";
 
 /// The message each file names its own language with, in that language.
 pub const NAME_ID: &str = "language-name";
+
+/// A message only the tests show has this in its id (`pc-worker-run-tests-...`): English
+/// has it, a translation need not.
+pub const TESTS_ONLY: &str = "-tests-";
 
 /// A translation file larger than this is not read: no language needs a megabyte.
 pub const FILE_MAX: u64 = 1 << 20;
@@ -190,7 +186,11 @@ impl Catalog {
         for dir in self.dirs.iter().rev() {
             let path = dir.join(format!("{code}.ftl"));
             match read_capped(&path, FILE_MAX).map(String::from_utf8) {
-                Ok(Ok(text)) => out.push((path.display().to_string(), Cow::Owned(text), true)),
+                Ok(Ok(text)) => out.push((
+                    path.display().to_string(),
+                    Cow::Owned(strip_bom(&text).to_owned()),
+                    true,
+                )),
                 Ok(Err(_)) => log::warn!("{}: not UTF-8 text, not used", path.display()),
                 Err(e) if e.kind() == std::io::ErrorKind::NotFound => {}
                 Err(e) => log::warn!("{}: not used: {e}", path.display()),
@@ -241,11 +241,16 @@ impl Catalog {
         let primary = (code != FALLBACK)
             .then(|| self.bundle(code, &mut problems))
             .filter(|b| b.has_any);
+        // The credit is the shown language's: English's own file names its writers too.
+        let translators = primary
+            .as_ref()
+            .map_or_else(|| fallback.translators.clone(), |p| p.translators.clone());
         Strings {
             code: if primary.is_some() { code } else { FALLBACK }.to_owned(),
             primary: primary.map(|b| b.bundle),
             fallback: fallback.bundle,
             problems,
+            translators,
         }
     }
 
@@ -260,8 +265,14 @@ impl Catalog {
             log::warn!("Fluent's built-in functions: {e}");
         }
         let mut has_any = false;
+        let mut translators: Vec<String> = Vec::new();
         let english = self.builtin.iter().find(|(c, _)| *c == FALLBACK);
         for (file, text, dropped) in self.sources(code) {
+            for name in credit::translators(&text) {
+                if !translators.contains(&name) {
+                    translators.push(name);
+                }
+            }
             if dropped && let Some((_, english)) = english {
                 for id in check(english, &text).extra {
                     warn_once(
@@ -273,7 +284,7 @@ impl Catalog {
                     );
                 }
             }
-            let resource = match FluentResource::try_new(text.into_owned()) {
+            let resource = match FluentResource::try_new(strip_bom(&text).to_owned()) {
                 Ok(r) => r,
                 Err((r, errors)) => {
                     for e in errors {
@@ -288,13 +299,20 @@ impl Catalog {
             has_any = true;
             bundle.add_resource_overriding(resource);
         }
-        Loaded { bundle, has_any }
+        translators.truncate(credit::NAMES_MAX);
+        Loaded {
+            bundle,
+            has_any,
+            translators,
+        }
     }
 }
 
 struct Loaded {
     bundle: FluentBundle<FluentResource>,
     has_any: bool,
+    /// The names in the files' comments at the top ([`translators`]).
+    translators: Vec<String>,
 }
 
 /// The messages of one language, with English behind them.
@@ -303,6 +321,7 @@ pub struct Strings {
     primary: Option<FluentBundle<FluentResource>>,
     fallback: FluentBundle<FluentResource>,
     problems: Vec<Problem>,
+    translators: Vec<String>,
 }
 
 impl Strings {
@@ -314,6 +333,13 @@ impl Strings {
     /// Lines that could not be read in this language's files and English.
     pub fn problems(&self) -> &[Problem] {
         &self.problems
+    }
+
+    /// Who translated this language, as its files name them in a comment at the top
+    /// (`# Translators: Anna, Jan`): the built-in file's names, then those of a dropped
+    /// file. Empty when nobody is named.
+    pub fn translators(&self) -> &[String] {
+        &self.translators
     }
 
     /// The text of `id`.
@@ -497,6 +523,13 @@ impl Report {
     }
 }
 
+/// `text` without the byte order mark that an editor (Notepad, for one) may put at the
+/// start of a UTF-8 file: Fluent would read it as part of the first line, and the first
+/// message or comment of the file would be lost.
+pub fn strip_bom(text: &str) -> &str {
+    text.strip_prefix('\u{feff}').unwrap_or(text)
+}
+
 /// Compares the ids of `file` with those of `reference`, both `.ftl` text.
 pub fn check(reference: &str, file: &str) -> Report {
     let (ref_ids, _) = ids(reference);
@@ -520,7 +553,7 @@ pub fn check(reference: &str, file: &str) -> Report {
 /// the text, in its attributes or in any variant of a selector. Those can be rendered
 /// once, up front; the others only with their values.
 pub fn plain_ids(text: &str) -> Vec<String> {
-    let resource = match FluentResource::try_new(text.to_owned()) {
+    let resource = match FluentResource::try_new(strip_bom(text).to_owned()) {
         Ok(r) => r,
         Err((r, _)) => r,
     };
@@ -577,7 +610,7 @@ pub fn messages(text: &str) -> (BTreeMap<String, String>, Vec<String>) {
 }
 
 fn ids(text: &str) -> (BTreeMap<String, String>, Vec<String>) {
-    let (resource, errors) = match FluentResource::try_new(text.to_owned()) {
+    let (resource, errors) = match FluentResource::try_new(strip_bom(text).to_owned()) {
         Ok(r) => (r, Vec::new()),
         Err((r, e)) => (r, e.iter().map(ToString::to_string).collect()),
     };
@@ -752,6 +785,31 @@ mod tests {
         assert_eq!(uk.t("only-en"), "Тепер і тут");
         assert_eq!(uk.f("hello", &[("name", "Jo".into())]), "Привіт, Jo");
         assert_eq!(uk.problems().len(), 1, "{:?}", uk.problems());
+        std::fs::remove_dir_all(&dir).unwrap();
+    }
+
+    /// A file saved with a byte order mark (Notepad does) is read as it would be without:
+    /// its first message is not lost, and neither is its credit.
+    #[test]
+    fn a_byte_order_mark_at_the_start_of_a_file_is_ignored() {
+        let dir = std::env::temp_dir().join(format!("prostir-lang-bom-{}", std::process::id()));
+        std::fs::create_dir_all(&dir).unwrap();
+        std::fs::write(
+            dir.join("de.ftl"),
+            "\u{feff}# Translators: Anna\nlanguage-name = Deutsch\nhello = Hallo, { $name }\n",
+        )
+        .unwrap();
+        let c = catalog(vec![dir.clone()]);
+        let de = c.load("de");
+        assert_eq!(de.t(NAME_ID), "Deutsch");
+        assert_eq!(de.f("hello", &[("name", "Jo".into())]), "Hallo, Jo");
+        assert!(de.problems().is_empty(), "{:?}", de.problems());
+        assert_eq!(de.translators(), ["Anna"]);
+        assert_eq!(
+            messages("\u{feff}a = A\n").0.get("a").map(String::as_str),
+            Some("A")
+        );
+        assert!(check("a = A\n", "\u{feff}a = A\n").extra.is_empty());
         std::fs::remove_dir_all(&dir).unwrap();
     }
 

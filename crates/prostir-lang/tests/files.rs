@@ -3,7 +3,12 @@
 //! the messages of English and nothing else, with the same placeholders; every message
 //! a program names exists, and every message of a program is named by it. The texts of
 //! the headset's "For development" part, built in only for its preview build, are
-//! `lang/dev/<code>.ftl`, one for each language, and count with their language here.
+//! `lang/dev/<code>.ftl` (a language may have one), and count with their language here.
+//!
+//! The checks of one language file are `prostir_lang::audit`'s: the same that
+//! `cargo lang` runs for a translator. This file runs them over every file there is, and
+//! tries each check on a broken sample, so that a check that stopped checking is noticed.
+//! A new language is a new file in `lang/` and needs nothing here.
 
 use std::collections::{BTreeMap, BTreeSet};
 use std::path::{Path, PathBuf};
@@ -11,6 +16,8 @@ use std::path::{Path, PathBuf};
 use fluent_syntax::ast::{
     CallArguments, Entry, Expression, InlineExpression, Pattern, PatternElement,
 };
+use prostir_lang::audit::{Rules, audit};
+use prostir_lang::repo::LangFile;
 
 /// A program's messages: the prefix of their ids and the folder of its code.
 const PROGRAMS: &[(&str, &str)] = &[
@@ -35,41 +42,34 @@ fn root() -> PathBuf {
     Path::new(env!("CARGO_MANIFEST_DIR")).join("../..")
 }
 
-/// Every `lang/<code>.ftl` with its `lang/dev/<code>.ftl` after it: (code, text), as the
-/// preview build has them.
+/// Every language of `lang/`, English first.
+fn languages() -> Vec<LangFile> {
+    prostir_lang::repo::languages(&root()).unwrap_or_else(|e| panic!("{e}"))
+}
+
+/// Every `lang/<code>.ftl` with its `lang/dev/<code>.ftl` after it, where it has one:
+/// (code, text), as the preview build has them.
 fn files() -> Vec<(String, String)> {
-    let dev = in_folder("lang/dev");
-    let base = in_folder("lang");
-    let codes = |f: &[(String, String)]| f.iter().map(|(c, _)| c.clone()).collect::<Vec<_>>();
-    assert_eq!(
-        codes(&dev),
-        codes(&base),
-        "lang/dev/ has a file for each language"
-    );
-    base.into_iter()
-        .zip(dev)
-        .map(|((code, text), (_, dev))| (code, format!("{text}\n{dev}")))
+    languages()
+        .into_iter()
+        .map(|f| match f.dev {
+            Some(dev) => (f.code, format!("{}\n{dev}", f.text)),
+            None => (f.code, f.text),
+        })
         .collect()
 }
 
 /// Every `<code>.ftl` of `folder` (from the root): (code, text). `lang/dev/` is not one.
 fn in_folder(folder: &str) -> Vec<(String, String)> {
-    let mut out = Vec::new();
-    for entry in std::fs::read_dir(root().join(folder)).expect("the folder at the root") {
-        let path = entry.expect("a directory entry").path();
-        let name = path.file_name().and_then(|n| n.to_str()).unwrap_or("");
-        if folder == "lang" && name == "dev" && path.is_dir() {
-            continue;
-        }
-        let Some(code) = name.strip_suffix(".ftl") else {
-            panic!("{folder}/{name}: only <code>.ftl files belong in {folder}/");
-        };
-        let text =
-            std::fs::read_to_string(&path).unwrap_or_else(|e| panic!("{folder}/{name}: {e}"));
-        out.push((code.to_owned(), text));
+    let all = languages();
+    match folder {
+        "lang" => all.into_iter().map(|f| (f.code, f.text)).collect(),
+        "lang/dev" => all
+            .into_iter()
+            .filter_map(|f| f.dev.map(|d| (f.code, d)))
+            .collect(),
+        other => panic!("{other}: not a folder of language files"),
     }
-    out.sort();
-    out
 }
 
 fn english() -> String {
@@ -150,17 +150,20 @@ fn program_of(id: &str) -> Option<&'static str> {
         .map(|(prefix, _)| *prefix)
 }
 
+/// The programs list the languages from the files of `lang/` (a build script makes the
+/// list), English first, with nothing added by hand.
 #[test]
 fn every_file_is_a_language_built_into_the_programs() {
-    let on_disk: Vec<String> = files().into_iter().map(|(code, _)| code).collect();
+    let on_disk: Vec<String> = languages().into_iter().map(|f| f.code).collect();
     let built_in: Vec<&str> = prostir_lang::BUILTIN
         .iter()
         .map(|(code, _)| *code)
         .collect();
     assert_eq!(
         on_disk, built_in,
-        "lang/ and prostir_lang::BUILTIN list different languages: a new file is added to both"
+        "lang/ and prostir_lang::BUILTIN list different languages: the build script makes the list from lang/"
     );
+    assert_eq!(built_in.first(), Some(&REFERENCE), "English comes first");
     // Built in: lang/<code>.ftl, and in the preview build lang/dev/<code>.ftl after it.
     let built = if cfg!(feature = "preview") {
         files()
@@ -173,23 +176,50 @@ fn every_file_is_a_language_built_into_the_programs() {
     }
 }
 
-/// `lang/dev/` holds only the headset's messages, none of them in `lang/` as well.
+/// A file in `lang/dev/` that has no file in `lang/` would be built into nothing.
 #[test]
-fn the_development_texts_are_the_headsets_own() {
-    for ((code, base), (_, dev)) in in_folder("lang").into_iter().zip(in_folder("lang/dev")) {
-        let base = variables(&base);
-        for id in variables(&dev).keys() {
-            assert!(id.starts_with("headset-"), "dev/{code}.ftl: {id}");
-            assert!(
-                !base.contains_key(id),
-                "{id} is in {code}.ftl and dev/{code}.ftl"
-            );
-        }
-    }
+fn every_development_file_belongs_to_a_language() {
+    let alone = prostir_lang::repo::dev_without_a_language(&root()).expect("the folders");
+    assert!(
+        alone.is_empty(),
+        "lang/dev/ has files for languages that have no file in lang/: {alone:?}"
+    );
 }
 
+/// The checks of `prostir_lang::audit` pass for every file of `lang/` and `lang/dev/`: it
+/// parses, names its language, has only messages English has with English's placeholders,
+/// terms and attributes, has the plural forms its language needs, nothing the headset's
+/// font cannot draw, no long dash, and every text can be made. Each finding says where
+/// and what to change.
 #[test]
-fn every_language_has_what_it_should_and_nothing_else() {
+fn every_language_passes_the_checks() {
+    let languages = languages();
+    let font = prostir_lang::repo::font(&root()).unwrap_or_else(|e| panic!("{e}"));
+    let covers = |c: char| font.covers(c);
+    let english = languages
+        .iter()
+        .find(|f| f.code == REFERENCE)
+        .expect("lang/en.ftl");
+    let mut wrong = Vec::new();
+    for file in &languages {
+        let rules = Rules {
+            code: &file.code,
+            covers: Some(&covers),
+            names_itself: true,
+        };
+        for f in audit(&english.text, &file.text, &rules) {
+            wrong.push(format!("lang/{}.ftl: {f}", file.code));
+        }
+        for f in prostir_lang::repo::dev_findings(english, file, &covers) {
+            wrong.push(format!("lang/dev/{}.ftl: {f}", file.code));
+        }
+    }
+    assert!(wrong.is_empty(), "\n{}", wrong.join("\n"));
+}
+
+/// Some languages are complete; the others may lack messages, which are shown in English.
+#[test]
+fn the_complete_languages_have_every_message() {
     let en = english();
     for (code, text) in files() {
         let r = prostir_lang::check(&en, &text);
@@ -202,6 +232,53 @@ fn every_language_has_what_it_should_and_nothing_else() {
         if COMPLETE.contains(&code.as_str()) {
             assert!(r.missing.is_empty(), "{code}.ftl lacks {:?}", r.missing);
         }
+    }
+}
+
+/// The menus a person sees first, which make a language ready, are named once, in
+/// `prostir_lang::status::READY`: each name still finds messages in English.
+#[test]
+fn the_list_of_the_first_menus_names_what_english_has() {
+    let groups = prostir_lang::status::groups(&english());
+    for (section, name) in prostir_lang::status::READY {
+        let found = groups
+            .iter()
+            .filter(|g| g.section == *section && (*name == "*" || g.name == *name))
+            .any(|g| !g.ids.is_empty());
+        assert!(
+            found,
+            "READY names \"{section}\" / \"{name}\", which lang/en.ftl does not have: a group was renamed (`### ...` is the part, `## ...` the group)"
+        );
+    }
+}
+
+/// Stamps are for languages that exist, and every line of one is a stamp.
+#[test]
+fn the_stamps_belong_to_languages() {
+    let dir = root().join("crates/prostir-lang/stamps");
+    let Ok(entries) = std::fs::read_dir(&dir) else {
+        return;
+    };
+    let codes: Vec<String> = languages().into_iter().map(|f| f.code).collect();
+    for entry in entries.flatten() {
+        let path = entry.path();
+        let name = path.file_name().and_then(|n| n.to_str()).unwrap_or("");
+        let code = name.strip_suffix(".txt").unwrap_or(name);
+        assert!(
+            codes.iter().any(|c| c == code) && code != REFERENCE,
+            "stamps/{name}: there is no lang/{code}.ftl, or it is English (the reference has none)"
+        );
+        let text = std::fs::read_to_string(&path).expect("a stamps file");
+        let stamps = prostir_lang::status::Stamps::parse(&text);
+        let lines = text
+            .lines()
+            .filter(|l| !l.starts_with('#') && !l.trim().is_empty())
+            .count();
+        assert_eq!(
+            stamps.0.len(),
+            lines,
+            "stamps/{name}: a line is not a stamp"
+        );
     }
 }
 
@@ -576,5 +653,245 @@ fn the_code_fills_in_the_placeholders_of_each_message() {
                 call.id
             );
         }
+    }
+}
+
+// ---- a broken file fails the checks, with a message a translator can act on
+
+/// The findings for a language file `text` of the language `code`, one line each.
+fn findings(code: &str, text: &str) -> Vec<String> {
+    let font = prostir_lang::repo::font(&root()).unwrap_or_else(|e| panic!("{e}"));
+    let covers = |c: char| font.covers(c);
+    let rules = Rules {
+        code,
+        covers: Some(&covers),
+        names_itself: true,
+    };
+    audit(&english(), text, &rules)
+        .into_iter()
+        .map(|f| f.to_string())
+        .collect()
+}
+
+const POLISH: &str = "language-name = Polski\n";
+
+/// The one finding of a file that has exactly one.
+fn the_finding(code: &str, text: &str) -> String {
+    let mut all = findings(code, text);
+    assert_eq!(all.len(), 1, "{all:#?}");
+    all.remove(0)
+}
+
+#[test]
+fn a_partial_file_passes_and_falls_back_to_english() {
+    let pl = format!(
+        "# Translators: Anna Kowalska, Jan Nowak\n\n{POLISH}window-nav-overview = Przegląd\n\
+         pc-limit-monitors = Najwyżej {{ $n }} {{ $n ->\n    [one] monitor\n    [few] monitory\n   *[many] monitorów\n}}\n"
+    );
+    assert_eq!(findings("pl", &pl), Vec::<String>::new());
+    // Strings it lacks are English, message by message, and the credit is read.
+    let catalog = prostir_lang::Catalog::with_dirs(
+        &[
+            ("en", prostir_lang::ENGLISH),
+            ("pl", Box::leak(pl.clone().into_boxed_str())),
+        ],
+        Vec::new(),
+    );
+    let strings = catalog.load("pl");
+    assert_eq!(strings.code(), "pl");
+    assert_eq!(strings.t("window-nav-overview"), "Przegląd");
+    assert_eq!(strings.t("window-nav-monitors"), "Monitors");
+    assert_eq!(strings.translators(), ["Anna Kowalska", "Jan Nowak"]);
+    // And the status says how far it is.
+    let font = prostir_lang::repo::font(&root()).expect("the font");
+    let covers = |c: char| font.covers(c);
+    let rules = Rules {
+        code: "pl",
+        covers: Some(&covers),
+        names_itself: true,
+    };
+    let s = prostir_lang::status::status(prostir_lang::ENGLISH, &pl, &rules, None);
+    assert_eq!(s.translated, 3);
+    assert!(
+        s.total > 800 && s.missing.len() == s.total - 3,
+        "{} messages",
+        s.total
+    );
+    assert!(!s.ready(), "three messages are not the first menus");
+    assert_eq!(s.name, "Polski");
+}
+
+#[test]
+fn a_polish_plural_with_the_forms_of_english_fails() {
+    let two = format!(
+        "{POLISH}pc-limit-monitors = Najwyżej {{ $n }} {{ $n ->\n    [one] monitor\n   *[other] monitorów\n}}\n"
+    );
+    let found = the_finding("pl", &two);
+    assert!(
+        found.starts_with(
+            "line 2: pc-limit-monitors: the plural lacks [few] (as for 2) and [many] (as for 5)"
+        ),
+        "{found}"
+    );
+    // Ukrainian and Polish agree on the three forms; Russian and Czech too would.
+    let ok = format!(
+        "{POLISH}pc-limit-monitors = Najwyżej {{ $n }} {{ $n ->\n    [one] monitor\n    [few] monitory\n   *[many] monitorów\n}}\n"
+    );
+    assert!(findings("pl", &ok).is_empty());
+}
+
+#[test]
+fn a_file_that_does_not_parse_fails_at_its_line() {
+    let found = the_finding(
+        "pl",
+        &format!("{POLISH}window-nav-overview = Przegląd {{ $\n"),
+    );
+    assert!(
+        found.starts_with("line 2: this does not read as Fluent"),
+        "{found}"
+    );
+}
+
+#[test]
+fn a_file_without_its_language_name_fails() {
+    let found = the_finding("pl", "window-nav-overview = Przegląd\n");
+    assert!(
+        found.contains("language-name: the file does not name its language"),
+        "{found}"
+    );
+}
+
+#[test]
+fn a_message_english_does_not_have_fails() {
+    let found = the_finding("pl", &format!("{POLISH}window-nav-overwiew = Przegląd\n"));
+    assert!(
+        found.starts_with("line 2: window-nav-overwiew: is not a message of English"),
+        "{found}"
+    );
+}
+
+#[test]
+fn a_changed_placeholder_fails() {
+    let found = the_finding(
+        "pl",
+        &format!("{POLISH}pc-quality-custom = Własna: {{ $liczba }} Mb/s\n"),
+    );
+    assert!(
+        found.contains("English has the variable { $n } that this text lacks")
+            && found.contains("{ $liczba }"),
+        "{found}"
+    );
+}
+
+#[test]
+fn a_character_the_headsets_font_lacks_fails() {
+    let found = the_finding("ar", "language-name = العربية\n");
+    assert!(
+        found.contains("the headset's font has no glyph for") && found.contains("U+0627"),
+        "{found}"
+    );
+    // Latin with accents, Cyrillic and Greek are in the font.
+    assert!(
+        findings(
+            "pl",
+            &format!("{POLISH}window-nav-overview = Zażółć gęślą jaźń ĄĆĘŁŃÓŚŹŻ ğüşıİ äöüß éèêë ñ ç ă ț ő Ελληνικά Ёё Ґґ Її\n")
+        )
+        .is_empty()
+    );
+}
+
+#[test]
+fn a_long_dash_fails_on_its_line() {
+    let found = the_finding(
+        "pl",
+        &format!("{POLISH}window-nav-overview = Przegląd \u{2014} wszystko\n"),
+    );
+    assert!(found.starts_with("line 2: a long dash"), "{found}");
+}
+
+#[test]
+fn the_font_covers_what_the_built_in_languages_write() {
+    let font = prostir_lang::repo::font(&root()).expect("the font");
+    for c in ['A', 'я', 'ї', 'ł', 'ñ', '…', '“', '”', '×', '″', '\u{a0}'] {
+        assert!(font.covers(c), "{c:?}");
+    }
+    for c in ['ا', '中', 'א', 'ह'] {
+        assert!(!font.covers(c), "{c:?}");
+    }
+}
+
+/// The messages of the real English that pick between words the program passes in:
+/// a key of English that is written another way is never picked.
+#[test]
+fn a_word_key_that_is_not_english_fails() {
+    let text = format!(
+        "{POLISH}pc-ctl-display-state = {{ $state ->\n    [running] działa\n    [paused] wstrzymany\n   *[other] {{ \"\" }}\n}}{{ $shown ->\n    [tak] , widoczny\n   *[none] {{ \"\" }}\n}}{{ $primary ->\n   *[no] {{ \"\" }}\n}}\n"
+    );
+    let found = the_finding("pl", &text);
+    assert!(
+        found.starts_with(
+            "line 2: pc-ctl-display-state: the choice on { $shown } has the key [tak], which English's choice does not have ([yes], [no], [none])"
+        ),
+        "{found}"
+    );
+    // The keys of English, some of them left out, are right.
+    let ok = format!(
+        "{POLISH}pc-ctl-display-state = {{ $state ->\n    [running] działa\n   *[other] {{ \"\" }}\n}}{{ $shown ->\n    [yes] , widoczny\n   *[none] {{ \"\" }}\n}}{{ $primary ->\n   *[no] {{ \"\" }}\n}}\n"
+    );
+    assert!(findings("pl", &ok).is_empty());
+}
+
+/// A plural that English has is not dropped, nor kept as `*[other]` alone, nor written with
+/// keys that are no plural forms, in a language that has more than one form.
+#[test]
+fn a_plural_of_english_is_kept_in_a_language_that_needs_forms() {
+    let dropped = format!("{POLISH}window-ago-minutes = {{ $n }} min temu\n");
+    let found = the_finding("pl", &dropped);
+    assert!(
+        found.starts_with(
+            "line 2: window-ago-minutes: English picks the form by the number { $n } and this text does not"
+        ) && found.contains("[one] (1), [few] (2), [many] (5)"),
+        "{found}"
+    );
+    let only_other =
+        format!("{POLISH}window-ago-minutes = {{ $n ->\n   *[other] {{ $n }} min temu\n}}\n");
+    let found = the_finding("pl", &only_other);
+    assert!(
+        found.contains("the plural lacks [one] (as for 1), [few] (as for 2) and [many] (as for 5)"),
+        "{found}"
+    );
+    let words = format!(
+        "{POLISH}window-ago-minutes = {{ $n ->\n    [uno] {{ $n }} minuta\n   *[other] {{ $n }} minut\n}}\n"
+    );
+    let found = the_finding("pl", &words);
+    assert!(found.contains("[uno] is not a plural form"), "{found}");
+    // The three forms written alike, as for an abbreviation: right.
+    let alike = format!(
+        "{POLISH}window-ago-minutes = {{ $n ->\n    [one] {{ $n }} min temu\n    [few] {{ $n }} min temu\n   *[many] {{ $n }} min temu\n}}\n"
+    );
+    assert!(findings("pl", &alike).is_empty());
+    // A language with one form has nothing to choose between.
+    assert!(findings("ja", &format!("{POLISH}window-ago-minutes = {{ $n }}\n")).is_empty());
+}
+
+/// An editor that saves a UTF-8 mark at the start of the file does not change what the file
+/// says or where its lines are.
+#[test]
+fn a_file_with_a_byte_order_mark_is_the_same_file() {
+    let with = format!("\u{feff}# Translators: Anna\n{POLISH}pc-ctl-window = okno\n");
+    assert!(findings("pl", &with).is_empty());
+    assert_eq!(prostir_lang::translators(&with), ["Anna"]);
+}
+
+/// The names of the files of `lang/` are language codes the programs read as written.
+#[test]
+fn every_file_is_named_after_a_language_code() {
+    for file in files() {
+        assert_eq!(
+            prostir_lang::code::problem(&file.0),
+            None,
+            "lang/{}.ftl",
+            file.0
+        );
     }
 }
