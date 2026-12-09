@@ -2289,7 +2289,7 @@ own pixels, one pixel of the PC for one of the headset's, from a table of the pi
 per degree of the headsets it knows, and a monitor added beside another is as much
 larger or smaller than its own size as that one is; on a headset it does not know the
 size is a standard one. It also decides how a monitor's picture is filtered (smoothed
-only while shown smaller than the headset's pixels, sharpened always).
+only while shown smaller than the headset's pixels, never sharpened).
 
 **The room.** The background that shows the room is made the first way the
 runtime offers: the passthrough extension of its maker, then that of another maker, and

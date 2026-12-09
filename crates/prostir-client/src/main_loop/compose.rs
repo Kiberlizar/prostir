@@ -193,9 +193,9 @@ pub fn end(
         .as_ref()
         .map(|v| overlay::projection_layer(local, v));
 
-    // Supersampled and sharpened as each monitor's scale says, and the stream's
-    // picture the right way up, where the runtime can: one chain for each of the four
-    // ways, made on the stack.
+    // Supersampled as each monitor's scale says (sharpened only for development), and
+    // the stream's picture the right way up, where the runtime can: one chain for each
+    // of the four ways, made on the stack.
     let qualities = Quality::ALL.map(meta::sharper);
     let quality_next = |i: usize| -> *const std::ffi::c_void {
         if exts.fb_composition_layer_settings {

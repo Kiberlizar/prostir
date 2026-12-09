@@ -4862,9 +4862,11 @@ impl World {
     }
 
     /// The compositor's filters for monitor `id`'s layer, by the scale it is shown at
-    /// (see `clarity::quality`); both until its place is known.
+    /// (see `clarity::quality`); as for a scale not known until its place is known.
     pub fn layer_quality(&self, id: DisplayKey) -> Quality {
-        self.clear.get(&id).map_or(Quality::BOTH, |c| c.quality)
+        self.clear
+            .get(&id)
+            .map_or_else(|| clarity::quality(None, &self.dev, None), |c| c.quality)
     }
 
     /// How many of the headset's pixels a pixel of monitor `id`'s stream takes at its

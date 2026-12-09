@@ -2247,15 +2247,9 @@ fn the_first_monitors_are_made_one_to_one() {
         let around = Vec3::new(edge.x, 0.0, edge.z).length();
         assert!((around - layout::RADIUS).abs() < 1e-3, "{around}");
         assert_eq!(standard.world.shown_scale(k(n)), None, "not known");
-        assert_eq!(standard.world.layer_quality(k(n)), Quality::BOTH);
-        // Shown at 1:1: sharpened, not supersampled.
-        assert_eq!(
-            sim.world.layer_quality(k(n)),
-            Quality {
-                super_sampling: false,
-                sharpening: true
-            }
-        );
+        assert_eq!(standard.world.layer_quality(k(n)), Quality::SUPER_SAMPLED);
+        // Shown at 1:1: neither supersampled nor sharpened.
+        assert_eq!(sim.world.layer_quality(k(n)), Quality::NEITHER);
     }
 }
 
@@ -2332,7 +2326,7 @@ fn a_monitor_placed_by_hand_is_left_as_it_is() {
     let kept = sim.place(k(1));
     let scale = scale_of(&sim, 1);
     assert!(scale < 0.9, "{scale}");
-    assert_eq!(sim.world.layer_quality(k(1)), Quality::BOTH);
+    assert_eq!(sim.world.layer_quality(k(1)), Quality::SUPER_SAMPLED);
     // A new monitor of another size comes.
     sim.list(vec![monitor(1, QHD), monitor(2, (1920, 1080))]);
     sim.stream(2, (1920, 1080));

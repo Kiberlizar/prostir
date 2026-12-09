@@ -29,7 +29,8 @@ use crate::ids::{DisplayKey, PcId};
 
 /// The least headset pixels a logical pixel of the desktop takes in Auto: a stroke of
 /// one logical pixel still lands on most of a headset pixel, and text is no worse
-/// than at 1:1 with the compositor's sharpening (`plans/clarity-2026-11.md`, 6).
+/// than at 1:1 (`plans/clarity-2026-11.md`, 6, measured with the compositor's
+/// sharpening on, which Auto no longer turns on).
 pub const LINE: f32 = 0.85;
 /// A larger scale is asked only once `k` fell this far below the line (0.82)...
 pub const UP_BELOW: f32 = LINE - MARGIN;
