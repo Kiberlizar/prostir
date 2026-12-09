@@ -1524,4 +1524,6 @@ impl Live<'_> {
 }
 
 #[cfg(test)]
+mod core_tests;
+#[cfg(test)]
 mod tests;
