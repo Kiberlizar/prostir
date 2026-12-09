@@ -154,18 +154,27 @@ pub struct Encoded {
 
 impl Encoded {
     /// The message with `tag` whose payload is `fields` then `body`. Fails for a
-    /// payload a length cannot say.
+    /// payload a length cannot say, and for more fields before the body than the head
+    /// holds (`MAX_HEAD - 5` bytes).
     pub fn new(tag: u8, fields: &[u8], body: Vec<u8>) -> io::Result<Self> {
-        assert!(
-            fields.len() <= MAX_HEAD - MESSAGE_HEADER,
-            "fields before the body fit in the head"
-        );
-        let len = u32::try_from(fields.len() + body.len())
-            .map_err(|_| io::Error::new(io::ErrorKind::InvalidInput, "message too large"))?;
+        let too_large = || io::Error::new(io::ErrorKind::InvalidInput, "message too large");
+        let len = fields
+            .len()
+            .checked_add(body.len())
+            .and_then(|len| u32::try_from(len).ok())
+            .ok_or_else(too_large)?;
         let mut head = [0u8; MAX_HEAD];
-        head[0] = tag;
-        head[1..MESSAGE_HEADER].copy_from_slice(&len.to_le_bytes());
-        head[MESSAGE_HEADER..MESSAGE_HEADER + fields.len()].copy_from_slice(fields);
+        let [t, l0, l1, l2, l3, rest @ ..] = &mut head;
+        *t = tag;
+        [*l0, *l1, *l2, *l3] = len.to_le_bytes();
+        rest.get_mut(..fields.len())
+            .ok_or_else(|| {
+                io::Error::new(
+                    io::ErrorKind::InvalidInput,
+                    "more fields before the body than the head holds",
+                )
+            })?
+            .copy_from_slice(fields);
         Ok(Self {
             head,
             head_len: (MESSAGE_HEADER + fields.len()) as u8,
@@ -174,7 +183,15 @@ impl Encoded {
     }
 
     pub fn tag(&self) -> u8 {
-        self.head[0]
+        let [tag, ..] = self.head;
+        tag
+    }
+
+    /// The header and the fields before the body.
+    fn head(&self) -> &[u8] {
+        self.head
+            .get(..usize::from(self.head_len))
+            .unwrap_or_default()
     }
 
     /// All its bytes, header included.
@@ -189,7 +206,7 @@ impl Encoded {
 
     /// Writes all its bytes, as one stream (the frozen version handshake).
     pub fn write_to(&self, w: &mut impl io::Write) -> io::Result<()> {
-        w.write_all(&self.head[..usize::from(self.head_len)])?;
+        w.write_all(self.head())?;
         w.write_all(&self.body)
     }
 
@@ -198,14 +215,19 @@ impl Encoded {
         self.body
     }
 
-    /// Its bytes from `start`, `n` of them, as two slices.
+    /// Its bytes from `start`, `n` of them, as two slices (as many as there are).
     fn range(&self, start: usize, n: usize) -> [&[u8]; 2] {
-        let head = &self.head[..usize::from(self.head_len)];
-        let end = start + n;
-        let in_head = &head[start.min(head.len())..end.min(head.len())];
-        let body_start = start.saturating_sub(head.len());
-        let body_end = end.saturating_sub(head.len());
-        [in_head, &self.body[body_start..body_end]]
+        let head = self.head();
+        let end = start.saturating_add(n);
+        let in_head = head
+            .get(start.min(head.len())..end.min(head.len()))
+            .unwrap_or_default();
+        let body_start = start.saturating_sub(head.len()).min(self.body.len());
+        let body_end = end.saturating_sub(head.len()).min(self.body.len());
+        [
+            in_head,
+            self.body.get(body_start..body_end).unwrap_or_default(),
+        ]
     }
 }
 
@@ -285,7 +307,9 @@ impl Message {
             head_len: head_len as u8,
             body: Vec::new(),
         };
-        msg.head[..head_len].copy_from_slice(&payload[..head_len]);
+        if let (Some(to), Some(from)) = (msg.head.get_mut(..head_len), payload.get(..head_len)) {
+            to.copy_from_slice(from);
+        }
         payload.drain(..head_len);
         msg.body = payload;
         msg
@@ -294,7 +318,9 @@ impl Message {
     /// The payload's first bytes, as many as the assembler was told to keep apart for
     /// this tag (fewer if the payload is shorter).
     pub fn head(&self) -> &[u8] {
-        &self.head[..usize::from(self.head_len)]
+        self.head
+            .get(..usize::from(self.head_len))
+            .unwrap_or_default()
     }
 
     /// The whole payload in one piece.
@@ -314,14 +340,23 @@ struct Partial {
 }
 
 impl Partial {
-    fn take(&mut self, mut bytes: &[u8]) {
-        let into_head = (self.head_want - usize::from(self.msg.head_len)).min(bytes.len());
+    /// Takes the next bytes of the message, which the caller checked fit in it (an
+    /// overrun otherwise).
+    fn take(&mut self, bytes: &[u8], lane: u8) -> Result<(), PacketError> {
         let at = usize::from(self.msg.head_len);
-        self.msg.head[at..at + into_head].copy_from_slice(&bytes[..into_head]);
+        let into_head = self.head_want.saturating_sub(at).min(bytes.len());
+        let (to_head, to_body) = bytes
+            .split_at_checked(into_head)
+            .ok_or(PacketError::Overrun { lane })?;
+        self.msg
+            .head
+            .get_mut(at..at + into_head)
+            .ok_or(PacketError::Overrun { lane })?
+            .copy_from_slice(to_head);
         self.msg.head_len += into_head as u8;
-        bytes = &bytes[into_head..];
-        self.msg.body.extend_from_slice(bytes);
-        self.got += into_head + bytes.len();
+        self.msg.body.extend_from_slice(to_body);
+        self.got = self.got.saturating_add(bytes.len());
+        Ok(())
     }
 }
 
@@ -365,8 +400,11 @@ impl Assembler {
     /// time on this connection: said once, not for every message.
     pub fn first_tail(&mut self, tag: u8) -> bool {
         let (word, bit) = (usize::from(tag / 64), 1u64 << (tag % 64));
-        let first = self.tails[word] & bit == 0;
-        self.tails[word] |= bit;
+        let Some(word) = self.tails.get_mut(word) else {
+            return false;
+        };
+        let first = *word & bit == 0;
+        *word |= bit;
         first
     }
 
@@ -418,7 +456,11 @@ impl Assembler {
             return Err(PacketError::Empty { lane });
         }
         let last = flags & LAST != 0;
-        let slot = &mut self.lanes[usize::from(lane)];
+        // One place for each lane a `u8` names.
+        let lanes = self.lanes.len();
+        let Some(slot) = self.lanes.get_mut(usize::from(lane)) else {
+            return Err(PacketError::TooManyLanes { max: lanes });
+        };
         let partial = if flags & FIRST != 0 {
             if slot.is_some() {
                 return Err(PacketError::Busy { lane });
@@ -449,7 +491,7 @@ impl Assembler {
                     max: self.limits.lanes,
                 });
             }
-            if !last && self.open_bytes + len > self.limits.in_flight {
+            if !last && self.open_bytes.saturating_add(len) > self.limits.in_flight {
                 return Err(PacketError::TooMuchAtOnce {
                     max: self.limits.in_flight,
                 });
@@ -457,7 +499,7 @@ impl Assembler {
             let head_want = (self.head)(tag).min(MAX_HEAD - MESSAGE_HEADER).min(len);
             // Once, at the length the header says (checked against the limit), or a
             // body handed back that it fits in.
-            let body = self.body_for(tag, len - head_want);
+            let body = self.body_for(tag, len.saturating_sub(head_want));
             let mut partial = Partial {
                 msg: Message {
                     tag,
@@ -469,18 +511,18 @@ impl Assembler {
                 got: 0,
                 head_want,
             };
-            partial.take(rest);
+            partial.take(rest, lane)?;
             partial
         } else {
             let Some(mut partial) = slot.take() else {
                 return Err(PacketError::NotStarted { lane });
             };
-            self.open -= 1;
-            self.open_bytes -= partial.len;
-            if partial.got + body.len() > partial.len {
+            self.open = self.open.saturating_sub(1);
+            self.open_bytes = self.open_bytes.saturating_sub(partial.len);
+            if partial.got.saturating_add(body.len()) > partial.len {
                 return Err(PacketError::Overrun { lane });
             }
-            partial.take(body);
+            partial.take(body, lane)?;
             partial
         };
         match (last, partial.got == partial.len) {
@@ -488,9 +530,12 @@ impl Assembler {
             (true, false) => Err(PacketError::EndedEarly { lane }),
             (false, true) => Err(PacketError::NotLast { lane }),
             (false, false) => {
-                self.open_bytes += partial.len;
-                self.lanes[usize::from(lane)] = Some(partial);
-                self.open += 1;
+                self.open_bytes = self.open_bytes.saturating_add(partial.len);
+                self.open = self.open.saturating_add(1);
+                // The lane's place, found above.
+                if let Some(slot) = self.lanes.get_mut(usize::from(lane)) {
+                    *slot = Some(partial);
+                }
                 Ok(None)
             }
         }

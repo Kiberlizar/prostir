@@ -120,6 +120,7 @@ impl Rig {
                 pc_shows_code: false,
                 host_file: None,
                 busy: Vec::new(),
+                setup_within: SETUP_WITHIN,
                 shared: shared.clone(),
             },
             addr,
@@ -405,4 +406,55 @@ fn a_code_typed_as_soon_as_asked_is_the_one_taken() {
         .expect("the code typed at once was lost: the pairing still waits");
     assert_eq!(paired, Ok(true));
     let _link = script.join().unwrap();
+}
+
+/// While the user types the PC's code, only what a PC sends while it pairs is kept
+/// (its SPAKE2 message, a refusal): anything else from a PC not trusted yet ends the
+/// wait at once, so it cannot fill the memory in the minutes the code may take.
+#[test]
+fn waiting_for_the_code_keeps_only_pairing_messages() {
+    let mut rig = Rig::new("wait-code");
+    for seq in 0..50 {
+        rig.pc_says(HostMsg::Ping { seq });
+    }
+    rig.pc.closer.close();
+    assert!(matches!(wait_code(&rig.conn, &mut rig.wire), Typed::Gone));
+    assert!(
+        rig.wire.pending.is_empty(),
+        "{} kept",
+        rig.wire.pending.len()
+    );
+
+    // The PC's message, then its result: kept, and the wait ends at the result.
+    let mut rig = Rig::new("wait-code-pairing");
+    rig.pc_says(HostMsg::PairMsg { msg: [5; 33] });
+    rig.pc_says(HostMsg::PairMsg { msg: [6; 33] });
+    assert!(matches!(wait_code(&rig.conn, &mut rig.wire), Typed::Gone));
+    assert_eq!(rig.wire.pending.len(), 1, "one SPAKE2 message only");
+    let mut rig = Rig::new("wait-code-refused");
+    rig.pc_says(HostMsg::PairMsg { msg: [5; 33] });
+    rig.pc_says(HostMsg::PairResult { tag: None });
+    assert!(matches!(
+        wait_code(&rig.conn, &mut rig.wire),
+        Typed::PcGaveUp
+    ));
+}
+
+/// A refusal to pair is a few texts and its result: a PC that sends more texts before
+/// the result is cut off, so it cannot keep the menu showing them.
+#[test]
+fn a_refusal_takes_a_few_texts_at_most() {
+    for (texts, refused) in [
+        (1, true),
+        (REFUSAL_MESSAGES, true),
+        (REFUSAL_MESSAGES + 2, false),
+    ] {
+        let mut rig = Rig::new(&format!("refusal-{texts}"));
+        for _ in 0..texts {
+            rig.pc_says(HostMsg::Error { text: "No".into() });
+        }
+        rig.pc_says(HostMsg::PairResult { tag: None });
+        let said = pc_refused(&mut rig.conn, &mut rig.wire, true);
+        assert_eq!(said.is_ok(), refused, "{texts} texts: {said:?}");
+    }
 }

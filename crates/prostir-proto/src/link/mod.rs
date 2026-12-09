@@ -165,7 +165,7 @@ pub struct StreamWriter<'a>(pub &'a mut dyn RecordSender);
 
 impl Write for StreamWriter<'_> {
     fn write(&mut self, data: &[u8]) -> io::Result<usize> {
-        let chunk = &data[..data.len().min(MAX_RECORD)];
+        let chunk = data.get(..MAX_RECORD).unwrap_or(data);
         self.0.send(&[chunk])?;
         Ok(chunk.len())
     }
@@ -189,8 +189,8 @@ impl Read for StreamReader<'_> {
                 Err(e) => return Err(e),
             }
         }
-        let n = out.len().min(self.record.len() - self.pos);
-        out[..n].copy_from_slice(&self.record[self.pos..self.pos + n]);
+        let mut rest = self.record.get(self.pos..).unwrap_or_default();
+        let n = rest.read(out)?;
         self.pos += n;
         Ok(n)
     }

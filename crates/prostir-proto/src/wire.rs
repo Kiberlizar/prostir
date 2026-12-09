@@ -86,10 +86,7 @@ impl<'a> Reader<'a> {
 
     /// The next `n` bytes.
     pub fn take(&mut self, n: usize) -> Result<&'a [u8], WireError> {
-        if self.buf.len() < n {
-            return Err(WireError::Truncated);
-        }
-        let (head, tail) = self.buf.split_at(n);
+        let (head, tail) = self.buf.split_at_checked(n).ok_or(WireError::Truncated)?;
         self.buf = tail;
         Ok(head)
     }
@@ -333,6 +330,10 @@ impl Rest for String {
 
 /// Fails to compile when two tags are the same.
 #[doc(hidden)]
+#[allow(
+    clippy::indexing_slicing,
+    reason = "run at compile time: an index out of range fails the build"
+)]
 pub const fn assert_distinct(tags: &[u8]) {
     let mut i = 0;
     while i < tags.len() {
@@ -348,6 +349,10 @@ pub const fn assert_distinct(tags: &[u8]) {
 /// Fails to compile when a field that is not late follows a late one: a late field
 /// may be missing only together with every field after it.
 #[doc(hidden)]
+#[allow(
+    clippy::indexing_slicing,
+    reason = "run at compile time: an index out of range fails the build"
+)]
 pub const fn assert_late_last(late: &[bool]) {
     let mut i = 1;
     while i < late.len() {
@@ -362,6 +367,10 @@ pub const fn assert_late_last(late: &[bool]) {
 /// Fails to compile when a field whose value has late fields (see [`Wire::HAS_LATE`])
 /// is not the last: what follows it would be read in its place where it ends early.
 #[doc(hidden)]
+#[allow(
+    clippy::indexing_slicing,
+    reason = "run at compile time: an index out of range fails the build"
+)]
 pub const fn assert_nested_last(nested: &[bool]) {
     let mut i = 0;
     while i + 1 < nested.len() {
@@ -374,6 +383,10 @@ pub const fn assert_nested_last(nested: &[bool]) {
 /// late fields) make a value whose bytes may end early: one is late, or the last one's
 /// value has late fields.
 #[doc(hidden)]
+#[allow(
+    clippy::indexing_slicing,
+    reason = "run at compile time: an index out of range fails the build"
+)]
 pub const fn has_late(late: &[bool], nested: &[bool]) -> bool {
     let mut i = 0;
     while i < late.len() {
@@ -543,7 +556,10 @@ macro_rules! wire_struct {
                     len,
                     max: usize::from(u16::MAX),
                 })?;
-                out[start..start + 2].copy_from_slice(&count.to_le_bytes());
+                // The two bytes written for it above.
+                if let Some(at) = out.get_mut(start..start + 2) {
+                    at.copy_from_slice(&count.to_le_bytes());
+                }
                 Ok(())
             }
 

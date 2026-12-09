@@ -30,13 +30,13 @@ fn check(value: u32) -> u8 {
 /// The cells of `value`, from the left: `true` for white.
 fn cells(value: u32) -> [bool; CELLS] {
     let mut out = [false; CELLS];
-    out[0] = true;
-    for i in 0..32 {
-        out[2 + i] = (value >> (31 - i)) & 1 == 1;
-    }
+    let [white, _black, bits @ ..] = &mut out;
+    *white = true;
     let c = check(value);
-    for i in 0..8 {
-        out[34 + i] = (c >> (7 - i)) & 1 == 1;
+    let value_bits = (0..32).rev().map(|i| (value >> i) & 1 == 1);
+    let check_bits = (0..8).rev().map(|i| (c >> i) & 1 == 1);
+    for (cell, bit) in bits.iter_mut().zip(value_bits.chain(check_bits)) {
+        *cell = bit;
     }
     out
 }
@@ -62,9 +62,9 @@ pub fn read(luma: &[u8], stride: usize, width: usize, height: usize) -> Option<u
     if width < CELLS * CELL || height < CELL {
         return None;
     }
-    let y = CELL / 2;
-    let row = luma.get(y * stride..y * stride + CELLS * CELL)?;
-    let white = |i: usize| row[i * CELL + CELL / 2] > 128;
+    let start = (CELL / 2).checked_mul(stride)?;
+    let row = luma.get(start..start.checked_add(CELLS * CELL)?)?;
+    let white = |i: usize| row.get(i * CELL + CELL / 2).is_some_and(|&y| y > 128);
     if !white(0) || white(1) {
         return None;
     }

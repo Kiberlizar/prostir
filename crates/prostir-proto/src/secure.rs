@@ -171,7 +171,7 @@ pub fn from_hex<const N: usize>(s: &str) -> Option<[u8; N]> {
 
 /// Short human-readable form of a key, for logs and lists.
 pub fn fingerprint(key: &[u8; 32]) -> String {
-    to_hex(&key[..6])
+    to_hex(key.get(..6).unwrap_or(key))
 }
 
 /// A short number for the device whose key is `key`: the first 8 bytes of the key's
@@ -181,7 +181,9 @@ pub fn key_id(key: &[u8; 32]) -> [u8; 8] {
     use sha2::Digest as _;
     let digest = Sha256::digest(key);
     let mut out = [0; 8];
-    out.copy_from_slice(&digest[..8]);
+    for (o, d) in out.iter_mut().zip(digest) {
+        *o = d;
+    }
     out
 }
 
