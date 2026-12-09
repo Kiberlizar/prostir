@@ -16,8 +16,8 @@
 use std::path::PathBuf;
 
 use anyhow::{Context, Result, bail};
+use prostir_files::{self as files, TrustFile};
 use prostir_proto::secure;
-use prostir_testkit::files::{self, TrustFile};
 
 /// This user's own settings directory of the PC app (`prostir/` under
 /// `XDG_CONFIG_HOME`, or `~/.config`).
@@ -74,7 +74,8 @@ fn pc_trusts(file: &std::path::Path, key: &[u8; 32]) -> Result<()> {
         // As the PC app writes it: its format's version first.
         let head = if text.is_empty() { "version 4\n" } else { "" };
         let text = format!("{head}{text}paired {key} Prostir selftest\n");
-        files::write(file, &text).with_context(|| format!("writing {}", file.display()))?;
+        files::write_atomic(file, text.as_bytes())
+            .with_context(|| format!("writing {}", file.display()))?;
     }
     Ok(())
 }

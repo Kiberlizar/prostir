@@ -76,7 +76,7 @@ impl Rig {
         let (inbox_tx, inbox) = mpsc::channel();
         let (events_tx, events) = mpsc::channel();
         let shared = Arc::new(Shared {
-            identity: crate::files::identity(&dir.join("identity")).unwrap(),
+            identity: prostir_files::identity(&dir.join("identity")).unwrap(),
             name: "Test headset".into(),
             pairing_code: || CODE.into(),
             headset: Mutex::new(HeadsetState::default()),

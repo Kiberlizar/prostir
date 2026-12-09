@@ -54,6 +54,7 @@ exceptions = [
     { allow = ["GPL-3.0-or-later"], crate = "prostir" },
     { allow = ["GPL-3.0-or-later"], crate = "prostir-api" },
     { allow = ["GPL-3.0-or-later"], crate = "prostir-client" },
+    { allow = ["GPL-3.0-or-later"], crate = "prostir-files" },
     { allow = ["GPL-3.0-or-later"], crate = "prostir-lang" },
     { allow = ["GPL-3.0-or-later"], crate = "prostir-layout" },
     { allow = ["GPL-3.0-or-later"], crate = "prostir-mac-probe" },

@@ -9,6 +9,7 @@ on:
     paths:
       - "crates/prostir-client/**"
       - "crates/prostir-proto/**"
+      - "crates/prostir-files/**"
       - "crates/prostir-layout/**"
       - "crates/prostir-lang/**"
       - "lang/**"
@@ -20,6 +21,7 @@ on:
     paths:
       - "crates/prostir-client/**"
       - "crates/prostir-proto/**"
+      - "crates/prostir-files/**"
       - "crates/prostir-layout/**"
       - "crates/prostir-lang/**"
       - "lang/**"

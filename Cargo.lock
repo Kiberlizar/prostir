@@ -4438,6 +4438,7 @@ dependencies = [
  "pipewire",
  "prostir-api",
  "prostir-client",
+ "prostir-files",
  "prostir-lang",
  "prostir-layout",
  "prostir-proto",
@@ -4482,12 +4483,20 @@ dependencies = [
  "ndk-context",
  "ndk-sys",
  "openxr",
+ "prostir-files",
  "prostir-lang",
  "prostir-layout",
  "prostir-proto",
  "prostir-testkit",
  "serde_json",
  "tiny-skia",
+]
+
+[[package]]
+name = "prostir-files"
+version = "0.2.0"
+dependencies = [
+ "prostir-proto",
 ]
 
 [[package]]
@@ -4555,6 +4564,7 @@ dependencies = [
  "anyhow",
  "libc",
  "log",
+ "prostir-files",
  "prostir-proto",
  "snow",
 ]

@@ -1082,7 +1082,7 @@ fn refusing_pc(
     use prostir_proto::link::Class;
     use prostir_proto::link::tcp::{Accepted, NoiseTcp, Plain};
     use prostir_proto::packet::{self, lane};
-    let identity = crate::files::identity(&dir.join("pc-identity")).unwrap();
+    let identity = prostir_files::identity(&dir.join("pc-identity")).unwrap();
     let key = identity.public;
     let listener = TcpListener::bind((Ipv4Addr::LOCALHOST, 0)).unwrap();
     let addr = listener.local_addr().unwrap();
@@ -2003,7 +2003,7 @@ fn a_refusing_pcs_version_is_cleaned() {
         stream
             .set_read_timeout(Some(Duration::from_secs(10)))
             .unwrap();
-        let id = crate::files::identity(&pc_dir.join("key")).unwrap();
+        let id = prostir_files::identity(&pc_dir.join("key")).unwrap();
         let Accepted::Link(mut link) = NoiseTcp::accept(stream, &id, Arc::new(Plain)).unwrap()
         else {
             panic!("the classic suite");

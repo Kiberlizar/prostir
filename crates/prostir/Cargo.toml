@@ -51,6 +51,7 @@ required-features = ["fake-desktop"]
 
 [dependencies]
 prostir-proto.workspace = true
+prostir-files.workspace = true
 prostir-layout.workspace = true
 # Where a monitor of the headset's arrangement is seen (vectors); points across a
 # monitor's picture in the end-to-end tests, as the headset app's hands give them.

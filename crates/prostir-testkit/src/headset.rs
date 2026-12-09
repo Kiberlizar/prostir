@@ -7,6 +7,7 @@ use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant};
 
 use anyhow::{Context, Result, anyhow, bail};
+use prostir_files::TrustFile;
 use prostir_proto::discovery::FindSecret;
 use prostir_proto::handshake::{self, Answer};
 use prostir_proto::link::tcp::{NoiseTcp, Plain, SocketOptions};
@@ -23,7 +24,6 @@ use prostir_proto::stats::{Gaps, Pings};
 use prostir_proto::volume::{self, HeadsetVolume, Steps};
 use prostir_proto::{ClientMsg, Codec, HostMsg};
 
-use crate::files::TrustFile;
 use crate::{lock, nal};
 
 /// The headset reports a shown frame at most this often per stream, like the Quest app.
@@ -77,7 +77,7 @@ impl Keys {
     /// The keys in `dir` (`identity`, `paired_hosts`, `find_secrets`), made on first
     /// use.
     pub fn load(dir: &Path) -> Result<Self> {
-        let identity = crate::files::identity(&dir.join("identity"))
+        let identity = prostir_files::identity(&dir.join("identity"))
             .with_context(|| format!("headset key in {}", dir.display()))?;
         let find_secrets = std::fs::read_to_string(dir.join("find_secrets"))
             .unwrap_or_default()
@@ -107,7 +107,7 @@ impl Keys {
                 let _ = writeln!(text, "{} {}", to_hex(k), to_hex(s));
                 text
             });
-        crate::files::write(&self.dir.join("find_secrets"), &text)?;
+        prostir_files::write_atomic(&self.dir.join("find_secrets"), text.as_bytes())?;
         Ok(())
     }
 }

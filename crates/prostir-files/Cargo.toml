@@ -1,0 +1,20 @@
+[package]
+name = "prostir-files"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+authors.workspace = true
+repository.workspace = true
+homepage.workspace = true
+rust-version.workspace = true
+description = "How Prostir writes its files whole or not at all, and keeps its key and trusted devices in them"
+
+# Only the standard library and the text formats of `prostir-proto`: the one place
+# where the PC, the headset's shell and the test tools write a file atomically, load
+# their key and keep the devices they trust. The headset's core never calls it (its
+# clippy.toml bars it).
+[dependencies]
+prostir-proto.workspace = true
+
+[lints]
+workspace = true

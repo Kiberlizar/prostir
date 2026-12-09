@@ -98,7 +98,7 @@ fn headset(mut h: Headset, code: &str) -> bool {
 
 fn identity(name: &str) -> Identity {
     let dir = std::env::temp_dir().join(format!("prostir-{name}-{}", std::process::id()));
-    let id = crate::store::files::identity(&dir.join("key")).unwrap();
+    let id = prostir_files::identity(&dir.join("key")).unwrap();
     std::fs::remove_dir_all(dir).unwrap();
     id
 }
@@ -152,7 +152,7 @@ impl TestPc {
         let dir = std::env::temp_dir().join(format!("prostir-{name}-p-{}", std::process::id()));
         let view = crate::store::TrustView::of(&crate::store::Peers::default(), [5; 32]);
         let security = Security {
-            identity: crate::store::files::identity(&dir.join("key")).unwrap(),
+            identity: prostir_files::identity(&dir.join("key")).unwrap(),
             trust: Arc::new(crate::store::Trust::new(view)),
         };
         let (events, told) = crate::events::channel();
@@ -215,7 +215,7 @@ fn connect_as<T: Send + 'static>(
     let h = std::thread::spawn(move || {
         let stream = TcpStream::connect(addr).unwrap();
         let dir = std::env::temp_dir().join(name);
-        let id = crate::store::files::identity(&dir.join("key")).unwrap();
+        let id = prostir_files::identity(&dir.join("key")).unwrap();
         let mut h = match classic {
             Some(old) => Headset {
                 link: old.connect(stream).unwrap(),
@@ -560,7 +560,7 @@ fn nothing_before_open() {
         .unwrap()
         .to_string_lossy()
         .replace("-p-", "-h-");
-    let key = crate::store::files::identity(&std::env::temp_dir().join(name).join("key"))
+    let key = prostir_files::identity(&std::env::temp_dir().join(name).join("key"))
         .unwrap()
         .public;
     pc.trust(key);

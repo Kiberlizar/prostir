@@ -22,6 +22,7 @@ prostir-api = { path = "crates/prostir-api" }
 prostir-lang = { path = "crates/prostir-lang" }
 prostir-window = { path = "crates/prostir-window" }
 prostir-testkit = { path = "crates/prostir-testkit" }
+prostir-files = { path = "crates/prostir-files" }
 anyhow = "1"
 env_logger = "0.11"
 # `libm`: glam's sin, atan2 and the like are the pure Rust ones, the same bits on every

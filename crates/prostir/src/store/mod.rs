@@ -47,7 +47,6 @@ use crate::displays::MONITORS_NO_LIMITS;
 use crate::platform::MonitorSpec;
 use crate::screen::ScreenId;
 
-pub mod files;
 pub mod peers;
 mod screens;
 mod settings;
@@ -163,7 +162,7 @@ enum Job {
 fn write_durably(path: &Path, text: &str) -> std::io::Result<()> {
     let dir = path.parent().unwrap_or_else(|| Path::new("."));
     std::fs::create_dir_all(dir)?;
-    files::write_atomic(path, text.as_bytes())?;
+    prostir_files::write_atomic(path, text.as_bytes())?;
     // The rename itself is kept only once the directory is on disk.
     std::fs::File::open(dir)?.sync_all()
 }
@@ -406,7 +405,7 @@ impl Store {
             peers::OLD_OWED,
             "monitors.txt",
         ] {
-            files::remove_leftovers(&dir.join(name));
+            prostir_files::remove_leftovers(&dir.join(name));
         }
         let read = |name: &str| std::fs::read_to_string(dir.join(name)).ok();
         let (settings, screens) = (read("settings.txt"), read("screens.txt"));
