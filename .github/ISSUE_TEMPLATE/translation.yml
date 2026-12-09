@@ -1,0 +1,33 @@
+name: Translation
+description: A new language, a text that is wrong or missing, or a text that does not fit.
+labels: [lang]
+body:
+  - type: input
+    id: language
+    attributes:
+      label: Language
+      description: The language and its code when you know it.
+      placeholder: Polski (pl)
+    validations:
+      required: true
+  - type: dropdown
+    id: kind
+    attributes:
+      label: What kind
+      options:
+        - New language
+        - Wrong or missing text
+        - Text does not fit
+    validations:
+      required: true
+  - type: textarea
+    id: where
+    attributes:
+      label: Message id or where it shows
+      description: The id from `lang/en.ftl` (it starts with `pc-`, `window-` or `headset-`), or the program, the menu or window and the words on it. A screenshot helps for a text that does not fit. Leave empty for a new language.
+      placeholder: headset-monitors-at-most, or the headset's Monitors menu
+  - type: textarea
+    id: suggestion
+    attributes:
+      label: Suggested text
+      description: The text you propose, in the language above. For a new language, say whether you will send the file yourself or want help. The README's Translations section says how to add one.

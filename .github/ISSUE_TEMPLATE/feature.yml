@@ -1,6 +1,6 @@
 name: Feature request
 description: Something Prostir could do.
-labels: [enhancement]
+labels: [feature]
 body:
   - type: textarea
     id: problem
