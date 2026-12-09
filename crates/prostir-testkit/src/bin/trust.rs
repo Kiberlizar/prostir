@@ -9,6 +9,10 @@
 //! ones are made. Prints both fingerprints. The PC app's own settings of this user are
 //! refused: a test's headset is never made trusted there.
 
+// No `unwrap` or `expect`, and `Arc::clone(&x)` for reference-counted clones, as in the
+// library (`clippy.toml` lets tests off).
+#![warn(clippy::unwrap_used, clippy::expect_used, clippy::clone_on_ref_ptr)]
+
 use std::path::PathBuf;
 
 use anyhow::{Context, Result, bail};

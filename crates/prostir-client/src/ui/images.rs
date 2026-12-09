@@ -7,14 +7,14 @@ use crate::ui::Panel;
 use crate::ui::colors::{
     ACCENT, CURSOR_RIM, MENU_BUTTON, PILL, PLACEHOLDER_FILL, PLACEHOLDER_FRAME, TEXT, WHITE,
 };
-use crate::ui::draw::area::Canvas;
+use crate::ui::draw::area::{Canvas, pixmap};
 use crate::ui::draw::shapes::{circle, fill, rect, rounded};
 
 impl Panel {
     /// A button on its own layer: `label` on a pill, accent-coloured when `lit`.
     /// Premultiplied RGBA.
     pub fn pill_image(&mut self, label: &str, width: u32, height: u32, lit: bool) -> Vec<u8> {
-        let mut p = Pixmap::new(width, height).expect("pill size");
+        let mut p = pixmap(width, height);
         let c = &mut Canvas::whole(&mut p);
         let (w, h) = (width as f32, height as f32);
         let bg = if lit { ACCENT } else { PILL };
@@ -41,7 +41,7 @@ impl Panel {
     /// faint frame with `label` in the middle, until its picture comes.
     /// Premultiplied RGBA.
     pub fn placeholder_image(&mut self, label: &str, width: u32, height: u32) -> Vec<u8> {
-        let mut p = Pixmap::new(width, height).expect("placeholder size");
+        let mut p = pixmap(width, height);
         let c = &mut Canvas::whole(&mut p);
         let (w, h) = (width as f32, height as f32);
         let edge = (w.min(h) * 0.02).max(4.0);
@@ -128,7 +128,7 @@ impl Panel {
 
 /// The dark pill of a toast, `width`×`height`, with nothing written on it.
 pub fn toast_pill(width: u32, height: u32) -> Pixmap {
-    let mut p = Pixmap::new(width, height).expect("toast size");
+    let mut p = pixmap(width, height);
     let c = &mut Canvas::whole(&mut p);
     fill(
         c,
@@ -168,7 +168,7 @@ impl Panel {
 /// layer of its own where the hands' layer (which draws the dots itself) could not be
 /// made. Premultiplied RGBA, `size`×`size`.
 pub fn cursor_image(size: u32) -> Vec<u8> {
-    let mut p = Pixmap::new(size, size).expect("cursor size");
+    let mut p = pixmap(size, size);
     let canvas = &mut Canvas::whole(&mut p);
     let c = size as f32 / 2.0;
     fill(canvas, circle(c, c, c - 1.0), CURSOR_RIM);
@@ -178,7 +178,7 @@ pub fn cursor_image(size: u32) -> Vec<u8> {
 
 /// Round "☰" button that opens the menu. Premultiplied RGBA, `size`×`size`.
 pub fn menu_button_image(size: u32, hovered: bool) -> Vec<u8> {
-    let mut p = Pixmap::new(size, size).expect("button size");
+    let mut p = pixmap(size, size);
     let c = &mut Canvas::whole(&mut p);
     let s = size as f32;
     let bg = if hovered { ACCENT } else { MENU_BUTTON };

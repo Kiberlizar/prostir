@@ -376,8 +376,8 @@ pub fn start<'s>(
         net::Config::in_dir(data_dir, external_dir.as_deref(), model),
         net_tx,
         Arc::new(platform::sound::Sound {
-            gains: gains.clone(),
-            mic: mic.clone(),
+            gains: Arc::clone(&gains),
+            mic: Arc::clone(&mic),
         }),
         // What the first `Open` says, before the core says more.
         headset_state(&settings, true, battery, volume, mic.permission(), &caps),

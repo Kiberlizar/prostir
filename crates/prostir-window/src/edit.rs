@@ -156,8 +156,8 @@ impl Placements {
         else {
             return None;
         };
-        let asked = match self.asked.iter_mut().find(|a| a.key == key) {
-            Some(a) => a,
+        let at = match self.asked.iter().position(|a| a.key == key) {
+            Some(at) => at,
             None => {
                 self.asked.push(Asked {
                     key,
@@ -167,9 +167,10 @@ impl Placements {
                     width_m: None,
                     until: None,
                 });
-                self.asked.last_mut().expect("just pushed")
+                self.asked.len() - 1
             }
         };
+        let asked = &mut self.asked[at];
         asked.until = None;
         if yaw.is_some() {
             asked.yaw = *yaw;

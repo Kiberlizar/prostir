@@ -19,6 +19,7 @@ use spake2::{Ed25519Group, Identity as SpakeId, Password, Spake2};
 
 use crate::link::PeerInfo;
 use crate::link::tcp::NOISE;
+use crate::random;
 
 fn err(e: impl std::fmt::Display) -> io::Error {
     io::Error::new(io::ErrorKind::InvalidData, e.to_string())
@@ -305,7 +306,7 @@ pub const CONFIRM_LEN: usize = 32;
 /// A random 6-digit pairing code.
 pub fn pairing_code() -> String {
     let mut b = [0u8; 4];
-    getrandom::fill(&mut b).expect("system randomness");
+    random::fill(&mut b);
     format!("{:06}", u32::from_le_bytes(b) % 1_000_000)
 }
 
@@ -316,9 +317,9 @@ impl Pairing {
     /// Starts pairing with `code`; send the returned message to the other side.
     pub fn start(code: &str) -> (Self, [u8; PAIR_MSG_LEN]) {
         let (state, msg) = begin(code, Spake2::<Ed25519Group>::start_symmetric);
-        let msg = msg
-            .try_into()
-            .expect("an Ed25519 SPAKE2 message is 33 bytes");
+        let Ok(msg) = msg.try_into() else {
+            unreachable!("an Ed25519 SPAKE2 message is {PAIR_MSG_LEN} bytes");
+        };
         (Self(state), msg)
     }
 
@@ -353,7 +354,9 @@ pub fn confirmation(
     peer: &PeerInfo,
     own_key: &[u8; 32],
 ) -> [u8; CONFIRM_LEN] {
-    let mut mac = Hmac::<Sha256>::new_from_slice(key).expect("any key length");
+    let Ok(mut mac) = Hmac::<Sha256>::new_from_slice(key) else {
+        unreachable!("HMAC takes a key of any length");
+    };
     mac.update(b"prostir confirm v1");
     mac.update(role.as_bytes());
     mac.update(&peer.binding);

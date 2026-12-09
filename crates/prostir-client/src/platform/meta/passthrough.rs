@@ -186,7 +186,9 @@ impl Passthrough {
             self.window = Some(self.create_window(space, pose, scale)?);
         }
         self.set_cameras(true)?;
-        let w = self.window.as_mut().expect("created above");
+        let Some(w) = self.window.as_mut() else {
+            unreachable!("the window was made just above");
+        };
         if !w.shown {
             // SAFETY: the layer is alive for the lifetime of `self`.
             let resumed = unsafe { (self.fp.passthrough_layer_resume)(w.layer) };

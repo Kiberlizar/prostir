@@ -1,6 +1,6 @@
 //! The arrangement as its files keep it: `layout.txt` (the desk) and `keyboard.txt`.
 
-use std::collections::{BTreeMap, HashMap};
+use std::collections::BTreeMap;
 
 use glam::{Quat, Vec3};
 
@@ -33,9 +33,9 @@ pub type PixelSize = (u32, u32);
 /// An arrangement as `layout.txt` keeps the desk one, of the displays of every PC.
 #[derive(Clone)]
 pub struct Arrangement<K = DisplayKey> {
-    pub placements: HashMap<K, Placement>,
+    pub placements: BTreeMap<K, Placement>,
     /// The stream size each placement was made for.
-    pub sizes: HashMap<K, PixelSize>,
+    pub sizes: BTreeMap<K, PixelSize>,
     /// The eye and the yaw the arrangement was laid out around.
     pub center: Option<(Vec3, f32)>,
     /// The circle it stands on.
@@ -48,8 +48,8 @@ pub struct Arrangement<K = DisplayKey> {
 impl<K> Default for Arrangement<K> {
     fn default() -> Self {
         Self {
-            placements: HashMap::new(),
-            sizes: HashMap::new(),
+            placements: BTreeMap::new(),
+            sizes: BTreeMap::new(),
             center: None,
             radius: None,
             tilt: 0.0,
@@ -222,7 +222,7 @@ impl Desk {
     pub fn keep(
         &mut self,
         placements: impl IntoIterator<Item = (DisplayKey, Placement)>,
-        sizes: &HashMap<DisplayKey, PixelSize>,
+        sizes: &BTreeMap<DisplayKey, PixelSize>,
         (center, radius, tilt): ((Vec3, f32), f32, f32),
         cinema: bool,
     ) -> bool {
@@ -443,19 +443,10 @@ pub fn write_keyboard(out: &mut String, place: &Placement) {
     write_place(out, place, None);
 }
 
-/// The keys of `map` from the smallest up, without a sorted copy (an arrangement has
-/// a handful).
-pub(super) fn ascending<K: Key, V>(map: &HashMap<K, V>) -> impl Iterator<Item = K> + '_ {
-    let mut last: Option<K> = None;
-    std::iter::from_fn(move || {
-        let next = map
-            .keys()
-            .copied()
-            .filter(|id| last.is_none_or(|l| *id > l))
-            .min()?;
-        last = Some(next);
-        Some(next)
-    })
+/// The keys of `map` from the smallest up, without a copy (a `BTreeMap` walks its keys
+/// in order, so what depends on the walk gives the same result in every run).
+pub(super) fn ascending<K: Key, V>(map: &BTreeMap<K, V>) -> impl Iterator<Item = K> + '_ {
+    map.keys().copied()
 }
 
 /// ` x y z qx qy qz qw width`, then the stream size it was placed for (` 2560x1440`)

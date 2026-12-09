@@ -405,7 +405,7 @@ mod tests {
         for (a, b) in feel.pairs() {
             assert!(feel.get(a) < feel.get(b), "{a} < {b}");
         }
-        let keys: std::collections::HashSet<_> = Feel::FIELDS.iter().map(|f| f.0).collect();
+        let keys: std::collections::BTreeSet<_> = Feel::FIELDS.iter().map(|f| f.0).collect();
         assert_eq!(keys.len(), Feel::FIELDS.len(), "each key once");
     }
 

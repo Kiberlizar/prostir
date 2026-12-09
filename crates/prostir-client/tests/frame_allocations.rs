@@ -25,8 +25,10 @@
 )]
 
 use prostir_layout::m;
+use prostir_layout::space::{Frame, facing};
 use std::alloc::{GlobalAlloc, Layout, System};
 use std::cell::Cell;
+use std::collections::BTreeMap;
 use std::net::{Ipv4Addr, SocketAddr};
 use std::time::{Duration, Instant};
 
@@ -37,7 +39,7 @@ use prostir::ids::{DisplayKey, PcId};
 use prostir::interaction::{Button, FrameInput, HandState, Hands, Head, Joints, Menu, Menus};
 use prostir::lang::{self, LangState};
 use prostir::layers::{self, Plan, Ready};
-use prostir::layout::{Desk, Placement, Ray};
+use prostir::layout::{Apart, Begin, Desk, Placement, Ray, Role, Rule};
 use prostir::net::NetEvent;
 use prostir::outbox::{Lanes, Outbox};
 use prostir::platform::store::Store as _;
@@ -954,6 +956,68 @@ fn a_resize_takes_no_memory() {
     }
     assert_eq!(allocations() - before, 0, "a resize");
     assert!(most > 0.05, "the main one made room: {most}");
+}
+
+/// A monitor resized beside one that already overlapped it, both curved: a pair that
+/// cuts in the room while seen only as deep as it was when the resize began is looked at
+/// closely again each frame, and how deep it cuts is worked out and kept for the step
+/// (`Apart::deep`, emptied and filled again every frame). Once with the resized one
+/// going where the step says, once with it in the hand (the depth the hand put it at
+/// is kept too). The step is run on its own, as the model runs it: the model's own work
+/// for a curved resize (`unbent`) takes memory on its own account.
+#[test]
+fn a_resize_beside_an_overlapped_curved_monitor_takes_no_memory() {
+    const R: f32 = 1.5;
+    let frame = Frame::upright(Vec3::ZERO, 0.0);
+    let at = |theta: f32, width: f32| {
+        let position = Vec3::new(R * m::sin(theta), 0.0, -R * m::cos(theta));
+        Placement {
+            position,
+            rotation: facing(position, Vec3::ZERO),
+            width,
+        }
+    };
+    let standing = [(1u32, 2560u32, 1440u32), (2, 2560, 1440)];
+    for in_hand in [false, true] {
+        let mut placements = BTreeMap::from([(1u32, at(-0.3, 1.0)), (2, at(0.3, 1.0))]);
+        let mut apart = Apart::default();
+        let mut run = |i: u32| {
+            let width = 1.0 + 0.02 * m::sin(i as f32 * 0.1);
+            if in_hand {
+                placements.insert(2, at(0.3, width));
+            }
+            apart.sync(
+                &placements,
+                standing.iter().copied(),
+                (frame, false),
+                |_| false,
+                |k| in_hand && k == 2,
+                |_| Some(R),
+            );
+            apart.step(
+                Rule::NoWorse,
+                |k, home| match (k, in_hand) {
+                    (2, true) => Role::Held { sized: true },
+                    (2, false) => Role::Goes(Placement { width, ..*home }),
+                    _ => Role::Free,
+                },
+                |_, _, _| true,
+                Begin::Home,
+            )
+        };
+        for i in 0..30 {
+            run(i);
+        }
+        let before = allocations();
+        for i in 30..330 {
+            run(i);
+        }
+        assert_eq!(
+            allocations() - before,
+            0,
+            "a resize beside an overlapped monitor, in the hand: {in_hand}"
+        );
+    }
 }
 
 /// The effects of the hands' layer (step 8.2): a pinch held on a monitor shows a ring

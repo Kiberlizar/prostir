@@ -15,7 +15,7 @@
 #![forbid(unsafe_code)]
 
 use std::cell::{Cell, RefCell};
-use std::collections::HashMap;
+use std::collections::BTreeMap;
 
 use glam::{DVec3, Vec3};
 use prostir_layout::m;
@@ -345,11 +345,14 @@ pub struct Apart<K> {
     elsewhere: usize,
 }
 
-/// How deep pairs cut into each other (see [`Apart::deep`]).
+/// How deep pairs cut into each other (see [`Apart::deep`]). Lists searched from the
+/// start, not maps: clearing one keeps its room, so a resize that fills them again every
+/// frame allocates nothing (a map frees its nodes when cleared), and a resize has a few
+/// pairs.
 #[derive(Debug, Default, Clone)]
 struct Deep {
-    first: HashMap<(usize, usize), f32>,
-    now: HashMap<(usize, usize), f32>,
+    first: Vec<((usize, usize), f32)>,
+    now: Vec<((usize, usize), f32)>,
 }
 
 impl<K> Default for Apart<K> {
@@ -441,7 +444,7 @@ impl<K: Key> Apart<K> {
     #[allow(clippy::too_many_arguments)]
     pub fn sync(
         &mut self,
-        placements: &HashMap<K, Placement>,
+        placements: &BTreeMap<K, Placement>,
         standing: impl Iterator<Item = (K, u32, u32)>,
         (frame, wall): (Frame, bool),
         piece: impl Fn(K) -> bool,
@@ -874,9 +877,12 @@ impl<K: Key> Apart<K> {
         } else {
             (&mut deep.now, &pa.now, &pb.now)
         };
-        *known
-            .entry((a, b))
-            .or_insert_with(|| cut_depth(&pa.face(p), &pb.face(q)))
+        if let Some(&(_, depth)) = known.iter().find(|(pair, _)| *pair == (a, b)) {
+            return depth;
+        }
+        let depth = cut_depth(&pa.face(p), &pb.face(q));
+        known.push(((a, b), depth));
+        depth
     }
 
     /// How deep `a` and `b` may be seen into each other: as deep as they were when the

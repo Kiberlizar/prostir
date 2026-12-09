@@ -262,8 +262,9 @@ impl From<MediaError> for Fail {
 
 /// Decodes the job's frames into its window until the stream ends or `stop` is set.
 /// Whoever sets `stop` then unparks the returned thread (`handle.thread().unpark()`),
-/// so it stops at once rather than after up to [`IDLE`].
-pub fn spawn(job: DecoderJob) -> JoinHandle<Stopped> {
+/// so it stops at once rather than after up to [`IDLE`]. The system may refuse the
+/// thread (out of threads or memory): the caller says the stream cannot be shown.
+pub fn spawn(job: DecoderJob) -> std::io::Result<JoinHandle<Stopped>> {
     let id = job.stream.id.0;
     std::thread::Builder::new()
         .name(format!("decoder-{id}"))
@@ -280,7 +281,6 @@ pub fn spawn(job: DecoderJob) -> JoinHandle<Stopped> {
             }
             Stopped { job, end }
         })
-        .expect("spawn decoder thread")
 }
 
 fn lock<T>(m: &Mutex<T>) -> MutexGuard<'_, T> {
@@ -643,19 +643,19 @@ fn start_decoder(
 /// wakes the decoder thread. Nothing here waits for long or allocates (but for an
 /// error).
 fn callbacks(told: &Arc<Mutex<Told>>, decoder: Thread) -> AsyncNotifyCallback {
-    let (t, d) = (told.clone(), decoder.clone());
+    let (t, d) = (Arc::clone(told), decoder.clone());
     let on_input = move |index: usize| {
         lock(&t).inputs.push_back(index);
         d.unpark();
     };
-    let (t, d) = (told.clone(), decoder.clone());
+    let (t, d) = (Arc::clone(told), decoder.clone());
     let on_output = move |index: usize, info: &BufferInfo| {
         lock(&t)
             .outputs
             .push_back((index, info.presentation_time_us() as u64));
         d.unpark();
     };
-    let t = told.clone();
+    let t = Arc::clone(told);
     let mut passing = (None::<Instant>, 0u32);
     let on_error = move |e: MediaError, action: ActionCode, detail: &CStr| {
         if action.is_transient() {

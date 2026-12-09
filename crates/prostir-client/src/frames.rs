@@ -132,7 +132,7 @@ impl FrameQueue {
 
     /// The decoder's end of this queue.
     pub fn frames(self: &Arc<Self>) -> Frames {
-        Frames(self.clone())
+        Frames(Arc::clone(self))
     }
 
     /// Nobody takes from it any more (the decoder's end is gone).
@@ -205,7 +205,7 @@ impl Frames {
     /// What came of the stream so far (see [`Received`]), to read from elsewhere.
     #[cfg(feature = "preview")]
     pub fn received(&self) -> Arc<Received> {
-        self.0.received.clone()
+        Arc::clone(&self.0.received)
     }
 
     /// Frames received from the network that the decoder has not taken yet.

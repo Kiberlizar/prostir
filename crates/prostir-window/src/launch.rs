@@ -133,7 +133,10 @@ pub fn start_prostir() -> io::Result<Started> {
     Ok(Started::Launched)
 }
 
-#[cfg(all(test, unix))]
+// Two attributes, not `cfg(all(test, unix))`: clippy lets a test module unwrap only where
+// it is marked `cfg(test)` by itself.
+#[cfg(test)]
+#[cfg(unix)]
 mod tests {
     use super::*;
 

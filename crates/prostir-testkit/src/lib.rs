@@ -7,13 +7,28 @@
 //! And a fake PC ([`pc`]), for the headset: its selftest, and tests of its code; and a
 //! headset and a PC of the classic handshake of older builds ([`classic`]).
 
+// No `unwrap` or `expect` outside tests (a panic is `unreachable!` or `assert!` with a
+// message, a poisoned lock is recovered by `lock`), and a clone of an `Arc` or `Rc` is
+// written `Arc::clone(&x)`. Tests are exempt through `clippy.toml`.
+#![warn(clippy::unwrap_used, clippy::expect_used, clippy::clone_on_ref_ptr)]
+
 pub mod classic;
 pub mod find;
 mod headset;
 pub mod nal;
 pub mod pc;
 
+use std::sync::{Mutex, MutexGuard, PoisonError};
+
 use prostir_proto::link::{RecordReceiver, RecordSender};
+
+/// `m` locked, also when a thread panicked while holding it: a fake that a test is
+/// driving should show that thread's failure once, not turn it into a panic in every
+/// thread that shares the lock (what these locks hold is counts, flags and handles,
+/// each assigned whole).
+pub(crate) fn lock<T>(m: &Mutex<T>) -> MutexGuard<'_, T> {
+    m.lock().unwrap_or_else(PoisonError::into_inner)
+}
 
 /// The halves of a link with its lanes shuffled with `seed` (see
 /// `prostir_proto::link::shuffle`), after the version handshake.

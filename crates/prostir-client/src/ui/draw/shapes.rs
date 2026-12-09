@@ -66,7 +66,10 @@ pub(in crate::ui) fn rect(x: f32, y: f32, w: f32, h: f32) -> Rect {
             }
         };
         let (x, y, w, h) = (finite(x), finite(y), finite(w), finite(h));
-        Rect::from_xywh(x, y, w.max(0.0), h.max(0.0)).expect("finite and bounded")
+        match Rect::from_xywh(x, y, w.max(0.0), h.max(0.0)) {
+            Some(r) => r,
+            None => unreachable!("{x}, {y}, {w}, {h} are finite, bounded and not negative"),
+        }
     })
 }
 

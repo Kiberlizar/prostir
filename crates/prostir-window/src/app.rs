@@ -683,7 +683,7 @@ impl App {
         }
         self.scheme = Some(scheme);
         let theme_ms = self.theme.motion.theme_ms;
-        self.shown = Some(match self.fade.take() {
+        let shown = match self.fade.take() {
             Some((from, start)) if theme_ms > 0.0 => {
                 let t = ((now - start) as f32 / (theme_ms / 1000.0)).min(1.0);
                 if t < 1.0 {
@@ -695,7 +695,8 @@ impl App {
                 }
             }
             _ => target,
-        });
+        };
+        self.shown = Some(shown.clone());
         let fonts = (
             self.theme.type_.font.clone(),
             self.theme.type_.font_medium.clone(),
@@ -708,7 +709,6 @@ impl App {
             ));
             self.fonts = Some(fonts);
         }
-        let shown = self.shown.clone().expect("set above");
         if self
             .applied
             .as_ref()
@@ -774,7 +774,9 @@ impl App {
 
         let mut actions = Vec::new();
         {
-            let shown = self.shown.as_ref().expect("prepared");
+            let Some(shown) = self.shown.as_ref() else {
+                unreachable!("`prepare_look` sets the palette shown");
+            };
             let tk = Tk {
                 p: shown,
                 th: &self.theme,

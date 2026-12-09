@@ -59,3 +59,8 @@ disallowed-methods = [
     { path = "f64::hypot", reason = "the system's C library rounds it another way from one system to another: use prostir_layout::m (libm)" },
     { path = "f64::cbrt", reason = "the system's C library rounds it another way from one system to another: use prostir_layout::m (libm)" },
 ]
+
+# A test may unwrap and expect: a failing test should stop with the error at hand.
+# Outside tests the crate denies both (see the lints at the top of lib.rs).
+allow-unwrap-in-tests = true
+allow-expect-in-tests = true

@@ -539,7 +539,7 @@ pub fn decoder_rate_max() -> bool {
 /// Starts collecting from the decoders into a new probe.
 pub fn probe_start() -> Arc<Mutex<Probe>> {
     let probe = Arc::new(Mutex::new(Probe::default()));
-    *lock(&PROBE) = Some(probe.clone());
+    *lock(&PROBE) = Some(Arc::clone(&probe));
     PROBING.store(true, Ordering::Relaxed);
     probe
 }

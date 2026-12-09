@@ -82,7 +82,7 @@ pub fn link(link: Link, seed: u64) -> Link {
 pub fn sender(inner: Box<dyn RecordSender>, seed: u64) -> Box<dyn RecordSender> {
     let delays = Arc::new(Delays::new(seed));
     let inner = Arc::new(Mutex::new(inner));
-    let (d, i) = (delays.clone(), inner.clone());
+    let (d, i) = (Arc::clone(&delays), Arc::clone(&inner));
     let spawned = thread::Builder::new()
         .name("shuffle-send".into())
         .spawn(move || forward(&d, &i));
@@ -97,7 +97,7 @@ pub fn sender(inner: Box<dyn RecordSender>, seed: u64) -> Box<dyn RecordSender> 
 /// keeps the limit, and the thread ends with the connection.
 pub fn receiver(mut inner: Box<dyn RecordReceiver>, seed: u64) -> Box<dyn RecordReceiver> {
     let delays = Arc::new(Delays::new(seed));
-    let d = delays.clone();
+    let d = Arc::clone(&delays);
     inner.set_idle_limit(None);
     let spawned = thread::Builder::new()
         .name("shuffle-recv".into())

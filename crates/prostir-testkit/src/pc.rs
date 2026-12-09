@@ -14,7 +14,7 @@ use std::ops::Range;
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicBool, AtomicU32, Ordering};
 use std::sync::mpsc::{self, Receiver, RecvTimeoutError, Sender};
-use std::sync::{Arc, Condvar, Mutex, MutexGuard, PoisonError};
+use std::sync::{Arc, Condvar, Mutex, PoisonError};
 use std::thread::JoinHandle;
 use std::time::{Duration, Instant};
 
@@ -32,7 +32,7 @@ use prostir_proto::state::{
 };
 use prostir_proto::{ClientMsg, Codec, HostMsg, PROTOCOL_VERSION};
 
-use crate::nal;
+use crate::{lock, nal};
 
 /// Nothing at all from the headset for this long ends the session (it pings every
 /// second), as on the PC.
@@ -404,11 +404,11 @@ impl FakePc {
             port: addr.port(),
             name: config.name.clone(),
         };
-        let answering = shared.clone();
+        let answering = Arc::clone(&shared);
         let find = std::thread::Builder::new()
             .name("fake-pc-find".into())
             .spawn(move || answer_queries(&udp, &finding, &answering))?;
-        let served = shared.clone();
+        let served = Arc::clone(&shared);
         let thread = std::thread::Builder::new()
             .name("fake-pc".into())
             .spawn(move || serve(&listener, &identity, &config, &served))?;
@@ -542,12 +542,6 @@ impl Drop for FakePc {
     fn drop(&mut self) {
         self.shut_down();
     }
-}
-
-/// A lock, also when a thread panicked holding it (the data is counts and handles,
-/// fine to go on with).
-fn lock<T>(m: &Mutex<T>) -> MutexGuard<'_, T> {
-    m.lock().unwrap_or_else(PoisonError::into_inner)
 }
 
 /// Makes the headset's and the fake PC's keys (if not there yet) and has the headset
@@ -687,7 +681,7 @@ fn session(
         cmds: cmds.clone(),
         closer: closer.clone(),
     });
-    let reading = shared.clone();
+    let reading = Arc::clone(shared);
     let reader = std::thread::Builder::new()
         .name("fake-pc-read".into())
         .spawn(move || read(&mut *receiver, &mut packets, &cmds, &reading))?;
@@ -804,8 +798,10 @@ fn displays_tag() -> u8 {
     }
     .to_part()
     .and_then(Result::ok)
-    .map(|part| part.tag)
-    .expect("Displays is a part of the PC's state")
+    .map_or_else(
+        || unreachable!("Displays is a part of the PC's state"),
+        |part| part.tag,
+    )
 }
 
 /// Sends `msg` whole in `lane` with `tail` after its fields.

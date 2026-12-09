@@ -217,7 +217,7 @@ pub struct Recorder {
 impl Recorder {
     pub fn start(mic: Arc<Mic>, feedback: Feedback) -> Self {
         let stop = Arc::new(AtomicBool::new(false));
-        let flag = stop.clone();
+        let flag = Arc::clone(&stop);
         let up = mic.next_up.fetch_add(1, Ordering::Relaxed);
         let _ = std::thread::Builder::new()
             .name("mic".into())

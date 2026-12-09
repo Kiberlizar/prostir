@@ -16,8 +16,22 @@
 
 // Types and their (de)serialisation: no unsafe code at all.
 #![forbid(unsafe_code)]
+// No `unwrap` or `expect` outside tests (a panic is `unreachable!` or `assert!` with a
+// message), and a clone of an `Arc` or `Rc` is written `Arc::clone(&x)`. Tests are
+// exempt through `clippy.toml`.
+#![warn(clippy::unwrap_used, clippy::expect_used, clippy::clone_on_ref_ptr)]
 
 use serde::{Deserialize, Serialize};
+
+/// `value` as JSON text. These types are plain data (structs, enums and lists with
+/// text keys), which `serde_json` always writes; one that could not be would be a type
+/// added here with a map key that is not text.
+fn json_of<T: Serialize>(what: &str, value: &T) -> String {
+    match serde_json::to_string(value) {
+        Ok(text) => text,
+        Err(why) => unreachable!("{what} always serializes: {why}"),
+    }
+}
 
 /// Reads an enum of names leniently: a name this build does not know, or a value
 /// that is no name at all, reads as `Other` (what a newer side may send). The names
@@ -365,7 +379,7 @@ impl Request {
     }
 
     pub fn to_json(&self) -> String {
-        serde_json::to_string(self).expect("a request always serializes")
+        json_of("a request", self)
     }
 
     /// Whether this is a command for the headset (answered by the headset).
@@ -561,7 +575,7 @@ pub struct Answer {
 
 impl Answer {
     pub fn to_json(&self) -> String {
-        serde_json::to_string(self).expect("an answer always serializes")
+        json_of("an answer", self)
     }
 
     /// The failure it carries, if it is one.
@@ -690,7 +704,7 @@ pub struct State {
 
 impl State {
     pub fn to_json(&self) -> String {
-        serde_json::to_string(self).expect("the state always serializes")
+        json_of("the state", self)
     }
 
     /// Reads a state, leniently.

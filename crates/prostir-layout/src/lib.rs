@@ -42,6 +42,10 @@
 
 // Pure maths on vectors: no unsafe code at all.
 #![forbid(unsafe_code)]
+// No `unwrap` or `expect` outside tests (a panic is `unreachable!` or `assert!` with a
+// message), and a clone of an `Arc` or `Rc` is written `Arc::clone(&x)`. Tests are
+// exempt through `clippy.toml`.
+#![warn(clippy::unwrap_used, clippy::expect_used, clippy::clone_on_ref_ptr)]
 
 pub mod circle;
 pub mod desk;

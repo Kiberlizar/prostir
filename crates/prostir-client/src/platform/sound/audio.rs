@@ -111,7 +111,7 @@ impl Player {
         let (tx, rx) = mpsc::sync_channel(32);
         let (back, spare) = mpsc::sync_channel(32);
         let behind = Arc::new(AtomicU32::new(0));
-        let counted = behind.clone();
+        let counted = Arc::clone(&behind);
         let _ = std::thread::Builder::new()
             .name("audio".into())
             .spawn(move || {

@@ -1008,7 +1008,7 @@ mod tests {
         };
         let live = Arrangement {
             placements: std::iter::once((7, place(0.0))).collect(),
-            sizes: std::collections::HashMap::new(),
+            sizes: BTreeMap::new(),
             center: Some(saved_at),
             radius: Some(1.4),
             tilt: 0.0,
@@ -1051,7 +1051,7 @@ mod tests {
         assert_eq!(p.shown_places.len(), 1);
         // No place for the monitor: none for the display, no frame.
         let nowhere = Arrangement {
-            placements: std::collections::HashMap::new(),
+            placements: BTreeMap::new(),
             ..live
         };
         let p = Profile::of(&monitors, None, shown, &nowhere, None, &[]);
@@ -1274,7 +1274,7 @@ mod tests {
         // Nothing of it with the current setup saved over it.
         let live = Arrangement {
             placements: std::iter::once((7, place(0.0))).collect(),
-            sizes: std::collections::HashMap::new(),
+            sizes: BTreeMap::new(),
             center: Some((Vec3::ZERO, 0.0)),
             radius: Some(1.3),
             tilt: 0.0,
@@ -1316,7 +1316,7 @@ mod tests {
         let room = [(7, place(-0.4)), (9, place(0.6))];
         let live = Arrangement {
             placements: room.into_iter().collect(),
-            sizes: std::collections::HashMap::new(),
+            sizes: BTreeMap::new(),
             center: Some(saved_at),
             radius: Some(1.4),
             tilt: 0.0,
@@ -1395,7 +1395,7 @@ mod tests {
                     (i, Mode { w, h, scale })
                 })
                 .collect();
-            let mut placements = std::collections::HashMap::new();
+            let mut placements = BTreeMap::new();
             for m in &monitors {
                 if rng.next().is_multiple_of(20) {
                     continue;
@@ -1409,7 +1409,7 @@ mod tests {
             }
             let live = Arrangement {
                 placements,
-                sizes: std::collections::HashMap::new(),
+                sizes: BTreeMap::new(),
                 center: Some((Vec3::new(rng.float(), 1.0, 0.0), rng.float())),
                 radius: Some(rng.float()),
                 tilt: rng.float(),

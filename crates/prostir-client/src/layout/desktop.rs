@@ -1,7 +1,7 @@
 //! The PC's desktop made of the rows the monitors are seen in (what `Arrange` carries).
 
 use std::cell::{Ref, RefCell};
-use std::collections::HashMap;
+use std::collections::BTreeMap;
 
 use glam::Vec3;
 use prostir_layout::desk::{self, Spot};
@@ -32,7 +32,7 @@ impl<K: Key> Desktop<K> {
     /// PC's to ignore (`prostir_layout::desk::settled`, where the desktop is laid out),
     /// never decided twice.
     pub fn of(
-        placements: &HashMap<K, Placement>,
+        placements: &BTreeMap<K, Placement>,
         monitors: &[(K, u32, u32)],
         center: (Vec3, f32),
         tilt: f32,
@@ -94,7 +94,7 @@ impl<K: Key> Desktop<K> {
 
     /// The monitors for the map in the menu, as this plan has them: centre and half
     /// size in pixels, up positive.
-    pub fn spots(&self) -> HashMap<K, [f32; 4]> {
+    pub fn spots(&self) -> BTreeMap<K, [f32; 4]> {
         self.plan.iter().map(|s| (s.id, map_spot(s))).collect()
     }
 
@@ -154,7 +154,7 @@ impl<K: Key> DesktopInputs<K> {
     /// at in place (nothing is allocated).
     fn same(
         &self,
-        placements: &HashMap<K, Placement>,
+        placements: &BTreeMap<K, Placement>,
         monitors: &[(K, u32, u32)],
         center: (Vec3, f32),
         tilt: f32,
@@ -178,7 +178,7 @@ impl<K: Key> DesktopInputs<K> {
     /// Now these, in the memory kept from before.
     fn keep(
         &mut self,
-        placements: &HashMap<K, Placement>,
+        placements: &BTreeMap<K, Placement>,
         monitors: &[(K, u32, u32)],
         center: (Vec3, f32),
         tilt: f32,
@@ -238,7 +238,7 @@ impl<K: Key> DesktopMemo<K> {
     /// [`Desktop::of`] these.
     pub fn get(
         &self,
-        placements: &HashMap<K, Placement>,
+        placements: &BTreeMap<K, Placement>,
         monitors: &[(K, u32, u32)],
         center: (Vec3, f32),
         tilt: f32,
@@ -252,7 +252,7 @@ impl<K: Key> DesktopMemo<K> {
     /// [`Desktop::of`] these, as kept: a copy is made only when it changed.
     pub fn get_ref(
         &self,
-        placements: &HashMap<K, Placement>,
+        placements: &BTreeMap<K, Placement>,
         monitors: &[(K, u32, u32)],
         center: (Vec3, f32),
         tilt: f32,

@@ -26,7 +26,7 @@ pub(super) fn golden_pages(seen: &mut Seen) -> std::collections::BTreeSet<String
     let mut kinds = std::collections::BTreeSet::new();
     // One panel for each language, as the headset has one: what it drew before is no
     // part of what it draws.
-    let mut panels: HashMap<String, Panel> = HashMap::new();
+    let mut panels: BTreeMap<String, Panel> = BTreeMap::new();
     for (name, st) in golden_states() {
         let p = panels
             .entry(st.texts.lang().as_str().to_owned())

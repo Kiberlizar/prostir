@@ -118,8 +118,8 @@ impl SurfaceVideo {
             width,
             height,
             decoder: None,
-            stop: stop.clone(),
-            status: status.clone(),
+            stop: Arc::clone(&stop),
+            status: Arc::clone(&status),
             watch: Watch::default(),
             swapchain: None,
             #[cfg(feature = "preview")]
@@ -127,7 +127,7 @@ impl SurfaceVideo {
         };
         match xrutil::create_surface_swapchain(session, vm, width, height) {
             Ok((swapchain, window)) => {
-                monitor.decoder = Some(decoder::spawn(DecoderJob {
+                let job = DecoderJob {
                     stream: Stream {
                         id: id.id,
                         generation,
@@ -142,8 +142,21 @@ impl SurfaceVideo {
                     status,
                     failures: 0,
                     said,
-                }));
-                monitor.swapchain = Some(swapchain);
+                };
+                match decoder::spawn(job) {
+                    Ok(thread) => {
+                        monitor.decoder = Some(thread);
+                        monitor.swapchain = Some(swapchain);
+                    }
+                    Err(e) => {
+                        error!("monitor {id}: no thread for its decoder: {e}");
+                        out.push(VideoEvent {
+                            id,
+                            generation,
+                            what: Happened::Failed(Why::Stopped),
+                        });
+                    }
+                }
             }
             Err(e) => {
                 error!("monitor {id}: {e:#}");
@@ -249,10 +262,18 @@ impl SurfaceVideo {
         match xrutil::create_surface_swapchain(session, vm, m.width, m.height) {
             Ok((swapchain, window)) => {
                 job.window = window;
-                m.swapchain = Some(swapchain);
-                m.decoder = Some(decoder::spawn(job));
-                warn!("monitor {id}: a new surface");
-                Ok(())
+                match decoder::spawn(job) {
+                    Ok(thread) => {
+                        m.swapchain = Some(swapchain);
+                        m.decoder = Some(thread);
+                        warn!("monitor {id}: a new surface");
+                        Ok(())
+                    }
+                    Err(e) => {
+                        error!("monitor {id}: no thread for its decoder: {e}");
+                        Err(Why::Stopped)
+                    }
+                }
             }
             Err(e) => {
                 error!("monitor {id}: no new surface: {e:#}");

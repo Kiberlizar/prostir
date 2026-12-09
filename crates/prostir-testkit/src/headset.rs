@@ -23,7 +23,7 @@ use prostir_proto::stats::{Gaps, Pings};
 use prostir_proto::volume::{self, HeadsetVolume, Steps};
 use prostir_proto::{ClientMsg, Codec, HostMsg};
 
-use crate::nal;
+use crate::{lock, nal};
 
 /// The headset reports a shown frame at most this often per stream, like the Quest app.
 const ACK_EVERY: Duration = Duration::from_millis(100);
@@ -823,7 +823,7 @@ struct Shared {
 impl Shared {
     fn wait_while_stalled(&self) {
         loop {
-            let until = *self.stalled_until.lock().unwrap();
+            let until = *lock(&self.stalled_until);
             match until.map(|t| t.saturating_duration_since(Instant::now())) {
                 Some(left) if !left.is_zero() => std::thread::sleep(left),
                 _ => return,
@@ -900,7 +900,9 @@ impl FakeHeadset {
     /// and keeps it in `keys`, as the Quest app keeps it to ask for this PC.
     pub fn learn_find_secret(&mut self, keys: &mut Keys, timeout: Duration) -> Result<()> {
         self.wait(timeout, "the find secret", |v| v.find_secret.is_some())?;
-        let secret = self.view.find_secret.expect("waited for it");
+        let Some(secret) = self.view.find_secret else {
+            unreachable!("`wait` says it only once the secret has come");
+        };
         keys.learn_find_secret(self.pc_key, secret)
     }
 
@@ -1123,8 +1125,8 @@ impl FakeHeadset {
         receiver.set_idle_limit(Some(SILENCE));
         let writer = Arc::new(Mutex::new(sender));
         let shared = Arc::new(Shared::default());
-        shared.profiles.lock().unwrap().clone_from(&state.profiles);
-        *shared.arrangement.lock().unwrap() = state
+        lock(&shared.profiles).clone_from(&state.profiles);
+        *lock(&shared.arrangement) = state
             .scene
             .as_deref()
             .filter(|_| {
@@ -1136,7 +1138,7 @@ impl FakeHeadset {
             .cloned()
             .map(Arrangement::new);
         if let Some(v) = state.volume {
-            *shared.volume.lock().unwrap() = Some((
+            *lock(&shared.volume) = Some((
                 HeadsetVolume::new(v.level, v.muted),
                 Steps::new(VOLUME_STEPS),
             ));
@@ -1147,12 +1149,12 @@ impl FakeHeadset {
                 packets,
                 early,
             },
-            writer.clone(),
-            shared.clone(),
+            Arc::clone(&writer),
+            Arc::clone(&shared),
             closer.clone(),
             read_rate,
         )?;
-        spawn_pinger(writer.clone(), shared.clone())?;
+        spawn_pinger(Arc::clone(&writer), Arc::clone(&shared))?;
         let listed = pc
             .displays
             .iter()
@@ -1206,7 +1208,7 @@ impl FakeHeadset {
 
     /// Sends `msg` to the PC.
     pub fn send(&mut self, msg: &ClientMsg) -> Result<()> {
-        send(&mut **self.writer.lock().unwrap(), msg.clone())?;
+        send(&mut **lock(&self.writer), msg.clone())?;
         Ok(())
     }
 
@@ -1214,7 +1216,7 @@ impl FakeHeadset {
     /// message with fields this build does not know (see `prostir_proto`, "The tail"),
     /// in the lane `msg` goes in.
     pub fn send_with_tail(&mut self, msg: &ClientMsg, tail: &[u8]) -> Result<()> {
-        send_with_tail(&mut **self.writer.lock().unwrap(), msg, tail)?;
+        send_with_tail(&mut **lock(&self.writer), msg, tail)?;
         Ok(())
     }
 
@@ -1242,7 +1244,7 @@ impl FakeHeadset {
             Err(RecvTimeoutError::Timeout) => Ok(None),
             Err(RecvTimeoutError::Disconnected) => {
                 self.view.closed = true;
-                self.view.end = *self.shared.end.lock().unwrap();
+                self.view.end = *lock(&self.shared.end);
                 bail!("the PC closed the connection")
             }
         }
@@ -1320,16 +1322,12 @@ impl FakeHeadset {
 
     /// Neither reads nor sends for `time` from now, as when its Wi-Fi freezes.
     pub fn stall(&self, time: Duration) {
-        *self.shared.stalled_until.lock().unwrap() = Some(Instant::now() + time);
+        *lock(&self.shared.stalled_until) = Some(Instant::now() + time);
     }
 
     /// The volume buttons of the headset: its own change, told to the PC.
     pub fn press_volume(&mut self, level: u8) -> Result<()> {
-        let changed = self
-            .shared
-            .volume
-            .lock()
-            .unwrap()
+        let changed = lock(&self.shared.volume)
             .as_mut()
             .and_then(|(v, _)| v.changed_here(level, false));
         if let Some(part) = changed {
@@ -1340,10 +1338,7 @@ impl FakeHeadset {
 
     /// The headset's volume now.
     pub fn volume(&self) -> Option<u8> {
-        self.shared
-            .volume
-            .lock()
-            .unwrap()
+        lock(&self.shared.volume)
             .as_ref()
             .map(|(v, _)| v.now().level)
     }
@@ -1351,7 +1346,7 @@ impl FakeHeadset {
     /// The headset's system volume has `steps` above silence from now on
     /// ([`VOLUME_STEPS`] until then).
     pub fn set_volume_steps(&self, steps: u8) {
-        if let Some((_, s)) = self.shared.volume.lock().unwrap().as_mut() {
+        if let Some((_, s)) = lock(&self.shared.volume).as_mut() {
             *s = Steps::new(steps);
         }
     }
@@ -1381,13 +1376,13 @@ impl FakeHeadset {
     /// Answers the PC's commands with `code` from now on (a profile it does not have,
     /// say).
     pub fn refuse_commands(&self, code: ErrorCode) {
-        *self.shared.refuse.lock().unwrap() = Some(code);
+        *lock(&self.shared.refuse) = Some(code);
     }
 
     /// Answers the PC's commands with `tail` after the reply's fields from now on, as a
     /// newer headset would (see `prostir_proto`, "The tail").
     pub fn reply_with_tail(&self, tail: &[u8]) {
-        tail.clone_into(&mut self.shared.reply_tail.lock().unwrap());
+        tail.clone_into(&mut lock(&self.shared.reply_tail));
     }
 
     /// Leaves the PC's commands unanswered from now on, as a headset that hangs would.
@@ -1403,17 +1398,14 @@ impl FakeHeadset {
     /// Sends `record` as it is, a broken packet say, in the lane it names.
     pub fn send_record(&self, record: &[u8]) -> Result<()> {
         let lane = record.get(1).copied().unwrap_or(lane::CONTROL);
-        self.writer
-            .lock()
-            .unwrap()
-            .send(lane, Class::Reliable, &[record])?;
+        lock(&self.writer).send(lane, Class::Reliable, &[record])?;
         Ok(())
     }
 
     /// The arrangement the headset keeps now, with what the PC's editor changed in it
     /// (see [`FakeHeadset::state_with_scene`]); `None` for a headset that shows none.
     pub fn scene(&self) -> Option<Scene> {
-        let kept = self.shared.arrangement.lock().unwrap();
+        let kept = lock(&self.shared.arrangement);
         kept.as_ref().map(|a| a.scene.clone())
     }
 
@@ -1453,7 +1445,7 @@ impl FakeHeadset {
         id: DisplayId,
         change: impl FnOnce(&mut Arrangement, &mut Spot),
     ) -> Result<Scene> {
-        let mut kept = self.shared.arrangement.lock().unwrap();
+        let mut kept = lock(&self.shared.arrangement);
         let Some(a) = kept.as_mut() else {
             bail!("this fake headset shows no arrangement");
         };
@@ -1461,7 +1453,10 @@ impl FakeHeadset {
             bail!("no monitor {id} of PC {pc} in the arrangement");
         };
         change(a, &mut spot);
-        *a.spot_mut(pc, id).expect("it was there") = spot;
+        let Some(place) = a.spot_mut(pc, id) else {
+            bail!("monitor {id} of PC {pc} left the arrangement while it was being changed");
+        };
+        *place = spot;
         // A hand moves a monitor while any is in one.
         let moving = a.held();
         a.set_flag(scene::flags::MOVING, moving);
@@ -1477,7 +1472,7 @@ impl FakeHeadset {
     /// the connection closed once the PC closed it (or after `GOODBYE_WAIT`).
     pub fn leave(mut self, reason: prostir_proto::HeadsetGoodbye) -> Result<()> {
         {
-            let mut w = self.writer.lock().unwrap();
+            let mut w = lock(&self.writer);
             send(
                 &mut **w,
                 ClientMsg::Goodbye {
@@ -1590,8 +1585,10 @@ fn prefs_tag() -> u8 {
     }
     .to_part()
     .and_then(Result::ok)
-    .map(|part| part.tag)
-    .expect("Prefs is a part of the headset's state")
+    .map_or_else(
+        || unreachable!("Prefs is a part of the headset's state"),
+        |part| part.tag,
+    )
 }
 
 /// After the versions, pairs if asked to and possible, and opens the session with
@@ -1701,7 +1698,7 @@ fn spawn_reader(
                     let record = match receiver.recv() {
                         Ok(record) => record,
                         Err(e) => {
-                            *shared.end.lock().unwrap() = Some(e.kind());
+                            *lock(&shared.end) = Some(e.kind());
                             return;
                         }
                     };
@@ -1716,15 +1713,14 @@ fn spawn_reader(
                     let complete = match packets.push(record) {
                         Ok(complete) => complete,
                         Err(e) => {
-                            *shared.end.lock().unwrap() = Some(std::io::Error::from(e).kind());
+                            *lock(&shared.end) = Some(std::io::Error::from(e).kind());
                             return;
                         }
                     };
                     let Some(m) = complete else {
                         // Half a message in: hang up now if asked to.
                         if shared.cut_mid_message.load(Ordering::Relaxed) {
-                            *shared.end.lock().unwrap() =
-                                Some(std::io::ErrorKind::ConnectionAborted);
+                            *lock(&shared.end) = Some(std::io::ErrorKind::ConnectionAborted);
                             return;
                         }
                         continue;
@@ -1734,7 +1730,7 @@ fn spawn_reader(
                         Ok(Some(msg)) => msg,
                         Ok(None) => continue,
                         Err(e) => {
-                            *shared.end.lock().unwrap() = Some(e.kind());
+                            *lock(&shared.end) = Some(e.kind());
                             return;
                         }
                     };
@@ -1746,43 +1742,40 @@ fn spawn_reader(
                     // Answered at once, from here, as the Quest app does.
                     HostMsg::Ping { seq } => {
                         let pong = ClientMsg::Pong { seq: *seq };
-                        let _ = send(&mut **writer.lock().unwrap(), pong);
+                        let _ = send(&mut **lock(&writer), pong);
                     }
                     HostMsg::Pong { seq } => {
-                        round_trip = shared.pings.lock().unwrap().pong(*seq, at);
+                        round_trip = lock(&shared.pings).pong(*seq, at);
                     }
                     // Takes the PC's level as the headset app does (to its next step
                     // the way the slider moved), unless its own change crossed it.
                     HostMsg::VolumeAsk { asked } => {
-                        let answer = shared.volume.lock().unwrap().as_mut().map(|(v, s)| {
+                        let answer = lock(&shared.volume).as_mut().map(|(v, s)| {
                             let level = v.now().level;
                             v.asked(asked, |to, muted| (s.take(level, to, at), muted))
                         });
                         if let Some(part) = answer {
-                            let _ = send(&mut **writer.lock().unwrap(), ClientMsg::Volume { part });
+                            let _ = send(&mut **lock(&writer), ClientMsg::Volume { part });
                         }
                     }
                     // Done, as far as a fake headset does anything; a kind it does not
                     // know is unsupported, as the Quest app answers it.
                     HostMsg::Command { req, asked } if !shared.silent.load(Ordering::Relaxed) => {
-                        let refused = *shared.refuse.lock().unwrap();
+                        let refused = *lock(&shared.refuse);
                         let outcome = match asked {
                             Asked::Known(_) if let Some(code) = refused => {
                                 Outcome::failed(code, "refused by the fake headset")
                             }
                             // The arrangement's commands: the scene first, then the reply.
                             Asked::Known(command) => {
-                                let done = shared
-                                    .arrangement
-                                    .lock()
-                                    .unwrap()
+                                let done = lock(&shared.arrangement)
                                     .as_mut()
                                     .and_then(|a| a.command(*req, command));
                                 match done {
                                     Some((outcome, scene)) => {
                                         if let Some(part) = scene {
                                             let msg = ClientMsg::Scene { part };
-                                            let _ = send(&mut **writer.lock().unwrap(), msg);
+                                            let _ = send(&mut **lock(&writer), msg);
                                         }
                                         outcome
                                     }
@@ -1800,7 +1793,7 @@ fn spawn_reader(
                                 no_limits: *on,
                                 ..Prefs::default()
                             };
-                            let _ = send(&mut **writer.lock().unwrap(), ClientMsg::Prefs { part });
+                            let _ = send(&mut **lock(&writer), ClientMsg::Prefs { part });
                         }
                         // A profile named anew (by its number), said before the answer.
                         let renamed = match (asked, &outcome) {
@@ -1808,7 +1801,7 @@ fn spawn_reader(
                                 Asked::Known(Command::RenameProfile { profile, name }),
                                 Outcome::Done,
                             ) => {
-                                let mut profiles = shared.profiles.lock().unwrap();
+                                let mut profiles = lock(&shared.profiles);
                                 profile
                                     .parse::<usize>()
                                     .ok()
@@ -1822,10 +1815,7 @@ fn spawn_reader(
                         };
                         let outcome = match (asked, renamed) {
                             (_, Some(part)) => {
-                                let _ = send(
-                                    &mut **writer.lock().unwrap(),
-                                    ClientMsg::Profiles { part },
-                                );
+                                let _ = send(&mut **lock(&writer), ClientMsg::Profiles { part });
                                 outcome
                             }
                             (Asked::Known(Command::RenameProfile { profile, .. }), None)
@@ -1836,8 +1826,8 @@ fn spawn_reader(
                             _ => outcome,
                         };
                         let reply = ClientMsg::Reply { req: *req, outcome };
-                        let tail = shared.reply_tail.lock().unwrap().clone();
-                        let _ = send_with_tail(&mut **writer.lock().unwrap(), &reply, &tail);
+                        let tail = lock(&shared.reply_tail).clone();
+                        let _ = send_with_tail(&mut **lock(&writer), &reply, &tail);
                     }
                     _ => {}
                 }
@@ -1855,7 +1845,7 @@ fn spawn_reader(
                         generation: *generation,
                         seq: *seq,
                     };
-                    let _ = send(&mut **writer.lock().unwrap(), shown);
+                    let _ = send(&mut **lock(&writer), shown);
                 }
                 let arrived = Arrived {
                     msg,
@@ -1884,8 +1874,8 @@ fn spawn_pinger(
             loop {
                 std::thread::sleep(PING_EVERY);
                 shared.wait_while_stalled();
-                let seq = shared.pings.lock().unwrap().ping(Instant::now());
-                if send(&mut **writer.lock().unwrap(), ClientMsg::Ping { seq }).is_err() {
+                let seq = lock(&shared.pings).ping(Instant::now());
+                if send(&mut **lock(&writer), ClientMsg::Ping { seq }).is_err() {
                     return;
                 }
             }

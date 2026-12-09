@@ -133,7 +133,7 @@ fn check_golden(seen: &[(String, String)]) {
     }
     let text = std::fs::read_to_string(&path)
         .unwrap_or_else(|e| panic!("{}: {e} (PROSTIR_BLESS=1 writes it)", path.display()));
-    let kept: std::collections::BTreeMap<&str, &str> = text
+    let kept: BTreeMap<&str, &str> = text
         .lines()
         .filter(|l| !l.starts_with('#') && !l.is_empty())
         .map(|l| l.split_once(' ').expect("a name and its hashes"))

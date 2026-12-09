@@ -436,12 +436,12 @@ pub(super) fn place_piece<K: Copy + Ord, V: View<K>>(
             Some(*y)
         })
         .collect();
-    let deepest = (0..n)
-        .max_by_key(|&i| match dir {
-            Dir::Up => (rel_y[i] + piece[i].size.h, std::cmp::Reverse(i)),
-            Dir::Down => (-rel_y[i], std::cmp::Reverse(i)),
-        })
-        .expect("a piece has monitors");
+    let Some(deepest) = (0..n).max_by_key(|&i| match dir {
+        Dir::Up => (rel_y[i] + piece[i].size.h, std::cmp::Reverse(i)),
+        Dir::Down => (-rel_y[i], std::cmp::Reverse(i)),
+    }) else {
+        unreachable!("a piece has monitors");
+    };
     let sure = highest.map(|h| h.x + (h.w - piece[deepest].size.w).div_euclid(2) - ix[deepest]);
     if let Some(s) = sure {
         candidates.push((s, noise(narrowest)));

@@ -9,6 +9,7 @@ use std::sync::{Arc, Condvar, Mutex};
 use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
 
 use crate::api::*;
+use crate::sync::{lock, wait};
 
 /// How long the pairing window stays open (from step 6.8).
 pub const PAIR_SECONDS: u32 = 180;
@@ -345,7 +346,7 @@ impl Mock {
     pub fn many_monitors() -> Self {
         let m = Self::connected();
         {
-            let mut i = m.inner.lock().unwrap();
+            let mut i = lock(&m.inner);
             let scaled = |id, name, (w, h): (u32, u32), scale: u16, (x, y)| {
                 let logical = |px: u32| px * 100 / u32::from(scale);
                 Display {
@@ -388,7 +389,7 @@ impl Mock {
     pub fn failed_monitor() -> Self {
         let m = Self::connected();
         {
-            let mut i = m.inner.lock().unwrap();
+            let mut i = lock(&m.inner);
             let mut d = display(5, "Prostir-4", 1920, 1080, 0, 0);
             d.desk = None;
             d.output = String::new();
@@ -419,7 +420,7 @@ impl Mock {
     /// code to type here.
     pub fn pairing(self) -> Self {
         {
-            let mut i = self.inner.lock().unwrap();
+            let mut i = lock(&self.inner);
             i.pairing_steps = true;
             i.live = false;
             i.state.pairing = Some(Pairing {
@@ -437,7 +438,7 @@ impl Mock {
     /// The PC shows a code to type in the headset, as the service does now: no time
     /// limit, nothing but the code.
     pub fn pc_code(self, code: &str) -> Self {
-        self.inner.lock().unwrap().state.pairing = Some(Pairing {
+        lock(&self.inner).state.pairing = Some(Pairing {
             pc_code: Some(code.into()),
             ..Default::default()
         });
@@ -446,7 +447,7 @@ impl Mock {
 
     /// With the window's look as the service keeps it.
     pub fn look(self, theme: ThemeMode, palette: &str) -> Self {
-        self.inner.lock().unwrap().state.window = WindowLook {
+        lock(&self.inner).state.window = WindowLook {
             theme,
             palette: palette.into(),
             language: None,
@@ -459,7 +460,7 @@ impl Mock {
     /// monitors of another PC. Live where a headset is connected, else the last it said.
     pub fn with_scene(self) -> Self {
         {
-            let mut i = self.inner.lock().unwrap();
+            let mut i = lock(&self.inner);
             let live = i.state.connected().is_some();
             i.state.scene = Some(Scene {
                 live,
@@ -471,27 +472,27 @@ impl Mock {
 
     /// Changes the state before the window sees it (tests).
     pub fn edit(self, f: impl FnOnce(&mut State)) -> Self {
-        f(&mut self.inner.lock().unwrap().state);
+        f(&mut lock(&self.inner).state);
         self
     }
 
     /// Time runs: with pairing from the window, its time runs out, and a headset
     /// turns up a few seconds after it opens.
     pub fn live(self) -> Self {
-        self.inner.lock().unwrap().live = true;
+        lock(&self.inner).live = true;
         self
     }
 
     pub fn handle(&self) -> MockHandle {
         MockHandle {
-            inner: self.inner.clone(),
-            gate: self.gate.clone(),
+            inner: Arc::clone(&self.inner),
+            gate: Arc::clone(&self.gate),
         }
     }
 
     /// The state now (tests).
     pub fn state(&self) -> State {
-        self.inner.lock().unwrap().state.clone()
+        lock(&self.inner).state.clone()
     }
 }
 
@@ -499,7 +500,7 @@ impl MockHandle {
     /// Starts or stops the service, telling the window as the bus would.
     pub fn set_running(&self, on: bool) {
         let sink = {
-            let mut i = self.inner.lock().unwrap();
+            let mut i = lock(&self.inner);
             i.running = on;
             i.sink.clone()
         };
@@ -514,30 +515,30 @@ impl MockHandle {
 
     /// Refuses the next request with `e`, as a service with a problem would.
     pub fn refuse_next(&self, e: ClientError) {
-        self.inner.lock().unwrap().refuse = Some(e);
+        lock(&self.inner).refuse = Some(e);
     }
 
     /// Starts or stops the service without the bus telling the window: what a missed
     /// signal looks like.
     pub fn set_running_quietly(&self, on: bool) {
-        self.inner.lock().unwrap().running = on;
+        lock(&self.inner).running = on;
     }
 
     /// Lets the service stop answering for its state, or answer again.
     pub fn set_silent(&self, on: bool) {
-        self.inner.lock().unwrap().silent = on;
+        lock(&self.inner).silent = on;
     }
 
     /// Makes it a Prostir older than the window, or this version again.
     pub fn set_old(&self, on: bool) {
-        self.inner.lock().unwrap().old = on;
+        lock(&self.inner).old = on;
     }
 
     /// Holds the answers to `place_around` back (the requests are read at once, the
     /// headset takes its time), or lets them through. For a window that talks to the
     /// service on a thread of its own.
     pub fn hold_answers(&self, on: bool) {
-        self.inner.lock().unwrap().hold_answers = on;
+        lock(&self.inner).hold_answers = on;
         if !on {
             self.gate.notify_all();
         }
@@ -545,23 +546,23 @@ impl MockHandle {
 
     /// Every request asked so far.
     pub fn calls(&self) -> Vec<Request> {
-        self.inner.lock().unwrap().calls.clone()
+        lock(&self.inner).calls.clone()
     }
 
     pub fn state(&self) -> State {
-        self.inner.lock().unwrap().state.clone()
+        lock(&self.inner).state.clone()
     }
 
     /// Changes the state and tells the window, as a change on the PC would.
     pub fn change(&self, f: impl FnOnce(&mut State)) {
-        let mut i = self.inner.lock().unwrap();
+        let mut i = lock(&self.inner);
         f(&mut i.state);
         i.publish();
     }
 
     /// A hand in the headset puts monitor `id` of PC `pc` (0: this one) at `yaw`, `pitch`.
     pub fn hand_moves(&self, pc: u8, id: u32, yaw: f64, pitch: f64) {
-        let mut i = self.inner.lock().unwrap();
+        let mut i = lock(&self.inner);
         let Some(seq) = i.state.scene.as_mut().and_then(|scene| {
             let m = monitor_mut(scene, pc, id)?;
             m.yaw = yaw;
@@ -578,7 +579,7 @@ impl MockHandle {
 
     /// A hand in the headset takes monitor `id` of PC `pc` (or lets it go).
     pub fn hold(&self, pc: u8, id: u32, on: bool) {
-        let mut i = self.inner.lock().unwrap();
+        let mut i = lock(&self.inner);
         if let Some(scene) = i.state.scene.as_mut()
             && let Some(m) = monitor_mut(scene, pc, id)
         {
@@ -590,7 +591,7 @@ impl MockHandle {
 
     /// The headset placed the monitors added: they stand where it put them, running.
     pub fn place_new(&self) {
-        let mut i = self.inner.lock().unwrap();
+        let mut i = lock(&self.inner);
         if i.place_new(None) {
             i.publish();
         }
@@ -599,7 +600,7 @@ impl MockHandle {
     /// Moves time on: the pairing window, a headset turning up, a monitor added placed
     /// (live mocks only).
     pub fn tick(&self) {
-        let mut i = self.inner.lock().unwrap();
+        let mut i = lock(&self.inner);
         if i.tick() {
             i.publish();
         }
@@ -919,8 +920,10 @@ impl Inner {
                         .unwrap_or(0);
                     // Nowhere until the headset placed it (see `MockHandle::place_new`).
                     let mut d = display(id, &name, *w, *h, right, 0);
-                    self.placing
-                        .push((id, d.desk.take().unwrap(), Instant::now()));
+                    let Some(desk) = d.desk.take() else {
+                        unreachable!("`display` gives a monitor a place on the desktop");
+                    };
+                    self.placing.push((id, desk, Instant::now()));
                     d.state = DisplayState::Starting;
                     d.placing = true;
                     d
@@ -1133,7 +1136,7 @@ fn refused(code: ApiError, message: &str) -> ClientError {
 
 impl Client for Mock {
     fn get_state(&self) -> Result<Snapshot, ClientError> {
-        let mut i = self.inner.lock().unwrap();
+        let mut i = lock(&self.inner);
         if !i.running {
             return Err(ClientError::NotRunning);
         }
@@ -1151,13 +1154,13 @@ impl Client for Mock {
     }
 
     fn call(&self, request: &Request) -> Result<Answer, ClientError> {
-        let mut i = self.inner.lock().unwrap();
+        let mut i = lock(&self.inner);
         if !i.running {
             return Err(ClientError::NotRunning);
         }
         i.calls.push(request.clone());
         while i.hold_answers && matches!(request, Request::PlaceAround { .. }) {
-            i = self.gate.wait(i).unwrap();
+            i = wait(&self.gate, i);
         }
         if let Some(e) = i.refuse.take() {
             return Err(e);
@@ -1175,7 +1178,7 @@ impl Client for Mock {
 
     fn watch(&self, sink: Sink) -> Result<(), ClientError> {
         let live = {
-            let mut i = self.inner.lock().unwrap();
+            let mut i = lock(&self.inner);
             i.sink = Some(Arc::new(sink));
             i.live
         };

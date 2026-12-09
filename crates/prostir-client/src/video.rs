@@ -91,7 +91,7 @@ pub enum Why {
     BadSize,
     /// The compositor gave no surface for the stream.
     NoSurface,
-    /// The decoder thread ended without a word (it panicked).
+    /// The decoder thread ended without a word (it panicked), or no thread could be made.
     Stopped,
     /// No picture came out of it in [`GIVE_UP_WITHOUT_PICTURE`] of failing.
     Undecodable,

@@ -18,7 +18,7 @@ fn pick_each(
     const METRES_PER_PX: f32 = 0.0003;
     let mirror = mirror.map(|(x, y)| (MIRROR_ID, 1920, 1080, x, y));
     let all: Vec<_> = monitors.iter().copied().chain(mirror).collect();
-    let placements: HashMap<u32, Placement> = all
+    let placements: BTreeMap<u32, Placement> = all
         .iter()
         .map(|&(id, w, _, x, y)| {
             let place = Placement {

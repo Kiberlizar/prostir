@@ -1,7 +1,7 @@
 //! The presets, a new monitor and "Line up" (the code the PC runs too, in
 //! `prostir_layout`), and how an arrangement is turned, carried and refitted.
 
-use std::collections::HashMap;
+use std::collections::BTreeMap;
 
 use glam::{Quat, Vec3};
 use log::debug;
@@ -141,7 +141,7 @@ pub fn arrange<K: Key>(
     primary: Option<K>,
     physical: &[Physical<K>],
     curve: Option<f32>,
-) -> HashMap<K, Placement> {
+) -> BTreeMap<K, Placement> {
     arrange_sized(preset, monitors, primary, physical, curve, Sizes::default())
 }
 
@@ -153,11 +153,11 @@ pub fn arrange_sized<K: Key>(
     physical: &[Physical<K>],
     curve: Option<f32>,
     sizes: Sizes,
-) -> HashMap<K, Placement> {
+) -> BTreeMap<K, Placement> {
     let group = physical
         .first()
         .map(|first| (first.0, group_size(physical)));
-    let mut out: HashMap<K, Placement> = circle::arrange(
+    let mut out: BTreeMap<K, Placement> = circle::arrange(
         shape(preset),
         &pixel_sizes(monitors),
         primary,
@@ -308,7 +308,7 @@ pub fn tilt(preset: Preset) -> f32 {
 
 /// Every one of `monitors` (id, pixel size) that has a placement.
 pub(super) fn placed<K: Key>(
-    placements: &HashMap<K, Placement>,
+    placements: &BTreeMap<K, Placement>,
     monitors: &[(K, u32, u32)],
 ) -> Vec<Monitor<K>> {
     pixel_sizes(monitors)
@@ -343,14 +343,14 @@ pub(super) fn rows_seen<K: Key>(
 /// which is not lined up and moves only down out of the way of a monitor lined up over
 /// it.
 pub fn line_up<K: Key>(
-    placements: &HashMap<K, Placement>,
+    placements: &BTreeMap<K, Placement>,
     monitors: &[(K, u32, u32)],
     center: (Vec3, f32),
     tilt: f32,
     primary: Option<K>,
     previous: &[Vec<K>],
     lid: Option<K>,
-) -> HashMap<K, Placement> {
+) -> BTreeMap<K, Placement> {
     line_up_keeping(
         placements,
         monitors,
@@ -371,7 +371,7 @@ pub fn line_up<K: Key>(
 /// `curve`: the radius of the cylinder the monitors are drawn on (none flat).
 #[allow(clippy::too_many_arguments)]
 pub fn line_up_keeping<K: Key>(
-    placements: &HashMap<K, Placement>,
+    placements: &BTreeMap<K, Placement>,
     monitors: &[(K, u32, u32)],
     center: (Vec3, f32),
     tilt: f32,
@@ -381,7 +381,7 @@ pub fn line_up_keeping<K: Key>(
     glued: &[(K, K)],
     kept: Option<&mut Vec<(K, K)>>,
     curve: Option<f32>,
-) -> HashMap<K, Placement> {
+) -> BTreeMap<K, Placement> {
     let all = placed(placements, monitors);
     let frame = frame(center, tilt);
     let rows = rows_seen(&Room::new(&frame, &all), &all, previous);
@@ -393,7 +393,7 @@ pub fn line_up_keeping<K: Key>(
 /// The pairs of monitors [`line_up`] keeps glued (one over or under the other, their
 /// seam closed as seen), the one of the row nearer the main one first, in order.
 pub fn glued_pairs<K: Key>(
-    placements: &HashMap<K, Placement>,
+    placements: &BTreeMap<K, Placement>,
     monitors: &[(K, u32, u32)],
     (center, tilt): ((Vec3, f32), f32),
     primary: Option<K>,
@@ -414,7 +414,7 @@ pub fn glued_pairs<K: Key>(
 /// or one with the size new monitors are made). `previous`: the rows the PC has.
 #[allow(clippy::too_many_arguments)]
 pub fn place_new<K: Key>(
-    placements: &HashMap<K, Placement>,
+    placements: &BTreeMap<K, Placement>,
     monitors: &[(K, u32, u32)],
     size: (u32, u32),
     center: (Vec3, f32),
@@ -449,7 +449,7 @@ pub fn place_new<K: Key>(
 /// [`SLIVER`] at most; only with no such place either, where [`place_new`] put it.
 #[allow(clippy::too_many_arguments)]
 pub fn place_in_view<K: Key>(
-    placements: &HashMap<K, Placement>,
+    placements: &BTreeMap<K, Placement>,
     monitors: &[(K, u32, u32)],
     size: (u32, u32),
     center: (Vec3, f32),
@@ -580,7 +580,7 @@ fn back_into_view<K: Key>(
 /// neighbours. The other arguments are those of [`place_in_view`].
 #[allow(clippy::too_many_arguments)]
 pub fn place_waiting<K: Key>(
-    placements: &HashMap<K, Placement>,
+    placements: &BTreeMap<K, Placement>,
     monitors: &[(K, u32, u32)],
     size: (u32, u32),
     center: (Vec3, f32),
@@ -625,7 +625,7 @@ const FAR_ONE: f32 = std::f32::consts::FRAC_PI_2;
 /// `prostir_layout::space::in_view`), in the order of `monitors`. `previous`: the rows
 /// the PC has.
 pub fn alone_out_of_view<K: Key>(
-    placements: &HashMap<K, Placement>,
+    placements: &BTreeMap<K, Placement>,
     monitors: &[(K, u32, u32)],
     (center, tilt): ((Vec3, f32), f32),
     previous: &[Vec<K>],
@@ -688,7 +688,7 @@ const SLACK: f64 = 0.01;
 /// `monitors` (other than itself, `id`) as seen from `center` tilted up by `tilt`, or go
 /// through one in the room (as drawn on the cylinder of `curve`): no place for it.
 pub fn covers_any<K: Key>(
-    placements: &HashMap<K, Placement>,
+    placements: &BTreeMap<K, Placement>,
     monitors: &[(K, u32, u32)],
     id: K,
     size: (u32, u32),
@@ -713,7 +713,7 @@ pub fn covers_any<K: Key>(
 /// Every pair of the placed ones of `monitors` where the first is hidden from `eye` by
 /// the second, in front of it, by more than `share` of its face.
 pub fn hidden_pairs<K: Key>(
-    placements: &HashMap<K, Placement>,
+    placements: &BTreeMap<K, Placement>,
     monitors: &[(K, u32, u32)],
     eye: Vec3,
     share: f64,
@@ -741,7 +741,7 @@ pub fn hidden_pairs<K: Key>(
 /// Whether two of the placed ones of `monitors` go through each other in the room (as
 /// drawn on the cylinder of `curve`).
 pub fn cut_any<K: Key>(
-    placements: &HashMap<K, Placement>,
+    placements: &BTreeMap<K, Placement>,
     monitors: &[(K, u32, u32)],
     curve: Option<f32>,
 ) -> bool {
@@ -758,7 +758,7 @@ pub fn cut_any<K: Key>(
 /// overlapping. None for a pair not both placed or whose edges do not run along each
 /// other.
 pub fn seam_gaps<K: Key>(
-    placements: &HashMap<K, Placement>,
+    placements: &BTreeMap<K, Placement>,
     monitors: &[(K, u32, u32)],
     (center, tilt): ((Vec3, f32), f32),
     pairs: &[(K, K)],
@@ -821,7 +821,7 @@ pub fn seam_gaps<K: Key>(
 /// both orders: the seams that are to stay closed, whether or not "Line up" took them
 /// for glued.
 pub fn meeting_pairs<K: Key>(
-    placements: &HashMap<K, Placement>,
+    placements: &BTreeMap<K, Placement>,
     monitors: &[(K, u32, u32)],
     at: ((Vec3, f32), f32),
     within: f32,
@@ -922,7 +922,7 @@ const SEAM: f64 = 1e-5;
 /// shown as one group) move as one piece, all the same way. `curve`: the radius of the
 /// cylinder the monitors are drawn on (none flat).
 pub fn make_room<K: Key>(
-    placements: &mut HashMap<K, Placement>,
+    placements: &mut BTreeMap<K, Placement>,
     monitors: &[(K, u32, u32)],
     (center, tilt): ((Vec3, f32), f32),
     wall: bool,
@@ -1010,7 +1010,7 @@ pub fn make_room<K: Key>(
 
 /// Monitor `k` of `monitors` where it stands, if it has a place.
 fn monitor_of<K: Key>(
-    placements: &HashMap<K, Placement>,
+    placements: &BTreeMap<K, Placement>,
     monitors: &[(K, u32, u32)],
     k: K,
 ) -> Option<Monitor<K>> {
@@ -1127,12 +1127,12 @@ fn seen_apart(a: &Placement, ah: f32, b: &Placement, bh: f32, frame: &Frame) -> 
 /// are looked at again). The displays of `group` move as one piece. A row glued over a
 /// row may be seen over it a little, as "Line up" leaves it: that stays.
 fn clear_above_and_below<K: Key>(
-    placements: &mut HashMap<K, Placement>,
+    placements: &mut BTreeMap<K, Placement>,
     (monitors, curve): (&[(K, u32, u32)], Option<f32>),
     frame: &Frame,
     group: &[K],
     moved: Vec<K>,
-    stood: &HashMap<K, Placement>,
+    stood: &BTreeMap<K, Placement>,
 ) {
     let height = |k: K, p: &Placement| {
         monitors
@@ -1234,7 +1234,7 @@ fn clear_above_and_below<K: Key>(
 /// Which way an arrangement faces from `eye`: the mean direction of its monitors, in
 /// the yaw convention of `center` (0 is -Z, positive turns towards -X). Summed in the
 /// order of their numbers, so the same arrangement gives the same yaw to the bit.
-pub fn facing_yaw<K: Key>(placements: &HashMap<K, Placement>, eye: Vec3) -> Option<f32> {
+pub fn facing_yaw<K: Key>(placements: &BTreeMap<K, Placement>, eye: Vec3) -> Option<f32> {
     let (sin, cos) = super::saved::ascending(placements)
         .filter_map(|k| placements.get(&k))
         .map(|p| {
@@ -1262,7 +1262,7 @@ pub fn carried(p: &Placement, from: (Vec3, f32), to: (Vec3, f32)) -> Placement {
 /// direction, else the mean direction of `monitors` (what the user arranged around
 /// them, not the layout's old forward, which placing by hand has long left behind).
 pub fn ahead<K: Key>(
-    placements: &HashMap<K, Placement>,
+    placements: &BTreeMap<K, Placement>,
     monitors: &[K],
     primary: Option<K>,
     eye: Vec3,

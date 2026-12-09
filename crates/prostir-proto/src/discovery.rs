@@ -32,6 +32,8 @@
 
 use sha2::{Digest, Sha256};
 
+use crate::random;
+
 /// The start of a query.
 pub const QUERY_MAGIC: &[u8; 4] = b"PRSQ";
 /// The start of an answer.
@@ -76,7 +78,7 @@ pub type FindSecret = [u8; 32];
 /// A new find secret.
 pub fn new_secret() -> FindSecret {
     let mut secret = [0; 32];
-    getrandom::fill(&mut secret).expect("system randomness");
+    random::fill(&mut secret);
     secret
 }
 
@@ -149,27 +151,21 @@ impl Query {
     /// Makes this query anew in the memory it has (a new nonce, the tags of `pcs`,
     /// `name`), as [`Query::new`] would.
     pub fn renew<'a>(&mut self, pcs: impl IntoIterator<Item = &'a FindSecret>, name: &str) {
-        getrandom::fill(&mut self.nonce).expect("system randomness");
+        random::fill(&mut self.nonce);
         self.tags.clear();
         for secret in pcs.into_iter().take(MAX_TAGS) {
             self.tags.push(find_tag(secret, &self.nonce));
         }
         while self.tags.len() < MIN_TAGS {
             let mut dummy = [0; TAG];
-            getrandom::fill(&mut dummy).expect("system randomness");
+            random::fill(&mut dummy);
             self.tags.push(dummy);
         }
         // Fisher-Yates, so where the real tags are tells nothing.
-        let mut random = [0u8; MAX_TAGS * 4];
-        getrandom::fill(&mut random).expect("system randomness");
-        let (random, _) = random.as_chunks::<4>();
-        for (i, r) in random
-            .iter()
-            .enumerate()
-            .take(self.tags.len())
-            .skip(1)
-            .rev()
-        {
+        let mut draws = [0u8; MAX_TAGS * 4];
+        random::fill(&mut draws);
+        let (draws, _) = draws.as_chunks::<4>();
+        for (i, r) in draws.iter().enumerate().take(self.tags.len()).skip(1).rev() {
             self.tags.swap(i, u32::from_le_bytes(*r) as usize % (i + 1));
         }
         self.name.clear();

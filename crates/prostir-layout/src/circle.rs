@@ -180,14 +180,17 @@ pub fn split(widths: &[f32], limits: &Limits) -> (Vec<Range<usize>>, f32) {
     if n <= 1 || one <= limits.max_radius {
         return (vec![0..n], one);
     }
-    let mut best = None;
-    for k in 2..=limits.max_rows.min(n) {
-        best = Some(cut_into(widths, k, limits));
-        if best.as_ref().is_some_and(|b| b.1 <= limits.max_radius) {
+    // Two rows at least (one did not fit, and `n` is 2 or more here), however few
+    // `max_rows` allows.
+    let most = limits.max_rows.clamp(2, n);
+    let mut best = cut_into(widths, 2, limits);
+    for k in 3..=most {
+        if best.1 <= limits.max_radius {
             break;
         }
+        best = cut_into(widths, k, limits);
     }
-    best.expect("at least two monitors")
+    best
 }
 
 /// Monitors of `widths` (in this order) in `k` rows (`1..=widths.len()`), cut so the
@@ -708,11 +711,13 @@ fn stack_rows<K: Copy + Ord>(
     let main_row = rows.iter().position(|r| r.contains(&main)).unwrap_or(0);
     // The main row: tops lined up with the primary's (the tallest's without one in it).
     let items = &sorted[rows[main_row].clone()];
-    let reference = items
+    let Some(reference) = items
         .iter()
         .find(|m| Some(m.0) == primary)
         .or_else(|| items.iter().max_by(|a, b| a.2.total_cmp(&b.2)))
-        .expect("a row has monitors");
+    else {
+        unreachable!("a row has monitors");
+    };
     let top = y + reference.2 / 2.0;
     lay(items, &|i| top - items[i].2 / 2.0, out);
     // The others from the bottom up: those after the main row's in reverse, then those
@@ -728,7 +733,9 @@ fn stack_rows<K: Copy + Ord>(
     for r in order {
         let items = &sorted[rows[r].clone()];
         // The shelf: the highest top of the row under it.
-        let under = *below.last().expect("the main row");
+        let Some(&under) = below.last() else {
+            unreachable!("`below` starts with the main row");
+        };
         let shelf = sorted[rows[under].clone()]
             .iter()
             .filter_map(|m| out.get(&m.0).map(|p| p.position.y + m.2 / 2.0))
@@ -870,16 +877,16 @@ fn split_wall(
         let distance = limits.radius.max(total / (2.0 * m::tan(WALL_HALF_ANGLE)));
         return (vec![0..n], if n <= 1 { distance } else { limits.radius });
     }
-    let mut best = None;
-    for k in 2..=limits.max_rows.min(n) {
-        let (rows, widest) = wall_cut(widths, k);
-        let done = fits(widest, limits.radius);
-        best = Some((rows, widest));
-        if done {
+    // Two rows at least (one did not fit, and `n` is 2 or more here), however few
+    // `max_rows` allows.
+    let most = limits.max_rows.clamp(2, n);
+    let (mut rows, mut widest) = wall_cut(widths, 2);
+    for k in 3..=most {
+        if fits(widest, limits.radius) {
             break;
         }
+        (rows, widest) = wall_cut(widths, k);
     }
-    let (rows, widest) = best.expect("at least two monitors");
     (rows, wall_distance(widest, limits))
 }
 

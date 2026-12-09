@@ -1,6 +1,6 @@
 //! Cinema: one monitor big and further away, the others not shown.
 
-use std::collections::HashMap;
+use std::collections::BTreeMap;
 
 use glam::Vec3;
 
@@ -22,12 +22,12 @@ pub fn cinema_choice<K: Key>(monitors: &[(K, u32, u32)], pick: Option<K>) -> Opt
 
 /// Cinema: one monitor big and further away, straight ahead at eye level; the others
 /// are not shown.
-pub fn cinema<K: Key>(monitors: &[(K, u32, u32)], pick: Option<K>) -> HashMap<K, Placement> {
+pub fn cinema<K: Key>(monitors: &[(K, u32, u32)], pick: Option<K>) -> BTreeMap<K, Placement> {
     const DISTANCE: f32 = 3.0;
     /// About 56° wide, like a good seat in a cinema.
     const WIDTH: f32 = 3.2;
     let id = cinema_choice(monitors, pick);
-    let mut out = HashMap::new();
+    let mut out = BTreeMap::new();
     if let Some(id) = id {
         let position = Vec3::new(0.0, -0.05, -DISTANCE);
         out.insert(

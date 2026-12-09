@@ -22,8 +22,8 @@ pub struct Sound {
 impl MediaSource for Sound {
     fn open(&self) -> Box<dyn Media> {
         Box::new(SessionSound {
-            gains: self.gains.clone(),
-            mic: self.mic.clone(),
+            gains: Arc::clone(&self.gains),
+            mic: Arc::clone(&self.mic),
             player: None,
             recorder: None,
         })
@@ -47,7 +47,7 @@ impl Media for SessionSound {
     fn play(&mut self, pcm: Vec<u8>) {
         let gains = &self.gains;
         self.player
-            .get_or_insert_with(|| Player::spawn(gains.clone()))
+            .get_or_insert_with(|| Player::spawn(Arc::clone(gains)))
             .push(pcm);
     }
 
@@ -60,7 +60,7 @@ impl Media for SessionSound {
     }
 
     fn record(&mut self, on: bool, up: &Feedback) {
-        self.recorder = on.then(|| Recorder::start(self.mic.clone(), up.clone()));
+        self.recorder = on.then(|| Recorder::start(Arc::clone(&self.mic), up.clone()));
     }
 
     fn mic_allowed(&self) -> bool {

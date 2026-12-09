@@ -22,7 +22,7 @@
 
 #![forbid(unsafe_code)]
 
-use std::collections::HashMap;
+use std::collections::BTreeMap;
 use std::time::{Duration, Instant};
 
 use crate::ids::{DisplayKey, PcId};
@@ -197,7 +197,7 @@ pub type InRow = (Option<DisplayKey>, f32, u16);
 /// Auto of one headset: what it asked and was refused, for each monitor.
 #[derive(Debug, Default)]
 pub struct Auto {
-    tracks: HashMap<DisplayKey, Track>,
+    tracks: BTreeMap<DisplayKey, Track>,
     /// When the monitors were last looked at.
     looked: Option<Instant>,
     /// The line `k` is to reach, in hundredths: [`LINE`] unless "For development"
