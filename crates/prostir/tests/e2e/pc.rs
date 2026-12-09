@@ -205,6 +205,19 @@ impl TestDir {
         self.save("headsets.txt", "version 4\n");
     }
 
+    /// Makes the PC app's file `name` impossible to write: a folder with something in
+    /// it takes its place.
+    pub fn block(&self, name: &str) {
+        let path = self.config().join("prostir").join(name);
+        let _ = std::fs::remove_file(&path);
+        std::fs::create_dir_all(path.join("in-the-way")).unwrap();
+    }
+
+    /// Takes away what [`TestDir::block`] put in the way of the file `name`.
+    pub fn unblock(&self, name: &str) {
+        let _ = std::fs::remove_dir_all(self.config().join("prostir").join(name));
+    }
+
     /// Adds `lines` to what the PC keeps of its paired headsets (`headsets.txt`, as
     /// this version keeps it): `access KEY guest input`, say.
     pub fn add_to_headsets(&self, lines: &str) {

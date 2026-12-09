@@ -962,6 +962,11 @@ impl Brain {
     fn forget(&mut self, which: &str) -> CtlReply {
         let key = match self.paired_headset(which) {
             Ok(key) => key,
+            // Forgotten already, maybe by a forget that was not saved yet: asked again,
+            // the person hears whether it is on disk now.
+            Err(_) if !self.store.headsets_saved() => {
+                return CtlReply::failed(ApiError::Other, t("pc-local-forgetting-not-saved"));
+            }
             Err(reply) => return reply,
         };
         // It can no longer find the PC; the headsets still trusted get the new secret
@@ -984,7 +989,7 @@ impl Brain {
         );
         // Said done only once it is on disk: a headset said forgotten (a stolen one)
         // must not be trusted again at the next start. Not saved, it stays forgotten
-        // while Prostir runs, and the writer tries again with the next change.
+        // while Prostir runs, and the writer tries again until it is.
         if !self.store.headsets_saved() {
             warn!("forgetting the headset was not saved");
             return CtlReply::failed(ApiError::Other, t("pc-local-forgetting-not-saved"));

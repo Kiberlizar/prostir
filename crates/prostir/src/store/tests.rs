@@ -1170,3 +1170,25 @@ fn an_unsaved_block_of_numbers_is_reserved_again() {
     store.close();
     let _ = std::fs::remove_dir_all(dir);
 }
+
+/// A write that failed is tried again on its own, with nothing else changing: a
+/// forgotten headset reaches the disk once it can, without the person forgetting it
+/// again (it is not paired any more to be named).
+#[test]
+fn a_failed_write_is_tried_again_on_its_own() {
+    let dir = with_samples("retried");
+    let mut store = Store::open(Some(dir.clone()), Run::default()).unwrap();
+    std::fs::remove_file(dir.join("headsets.txt")).unwrap();
+    std::fs::create_dir_all(dir.join("headsets.txt/in")).unwrap();
+    assert!(store.forget(&[0x5c; 32], |_| false).is_some());
+    assert!(!store.headsets_saved());
+    std::fs::remove_dir_all(dir.join("headsets.txt")).unwrap();
+    let until = std::time::Instant::now() + Duration::from_secs(10);
+    while !dir.join("headsets.txt").is_file() {
+        assert!(std::time::Instant::now() < until, "not tried again");
+        std::thread::sleep(Duration::from_millis(50));
+    }
+    assert!(!read(&dir, "headsets.txt").contains(&"5c".repeat(32)));
+    store.close();
+    let _ = std::fs::remove_dir_all(dir);
+}

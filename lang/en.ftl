@@ -199,6 +199,8 @@ pc-spec-out-of-range = Monitor { $w }x{ $h }@{ $scale } is out of range
 ## src/control.rs
 
 pc-control-no-headset-is-connected = No headset is connected
+pc-control-headsets-forgotten-not-saved-title = Paired headsets not saved
+pc-control-headsets-forgotten-not-saved = The paired headsets are forgotten, but this is not saved yet: Prostir keeps trying, and until it succeeds a restart would trust them again. Check that the disk has room and the settings folder can be written
 
 ## src/main.rs
 
@@ -336,7 +338,7 @@ pc-local-this-headset-s-volume-is-not = This headset's volume is not changed fro
 pc-local-no-paired-headset = No paired headset: { $which }
 pc-local-several-headsets-have-this-name-give = Several headsets have this name: give its key
 pc-local-access-line-mistyped = This headset's access line in headsets.txt has a mistake: correct it first
-pc-local-forgetting-not-saved = The headset is forgotten until Prostir quits, but this could not be saved: it would be trusted again at the next start. Check the disk and forget it again
+pc-local-forgetting-not-saved = The headset is forgotten, but this is not saved yet: Prostir keeps trying, and until it succeeds a restart would trust the headset again. Check that the disk has room and the settings folder can be written
 pc-local-the-headset-s-system-does-not = The headset's system does not let it record its microphone
 # $pid (Number): the program's process number
 pc-local-prostir-is-already-running-pid = Prostir is already running (process { $pid }), but not on this session bus: its window opens from the session it was started in

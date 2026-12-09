@@ -129,6 +129,15 @@ impl Brain {
                     api::Reason::Forgotten,
                     || Ok(()),
                 );
+                // The person must hear it when it is not on disk yet: until it is, the
+                // headsets would be trusted again after a restart.
+                if !self.store.headsets_saved() {
+                    warn!("forgetting the headsets was not saved yet");
+                    platform::dialogs::notify(
+                        i18n::t("pc-control-headsets-forgotten-not-saved-title"),
+                        i18n::t("pc-control-headsets-forgotten-not-saved"),
+                    );
+                }
             }
             TrayCommand::PairNewHeadset => {
                 self.door.open_pairing(Instant::now(), door::pairing_time());

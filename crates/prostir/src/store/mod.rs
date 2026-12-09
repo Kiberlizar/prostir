@@ -75,6 +75,11 @@ pub const ID_BLOCK: u32 = 16;
 const FIRST_ID: u32 = 101;
 /// How long quitting waits for the files to be written.
 const CLOSE_WAIT: Duration = Duration::from_secs(2);
+/// A write that failed is tried again after this, then after twice as long each time
+/// up to [`RETRY_LONGEST`], until it is on disk: a full disk made room, a folder put
+/// right, without anything else changing.
+const RETRY_FIRST: Duration = Duration::from_secs(1);
+const RETRY_LONGEST: Duration = Duration::from_secs(60);
 
 /// The video quality the PC offers, Mbit/s per monitor: a quality out of it (written
 /// into `settings.txt` by hand, `--bitrate`) holds at its nearest end.
@@ -226,12 +231,28 @@ fn spawn_writer() -> Option<(Sender<Job>, Receiver<()>)> {
             let mut stop = false;
             // What is still to write, the latest of each file: a write that failed
             // stays, with those that wait for it, and is tried again with the next
-            // job.
+            // job or after a pause that grows.
             let mut waiting: Vec<Write> = Vec::new();
+            let mut retry = RETRY_FIRST;
             while !stop {
-                let Ok(first) = jobs.recv() else { break };
+                let first = if waiting.is_empty() {
+                    retry = RETRY_FIRST;
+                    match jobs.recv() {
+                        Ok(job) => Some(job),
+                        Err(_) => break,
+                    }
+                } else {
+                    match jobs.recv_timeout(retry) {
+                        Ok(job) => Some(job),
+                        Err(mpsc::RecvTimeoutError::Timeout) => {
+                            retry = (retry * 2).min(RETRY_LONGEST);
+                            None
+                        }
+                        Err(mpsc::RecvTimeoutError::Disconnected) => break,
+                    }
+                };
                 let mut synced = Vec::new();
-                let mut next = Some(first);
+                let mut next = first;
                 while let Some(job) = next.take().or_else(|| jobs.try_recv().ok()) {
                     match job {
                         Job::Write(writes) => merge(&mut waiting, writes),

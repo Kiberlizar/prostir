@@ -189,6 +189,8 @@ pc-spec-out-of-range = Монітор { $w }x{ $h }@{ $scale } поза допу
 ## src/control.rs
 
 pc-control-no-headset-is-connected = Шолом не підключено
+pc-control-headsets-forgotten-not-saved-title = Сполучені шоломи не збережено
+pc-control-headsets-forgotten-not-saved = Сполучені шоломи забуто, але це ще не збережено: Prostir пробує знову, і доки не вдасться, після перезапуску їм знову довірятимуть. Перевірте, чи є місце на диску і чи можна писати в теку налаштувань
 
 ## src/main.rs
 
@@ -327,7 +329,7 @@ pc-local-this-headset-s-volume-is-not = Гучність цього шолома
 pc-local-no-paired-headset = Немає сполученого шолома: { $which }
 pc-local-several-headsets-have-this-name-give = Так названо кілька шоломів: назвіть ключем
 pc-local-access-line-mistyped = Рядок access цього шолома в headsets.txt має помилку: спершу виправте його
-pc-local-forgetting-not-saved = Шолом забуто до виходу з Prostir, але цього не вдалося зберегти: після наступного запуску йому знову довірятимуть. Перевірте диск і забудьте його ще раз
+pc-local-forgetting-not-saved = Шолом забуто, але це ще не збережено: Prostir пробує знову, і доки не вдасться, після перезапуску йому знову довірятимуть. Перевірте, чи є місце на диску і чи можна писати в теку налаштувань
 pc-local-the-headset-s-system-does-not = Система шолома не дозволяє записувати мікрофон
 # $pid (Number): the program's process number
 pc-local-prostir-is-already-running-pid = Prostir уже працює (процес { $pid }), але не на цій сеансовій шині: його вікно відкривається з сеансу, де його запущено

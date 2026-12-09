@@ -168,7 +168,8 @@ or an encoder itself:
 - The sound worker (`worker/sound.rs`, thread `sound`) does the same for the PC's sound
   to the headset and the headset's microphone on the PC.
 - The `input` thread owns the virtual input devices (see above).
-- The store's writer thread writes the files `Store::flush` hands it, once a pass.
+- The store's writer thread writes the files `Store::flush` hands it, once a pass; a
+  file it could not write it tries again by itself, after a pause that grows to a minute.
 
 **Threads that only carry.** `listen` and one `setup` thread per incoming connection
 (handshake, pairing, which may wait for the person, never holding the PC; it asks the
