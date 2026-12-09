@@ -240,40 +240,7 @@ impl Brain {
     /// [`quits_for_good`]).
     fn run(mut self, events: &Receiver<Event>) -> (Option<i32>, bool, bool) {
         loop {
-            let next = brain::earliest([
-                self.phase.due(),
-                self.closing.iter().map(|c| c.until).min(),
-                self.sessions.values().filter_map(Session::volume_at).min(),
-                // A headset off the head counts as gone at its time, not at the next
-                // housekeeping after it.
-                self.sessions.values().filter_map(gone_at).min(),
-                self.desk_due(),
-                // A still screen's keyframe on time: the one that sharpens a coarse
-                // picture is due 0.65 s after it, not at the next housekeeping.
-                self.displays
-                    .as_ref()
-                    .filter(|_| !self.sessions.is_empty())
-                    .and_then(Displays::still_due),
-                // A stream a headset waits for a fresh picture of in vain starts over
-                // 3 s after, on time.
-                self.displays
-                    .as_ref()
-                    .filter(|_| !self.sessions.is_empty())
-                    .and_then(Displays::starved_due),
-                // A monitor the gaze left gets fewer frames 2 s later, on time.
-                self.displays
-                    .as_ref()
-                    .filter(|_| !self.sessions.is_empty())
-                    .and_then(|d| d.router.priority_due()),
-                self.door.due(),
-                // Looked at again now and then, by a program that leaves when idle,
-                // while a Quest on USB waits for its `adb reverse` or, with nothing
-                // else to do, a worker puts things back (only then).
-                (self.door.leaves()
-                    && (platform::usb_waiting()
-                        || (matches!(self.phase, Phase::Idle) && self.workers_busy())))
-                .then(|| Instant::now() + LOOK_AGAIN),
-            ]);
+            let next = self.next_deadline();
             let first = match next {
                 // Nothing to do until something happens: no wakeups at all.
                 None => events.recv().ok(),
@@ -355,6 +322,44 @@ impl Brain {
             self.pass();
         }
         due
+    }
+
+    /// When the loop is next to wake without an event: the earliest of its deadlines.
+    fn next_deadline(&self) -> Option<Instant> {
+        brain::earliest([
+            self.phase.due(),
+            self.closing.iter().map(|c| c.until).min(),
+            self.sessions.values().filter_map(Session::volume_at).min(),
+            // A headset off the head counts as gone at its time, not at the next
+            // housekeeping after it.
+            self.sessions.values().filter_map(gone_at).min(),
+            self.desk_due(),
+            // A still screen's keyframe on time: the one that sharpens a coarse
+            // picture is due 0.65 s after it, not at the next housekeeping.
+            self.displays
+                .as_ref()
+                .filter(|_| !self.sessions.is_empty())
+                .and_then(Displays::still_due),
+            // A stream a headset waits for a fresh picture of in vain starts over
+            // 3 s after, on time.
+            self.displays
+                .as_ref()
+                .filter(|_| !self.sessions.is_empty())
+                .and_then(Displays::starved_due),
+            // A monitor the gaze left gets fewer frames 2 s later, on time.
+            self.displays
+                .as_ref()
+                .filter(|_| !self.sessions.is_empty())
+                .and_then(|d| d.router.priority_due()),
+            self.door.due(),
+            // Looked at again now and then, by a program that leaves when idle,
+            // while a Quest on USB waits for its `adb reverse` or, with nothing
+            // else to do, a worker puts things back (only then).
+            (self.door.leaves()
+                && (platform::usb_waiting()
+                    || (matches!(self.phase, Phase::Idle) && self.workers_busy())))
+            .then(|| Instant::now() + LOOK_AGAIN),
+        ])
     }
 
     /// Whether the desktop's worker or the sound thread still has work: a session
