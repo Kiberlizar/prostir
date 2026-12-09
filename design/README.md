@@ -13,8 +13,8 @@ Before starting a large issue, read the design for its topic. If the design and 
 | [headset-controls.md](headset-controls.md) | controls in the headset: handles, bend, hands and controllers, mouse hand |
 | [cursor-and-input.md](cursor-and-input.md) | cursor as a separate layer, input from the headset to the PC |
 | [video-pipeline.md](video-pipeline.md) | capture, encoding, streams, bitrate |
-| [protocol.md](protocol.md) | protocol between the PC and the headset, what changes before the freeze |
-| [transport-and-crypto.md](transport-and-crypto.md) | transport, encryption, pairing |
+| [protocol.md](protocol.md) | protocol between the PC and the headset: layers and order, wire rules, numbers, what changes before the freeze |
+| [transport-and-crypto.md](transport-and-crypto.md) | transport, lanes and delivery classes, encryption, pairing, paired headsets on the PC |
 | [linux-desktops.md](linux-desktops.md) | KDE, GNOME, Sway, Hyprland, Wayfire, labwc, niri |
 | [windows.md](windows.md) | Windows: monitor driver, Media Foundation, installer, signing |
 | [macos.md](macos.md) | macOS |
@@ -26,5 +26,5 @@ Before starting a large issue, read the design for its topic. If the design and 
 | [packaging.md](packaging.md) | packages, installers, updates |
 | [site.md](site.md) | website |
 | [tutorial.md](tutorial.md) | interactive tutorial |
-| [themes-profiles-later.md](themes-profiles-later.md) | profiles, themes and what comes after 0.2.0 |
+| [themes-profiles-later.md](themes-profiles-later.md) | profiles, themes, languages and translation, and what comes after 0.2.0 |
 | [research/stores.md](research/stores.md) | headset families and stores |

@@ -18,7 +18,7 @@ The PC does not paint the cursor into the video, but sends its shape and positio
 | Sway 1.10 | no `ext_image_copy_capture`: cursor in the frame | stays that way |
 | GNOME, Windows | Mutter `cursor-mode` metadata; Desktop Duplication `GetFramePointerShape` | after 0.2.0 |
 
-- Protocol: `CursorShape { shape:u32, w, h, hot_x, hot_y, rgba }` only for a new shape (up to 256x256, usually 4-9 KB, control lane); `CursorAt { display:opt<DisplayId>, u, v, shape }` in fractions of the display picture (like `MouseTo` and `Gaze`), only on change, not more often than the output rate; `display` none: the cursor is not on Prostir displays; `shape` 0: hidden. Its own class in `outbox`: it waits for one `CursorAt`, a newer one replaces it. After `Snapshot` the PC sends the current shape and position. Capabilities: PC 16, headset 10.
+- Protocol: `CursorShape { shape:u32, w, h, hot_x, hot_y, rgba }` only for a new shape (up to 256x256, usually 4-9 KB, control lane); `CursorAt { display:opt<DisplayId>, u, v, shape }` in fractions of the display picture (like `MouseTo` and `Gaze`), only on change, not more often than the output rate; `display` none: the cursor is not on Prostir displays; `shape` 0: hidden. Delivery class `Latest` with one kind for the pointer (`packet::CURSOR_KIND`): a newer `CursorAt` replaces one still waiting, and the newest always arrives. After `Snapshot` the PC sends the current shape and position. Capabilities: PC 16, headset 10.
 - A headset without cursor support in the session: the cursor is in the frame for all, `CursorAt { display: none }`. On KDE this is a new stream (new generation); on wlroots it costs nothing.
 - Headset: layer `PcCursor` in the monitor's tangent plane; size from pixels (follows the desktop scale); cache of 64 shapes per PC, swapchain 256x256 sRGB, upload only when `shape` changes; `RESERVED_LAYERS` 8 (the cursor of one PC never displaces a monitor); zero allocations in a frame.
 - Failures: the mouse moved on a Prostir display, but there is no `CursorAt` for 1 s: the display returns to the painted-in cursor. After a stall the cursor jumps to the right place (only the newest). Restarting the cursor stream does not affect it.
@@ -46,7 +46,7 @@ The feel numbers live in the `Feel` struct.
 ### Permissions
 - "Input" is off by default for every headset. Only a person at the PC turns it on: a request at the headset's first attempt (notification, tray, window), the switch "Mouse and keyboard" on the headsets page, `prostir ctl input on|off HEADSET`, D-Bus `SetInput`. The permission covers clicks, wheel, touch, mouse by gaze, moving a window to a monitor, keyboard, crossing between PCs (on both PCs) and media control.
 - `clipboard` is off by default.
-- Other permissions of the `access` line in the PC settings: `mic`, `changes`, `private`; roles `main`, `guest`. A headset without a line: `main` with `mic`, `changes`, `private`, without `input`.
+- Other permissions of the headset's `access` line in `headsets.txt` on the PC: `mic`, `changes`, `private`; roles `main`, `guest`. A headset without a line: `main` with `mic`, `changes`, `private`, without `input`.
 
 ### Mouse by gaze
 - Gaze is the head direction. The mouse jumps to the monitor under the gaze; under the "input" permission. It stays silent while the ray or a finger acts on a monitor, and for 1 s after.

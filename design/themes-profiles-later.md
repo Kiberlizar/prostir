@@ -8,7 +8,7 @@ Status: in 0.2.0 only profiles as saved arrangements and languages as `.ftl` fil
 | Topic | 0.2.0 | After 0.2.0 |
 |---|---|---|
 | Arrangement profiles | in the headset: a list, "Save as profile", renaming from the PC | profile exchange, a library on the PC |
-| Languages | one folder `lang/<code>.ftl`, PC texts in `.ftl` | "Add a language…" from the PC into the headset, possibly Weblate |
+| Languages | one folder `lang/<code>.ftl`; a new language is one file, with checks, a status report and a guide for translators (#361) | "Add a language…" from the PC into the headset, Weblate, scripts beyond Latin, Cyrillic and Greek |
 | Skins (hands, background, room, sounds, decorations, a palette from a file) | no; menu colours are gathered in one place, if cheap | yes |
 | Setups `.prostir`, a component library | no | yes |
 | Sticky notes | no | yes; drawing in the air later |
@@ -46,7 +46,14 @@ Status: in 0.2.0 only profiles as saved arrangements and languages as `.ftl` fil
 
 ### Languages as data
 - Fluent (`.ftl`, the `fluent` crate): plurals and gender. One folder `lang/<code>.ftl` for the headset, the window and the PC program, identifiers with the program's prefix (`headset-`, `window-`, `pc-`), a test that the file has everything each program needs.
-- Ukrainian and English are built in; what is untranslated is shown in English; a custom language file in the Prostir settings folder on the PC; into the headset by hand in `Android/data/dev.prostir.client/files/lang/`; "Add a language…" from the PC after 0.2.0 together with themes. `prostir ctl lang check FILE.ftl`; translations are accepted through PRs and become built in.
+- English is complete and the reference for every other language; Ukrainian is built in too. What is untranslated is shown in English, message by message. `lang/dev/<code>.ftl` holds the headset's "For development" texts.
+- Adding a language takes one file and no Rust (#361): `prostir-lang` builds `BUILTIN` from the files in `lang/` (a build script), so a new `lang/<code>.ftl` appears in the language lists of all three programs.
+- A dropped-in file adds or overrides a language without a rebuild: `~/.local/share/prostir/lang/<domain>/<code>.ftl` on the PC (`$XDG_DATA_HOME`, then `$XDG_DATA_DIRS`), `Android/data/dev.prostir.client/files/lang/` in the headset. "Add a language…" from the PC after 0.2.0 together with themes.
+- Checks for every language file in the normal test run, with messages a translator can act on: it parses and has `language-name`; every message exists in English and uses the same variables and terms; every character is in the headset's font; the texts fit where they are shown (the menu's layout tests run for each language); the text rules of English (no em or en dashes). A partial file passes; a broken or ill-fitting one fails with a clear message.
+- A status command prints for each language how many messages are translated, which are missing, and which changed in English since they were translated, and whether the language is ready: a language ships once it covers the menus a person sees first (pairing, monitors, settings). `prostir ctl lang check FILE.ftl` runs the same checks on one file.
+- `TRANSLATING.md`: starting a language (copy `en.ftl`, translate, run one command), Fluent plurals and variables, the tone (neutral, written for the person using the app), a short glossary (monitor, headset, PC, pairing, profile), trying it without a rebuild, sending it; CONTRIBUTING.md and AGENTS.md point to it. Translators are named in a comment of their file and on the About page.
+- Translations come as pull requests with `.ftl` files, or a file attached to the translation issue (#362), and become built in. A hosted Weblate project (it reads and writes Fluent and opens pull requests) comes when the first translator without git asks.
+- The headset draws Noto Sans (Latin, Cyrillic, Greek) without shaping. Arabic, Hebrew, Devanagari, Chinese, Japanese, Korean and Thai need a font and text shaping of their own, after 0.2.0; until then the checks refuse such a language with a clear message instead of empty boxes.
 - Controller profiles, keyboard layouts and size sets for "Add a monitor" will also be data.
 
 ### Notes and drawing
@@ -84,7 +91,7 @@ Status: in 0.2.0 only profiles as saved arrangements and languages as `.ftl` fil
 | Library of themes and setups | PC (each has its own) | settings window, `.prostir` import |
 | Working copy of the arrangement and theme | headset | headset (needed before connecting) |
 | "No limits" (theme budgets) | headset (`Prefs.no_limits`) | menu, command `NoLimits` |
-| Language files | repository (`lang/`) and the person's settings folder | PR, the person |
+| Language files | repository (`lang/`) and the person's data folder (`lang/<domain>/`) | PR, the person |
 
 ## Open
 - Steam Frame: the OpenXR runtime and its extensions, how to install programs not from Steam, the decoder on Linux ARM, the room method. Open, needs hardware: #303.

@@ -4,6 +4,13 @@ Status: protocol 2 is not released yet; development builds carry the revision `P
 
 ## Decided
 
+### Layers and order
+- The messages (tags, payloads, parts, requests and commands, capabilities, stream generations, lanes) are the protocol; packets and records are how they travel over TCP, and another transport carries the same messages with a version or suite of its own (`PROTOCOL.md`, "Layers"; `transport-and-crypto.md`).
+- Order is promised within a lane only, never between lanes; each order a receiver relies on is in one lane (control, sound, one lane per stream) or is cause and effect between the two directions, and `PROTOCOL.md` lists the pairs of lanes a receiver takes in either order and how. A new message goes in the lane of what it must follow (`Glow` in its stream's lane).
+- Delivery classes `Reliable`, `Latest(kind)`, `Droppable` say only whether a message may be missing, never loosen a lane's order, and are not on the wire. A new message names its class; one of the `Latest` kind gets its own kind in its lane, so the newest of one display or pointer never replaces another's.
+- Over TCP a packet out of place ends the connection as an attack or a bug; that is a rule of the TCP mapping, not of the messages.
+- The pairing's SPAKE2 is defined in `PROTOCOL.md` with test vectors; bytes that differ from them are a protocol change (`transport-and-crypto.md`).
+
 ### General wire rules
 - C1 tail of unknown fields: the reader skips bytes after the last known field (except messages ending in `str*` or `bytes*`; the frozen `Hello`, `Welcome`, `Incompatible`, `Error` and the media `Frame`, `Audio`, `Up`, `CursorShape` have no tail). An unknown kind of `Request` or `Command`: reply `UNSUPPORTED`.
 - C2 `Frame.flags:u8` instead of `keyframe` (bit 0 is keyframe, bits 1..7 are skipped; the bytes of existing frames do not change).
@@ -29,7 +36,7 @@ Four frozen messages are unchanged: `Welcome` 1, `Error` 6, `Incompatible` 17 (P
 | Several PCs and clipboard | 80..94 | 180..194 | 100..129 | 600..699 | 120..139 |
 | Diagnostics | 95..99 | 195..199 | 130..149 | 700..799 | 140..159 |
 
-- Permissions (`perms`): a byte per area (general 0..7, input 8..15, sound 16..23, several PCs 24..31; `CLIPBOARD` = 16777216). The permission words in `settings.txt` and the local API do not change.
+- Permissions (`perms`): a byte per area (general 0..7, input 8..15, sound 16..23, several PCs 24..31; `CLIPBOARD` = 16777216). The permission words of the `access` lines in `headsets.txt` and of the local API do not change.
 - Examples: `Snapshot` 2, `Command` 8, `Displays` 20, `StreamStart` 24, `Frame` 25, `Audio` 50, `Notice` 70; headset `Open` 102, `Gaze` 140, `Arrange` 160, `Profiles` 161, `Scene` 162; requests `SetScale` 6, `AutoScale` 7, `Screenshot` 10; commands `Recenter` 50, `Place` 59, `Curve` 60, `Radius` 61, `Shape` 62; codes `BUSY` 401, `STALE` 402.
 
 ### What is added before the freeze
@@ -50,7 +57,7 @@ Everything is additive, except what is marked "changes existing".
 - New lines do not change the format; an old reader skips and keeps unknown lines and line ends in the same place (profile sections, end of file); the format grows only when an existing line changes meaning so that an old reader would read it wrongly.
 - An older format is rewritten by a chain `k → k+1 → NOW`; a newer file is not read and not touched (log, one message on an attempt to save); a damaged file or a 0.1 file → `*.old`. The reader tolerates references to vanished displays.
 - Samples `tests/samples/0.2.0/*` get new lines before the freeze and are frozen with the release. New lines of this cycle: `bend`, `mouse-hand`, `text-size`, `cinema-seat`, `cinema-room`, `cinema-glow`, `fit`.
-- PC: `screens.txt`, the word `fit` in the `screen` line.
+- PC: `screens.txt`, the word `fit` in the `screen` line; `headsets.txt` (`version 4`, one record per paired headset, `transport-and-crypto.md`), and `settings.txt` without `access` lines.
 
 ## Open
 - Datagrams in 0.2.0 or 0.3.0 (`transport-and-crypto.md`). Open, decided by measurement: #96.

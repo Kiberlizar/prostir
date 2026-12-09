@@ -13,13 +13,19 @@ Scope: Linux finished, Windows, two PCs on one headset. Prostir will be in the M
 - Cursor as a separate layer on KDE and wlroots (`design/cursor-and-input.md`).
 - Physical PC screens in the headset, arrangement in rows, the PC desktop built from rows, "Line up", magnet, exact intersection of curved monitors (`design/layout-and-placement.md`).
 - Arrangement profiles, cinema, PC sound, headset microphone.
-- Key rotation and a hybrid post-quantum handshake (`design/transport-and-crypto.md`).
+- Key rotation and a hybrid post-quantum handshake; the pairing defined in `PROTOCOL.md` and pinned by test vectors (`design/transport-and-crypto.md`).
+- The message layer as the protocol: order within a lane only, delivery classes, lanes shuffled in tests (`design/protocol.md`, `design/transport-and-crypto.md`).
+- Protocol readers that never panic on foreign bytes, a bounded headset setup, fuzzing targets; `cargo-deny` in CI and Dependabot; the pairing code kept out of MCP (`design/local-api-and-mcp.md`).
 - Virtual input on the PC and the "input" permission (`design/cursor-and-input.md`).
 - Local API, `prostir ctl`, MCP, arranging from the PC through them (`design/local-api-and-mcp.md`).
 - HEVC through VA-API in the "Sharper text" mode, early refinement, rate by gaze (`design/video-pipeline.md`).
 - Windows: CI for platform-free crates, core without Unix, a skeleton of `platform/windows/` (`design/windows.md`).
+- No sharpening of a monitor's layer in "Auto" (`design/space-and-clarity.md`).
 
 ### Still to do
+- One record per paired headset in `headsets.txt`, written off the control loop, forgetting that waits for the disk, one settings directory (`%APPDATA%\prostir` on Windows) (#360, `design/transport-and-crypto.md`).
+- `spake2` 0.5 once 0.5.0 is stable (#45, `design/transport-and-crypto.md`).
+- Adding a language takes one file: checks, a status report, `TRANSLATING.md` (#361); translations into more languages (#362) (`design/themes-profiles-later.md`).
 - New controls in the headset: handles, own bend, "Mouse hand", active mouse hand (`design/headset-controls.md`).
 - Space, size and clarity: resolution by angle at 100%, "Text size", bend that keeps the arc, presets by angle (`design/space-and-clarity.md`).
 - Eye and pose: home with tilt, desk as a limit, "Arrange", height hint (`design/eye-and-pose.md`).
@@ -31,7 +37,7 @@ Scope: Linux finished, Windows, two PCs on one headset. Prostir will be in the M
 - Media control from the headset through MPRIS (`design/cursor-and-input.md`).
 - Greyed-out switches with a reason when the feature is missing on the other side (`design/packaging.md`).
 - Adaptive bitrate and diagnostics, including traffic per monitor in `ctl status` (`design/video-pipeline.md`).
-- Quick fixes: latency by stage, self-recovery of a frozen picture, `chunk->stride`, "Save log" in the headset, KDE output refresh rate (`design/video-pipeline.md`).
+- Quick fixes: latency by stage, self-recovery of a frozen picture, "Save log" in the headset, KDE output refresh rate (`design/video-pipeline.md`).
 - "Copy report", "Copy report for AI" and an issue template; the error reports themselves after 0.2.0 (`design/error-reports.md`).
 - Convenient detaching of windows on one PC: a gesture prototype, only if time is left.
 - Interactive tutorial on first launch (`design/tutorial.md`).

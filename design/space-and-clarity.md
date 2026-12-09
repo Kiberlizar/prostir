@@ -55,7 +55,7 @@ A monitor's width in the model is the arc length (the picture width); chord = ar
 - Headsets denser than 25 pixels per degree (Galaxy XR): extension point k = k_step · max(1, ppd/25); not active in 0.2.0 (#269).
 
 ### Branches
-- `clarity-auto`: remove sharpening, explicit BT.709, the scale "Auto" line from k*.
+- `clarity-auto`: explicit BT.709, the scale "Auto" line from k* (sharpening is already off in "Auto"; only "For development" turns it on).
 - `bench-tools`: the "Gauge" page with moiré, `lens.py`, `resample.py`.
 - `spike-mode`: a probe of resizing an output in place in KWin; not merged; `pc-mode` depends on it.
 - `proto-size`, `size-core` (new files `fit.rs` in `prostir-layout` and `prostir-client`), `pc-mode`, `size-ui`, `size-world`, `rows-by-angle`; the arc rule in `b2-curve`. Order: `roadmap.md`.
