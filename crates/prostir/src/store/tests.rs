@@ -1,4 +1,6 @@
 use super::*;
+use peers::tests::{HEADSETS_0_2_0, full_peers};
+use prostir_proto::state::perms;
 
 fn spec(s: &str) -> MonitorSpec {
     s.parse().unwrap()
@@ -57,7 +59,6 @@ fn every_old_monitors_txt_moves_over() {
             count: Counting::Unasked,
             autostart: None,
             window: prostir_api::WindowLook::default(),
-            access: BTreeMap::new(),
         }
     );
 }
@@ -154,13 +155,13 @@ fn the_quality_is_chosen_only_once_chosen() {
         let (back, _) = parse_settings(&again);
         assert_eq!((back.bitrate, back.bitrate_chosen), (bitrate, chosen));
     }
-    let mut store = Store::open(None, Run::default());
+    let mut store = Store::open(None, Run::default()).unwrap();
     assert!(!store.wanted().bitrate_chosen);
     store.set_encoding(30, true, Codec::H265, false);
     assert!(!store.wanted().bitrate_chosen, "what it showed");
     store.set_encoding(50, true, Codec::H265, false);
     assert!(store.wanted().bitrate_chosen);
-    let mut store = Store::open(None, Run::default());
+    let mut store = Store::open(None, Run::default()).unwrap();
     store.set_bitrate(30);
     assert!(store.wanted().bitrate_chosen);
     let store = Store::open(
@@ -169,7 +170,8 @@ fn the_quality_is_chosen_only_once_chosen() {
             bitrate: Some(30),
             ..Run::default()
         },
-    );
+    )
+    .unwrap();
     assert!(store.wanted().bitrate_chosen, "for this run");
     assert!(!store.settings.bitrate_chosen);
 }
@@ -244,11 +246,11 @@ fn the_counting_answer_of_0_1() {
             if let Some(text) = file {
                 std::fs::write(dir.join("count"), text).unwrap();
             }
-            let store = Store::open(Some(dir.clone()), Run::default());
+            let store = Store::open(Some(dir.clone()), Run::default()).unwrap();
             assert_eq!(store.wanted().count, count, "{file:?} {monitors}");
             store.close();
             let text = std::fs::read_to_string(dir.join("settings.txt")).unwrap_or_default();
-            let store = Store::open(Some(dir.clone()), Run::default());
+            let store = Store::open(Some(dir.clone()), Run::default()).unwrap();
             assert_eq!(store.wanted().count, count, "{text}");
             store.close();
             if !text.is_empty() {
@@ -348,83 +350,6 @@ fn files_round_trip_and_keep_unknown_lines() {
     assert_eq!(next, None);
 }
 
-/// Each headset's rights: a line for a headset with other rights than those of one
-/// without a line, which is the main one with every right but input and the
-/// clipboard.
-#[test]
-fn rights_are_kept_by_headset() {
-    let key = [0xab; 32];
-    let line = format!("access {} guest input mic", "AB".repeat(32));
-    let (s, kept) = parse_settings(&line);
-    assert!(kept.unknown.is_empty());
-    let a = s.access_of(&key);
-    assert!(!a.is_main() && a.may(perms::INPUT | perms::MIC) && !a.may(perms::CHANGES));
-    let unlisted = s.access_of(&[1; 32]);
-    assert_eq!(unlisted, settings::UNLISTED);
-    assert!(unlisted.is_main());
-    assert!(unlisted.may(perms::MIC | perms::CHANGES | perms::PRIVATE));
-    assert!(!unlisted.may(perms::INPUT) && !unlisted.may(perms::CLIPBOARD));
-    // Every right is decided for a headset without a line: one added to `perms::ALL`
-    // is not among its rights by itself.
-    assert_eq!(
-        settings::UNLISTED.perms | settings::NOT_UNLISTED,
-        perms::ALL,
-        "decide whether a headset without a line has the new right"
-    );
-    assert_eq!(settings::UNLISTED.perms & settings::NOT_UNLISTED, 0);
-    // A line written before (every right named, the camera's too) is read: the camera
-    // gives nothing, and is not written again.
-    let all = format!(
-        "access {} main input mic camera clipboard changes private",
-        "ab".repeat(32)
-    );
-    let (old, old_kept) = parse_settings(&all);
-    assert_eq!(old.access_of(&key), Access::MAIN);
-    assert!(old_kept.unknown.is_empty());
-    let text = settings_text(&old, &old_kept);
-    assert!(
-        text.contains("main input mic clipboard changes private\n") && !text.contains("camera"),
-        "{text}"
-    );
-    assert!(
-        settings_text(&s, &kept).contains(&format!("access {} guest input mic\n", "ab".repeat(32)))
-    );
-    // A key that is not one: kept as it was, and nothing more.
-    let (s, kept) = parse_settings("access 12 main");
-    assert!(s.access.is_empty() && kept.unknown == ["access 12 main"]);
-    // A role or right mistyped: that headset gets no rights at all (not every
-    // right, as without a line), and the line stays as it was to put right.
-    for bad in [
-        "access {k} boss",
-        "access {k} main fly",
-        "access {k} guest input mike",
-        "access {k}",
-    ] {
-        let bad = bad.replace("{k}", &"ab".repeat(32));
-        let (s, kept) = parse_settings(&bad);
-        let a = s.access_of(&key);
-        assert!(!a.is_main() && a.perms == 0, "{bad}: {a:?}");
-        assert_eq!(kept.unknown, std::slice::from_ref(&bad));
-        let text = settings_text(&s, &kept);
-        assert_eq!(text.matches("access ").count(), 1, "{text}");
-        assert_eq!(parse_settings(&text).0.access_of(&key), a, "the same again");
-    }
-    // A mistyped line beside a good one for the same headset, in either order:
-    // no rights while the mistyped one is there, and both lines kept as they were.
-    let good = format!("access {} guest input", "ab".repeat(32));
-    let typo = format!("access {} guest inptu", "ab".repeat(32));
-    for text in [format!("{good}\n{typo}\n"), format!("{typo}\n{good}\n")] {
-        let (s, kept) = parse_settings(&text);
-        assert_eq!(s.access_of(&key).perms, 0, "{text}");
-        let saved = settings_text(&s, &kept);
-        assert!(saved.contains(&format!("{good}\n")), "{saved}");
-        assert!(saved.contains(&format!("{typo}\n")), "{saved}");
-        let (again, kept_again) = parse_settings(&saved);
-        assert_eq!(again.access_of(&key).perms, 0);
-        assert_eq!(settings_text(&again, &kept_again), saved, "stable");
-    }
-}
-
 /// Numbers never come back: the next block is on disk before its first number is
 /// given out, so after a crash the counter goes on after it (a gap, never a number
 /// twice). It starts above every number earlier versions gave out.
@@ -436,7 +361,7 @@ fn numbers_never_come_back() {
         "row\nscreen 0 2560x1440\nscreen 5 1920x1080\n",
     )
     .unwrap();
-    let mut store = Store::open(Some(dir.clone()), Run::default());
+    let mut store = Store::open(Some(dir.clone()), Run::default()).unwrap();
     let first = store.new_id();
     assert_eq!(
         first,
@@ -451,7 +376,7 @@ fn numbers_never_come_back() {
     let given: Vec<ScreenId> = (0..20).map(|_| store.new_id()).collect();
     // Crashed: nothing more written.
     drop(store);
-    let mut again = Store::open(Some(dir.clone()), Run::default());
+    let mut again = Store::open(Some(dir.clone()), Run::default()).unwrap();
     let after = again.new_id();
     assert!(
         given.iter().all(|g| *g < after),
@@ -469,7 +394,7 @@ fn numbers_never_come_back() {
         "next 150\nrow\nscreen 400 2560x1440\n",
     )
     .unwrap();
-    let mut high = Store::open(Some(dir.clone()), Run::default());
+    let mut high = Store::open(Some(dir.clone()), Run::default()).unwrap();
     assert_eq!(high.new_id(), ScreenId::saved(401));
     high.close();
     let _ = std::fs::remove_dir_all(dir);
@@ -494,7 +419,8 @@ fn the_quality_stays_in_its_range() {
             bitrate: Some(u32::MAX),
             ..Run::default()
         },
-    );
+    )
+    .unwrap();
     assert_eq!(store.wanted().bitrate, 100);
     let store = Store::open(
         None,
@@ -502,7 +428,8 @@ fn the_quality_stays_in_its_range() {
             bitrate: Some(1),
             ..Run::default()
         },
-    );
+    )
+    .unwrap();
     assert_eq!(store.wanted().bitrate, 5);
 }
 
@@ -533,11 +460,11 @@ fn the_command_line_holds_for_this_run_only() {
         software: Some(true),
         screens: Some(set.clone()),
     };
-    let mut store = Store::open(Some(dir.clone()), run);
+    let mut store = Store::open(Some(dir.clone()), run).unwrap();
     store.set_screens(saved.clone(), true);
     store.close();
     // A first start: the defaults and the chosen set are saved, not the options.
-    let mut store = Store::open(Some(dir.clone()), Run::default());
+    let mut store = Store::open(Some(dir.clone()), Run::default()).unwrap();
     assert_eq!(store.settings, Settings::default());
     assert_eq!(store.screens(), &saved);
     // Changed while running: it holds over the command line, and is saved.
@@ -550,7 +477,7 @@ fn the_command_line_holds_for_this_run_only() {
     moved.rows[0][0].center = Some(100);
     store.set_screens(moved, false);
     store.close();
-    let store = Store::open(Some(dir.clone()), Run::default());
+    let store = Store::open(Some(dir.clone()), Run::default()).unwrap();
     assert_eq!(store.settings.bitrate, 15);
     assert_eq!(store.screens(), &saved);
     store.close();
@@ -562,13 +489,13 @@ fn the_command_line_holds_for_this_run_only() {
 #[test]
 fn a_first_start_leaves_nothing_broken() {
     let dir = temp_dir("first");
-    let mut store = Store::open(Some(dir.clone()), Run::default());
+    let mut store = Store::open(Some(dir.clone()), Run::default()).unwrap();
     store.start_with(&[]);
     assert_eq!(store.screens(), &SavedScreens::first());
     store.change(|s| s.audio = false);
     store.close();
     assert!(!dir.join("screens.txt").exists());
-    let mut store = Store::open(Some(dir.clone()), Run::default());
+    let mut store = Store::open(Some(dir.clone()), Run::default()).unwrap();
     assert!(!store.settings.audio);
     // Arranged in the headset: kept.
     store.start_with(&[]);
@@ -576,7 +503,7 @@ fn a_first_start_leaves_nothing_broken() {
     moved.rows[0][0].middle = Some(10);
     store.set_screens(moved.clone(), false);
     store.close();
-    let store = Store::open(Some(dir.clone()), Run::default());
+    let store = Store::open(Some(dir.clone()), Run::default()).unwrap();
     assert_eq!(store.screens(), &moved);
     assert!(!dir.join("screens.txt.bad").exists());
     store.close();
@@ -587,10 +514,10 @@ fn a_first_start_leaves_nothing_broken() {
 #[test]
 fn the_wanted_codec_stays() {
     let dir = temp_dir("codec");
-    let mut store = Store::open(Some(dir.clone()), Run::default());
+    let mut store = Store::open(Some(dir.clone()), Run::default()).unwrap();
     store.set_encoding(30, false, Codec::H265, false);
     store.close();
-    let store = Store::open(Some(dir.clone()), Run::default());
+    let store = Store::open(Some(dir.clone()), Run::default()).unwrap();
     assert_eq!(store.settings.codec, Codec::H265);
     store.close();
     let _ = std::fs::remove_dir_all(dir);
@@ -606,7 +533,7 @@ fn moving_over_and_broken_files() {
     std::fs::write(dir.join("count"), "off\n").unwrap();
     std::fs::write(dir.join("screens.txt.tmp"), "half a fi").unwrap();
     std::fs::write(dir.join("settings.txt.tmp.4321.7"), "half a fi").unwrap();
-    let store = Store::open(Some(dir.clone()), Run::default());
+    let store = Store::open(Some(dir.clone()), Run::default()).unwrap();
     assert!(!store.settings.mirror);
     assert_eq!(store.settings.count, Counting::No);
     assert_eq!(store.screens().specs.len(), 2);
@@ -620,94 +547,15 @@ fn moving_over_and_broken_files() {
     assert!(dir.join("settings.txt").exists() && dir.join("screens.txt").exists());
     // The new files win from now on.
     std::fs::write(dir.join("monitors.txt"), "3840x2160\n").unwrap();
-    let store = Store::open(Some(dir.clone()), Run::default());
+    let store = Store::open(Some(dir.clone()), Run::default()).unwrap();
     assert_eq!(store.screens().specs.len(), 2);
     store.close();
     // Nothing readable: the default, and the file kept aside.
     std::fs::write(dir.join("screens.txt"), "garbage\n").unwrap();
-    let store = Store::open(Some(dir.clone()), Run::default());
+    let store = Store::open(Some(dir.clone()), Run::default()).unwrap();
     assert!(store.screens().specs.is_empty());
     assert!(dir.join("screens.txt.bad").exists());
     store.close();
-    let _ = std::fs::remove_dir_all(dir);
-}
-
-/// When each paired headset was last seen, with its app, is kept between runs;
-/// a forgotten headset's goes, and lines that cannot be read are left out.
-#[test]
-fn when_each_headset_was_seen_is_kept() {
-    let dir = temp_dir("seen");
-    let (a, b) = ([0xa1; 32], [0xb2; 32]);
-    let mut store = Store::open(Some(dir.clone()), Run::default());
-    assert_eq!(store.last_seen(&a), None);
-    store.headset_seen(&a, 100, Some("0.2.0-dev+p6"));
-    store.headset_seen(&b, 200, None);
-    store.headset_seen(&a, 300, None);
-    store.close();
-    let mut store = Store::open(Some(dir.clone()), Run::default());
-    let seen = |at, app: &str| Seen {
-        at,
-        app: app.into(),
-    };
-    assert_eq!(store.last_seen(&a), Some(&seen(300, "0.2.0-dev+p6")));
-    assert_eq!(store.last_seen(&b), Some(&seen(200, "")));
-    store.keep_seen_of(&[a]);
-    assert_eq!(store.last_seen(&b), None);
-    store.close();
-    let text = std::fs::read_to_string(dir.join("headsets.txt")).unwrap();
-    assert_eq!(text, format!("seen {} 300 0.2.0-dev+p6\n", hex(&a)));
-    let odd = format!("seen nothex 1\nseen {} soon\nwhatever\n", hex(&a));
-    assert!(parse_seen_headsets(&odd).is_empty());
-    let _ = std::fs::remove_dir_all(dir);
-}
-
-/// The input right as the person at the PC gives it: a headset without a line gets
-/// one with its other rights as they were, and taking the right back keeps the line;
-/// asking for what it has already changes nothing.
-#[test]
-fn the_input_right_goes_into_the_headsets_line() {
-    let key = [0xcd; 32];
-    let mut s = Settings::default();
-    assert!(!s.set_input(&key, false), "off already");
-    assert!(s.access.is_empty(), "nothing written");
-    assert!(s.set_input(&key, true));
-    assert!(!s.set_input(&key, true));
-    let text = settings_text(&s, &Kept::default());
-    let line = format!(
-        "access {} main input mic changes private\n",
-        "cd".repeat(32)
-    );
-    assert!(text.contains(&line), "{text}");
-    let (again, _) = parse_settings(&text);
-    assert!(again.access_of(&key).may(perms::INPUT) && again.access_of(&key).is_main());
-    assert!(!again.access_of(&key).may(perms::CLIPBOARD));
-    assert!(s.set_input(&key, false));
-    assert_eq!(s.access_of(&key), settings::UNLISTED);
-    // A guest keeps its role and its other rights.
-    let (mut guest, _) = parse_settings(&format!("access {} guest mic", "cd".repeat(32)));
-    assert!(guest.set_input(&key, true));
-    let a = guest.access_of(&key);
-    assert!(!a.is_main() && a.perms == perms::INPUT | perms::MIC);
-}
-
-/// Allowed at the PC, the input right is in `settings.txt` for the next start; a
-/// headset whose line is mistyped keeps it as it was (and no rights).
-#[test]
-fn the_input_right_is_saved() {
-    let dir = temp_dir("input-right");
-    let typo = format!("access {} main inptu", "ee".repeat(32));
-    std::fs::write(dir.join("settings.txt"), format!("{typo}\n")).unwrap();
-    let mut store = Store::open(Some(dir.clone()), Run::default());
-    assert_eq!(store.set_input(&[0xee; 32], true), None);
-    assert_eq!(store.set_input(&[0xab; 32], true), Some(true));
-    assert_eq!(store.set_input(&[0xab; 32], true), Some(false));
-    store.close();
-    let again = Store::open(Some(dir.clone()), Run::default());
-    assert!(again.wanted().access_of(&[0xab; 32]).may(perms::INPUT));
-    assert_eq!(again.wanted().access_of(&[0xee; 32]).perms, 0);
-    let text = std::fs::read_to_string(dir.join("settings.txt")).unwrap();
-    assert!(text.contains(&format!("{typo}\n")), "{text}");
-    again.close();
     let _ = std::fs::remove_dir_all(dir);
 }
 
@@ -720,9 +568,8 @@ const SETTINGS_0_2_0: &str = include_str!("../../tests/samples/0.2.0/settings.tx
 const SCREENS_0_2_0: &str = include_str!("../../tests/samples/0.2.0/screens.txt");
 
 /// The settings `settings.txt` of 0.2.0 was written from: none of them the usual one,
-/// a headset of each kind, the longest word a `window-language` line holds.
+/// the longest word a `window-language` line holds.
 fn full_settings() -> Settings {
-    let access = |role, perms| Access { role, perms };
     Settings {
         bitrate: 60,
         bitrate_chosen: true,
@@ -738,20 +585,6 @@ fn full_settings() -> Settings {
             palette: "graphite".into(),
             language: Some("pt-BR-u-ca-gregory-x-private-use".into()),
         },
-        access: BTreeMap::from([
-            (
-                "0a".repeat(32),
-                access(
-                    role::MAIN,
-                    perms::INPUT | perms::MIC | perms::CLIPBOARD | perms::CHANGES | perms::PRIVATE,
-                ),
-            ),
-            ("5c".repeat(32), access(role::GUEST, perms::MIC)),
-            (
-                "f1".repeat(32),
-                access(role::MAIN, perms::INPUT | perms::CLIPBOARD),
-            ),
-        ]),
     }
 }
 
@@ -827,10 +660,9 @@ fn the_samples_of_0_2_0_are_read_whole() {
     assert_eq!(set, full_screens());
     assert_eq!(kept, kept_of_0_2_0());
     assert_eq!(next, Some(SCREENS_NEXT));
-    // Every kind of line is in them: the rights of each kind of headset and the
-    // longest word of a window language, a monitor with and without a place, a
-    // display of the PC with and without its EDID.
-    assert_eq!(s.access.len(), 3);
+    // Every kind of line is in them: the longest word of a window language, a monitor
+    // with and without a place, a display of the PC with and without its EDID (and
+    // the headsets', see `peers`).
     assert_eq!(s.window.language.as_deref().map(str::len), Some(32));
     assert!(set.physical.values().any(|p| p.key.edid.is_none()));
     assert!(set.rows.iter().flatten().any(|e| e.center.is_none()));
@@ -876,7 +708,7 @@ fn a_newer_versions_files_lose_nothing() {
     let dir = temp_dir("newer-0.2.0");
     std::fs::write(dir.join("settings.txt"), &settings).unwrap();
     std::fs::write(dir.join("screens.txt"), &screens).unwrap();
-    let mut store = Store::open(Some(dir.clone()), Run::default());
+    let mut store = Store::open(Some(dir.clone()), Run::default()).unwrap();
     store.change(|s| s.audio = true);
     store.close();
     let text = std::fs::read_to_string(dir.join("settings.txt")).unwrap();
@@ -896,7 +728,7 @@ fn the_store_keeps_the_samples_of_0_2_0() {
     let dir = temp_dir("samples-0.2.0");
     std::fs::write(dir.join("settings.txt"), SETTINGS_0_2_0).unwrap();
     std::fs::write(dir.join("screens.txt"), SCREENS_0_2_0).unwrap();
-    let store = Store::open(Some(dir.clone()), Run::default());
+    let store = Store::open(Some(dir.clone()), Run::default()).unwrap();
     assert_eq!(store.wanted(), full_settings());
     assert_eq!(store.screens(), &full_screens());
     store.close();
@@ -904,7 +736,7 @@ fn the_store_keeps_the_samples_of_0_2_0() {
     assert_eq!(read("settings.txt"), SETTINGS_0_2_0);
     assert_eq!(read("screens.txt"), SCREENS_0_2_0);
     // A setting changed, a monitor moved.
-    let mut store = Store::open(Some(dir.clone()), Run::default());
+    let mut store = Store::open(Some(dir.clone()), Run::default()).unwrap();
     store.change(|s| s.bitrate = 40);
     let mut moved = full_screens();
     moved.rows[0][0].center = Some(-1200);
@@ -918,5 +750,445 @@ fn the_store_keeps_the_samples_of_0_2_0() {
         read("screens.txt"),
         SCREENS_0_2_0.replacen("at -1300 200", "at -1200 200", 1)
     );
+    let _ = std::fs::remove_dir_all(dir);
+}
+
+/// A directory with the files of 0.2.0: settings, screens, headsets and find secret.
+fn with_samples(name: &str) -> PathBuf {
+    let dir = temp_dir(name);
+    std::fs::write(dir.join("settings.txt"), SETTINGS_0_2_0).unwrap();
+    std::fs::write(dir.join("screens.txt"), SCREENS_0_2_0).unwrap();
+    std::fs::write(dir.join("headsets.txt"), HEADSETS_0_2_0).unwrap();
+    std::fs::write(dir.join("find_secret"), format!("{}\n", "f5".repeat(32))).unwrap();
+    dir
+}
+
+fn read(dir: &Path, name: &str) -> String {
+    std::fs::read_to_string(dir.join(name)).unwrap_or_default()
+}
+
+/// The store opens the sample of `headsets.txt` whole and writes nothing while nothing
+/// changes; a change is written with everything else as it was.
+#[test]
+fn the_store_keeps_the_headsets_of_0_2_0() {
+    let dir = with_samples("headsets-0.2.0");
+    let store = Store::open(Some(dir.clone()), Run::default()).unwrap();
+    assert_eq!(store.peers(), &full_peers());
+    assert_eq!(store.find_secret(), [0xf5; 32]);
+    store.close();
+    assert_eq!(read(&dir, "headsets.txt"), HEADSETS_0_2_0);
+    assert_eq!(read(&dir, "settings.txt"), SETTINGS_0_2_0);
+    let mut store = Store::open(Some(dir.clone()), Run::default()).unwrap();
+    assert_eq!(store.set_input(&[0x5c; 32], true), Some(true));
+    store.close();
+    let guest = format!("access {} guest mic\n", "5c".repeat(32));
+    let input = format!("access {} guest input mic\n", "5c".repeat(32));
+    assert_eq!(
+        read(&dir, "headsets.txt"),
+        HEADSETS_0_2_0.replacen(&guest, &input, 1)
+    );
+    let _ = std::fs::remove_dir_all(dir);
+}
+
+/// The files of an earlier build (the trusted headsets in `paired_headsets`, their
+/// rights in `settings.txt`, when each was seen in a `headsets.txt` of its own, the
+/// find secrets owed in `find_secret_owed`) become the files of 0.2.0, byte for byte:
+/// `headsets.txt` first, then `settings.txt` without its `access` lines, then the old
+/// files go. What is about a headset not trusted is left out. The sockets' watcher
+/// reads them the same before and after.
+#[test]
+fn an_earlier_builds_headsets_move_into_one_file() {
+    let dir = temp_dir("headsets-earlier");
+    let key = |b: &str| b.repeat(32);
+    let access = format!(
+        "access {} main input mic clipboard changes private\naccess {} guest mic\n\
+         access {} main input clipboard\naccess {} main input\n",
+        key("0a"),
+        key("5c"),
+        key("f1"),
+        key("99"),
+    );
+    std::fs::write(
+        dir.join("settings.txt"),
+        format!("{SETTINGS_0_2_0}{access}"),
+    )
+    .unwrap();
+    std::fs::write(dir.join("screens.txt"), SCREENS_0_2_0).unwrap();
+    let paired = format!(
+        "{} Шолом Олени\n{} guest headset\n{} \n{} headset\n",
+        key("0a"),
+        key("5c"),
+        key("f1"),
+        key("7e"),
+    );
+    std::fs::write(dir.join("paired_headsets"), paired).unwrap();
+    let seen = format!(
+        "seen {} 1795000000 0.2.0\nseen {} 1794000000\nseen {} 5\n",
+        key("0a"),
+        key("5c"),
+        key("99"),
+    );
+    std::fs::write(dir.join("headsets.txt"), seen).unwrap();
+    let owed = format!(
+        "{} {} 3\n{} {} 2\n{} {} 4\n",
+        key("5c"),
+        key("1d"),
+        key("f1"),
+        key("2e"),
+        key("99"),
+        key("33"),
+    );
+    std::fs::write(dir.join("find_secret_owed"), owed).unwrap();
+    std::fs::write(dir.join("find_secret"), format!("{}\n", key("f5"))).unwrap();
+    let before = peers::read_trust(&dir).unwrap();
+    assert!(before.trusts(&[0x7e; 32]) && !before.trusts(&[0x99; 32]));
+    assert_eq!(before.secrets().stale(), [[0x1d; 32], [0x2e; 32]]);
+    let store = Store::open(Some(dir.clone()), Run::default()).unwrap();
+    assert_eq!(
+        store.peers().iter().collect::<Vec<_>>(),
+        full_peers().iter().collect::<Vec<_>>()
+    );
+    assert_eq!(store.wanted(), full_settings());
+    store.close();
+    assert_eq!(read(&dir, "headsets.txt"), HEADSETS_0_2_0);
+    assert_eq!(read(&dir, "settings.txt"), SETTINGS_0_2_0);
+    assert_eq!(read(&dir, "screens.txt"), SCREENS_0_2_0, "not changed");
+    assert!(!dir.join("paired_headsets").exists());
+    assert!(!dir.join("find_secret_owed").exists());
+    assert_eq!(peers::read_trust(&dir).unwrap(), before);
+    // Lines an earlier build wrote again into `settings.txt` (after a downgrade, say):
+    // taken for a headset without rights here, left out for the rest.
+    let again = format!(
+        "{SETTINGS_0_2_0}access {} guest\naccess {} guest\n",
+        key("0a"),
+        key("7e")
+    );
+    std::fs::write(dir.join("settings.txt"), again).unwrap();
+    let store = Store::open(Some(dir.clone()), Run::default()).unwrap();
+    assert!(store.access_of(&[0x0a; 32]).is_main(), "its own line holds");
+    assert!(!store.access_of(&[0x7e; 32]).is_main(), "it had none");
+    store.close();
+    assert_eq!(read(&dir, "settings.txt"), SETTINGS_0_2_0);
+    let _ = std::fs::remove_dir_all(dir);
+}
+
+/// Forgetting a headset is one write of `headsets.txt`, and the new find secret is
+/// written after it: when that second write fails, the headset is forgotten whole
+/// (not trusted, no rights, no time, no secret, the old secret still owed to the
+/// others), never trusted without rights or with them. When the first write fails,
+/// the second is not made: the secret does not change before the headset is
+/// forgotten on disk.
+#[test]
+fn a_forgotten_headset_is_forgotten_whole_or_not_at_all() {
+    let guest = [0x5c; 32];
+    // The second write fails: `find_secret` is a directory with something in it.
+    let dir = with_samples("forget-second-fails");
+    let mut store = Store::open(Some(dir.clone()), Run::default()).unwrap();
+    std::fs::remove_file(dir.join("find_secret")).unwrap();
+    std::fs::create_dir_all(dir.join("find_secret/in")).unwrap();
+    assert!(store.forget(&guest, |_| false).is_some());
+    store.close();
+    let text = read(&dir, "headsets.txt");
+    assert!(!text.contains(&"5c".repeat(32)), "{text}");
+    let on_disk = peers::load(&dir).unwrap().peers;
+    assert!(!on_disk.contains(&guest));
+    assert_eq!(on_disk.len(), 3);
+    assert_eq!(on_disk.secrets([0; 32]).stale(), [[0xf5; 32], [0x2e; 32]]);
+    std::fs::remove_dir_all(dir.join("find_secret")).unwrap();
+    std::fs::write(dir.join("find_secret"), format!("{}\n", "f5".repeat(32))).unwrap();
+    let store = Store::open(Some(dir.clone()), Run::default()).unwrap();
+    assert!(!store.peers().contains(&guest));
+    assert_eq!(
+        store.access_of(&guest),
+        peers::UNLISTED,
+        "no rights of before"
+    );
+    assert_eq!(store.last_seen(&guest), None);
+    store.close();
+    let _ = std::fs::remove_dir_all(dir);
+
+    // The first write fails (`headsets.txt` became a directory with something in it):
+    // the find secret is not written either.
+    let dir = with_samples("forget-first-fails");
+    let mut store = Store::open(Some(dir.clone()), Run::default()).unwrap();
+    std::fs::remove_file(dir.join("headsets.txt")).unwrap();
+    std::fs::create_dir_all(dir.join("headsets.txt/in")).unwrap();
+    assert!(store.forget(&guest, |_| false).is_some());
+    store.close();
+    assert_eq!(read(&dir, "find_secret"), format!("{}\n", "f5".repeat(32)));
+    let _ = std::fs::remove_dir_all(dir);
+}
+
+/// Forgetting a headset writes nothing on the thread that forgets it (the control
+/// loop's): the files change only once the writer thread runs.
+#[test]
+fn forgetting_writes_on_the_writers_thread_only() {
+    let dir = with_samples("forget-off-the-loop");
+    let mut store = Store::open(Some(dir.clone()), Run::default()).unwrap();
+    let held = store.hold_writer();
+    let secret = store.forget(&[0x5c; 32], |_| false).unwrap();
+    store.forget_all();
+    store.flush();
+    assert_eq!(
+        read(&dir, "headsets.txt"),
+        HEADSETS_0_2_0,
+        "not written yet"
+    );
+    assert_eq!(read(&dir, "find_secret"), format!("{}\n", "f5".repeat(32)));
+    assert!(
+        !store.trust().now().paired(),
+        "trusted no more all the same"
+    );
+    drop(held);
+    store.close();
+    assert_eq!(read(&dir, "headsets.txt"), "version 4\n");
+    assert_ne!(
+        read(&dir, "find_secret"),
+        format!("{}\n", prostir_proto::secure::to_hex(&secret))
+    );
+    assert_eq!(read(&dir, "find_secret").trim().len(), 64);
+    let _ = std::fs::remove_dir_all(dir);
+}
+
+/// The find secret is made once and kept; a file that does not read is an error, not
+/// a new secret; forgetting a headset makes a new one, and the one before stays valid
+/// for the headsets that were off, across a restart, until each gets the new one.
+#[test]
+fn the_find_secret_is_kept_and_made_anew_on_forgetting() {
+    let dir = temp_dir("find-secret");
+    let (on, off, gone) = ([1; 32], [2; 32], [3; 32]);
+    let mut store = Store::open(Some(dir.clone()), Run::default()).unwrap();
+    let first = store.find_secret();
+    assert_eq!(
+        read(&dir, "find_secret").trim(),
+        prostir_proto::secure::to_hex(&first)
+    );
+    for key in [on, off, gone] {
+        store.pair(key, "");
+    }
+    assert_eq!(
+        store.peers().name(&on),
+        Some("headset"),
+        "a name all the same"
+    );
+    store.close();
+    let mut store = Store::open(Some(dir.clone()), Run::default()).unwrap();
+    assert_eq!(store.find_secret(), first, "kept");
+    // `on` is in a session.
+    let second = store.forget(&gone, |k| *k == on).unwrap();
+    assert_ne!(second, first);
+    assert_eq!(store.forget(&gone, |_| false), None, "forgotten already");
+    let view = store.trust().now();
+    assert_eq!(view.secrets().current, second);
+    assert_eq!(view.secrets().stale(), [first], "still valid for `off`");
+    store.close();
+    let mut store = Store::open(Some(dir.clone()), Run::default()).unwrap();
+    assert_eq!(store.find_secret(), second);
+    assert_eq!(store.trust().now().secrets().stale(), [first]);
+    store.gave_find_secret(&off);
+    assert!(store.trust().now().secrets().stale().is_empty());
+    store.close();
+    std::fs::write(dir.join("find_secret"), "not hex\n").unwrap();
+    assert!(
+        Store::open(Some(dir.clone()), Run::default()).is_err(),
+        "not replaced"
+    );
+    assert_eq!(read(&dir, "find_secret"), "not hex\n");
+    let _ = std::fs::remove_dir_all(dir);
+}
+
+/// A file of paired headsets that is there but cannot be read stops the start: read
+/// as none, the PC would answer everyone and lose every headset's rights.
+#[test]
+fn unreadable_headsets_stop_the_start() {
+    let dir = temp_dir("headsets-unreadable");
+    std::fs::create_dir_all(dir.join("headsets.txt/in")).unwrap();
+    assert!(Store::open(Some(dir.clone()), Run::default()).is_err());
+    assert!(peers::read_trust(&dir).is_err());
+    let _ = std::fs::remove_dir_all(dir);
+}
+
+/// Allowed at the PC, the input right is in `headsets.txt` for the next start; a
+/// headset whose line is mistyped keeps it as it was (and no rights), and one not
+/// paired gets nothing.
+#[test]
+fn the_input_right_is_saved() {
+    let dir = temp_dir("input-right");
+    let typo = format!("access {} main inptu", "ee".repeat(32));
+    let text = format!(
+        "version 4\npaired {} a\npaired {} b\n{typo}\n",
+        "ab".repeat(32),
+        "ee".repeat(32)
+    );
+    std::fs::write(dir.join("headsets.txt"), text).unwrap();
+    let mut store = Store::open(Some(dir.clone()), Run::default()).unwrap();
+    assert_eq!(store.set_input(&[0xee; 32], true), None);
+    assert_eq!(store.set_input(&[0x99; 32], true), None);
+    assert_eq!(store.set_input(&[0xab; 32], true), Some(true));
+    assert_eq!(store.set_input(&[0xab; 32], true), Some(false));
+    store.close();
+    let again = Store::open(Some(dir.clone()), Run::default()).unwrap();
+    assert!(again.access_of(&[0xab; 32]).may(perms::INPUT));
+    assert_eq!(again.access_of(&[0xee; 32]).perms, 0);
+    assert!(read(&dir, "headsets.txt").contains(&format!("{typo}\n")));
+    again.close();
+    let _ = std::fs::remove_dir_all(dir);
+}
+
+/// When each paired headset was last seen, with its app, is kept between runs; a
+/// forgotten headset's goes with it, and one not paired is not kept.
+#[test]
+fn when_each_headset_was_seen_is_kept() {
+    let dir = temp_dir("seen");
+    let (a, b) = ([0xa1; 32], [0xb2; 32]);
+    let mut store = Store::open(Some(dir.clone()), Run::default()).unwrap();
+    store.pair(a, "a");
+    store.pair(b, "b");
+    assert_eq!(store.last_seen(&a), None);
+    store.headset_seen(&a, 100, Some("0.2.0-dev+p6"));
+    store.headset_seen(&b, 200, None);
+    store.headset_seen(&a, 300, None);
+    store.headset_seen(&[0xc3; 32], 400, None);
+    store.close();
+    let mut store = Store::open(Some(dir.clone()), Run::default()).unwrap();
+    let seen = |at, app: &str| Seen {
+        at,
+        app: app.into(),
+    };
+    assert_eq!(store.last_seen(&a), Some(&seen(300, "0.2.0-dev+p6")));
+    assert_eq!(store.last_seen(&b), Some(&seen(200, "")));
+    assert_eq!(store.last_seen(&[0xc3; 32]), None);
+    store.forget(&b, |_| false);
+    assert_eq!(store.last_seen(&b), None);
+    store.close();
+    let text = read(&dir, "headsets.txt");
+    assert!(
+        text.contains(&format!("seen {} 300 0.2.0-dev+p6\n", "a1".repeat(32))),
+        "{text}"
+    );
+    assert!(!text.contains(&"b2".repeat(32)), "{text}");
+    let _ = std::fs::remove_dir_all(dir);
+}
+
+/// Forgetting is said done only once `headsets.txt` is on disk: not when it cannot be
+/// written (the headset would be trusted again at the next start), and so once it can.
+#[test]
+fn forgetting_is_said_done_only_once_on_disk() {
+    let dir = with_samples("forget-said-done");
+    let mut store = Store::open(Some(dir.clone()), Run::default()).unwrap();
+    std::fs::remove_file(dir.join("headsets.txt")).unwrap();
+    std::fs::create_dir_all(dir.join("headsets.txt/in")).unwrap();
+    assert!(store.forget(&[0x5c; 32], |_| false).is_some());
+    assert!(!store.headsets_saved(), "not on disk");
+    assert!(
+        !store.trust().now().trusts(&[0x5c; 32]),
+        "forgotten all the same"
+    );
+    std::fs::remove_dir_all(dir.join("headsets.txt")).unwrap();
+    assert!(store.headsets_saved(), "written once it could be");
+    assert!(!read(&dir, "headsets.txt").contains(&"5c".repeat(32)));
+    store.close();
+    let _ = std::fs::remove_dir_all(dir);
+}
+
+/// A `headsets.txt` that cannot be written holds back only what must come after it
+/// (the new find secret): the settings and the screens are saved all the same.
+#[test]
+fn a_broken_headsets_txt_holds_back_only_what_waits_for_it() {
+    let dir = with_samples("headsets-broken");
+    let mut store = Store::open(Some(dir.clone()), Run::default()).unwrap();
+    std::fs::remove_file(dir.join("headsets.txt")).unwrap();
+    std::fs::create_dir_all(dir.join("headsets.txt/in")).unwrap();
+    assert!(store.forget(&[0x5c; 32], |_| false).is_some());
+    store.change(|s| s.bitrate = 40);
+    let mut moved = full_screens();
+    moved.rows[0][0].center = Some(-1200);
+    store.set_screens(moved, true);
+    store.close();
+    assert_eq!(
+        read(&dir, "settings.txt"),
+        SETTINGS_0_2_0.replacen("bitrate 60\n", "bitrate 40\n", 1)
+    );
+    assert_eq!(
+        read(&dir, "screens.txt"),
+        SCREENS_0_2_0.replacen("at -1300 200", "at -1200 200", 1)
+    );
+    assert_eq!(read(&dir, "find_secret"), format!("{}\n", "f5".repeat(32)));
+    let _ = std::fs::remove_dir_all(dir);
+}
+
+/// A crash right after the first start of this version wrote `headsets.txt` (before
+/// `settings.txt` lost its `access` lines and the old files went): the next start
+/// loses nothing, takes no line twice, and finishes the move.
+#[test]
+fn a_move_cut_short_after_headsets_txt_is_finished() {
+    let dir = with_samples("move-cut-short");
+    let key = |b: &str| b.repeat(32);
+    let access = format!(
+        "access {} main input mic clipboard changes private\naccess {} guest mic\n\
+         access {} main input clipboard\n",
+        key("0a"),
+        key("5c"),
+        key("f1"),
+    );
+    std::fs::write(
+        dir.join("settings.txt"),
+        format!("{SETTINGS_0_2_0}{access}"),
+    )
+    .unwrap();
+    std::fs::write(dir.join("paired_headsets"), format!("{} gone\n", key("99"))).unwrap();
+    std::fs::write(dir.join("find_secret_owed"), "").unwrap();
+    let store = Store::open(Some(dir.clone()), Run::default()).unwrap();
+    assert_eq!(store.peers(), &full_peers());
+    assert!(
+        !store.peers().contains(&[0x99; 32]),
+        "the old file is not read again"
+    );
+    store.close();
+    assert_eq!(read(&dir, "headsets.txt"), HEADSETS_0_2_0);
+    assert_eq!(read(&dir, "settings.txt"), SETTINGS_0_2_0);
+    assert!(!dir.join("paired_headsets").exists(), "0.1 would trust it");
+    assert!(!dir.join("find_secret_owed").exists());
+    let _ = std::fs::remove_dir_all(dir);
+}
+
+/// A block of screen numbers that did not reach the disk is not taken as reserved:
+/// the next number reserves it again.
+#[test]
+fn an_unsaved_block_of_numbers_is_reserved_again() {
+    let dir = temp_dir("ids-unsaved");
+    let mut store = Store::open(Some(dir.clone()), Run::default()).unwrap();
+    std::fs::create_dir_all(dir.join("screens.txt/in")).unwrap();
+    let first = store.new_id();
+    std::fs::remove_dir_all(dir.join("screens.txt")).unwrap();
+    let second = store.new_id();
+    let (_, _, counter) = parse_screens(&read(&dir, "screens.txt"));
+    assert!(
+        counter.is_some_and(|n| n > second.number() && n > first.number()),
+        "{counter:?}"
+    );
+    store.close();
+    let _ = std::fs::remove_dir_all(dir);
+}
+
+/// A write that failed is tried again on its own, with nothing else changing: a
+/// forgotten headset reaches the disk once it can, without the person forgetting it
+/// again (it is not paired any more to be named).
+#[test]
+fn a_failed_write_is_tried_again_on_its_own() {
+    let dir = with_samples("retried");
+    let mut store = Store::open(Some(dir.clone()), Run::default()).unwrap();
+    std::fs::remove_file(dir.join("headsets.txt")).unwrap();
+    std::fs::create_dir_all(dir.join("headsets.txt/in")).unwrap();
+    assert!(store.forget(&[0x5c; 32], |_| false).is_some());
+    assert!(!store.headsets_saved());
+    std::fs::remove_dir_all(dir.join("headsets.txt")).unwrap();
+    let until = std::time::Instant::now() + Duration::from_secs(10);
+    while !dir.join("headsets.txt").is_file() {
+        assert!(std::time::Instant::now() < until, "not tried again");
+        std::thread::sleep(Duration::from_millis(50));
+    }
+    assert!(!read(&dir, "headsets.txt").contains(&"5c".repeat(32)));
+    store.close();
     let _ = std::fs::remove_dir_all(dir);
 }

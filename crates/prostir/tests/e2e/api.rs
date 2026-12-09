@@ -481,7 +481,7 @@ fn ctl_watch_sees_the_headset() {
     let _ = watch.wait();
 }
 
-/// A guest (a headset its line in `settings.txt` makes one) is someone else's
+/// A guest (a headset its line in `headsets.txt` makes one) is someone else's
 /// headset: with only a guest connected, commands from the PC are refused, while
 /// the PC's own settings still change.
 #[test]
@@ -490,7 +490,8 @@ fn a_guest_takes_no_commands_from_the_pc() {
     dir.save_monitors(TWO_MONITORS);
     let mut keys = dir.pair();
     let key = prostir_proto::secure::to_hex(&keys.identity.public);
-    dir.save_settings(&format!("access {key} guest input\n"));
+    dir.save_settings("");
+    dir.add_to_headsets(&format!("access {key} guest input\n"));
     let pc = Pc::start(&dir, &Options::default());
     let mut headset = connect(&pc, &mut keys);
     headset
@@ -1445,9 +1446,11 @@ fn when_each_headset_was_seen() {
         std::thread::sleep(Duration::from_millis(50));
     }
     pc.quit();
+    // When it was seen is kept with it, and nothing of the other.
     let saved = dir.saved("headsets.txt");
-    assert!(
-        saved.starts_with("seen ") && saved.lines().count() == 1,
+    assert_eq!(
+        saved.lines().filter(|l| l.starts_with("seen ")).count(),
+        1,
         "{saved}"
     );
 }

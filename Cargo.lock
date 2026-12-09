@@ -4438,6 +4438,7 @@ dependencies = [
  "pipewire",
  "prostir-api",
  "prostir-client",
+ "prostir-files",
  "prostir-lang",
  "prostir-layout",
  "prostir-proto",
@@ -4452,6 +4453,7 @@ dependencies = [
  "wayland-protocols-misc",
  "wayland-protocols-plasma",
  "wayland-protocols-wlr",
+ "windows-sys 0.61.2",
  "zbus",
 ]
 
@@ -4482,12 +4484,21 @@ dependencies = [
  "ndk-context",
  "ndk-sys",
  "openxr",
+ "prostir-files",
  "prostir-lang",
  "prostir-layout",
  "prostir-proto",
  "prostir-testkit",
  "serde_json",
  "tiny-skia",
+]
+
+[[package]]
+name = "prostir-files"
+version = "0.2.0"
+dependencies = [
+ "prostir-proto",
+ "windows-sys 0.61.2",
 ]
 
 [[package]]
@@ -4555,6 +4566,7 @@ dependencies = [
  "anyhow",
  "libc",
  "log",
+ "prostir-files",
  "prostir-proto",
  "snow",
 ]

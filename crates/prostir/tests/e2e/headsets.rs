@@ -18,20 +18,24 @@ use crate::pc::{Options, Pc, TestDir};
 use crate::{SOON, START, connect, worn};
 
 /// Two headsets the PC trusts, `first` and `second`, and the PC with two small
-/// monitors, which takes two headsets at once; `settings` is more of its
-/// `settings.txt`, with `{first}` and `{second}` for their keys. A third headset is
-/// paired too.
-fn two_headsets(name: &str, options: Options, settings: &str) -> (TestDir, Pc, Keys, Keys) {
+/// monitors, which takes two headsets at once; `lines` are more of what it keeps, with
+/// `{first}` and `{second}` for their keys: `access` lines in `headsets.txt`, the rest
+/// in `settings.txt`. A third headset is paired too.
+fn two_headsets(name: &str, options: Options, lines: &str) -> (TestDir, Pc, Keys, Keys) {
     let dir = TestDir::new(name);
     dir.save_screens("next 200\nrow\nscreen 0 640x360\nscreen 1 480x272\n");
     let first = dir.pair();
     let second = dir.pair_headset("second-headset");
     dir.pair_headset("third-headset");
     let hex = |keys: &Keys| prostir_proto::secure::to_hex(&keys.identity.public);
-    let settings = settings
+    let lines = lines
         .replace("{first}", &hex(&first))
         .replace("{second}", &hex(&second));
-    dir.save_settings(&format!("mirror off\n{settings}"));
+    let (access, settings): (Vec<&str>, Vec<&str>) =
+        lines.lines().partition(|l| l.starts_with("access "));
+    let text = |lines: Vec<&str>| lines.iter().flat_map(|l| [*l, "\n"]).collect::<String>();
+    dir.save_settings(&format!("mirror off\n{}", text(settings)));
+    dir.add_to_headsets(&text(access));
     let options = Options {
         headsets: 2,
         ..options

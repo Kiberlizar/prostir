@@ -632,8 +632,8 @@ keyboard, which you allow for each headset on the PC: the first time a headset t
 the PC asks (a notification, the tray, the settings window), and the switch "Mouse and
 keyboard control" on the Headsets page of the settings window, or `prostir ctl input
 on|off HEADSET`, changes it at any time. A headset can be given more or less with a
-line of its own in `settings.txt`, by its key (the first word of its line in
-`~/.config/prostir/paired_headsets`):
+line of its own in `~/.config/prostir/headsets.txt`, by its key (the second word of
+its `paired` line there):
 
 ```
 access 3f9a…(64 hex digits) guest input
@@ -724,8 +724,9 @@ offline, and the confirmation is tied to that connection's handshake, which stop
 man in the middle. After failed attempts the PC waits longer and longer before it
 accepts the next one, so the code cannot be guessed by trying.
 
-The PC keeps the keys of paired headsets in `~/.config/prostir/paired_headsets`; the
-tray item "Forget paired headsets" clears it. The headset keeps its keys inside the app
+The PC keeps the paired headsets in `~/.config/prostir/headsets.txt`, each with its key,
+name, rights and when it was last seen; the tray item "Forget paired headsets" clears
+it. The headset keeps its keys inside the app
 and lists the paired PCs in Settings → PC, where you can forget any of them.
 
 The headset sends microphone sound only while its own microphone switch is on (menu,

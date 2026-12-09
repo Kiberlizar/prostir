@@ -21,6 +21,7 @@ one Cargo workspace. Licence GPL-3.0-or-later with an additional permission
 | Path | What it is |
 |---|---|
 | `crates/prostir-proto` | Wire protocol and encryption, shared by PC and headset. `PROTOCOL.md` describes it. |
+| `crates/prostir-files` | Atomic file writes, the key and the trusted devices' file. Used by PC, headset shell, testkit; never the headset's core. |
 | `crates/prostir-layout` | Where monitors go. Vector maths only, no I/O, no OS code. Shared by PC and headset. |
 | `crates/prostir-api` | Local API types: requests, replies, events, state. `LOCAL-API.md` describes it (`ctl`, D-Bus, MCP). |
 | `crates/prostir-lang` | Translation engine (Fluent) and built-in language files. |
@@ -63,15 +64,15 @@ PROSTIR_PREVIEW=1 ./scripts/build-apk.sh    # preview build with the "For develo
 ```
 
 Checks. While working, run only those of the crates you changed. Before you say you are
-done, run all that apply, once. `prostir-proto`, `prostir-layout`, `prostir-lang` and `lang/`
-belong to both groups.
+done, run all that apply, once. `prostir-proto`, `prostir-files`, `prostir-layout`,
+`prostir-lang` and `lang/` belong to both groups.
 
 PC:
 
 ```sh
-cargo fmt -p prostir -p prostir-proto -p prostir-layout -p prostir-api -p prostir-testkit -p prostir-lang -p prostir-window --check
-cargo clippy -p prostir -p prostir-proto -p prostir-layout -p prostir-api -p prostir-testkit -p prostir-lang -p prostir-window --all-targets --locked -- -D warnings
-cargo test -p prostir -p prostir-proto -p prostir-layout -p prostir-api -p prostir-testkit -p prostir-lang --locked
+cargo fmt -p prostir -p prostir-proto -p prostir-files -p prostir-layout -p prostir-api -p prostir-testkit -p prostir-lang -p prostir-window --check
+cargo clippy -p prostir -p prostir-proto -p prostir-files -p prostir-layout -p prostir-api -p prostir-testkit -p prostir-lang -p prostir-window --all-targets --locked -- -D warnings
+cargo test -p prostir -p prostir-proto -p prostir-files -p prostir-layout -p prostir-api -p prostir-testkit -p prostir-lang --locked
 cargo test -p prostir-window --locked --lib --test texts --test window
 cargo clippy -p prostir --no-default-features --features fake-desktop,prostir-proto/rekey-often --all-targets --locked -- -D warnings
 cargo e2e --locked

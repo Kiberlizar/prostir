@@ -259,7 +259,7 @@ fn a_profile_gets_its_numbers_in_order() {
 }
 
 /// "No limits" of the main headset raises what the PC allows, and the PC makes that
-/// many; a guest's (a headset with a line of its own in `settings.txt`) does not, and
+/// many; a guest's (a headset with a line of its own in `headsets.txt`) does not, and
 /// a guest may not change the monitors.
 #[test]
 fn only_the_main_headset_changes_the_limits() {
@@ -292,7 +292,8 @@ fn only_the_main_headset_changes_the_limits() {
     dir.save_screens("next 200\nrow\nscreen 0 640x360\n");
     let mut keys = dir.pair();
     let key = prostir_proto::secure::to_hex(&keys.identity.public);
-    dir.save_settings(&format!("access {key} guest input\n"));
+    dir.save_settings("");
+    dir.add_to_headsets(&format!("access {key} guest input\n"));
     let pc = Pc::start(&dir, &Options::default());
     let mut guest = connect(&pc, &mut keys);
     guest
@@ -359,7 +360,8 @@ fn a_guest_is_not_asked_for_the_volume() {
     dir.save_monitors(TWO_MONITORS);
     let mut keys = dir.pair();
     let key = prostir_proto::secure::to_hex(&keys.identity.public);
-    dir.save_settings(&format!("access {key} guest input\n"));
+    dir.save_settings("");
+    dir.add_to_headsets(&format!("access {key} guest input\n"));
     let pc = Pc::start(&dir, &Options::default());
     let mut guest = connect(&pc, &mut keys);
     guest

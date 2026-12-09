@@ -1,5 +1,6 @@
-//! `settings.txt`: the settings, the rights of each headset, and the lines this
-//! version does not know, kept.
+//! `settings.txt`: the settings, and the lines this version does not know, kept. The
+//! rights of each headset are in `headsets.txt` (see `peers`); an `access` line here,
+//! of an earlier build, is handed to it.
 
 use super::*;
 
@@ -34,9 +35,6 @@ pub struct Settings {
     /// The settings window's look (`window-theme`, `window-palette`,
     /// `window-language`), written only when not the default.
     pub window: prostir_api::WindowLook,
-    /// Each headset's role and rights, by its key (hex): `access KEY main input mic`.
-    /// A headset without a line has [`UNLISTED`].
-    pub access: BTreeMap<String, Access>,
 }
 
 impl Settings {
@@ -52,111 +50,6 @@ impl Settings {
             self.sharp = Some(on);
         }
     }
-
-    /// The role and rights of the headset with key `key`.
-    pub fn access_of(&self, key: &[u8; 32]) -> Access {
-        self.access.get(&hex(key)).copied().unwrap_or(UNLISTED)
-    }
-
-    /// Gives the headset with key `key` the input right or takes it: its line then
-    /// has its other rights as they were (those of [`UNLISTED`] without a line).
-    /// Whether that changed anything.
-    pub fn set_input(&mut self, key: &[u8; 32], on: bool) -> bool {
-        let mut a = self.access_of(key);
-        if a.may(perms::INPUT) == on {
-            return false;
-        }
-        a.perms ^= perms::INPUT;
-        self.access.insert(hex(key), a);
-        true
-    }
-}
-
-/// The role and rights of a paired headset without an `access` line: the main one,
-/// with the microphone, changes and private things. Not the mouse and keyboard nor the
-/// clipboard, which the person at the PC allows for each headset. Named one by one, so
-/// a right added later is off for such a headset until someone decides otherwise.
-pub const UNLISTED: Access = Access {
-    role: role::MAIN,
-    perms: perms::MIC | perms::CHANGES | perms::PRIVATE,
-};
-
-/// Rights a headset without a line does not have, as decided for each (the test that
-/// every right is decided reads it).
-#[cfg(test)]
-pub const NOT_UNLISTED: u32 = perms::INPUT | perms::CLIPBOARD;
-
-/// A key as `access` lines name it.
-pub(super) fn hex(key: &[u8; 32]) -> String {
-    prostir_proto::secure::to_hex(key)
-}
-
-/// The words of rights in `access` lines.
-const PERMS: [(&str, u32); 5] = [
-    ("input", perms::INPUT),
-    ("mic", perms::MIC),
-    ("clipboard", perms::CLIPBOARD),
-    ("changes", perms::CHANGES),
-    ("private", perms::PRIVATE),
-];
-
-/// The words of the rights in `perms`, as `access` lines write them.
-pub fn perm_words(perms: u32) -> Vec<String> {
-    PERMS
-        .iter()
-        .filter(|(_, bit)| perms & bit != 0)
-        .map(|(word, _)| (*word).to_owned())
-        .collect()
-}
-
-/// Words of rights there are no more (the camera, never used): still read in a line.
-const RETIRED_PERM_WORDS: [&str; 1] = ["camera"];
-
-/// No right at all: a headset whose `access` line has a word that is no role or right.
-const NO_RIGHTS: Access = Access {
-    role: role::GUEST,
-    perms: 0,
-};
-
-/// `KEY main input mic …`: a headset's role and rights, and whether the line was
-/// mistyped. A line with a key and a word that is no role or right (a typo) makes that
-/// headset a guest with no rights, never one with every right as a headset without a
-/// line is; `None` for a line without a key.
-fn parse_access(value: &str) -> Option<(String, Access, bool)> {
-    let mut words = value.split_whitespace();
-    let key = words.next()?;
-    if key.len() != 64 || !key.bytes().all(|b| b.is_ascii_hexdigit()) {
-        return None;
-    }
-    let key = key.to_ascii_lowercase();
-    let role = match words.next() {
-        Some("main") => role::MAIN,
-        Some("guest") => role::GUEST,
-        _ => return Some((key, NO_RIGHTS, true)),
-    };
-    let mut perms = 0;
-    for w in words {
-        match PERMS.iter().find(|(name, _)| *name == w) {
-            Some((_, bit)) => perms |= bit,
-            // Lines written before the right went: read, giving nothing, and not
-            // written again.
-            None if RETIRED_PERM_WORDS.contains(&w) => {}
-            None => return Some((key, NO_RIGHTS, true)),
-        }
-    }
-    Some((key, Access { role, perms }, false))
-}
-
-fn access_text(key: &str, a: Access) -> String {
-    let role = if a.is_main() { "main" } else { "guest" };
-    let mut text = format!("access {key} {role}");
-    for (name, bit) in PERMS {
-        if a.may(bit) {
-            text.push(' ');
-            text.push_str(name);
-        }
-    }
-    text
 }
 
 impl Default for Settings {
@@ -172,7 +65,6 @@ impl Default for Settings {
             count: Counting::Unasked,
             autostart: None,
             window: prostir_api::WindowLook::default(),
-            access: BTreeMap::new(),
         }
     }
 }
@@ -291,31 +183,11 @@ pub(super) fn parse_settings(text: &str) -> (Settings, Kept) {
                 s.window.language = Some(value.to_owned());
                 true
             }
-            ("access", _) => match parse_access(value) {
-                // A mistyped line for the same headset wins, before or after.
-                Some((key, a, false)) if kept.mistyped.contains(&key) => {
-                    kept.beside_mistyped.insert(key, a);
-                    true
-                }
-                Some((key, a, false)) => {
-                    s.access.insert(key, a);
-                    true
-                }
-                Some((key, a, true)) => {
-                    warn!(
-                        "settings.txt: \"{line}\" has a word that is no role or right: \
-                         that headset gets no rights until it is put right"
-                    );
-                    if let Some(good) = s.access.insert(key.clone(), a)
-                        && !kept.mistyped.contains(&key)
-                    {
-                        kept.beside_mistyped.insert(key.clone(), good);
-                    }
-                    kept.mistyped.insert(key);
-                    false
-                }
-                None => false,
-            },
+            // Of an earlier build: for the store to hand to `headsets.txt`.
+            ("access", _) => {
+                kept.old_access.push(line.to_owned());
+                true
+            }
             _ => false,
         };
         if !known {
@@ -365,18 +237,6 @@ pub(super) fn settings_text(s: &Settings, kept: &Kept) -> String {
     }
     if let Some(language) = &s.window.language {
         let _ = writeln!(text, "window-language {language}");
-    }
-    for (key, a) in &s.access {
-        // A headset with a mistyped line keeps its other line as it was.
-        let a = if kept.mistyped.contains(key) {
-            kept.beside_mistyped.get(key)
-        } else {
-            Some(a)
-        };
-        if let Some(a) = a {
-            text.push_str(&access_text(key, *a));
-            text.push('\n');
-        }
     }
     text
 }

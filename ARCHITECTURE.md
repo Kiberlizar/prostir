@@ -39,6 +39,7 @@ local API.
 | Crate | Owns | Must not |
 |---|---|---|
 | `prostir-proto` | The wire format (`wire.rs`: the `Wire` trait, `wire_struct!`, `wire_enum!`), the messages (`HostMsg`, `ClientMsg` in `lib.rs`), the state parts (`state.rs`), requests and replies (`request.rs`), packets and lanes (`packet.rs`), the frozen version handshake (`handshake.rs`), the transport (`link/`: `NoiseTcp`; `memory` and `shuffle` for tests; a sender names each record's lane and delivery class), keys, the text formats of identity and trust, and pairing (`secure.rs`), discovery (`discovery.rs`), the shared volume steps (`volume.rs`). | Know about desktops, threads of either app, or files. |
+| `prostir-files` | Writing a file atomically (`write_atomic`, `remove_leftovers`), loading the key (`identity`) and the file of trusted devices (`TrustFile`): for the PC, the headset's shell and the test tools. | Any rule of either app, threads; the headset's core never calls it. |
 | `prostir-layout` | Where monitors go, as pure functions: `space::see`, `rows::rows_of`, `desk::plan`, `circle::arrange`, `place::place_new`, `tidy::line_up`, `size::Size`; the deterministic maths in `m` (pure-Rust `libm`). The PC alone lays out its desktop with `desk`; the headset runs `desk::plan` only to preview it. | Any input or output, any OS code, any float function of the C library. |
 | `prostir-api` | The local API's JSON types: `Request`, replies, events, the whole `State`. Lenient reading of state (unknown fields ignored), strict reading of requests. | Know any transport or user interface. |
 | `prostir-lang` | Fluent loading for all three programs: the built-in files (`BUILTIN`, from `lang/`), dropped-in files per domain, fallback to English message by message. | Hold texts in code. |
@@ -171,7 +172,8 @@ or an encoder itself:
 - The sound worker (`worker/sound.rs`, thread `sound`) does the same for the PC's sound
   to the headset and the headset's microphone on the PC.
 - The `input` thread owns the virtual input devices (see above).
-- The store's writer thread writes the files `Store::flush` hands it, once a pass.
+- The store's writer thread writes the files `Store::flush` hands it, once a pass; a
+  file it could not write it tries again by itself, after a pause that grows to a minute.
 
 **Threads that only carry.** `listen` and one `setup` thread per incoming connection
 (handshake, pairing, which may wait for the person, never holding the PC; it asks the
@@ -470,12 +472,14 @@ is told in their language.
 
 ## 9. Persistence, texts and neutrality
 
-**Files on the PC** (`store/`, `~/.config/prostir/`): `settings.txt`, `screens.txt`,
-`headsets.txt`, plain `key value` lines, one owner (`Store`). Lines a version does not
-know are kept and written back. What is kept is what the person chose, not what came out
-of it. Command-line options hold for the run only. The identity and the paired headsets
-(key, name, rights, find secret owed) are kept by the `Store`; `prostir_proto::secure`
-gives only their text formats and the keys.
+**Files on the PC** (`store/`, `store::config_dir()`: `~/.config/prostir/`,
+`%APPDATA%\prostir\`): `settings.txt`, `screens.txt`, `headsets.txt`, plain `key value`
+lines, one owner (`Store`). Lines a version does not know are kept and written back. What
+is kept is what the person chose, not what came out of it. Command-line options hold for
+the run only. The identity (`Store::identity`), the find secret and the paired headsets
+(key, name, rights, find secret owed) are kept by the `Store`, which hands the setup and
+find threads the key and a `TrustView` (`Store::trust`); `prostir_proto::secure` gives
+only their text formats and the keys, `prostir-files` the atomic writes.
 
 **Files on the headset** (`persist.rs`, `persist/disk.rs`): `settings.txt`,
 `layout.txt`, `profiles.txt`, `keyboard.txt`. Each file has its own `format N`. New

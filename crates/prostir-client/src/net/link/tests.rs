@@ -14,7 +14,7 @@ use prostir_proto::HeadsetGoodbye;
 use prostir_proto::link::memory;
 use prostir_proto::link::{Class, Link, PeerInfo, Via};
 use prostir_proto::packet::{self, lane};
-use prostir_proto::secure::{Identity, Pairing, confirmation};
+use prostir_proto::secure::{Pairing, confirmation};
 use prostir_proto::state::{HeadsetState, PcInfo, PcState};
 
 use super::*;
@@ -76,7 +76,7 @@ impl Rig {
         let (inbox_tx, inbox) = mpsc::channel();
         let (events_tx, events) = mpsc::channel();
         let shared = Arc::new(Shared {
-            identity: Identity::load_or_create(&dir.join("identity")).unwrap(),
+            identity: prostir_files::identity(&dir.join("identity")).unwrap(),
             name: "Test headset".into(),
             pairing_code: || CODE.into(),
             headset: Mutex::new(HeadsetState::default()),

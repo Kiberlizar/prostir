@@ -71,8 +71,8 @@ pub fn connect(pc: &Pc, keys: &mut Keys) -> FakeHeadset {
 pub fn session(name: &str, options: &Options) -> (TestDir, Pc, Keys, FakeHeadset) {
     let dir = TestDir::new(name);
     if options.input {
-        // As this version keeps them: a `settings.txt` there (the access line goes in
-        // it) means no `monitors.txt` is moved over.
+        // As this version keeps them: a `settings.txt` there means no `monitors.txt` is
+        // moved over (the access line goes in `headsets.txt`).
         dir.save_screens("next 200\nrow\nscreen 0 640x360\nscreen 1 480x272\n");
         dir.save_settings("mirror off\n");
     } else {
@@ -893,4 +893,45 @@ fn a_codec_switch_restarts_every_stream() {
             assert_eq!(same, (Codec::H264, false));
         }
     }
+}
+
+/// The tray's "Forget paired headsets" when `headsets.txt` cannot be written: the
+/// sessions end all the same, and a notification says it is not saved yet (a restart
+/// would trust the headsets again).
+#[test]
+fn forgetting_the_headsets_unsaved_is_said() {
+    let (dir, mut pc, _keys, mut headset) = session("forget-unsaved", &Options::default());
+    dir.block("headsets.txt");
+    pc.tray("forget");
+    headset.wait_closed(SOON).unwrap();
+    pc.wait_log(SOON, "notification: Paired headsets not saved");
+}
+
+/// `prostir ctl forget` when `headsets.txt` cannot be written: it fails, saying so;
+/// asked again (the headset is not paired any more), it says the same while the file
+/// is still not written, and once the writer got it on disk on its own, that no such
+/// headset is paired.
+#[test]
+fn forgetting_a_headset_unsaved_is_said_until_saved() {
+    let (dir, pc, keys, mut headset) = session("forget-one-unsaved", &Options::default());
+    let key = prostir_proto::secure::to_hex(&keys.identity.public);
+    dir.block("headsets.txt");
+    let Some(first) = pc.ctl(&["forget", &key]) else {
+        return;
+    };
+    assert_ne!(first.code, 0, "{first:?}");
+    assert!(first.err.contains("not saved yet"), "{first:?}");
+    headset.wait_closed(SOON).unwrap();
+    let again = pc.ctl(&["forget", &key]).unwrap();
+    assert!(again.err.contains("not saved yet"), "{again:?}");
+    dir.unblock("headsets.txt");
+    let started = Instant::now();
+    while !dir.saved("headsets.txt").starts_with("version") {
+        assert!(started.elapsed() < START, "not written on its own");
+        std::thread::sleep(Duration::from_millis(100));
+    }
+    assert!(!dir.saved("headsets.txt").contains(&key));
+    let last = pc.ctl(&["forget", &key]).unwrap();
+    assert_ne!(last.code, 0, "{last:?}");
+    assert!(!last.err.contains("not saved yet"), "{last:?}");
 }

@@ -481,6 +481,7 @@ fn the_headset_pairs_with_a_new_pc() {
     dir.save_monitors(TWO_MONITORS);
     let pc_key = dir.pc_key();
     let id = headset::ids::PcId::of(&pc_key);
+    let started = Instant::now();
     let (mut net, rx, _) = headset(&dir.path().join("headset"));
     let pc = Pc::start(
         &dir,
@@ -490,6 +491,10 @@ fn the_headset_pairs_with_a_new_pc() {
         },
     );
     dial(&net, 1, &pc);
+    eprintln!(
+        "{:?} dialled, waiting for the offer to pair",
+        started.elapsed()
+    );
     let key = wait(&rx, START, |e| match e {
         NetEvent::PairOffer {
             key,
@@ -499,6 +504,10 @@ fn the_headset_pairs_with_a_new_pc() {
         _ => None,
     });
     assert_eq!(key, pc_key);
+    eprintln!(
+        "{:?} offered, waiting for the first connection to end",
+        started.elapsed()
+    );
     wait(&rx, START, |e| {
         matches!(
             e,
@@ -510,19 +519,39 @@ fn the_headset_pairs_with_a_new_pc() {
         .then_some(())
     });
     dial_to_pair(&net, 2, &pc, key, false);
+    eprintln!(
+        "{:?} dialled to pair, waiting for the code",
+        started.elapsed()
+    );
     let code = wait(&rx, START, |e| match e {
         NetEvent::Pairing { code, .. } => Some(code),
         _ => None,
     });
     assert_eq!(code.as_deref(), Some("314 159"));
-    let paired = wait(&rx, START, |e| match e {
-        NetEvent::Paired(list) if !list.is_empty() => Some(list),
-        _ => None,
-    });
+    eprintln!(
+        "{:?} code shown, waiting for the pairing and the session",
+        started.elapsed()
+    );
+    // The PC kept among the paired ones (the network thread) and the session open (the
+    // connection's thread), in either order: two threads say them.
+    let (mut paired, mut connected) = (None, false);
+    while paired.is_none() || !connected {
+        match wait(&rx, START, |e| match e {
+            NetEvent::Paired(list) if !list.is_empty() => Some(Some(list)),
+            NetEvent::Connected { pc, .. } if pc == id => Some(None),
+            _ => None,
+        }) {
+            Some(list) => paired = Some(list),
+            None => connected = true,
+        }
+        eprintln!(
+            "{:?} paired: {}, connected: {connected}",
+            started.elapsed(),
+            paired.is_some()
+        );
+    }
+    let paired = paired.expect("the PC among the paired ones");
     assert_eq!(paired[0].pc, id);
-    wait(&rx, START, |e| {
-        matches!(e, NetEvent::Connected { pc, .. } if pc == id).then_some(())
-    });
     assert!(net.stop(Duration::from_secs(2)));
     pc.quit();
 }
@@ -726,7 +755,7 @@ fn a_stale_secret_still_finds_the_pc() {
     };
     assert_eq!(ctl.code, 0, "{ctl:?}");
     pc.wait_log(SOON, "a new find secret");
-    assert_ne!(dir.find_secret(), old);
+    dir.new_find_secret(old, SOON);
     let headset_dir = dir.path().join("headset");
     let (mut net, rx, _) = headset_asking(&headset_dir, Some(pc.discovery.unwrap().port()));
     let heard = ask(&net, &rx, 1, Some(pc.addr));

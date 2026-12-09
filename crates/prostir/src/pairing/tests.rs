@@ -1,6 +1,7 @@
 use super::*;
 use std::io::Write;
 use std::net::TcpListener;
+use std::path::PathBuf;
 
 use prostir_proto::handshake::Answer;
 use prostir_proto::link::tcp::Plain;
@@ -98,7 +99,7 @@ fn headset(mut h: Headset, code: &str) -> bool {
 
 fn identity(name: &str) -> Identity {
     let dir = std::env::temp_dir().join(format!("prostir-{name}-{}", std::process::id()));
-    let id = Identity::load_or_create(&dir.join("key")).unwrap();
+    let id = prostir_files::identity(&dir.join("key")).unwrap();
     std::fs::remove_dir_all(dir).unwrap();
     id
 }
@@ -138,118 +139,61 @@ fn different_code_pairs_neither() {
     assert_eq!(run("123456", "654321"), (false, false));
 }
 
-/// A PC in a test: its keys in a directory of its own.
+/// A PC in a test: its keys in a directory of its own, the headsets it trusts as its
+/// store would say, and what the connections tell its control loop.
 struct TestPc {
     dir: PathBuf,
     security: Security,
+    events: crate::events::EventSink,
+    told: std::sync::mpsc::Receiver<crate::events::Event>,
 }
 
 impl TestPc {
     fn new(name: &str) -> Self {
         let dir = std::env::temp_dir().join(format!("prostir-{name}-p-{}", std::process::id()));
+        let view = crate::store::TrustView::of(&crate::store::Peers::default(), [5; 32]);
         let security = Security {
-            identity: Identity::load_or_create(&dir.join("key")).unwrap(),
-            trusted: Mutex::new(TrustStore::load(&dir.join("trusted"))),
-            find: Mutex::new(FindSecrets {
-                current: [5; 32],
-                ..FindSecrets::default()
-            }),
-            find_file: find_secret_file(&dir),
+            identity: Arc::new(prostir_files::identity(&dir.join("key")).unwrap()),
+            trust: Arc::new(crate::store::Trust::new(view)),
         };
-        Self { dir, security }
+        let (events, told) = crate::events::channel();
+        Self {
+            dir,
+            security,
+            events,
+            told,
+        }
     }
-}
 
-/// The find secret is made once and kept; a file that does not read is an error,
-/// not a new secret; a new one replaces it in the file and in memory.
-#[test]
-fn the_find_secret_is_kept_and_made_anew_on_purpose_only() {
-    let pc = TestPc::new("find-secret");
-    let path = find_secret_file(&pc.dir);
-    let first = load_find_secret(&path).unwrap();
-    assert_eq!(load_find_secret(&path).unwrap(), first, "kept");
-    let security = Security {
-        identity: Identity::load_or_create(&pc.dir.join("key")).unwrap(),
-        trusted: Mutex::new(TrustStore::load(&pc.dir.join("trusted"))),
-        find: Mutex::new(load_find_secrets(&path).unwrap()),
-        find_file: path.clone(),
-    };
-    let second = security.new_find_secret(&[], |_| false);
-    assert_ne!(second, first);
-    assert_eq!(security.find_secret(), second);
-    assert_eq!(load_find_secret(&path).unwrap(), second, "written");
-    std::fs::write(&path, "not hex\n").unwrap();
-    assert!(load_find_secret(&path).is_err(), "not replaced silently");
-    assert_eq!(std::fs::read_to_string(&path).unwrap(), "not hex\n");
-}
+    /// Trusts the headset with key `key`, as the store does once it paired.
+    fn trust(&self, key: [u8; 32]) {
+        let mut peers = crate::store::Peers::default();
+        peers.pair(key, "test headset");
+        let view = crate::store::TrustView::of(&peers, [5; 32]);
+        self.security.trust.replace(view);
+    }
 
-/// Forgetting a headset makes a new secret; the old one stays valid for each trusted
-/// headset that was not in a session then, until it gets the new one or is forgotten
-/// too, and that is kept across a restart (in a file of its own, so `find_secret`
-/// reads as before).
-#[test]
-fn an_old_find_secret_stays_valid_for_headsets_that_were_off() {
-    let pc = TestPc::new("find-owed");
-    let path = find_secret_file(&pc.dir);
-    let (on, off, other_off, gone) = ([1; 32], [2; 32], [3; 32], [4; 32]);
-    let first = load_find_secret(&path).unwrap();
-    let security = Security {
-        identity: Identity::load_or_create(&pc.dir.join("key")).unwrap(),
-        trusted: Mutex::new(TrustStore::load(&pc.dir.join("trusted"))),
-        find: Mutex::new(load_find_secrets(&path).unwrap()),
-        find_file: path.clone(),
-    };
-    for key in [on, off, other_off] {
-        security.trusted.lock().unwrap().add(key, "h").unwrap();
+    /// The headset's key file `connect` loads (and removes once it is done).
+    fn headset_key(&self) -> PathBuf {
+        let name = self
+            .dir
+            .file_name()
+            .unwrap()
+            .to_string_lossy()
+            .replace("-p-", "-h-");
+        std::env::temp_dir().join(name).join("key")
     }
-    // `gone` was forgotten (no longer trusted); `on` is in a session.
-    let second = security.new_find_secret(&[gone], |k| *k == on);
-    let valid = security.find_secrets();
-    assert_eq!(valid.current, second);
-    assert_eq!(
-        valid.stale(),
-        [first],
-        "still valid for the headsets that were off"
-    );
-    let kept = load_find_secrets(&path).unwrap();
-    assert_eq!(kept.current, second);
-    assert_eq!(
-        kept.owed.keys().copied().collect::<Vec<_>>(),
-        [off, other_off]
-    );
-    assert_eq!(
-        std::fs::read_to_string(&path).unwrap().trim().len(),
-        64,
-        "find_secret holds the current one alone"
-    );
-    // Forgetting another while `off` is still away: `off` keeps the first one valid,
-    // `other_off` (forgotten now) does not.
-    security.trusted.lock().unwrap().remove(&other_off).unwrap();
-    let third = security.new_find_secret(&[other_off], |k| *k == on);
-    let kept = load_find_secrets(&path).unwrap();
-    assert_eq!(kept.current, third);
-    assert_eq!(kept.owed.get(&off).map(|(s, _)| *s), Some(first));
-    assert!(!kept.owed.contains_key(&other_off));
-    assert_eq!(security.find_secrets().stale(), [first]);
-    // Should more old secrets be owed than are kept, the newest are.
-    let mut many = FindSecrets {
-        current: [0; 32],
-        ..FindSecrets::default()
-    };
-    for i in 1..=6u8 {
-        many.renew([i; 32], [[i; 32]]);
+
+    /// The keys of the headsets that paired, as the control loop was told.
+    fn paired(&self) -> Vec<[u8; 32]> {
+        self.told
+            .try_iter()
+            .filter_map(|e| match e {
+                crate::events::Event::Paired { key, .. } => Some(key),
+                _ => None,
+            })
+            .collect()
     }
-    let newest = many.valid();
-    assert_eq!(newest.current, [6; 32]);
-    assert_eq!(
-        newest.stale(),
-        [[5; 32], [4; 32], [3; 32], [2; 32]],
-        "the newest four"
-    );
-    // `off` connects and gets the current one: no old secret is valid any more.
-    security.gave_find_secret(&off);
-    assert!(security.find_secrets().stale().is_empty());
-    assert!(!owed_file(&path).exists(), "nothing owed, no file");
 }
 
 impl Drop for TestPc {
@@ -283,7 +227,7 @@ fn connect_as<T: Send + 'static>(
     let h = std::thread::spawn(move || {
         let stream = TcpStream::connect(addr).unwrap();
         let dir = std::env::temp_dir().join(name);
-        let id = Identity::load_or_create(&dir.join("key")).unwrap();
+        let id = prostir_files::identity(&dir.join("key")).unwrap();
         let mut h = match classic {
             Some(old) => Headset {
                 link: old.connect(stream).unwrap(),
@@ -299,7 +243,7 @@ fn connect_as<T: Send + 'static>(
     let (s, _) = l.accept().unwrap();
     // The headset reads until the PC hangs up.
     // A snapshot, as the session would send it, then the PC hangs up.
-    let accepted = accept(s, &pc.security, None).map(|(mut conn, _)| {
+    let accepted = accept(s, &pc.security, None, &pc.events).map(|(mut conn, _)| {
         let _ = conn.send(HostMsg::Snapshot { parts: Vec::new() });
         conn.link.closer.close();
     });
@@ -452,7 +396,7 @@ fn a_protocol_1_pairing_request_is_told_to_update() {
     });
     assert!(refused.is_err(), "no pairing and no session");
     assert_told_to_update(&msgs);
-    assert!(pc.security.trusted.lock().unwrap().is_empty());
+    assert!(pc.paired().is_empty());
 }
 
 /// A 0.1 headset (the classic handshake) says hello in protocol 1 and is told to
@@ -486,7 +430,7 @@ fn a_classic_headset_asking_to_pair_is_told_to_update() {
     });
     assert!(refused.is_err(), "no pairing and no session");
     assert_told_to_update(&msgs);
-    assert!(pc.security.trusted.lock().unwrap().is_empty());
+    assert!(pc.paired().is_empty());
 }
 
 /// A headset of the classic handshake gets no further than being told to update even
@@ -496,12 +440,7 @@ fn a_classic_headset_asking_to_pair_is_told_to_update() {
 fn a_trusted_classic_headset_with_this_hello_is_still_only_told_to_update() {
     let pc = TestPc::new("classic-trusted");
     let old = ClassicHeadset::new();
-    pc.security
-        .trusted
-        .lock()
-        .unwrap()
-        .add(old.public, "an old headset")
-        .unwrap();
+    pc.trust(old.public);
     let (refused, msgs) = connect_as(&pc, Some(old), |h| {
         let mut bytes = Vec::new();
         ClientMsg::Hello {
@@ -522,7 +461,7 @@ fn a_trusted_classic_headset_with_this_hello_is_still_only_told_to_update() {
     let e = refused.unwrap_err();
     assert!(!e.is::<HungUpBeforeHello>(), "{e:#}");
     assert_told_to_update(&msgs);
-    assert_eq!(pc.security.trusted.lock().unwrap().len(), 1);
+    assert!(pc.paired().is_empty());
 }
 
 /// The tests that show a code in the tray, one at a time (the tray's code is one).
@@ -605,7 +544,13 @@ fn a_trickling_peer_is_cut_off_in_time() {
     });
     let (s, _) = l.accept().unwrap();
     let start = Instant::now();
-    let refused = accept_within(s, &pc.security, None, Duration::from_millis(500));
+    let refused = accept_within(
+        s,
+        &pc.security,
+        None,
+        &pc.events,
+        Duration::from_millis(500),
+    );
     assert!(refused.is_err(), "no session");
     assert!(
         start.elapsed() < Duration::from_secs(3),
@@ -627,15 +572,10 @@ fn nothing_before_open() {
         .unwrap()
         .to_string_lossy()
         .replace("-p-", "-h-");
-    let key = Identity::load_or_create(&std::env::temp_dir().join(name).join("key"))
+    let key = prostir_files::identity(&std::env::temp_dir().join(name).join("key"))
         .unwrap()
         .public;
-    pc.security
-        .trusted
-        .lock()
-        .unwrap()
-        .add(key, "test headset")
-        .unwrap();
+    pc.trust(key);
     let (refused, after) = connect(&pc, |h| {
         assert!(matches!(h.hello(PROTOCOL_VERSION), Answer::Welcome { .. }));
         h.send(ClientMsg::request(
@@ -791,7 +731,7 @@ fn code_shown_on_the_pc_pairs() {
         .lock()
         .unwrap_or_else(std::sync::PoisonError::into_inner);
     let pc = TestPc::new("pcc");
-    let (accepted, (ok, opened)) = connect(&pc, |h| {
+    let (accepted, (ok, opened, key)) = connect(&pc, |h| {
         assert!(matches!(h.hello(PROTOCOL_VERSION), Answer::Welcome { .. }));
         h.send(ClientMsg::Open { parts: Vec::new() });
         assert_eq!(h.recv().unwrap(), HostMsg::PairingRequired);
@@ -815,10 +755,44 @@ fn code_shown_on_the_pc_pairs() {
             panic!("expected PairResult")
         };
         h.send(ClientMsg::Open { parts: Vec::new() });
-        (tag.is_some(), h.recv().unwrap())
+        (tag.is_some(), h.recv().unwrap(), h.id.to_text())
     });
     assert!(ok, "the codes must match");
     assert_eq!(opened, HostMsg::Snapshot { parts: Vec::new() });
     assert!(accepted.is_ok());
-    assert_eq!(pc.security.trusted.lock().unwrap().len(), 1);
+    // The same headset connects again before the control loop took the pairing in
+    // (here it never does): trusted all the same, no pairing asked for.
+    let file = pc.headset_key();
+    std::fs::create_dir_all(file.parent().unwrap()).unwrap();
+    std::fs::write(&file, key).unwrap();
+    let (again, opened) = connect(&pc, |h| {
+        assert!(matches!(h.hello(PROTOCOL_VERSION), Answer::Welcome { .. }));
+        h.send(ClientMsg::Open { parts: Vec::new() });
+        h.recv().unwrap()
+    });
+    assert_eq!(opened, HostMsg::Snapshot { parts: Vec::new() });
+    assert!(again.is_ok());
+    assert_eq!(pc.paired().len(), 1, "the control loop is told");
+}
+
+/// A headset forgotten while its connection is being set up is not trusted by it any
+/// more: its `Open` gets `PairingRequired`, the view being the store's latest.
+#[test]
+fn a_forget_reaches_a_connection_being_set_up() {
+    let pc = TestPc::new("forgot-meanwhile");
+    let file = pc.headset_key();
+    let key = prostir_files::identity(&file).unwrap().public;
+    pc.trust(key);
+    let trust = Arc::clone(&pc.security.trust);
+    let (refused, answer) = connect(&pc, move |h| {
+        assert!(matches!(h.hello(PROTOCOL_VERSION), Answer::Welcome { .. }));
+        trust.replace(crate::store::TrustView::of(
+            &crate::store::Peers::default(),
+            [5; 32],
+        ));
+        h.send(ClientMsg::Open { parts: Vec::new() });
+        h.recv()
+    });
+    assert_eq!(answer.unwrap(), HostMsg::PairingRequired);
+    assert!(refused.is_err(), "no session");
 }

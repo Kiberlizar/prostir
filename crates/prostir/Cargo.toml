@@ -51,6 +51,7 @@ required-features = ["fake-desktop"]
 
 [dependencies]
 prostir-proto.workspace = true
+prostir-files.workspace = true
 prostir-layout.workspace = true
 # Where a monitor of the headset's arrangement is seen (vectors); points across a
 # monitor's picture in the end-to-end tests, as the headset app's hands give them.
@@ -82,6 +83,10 @@ libc.workspace = true
 zbus.workspace = true
 # A reply for a D-Bus method that waits for the control loop (the local API).
 async-channel = "2"
+
+# Where Windows keeps a user's settings (the known folder of roaming application data).
+[target.'cfg(windows)'.dependencies]
+windows-sys = { version = "0.61", features = ["Win32_UI_Shell", "Win32_System_Com"] }
 
 # The Linux desktops (feature `desktop`): Wayland, PipeWire, GPU buffers, the tray on
 # the session bus. On Windows the feature turns none of them on.

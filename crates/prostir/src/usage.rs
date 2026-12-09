@@ -21,11 +21,10 @@ use std::time::{Duration, SystemTime, UNIX_EPOCH};
 
 use prostir_api::Counting;
 
-use crate::pairing::config_dir;
-
-/// The day this PC was last counted (`YYYY-MM-DD`).
-fn state_file() -> PathBuf {
-    config_dir().join("counted")
+/// The day this PC was last counted (`YYYY-MM-DD`); none without a settings directory,
+/// where a day counted could not be kept.
+fn state_file() -> Option<PathBuf> {
+    crate::store::config_dir().map(|dir| dir.join("counted"))
 }
 
 /// Whether this build counts at all.
@@ -78,7 +77,9 @@ pub fn headset_connected(count: Counting) {
     if count != Counting::Yes {
         return;
     }
-    let state = state_file();
+    let Some(state) = state_file() else {
+        return;
+    };
     let date = today();
     let last = std::fs::read_to_string(&state).ok();
     let Some(first) = to_send(count, possible(), last.as_deref(), &date) else {

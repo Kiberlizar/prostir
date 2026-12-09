@@ -35,6 +35,7 @@ use std::thread::JoinHandle;
 use std::time::{Duration, Instant};
 
 use log::{info, warn};
+use prostir_files::TrustFile;
 use prostir_proto::link::{Closer, RecordSender};
 use prostir_proto::request::{Asked, Command, Outcome};
 use prostir_proto::secure::{self, Identity, TrustStore};
@@ -366,7 +367,7 @@ impl Net {
         media: Arc<dyn MediaSource>,
         headset: HeadsetState,
     ) -> io::Result<Self> {
-        let identity = Identity::load_or_create(&config.identity_file)
+        let identity = prostir_files::identity(&config.identity_file)
             .map_err(|e| io::Error::other(format!("the headset key: {e}")))?;
         info!("headset key {}", secure::fingerprint(&identity.public));
         let (tx, rx) = mpsc::channel();
@@ -681,7 +682,7 @@ struct Conn {
 /// The network thread: commands and news, in order, until the app closes.
 fn run(config: &Config, shared: &Arc<Shared>, inbox: &Receiver<Inbox>) {
     shared.media.raise_priority();
-    let mut trusted = TrustStore::load(&config.trust_file);
+    let mut trusted = TrustFile::load(&config.trust_file);
     shared.load_trusted(&trusted);
     shared.tell(NetEvent::Paired(paired(&trusted)));
     let mut conns: Vec<Conn> = Vec::new();
@@ -821,12 +822,12 @@ fn run(config: &Config, shared: &Arc<Shared>, inbox: &Receiver<Inbox>) {
 }
 
 /// Adds the PC of `key`, named `name`, to the trusted ones, in the file and in `trusted`
-/// or in neither. `TrustStore::add` alone leaves the PC in the store's memory when the
+/// or in neither. `TrustFile::add` alone leaves the PC in the store's memory when the
 /// file cannot be written, a PC trusted until the app restarts and not kept; here the
 /// change is made on a copy read from the file, which replaces `trusted` only once it
 /// is written, so the store never says what the file does not.
-fn keep(config: &Config, trusted: &mut TrustStore, key: [u8; 32], name: &str) -> io::Result<()> {
-    let mut next = TrustStore::try_load(&config.trust_file)?;
+fn keep(config: &Config, trusted: &mut TrustFile, key: [u8; 32], name: &str) -> io::Result<()> {
+    let mut next = TrustFile::try_load(&config.trust_file)?;
     next.add(key, name)?;
     *trusted = next;
     Ok(())
@@ -857,7 +858,7 @@ impl Here<'_> {
     fn command(
         &self,
         cmd: NetCmd,
-        trusted: &mut TrustStore,
+        trusted: &mut TrustFile,
         conns: &[Conn],
         threads: &mut Vec<JoinHandle<()>>,
     ) {

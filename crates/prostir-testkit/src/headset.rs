@@ -7,13 +7,14 @@ use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant};
 
 use anyhow::{Context, Result, anyhow, bail};
+use prostir_files::TrustFile;
 use prostir_proto::discovery::FindSecret;
 use prostir_proto::handshake::{self, Answer};
 use prostir_proto::link::tcp::{NoiseTcp, Plain, SocketOptions};
 use prostir_proto::link::{Class, Closer, Link, PeerInfo, RecordReceiver, RecordSender};
 use prostir_proto::packet::{self, Assembler, FRAGMENT, lane};
 use prostir_proto::request::{Asked, Command, Outcome, Request};
-use prostir_proto::secure::{Identity, Pairing, TrustStore, confirmation, tags_match};
+use prostir_proto::secure::{Identity, Pairing, confirmation, tags_match};
 use prostir_proto::state::{
     Decoder, Display, DisplayId, DisplayState, Encoding, ErrorCode, Gen, HeadsetCaps, HeadsetState,
     OtherSpot, PcState, PixelBudget, Prefs, Presence, ReqId, Scene, ScenePc, Spot, UpFormat,
@@ -56,7 +57,7 @@ pub fn stepped(from: u8, asked: u8, steps: u8) -> u8 {
 /// discovery queries for each are made with), kept in a directory.
 pub struct Keys {
     pub identity: Identity,
-    pub trusted: TrustStore,
+    pub trusted: TrustFile,
     /// Each PC's find secret, by the PC's key (`find_secrets`: `key secret` in hex,
     /// a line each).
     pub find_secrets: BTreeMap<[u8; 32], FindSecret>,
@@ -76,7 +77,7 @@ impl Keys {
     /// The keys in `dir` (`identity`, `paired_hosts`, `find_secrets`), made on first
     /// use.
     pub fn load(dir: &Path) -> Result<Self> {
-        let identity = Identity::load_or_create(&dir.join("identity"))
+        let identity = prostir_files::identity(&dir.join("identity"))
             .with_context(|| format!("headset key in {}", dir.display()))?;
         let find_secrets = std::fs::read_to_string(dir.join("find_secrets"))
             .unwrap_or_default()
@@ -88,7 +89,7 @@ impl Keys {
             .collect();
         Ok(Self {
             identity,
-            trusted: TrustStore::load(&dir.join("paired_hosts")),
+            trusted: TrustFile::load(&dir.join("paired_hosts")),
             find_secrets,
             dir: dir.to_owned(),
         })
@@ -96,7 +97,7 @@ impl Keys {
 
     /// Keeps `secret` as the find secret of the PC whose key is `pc`.
     pub fn learn_find_secret(&mut self, pc: [u8; 32], secret: FindSecret) -> Result<()> {
-        use prostir_proto::secure::{to_hex, write_atomic};
+        use prostir_proto::secure::to_hex;
         use std::fmt::Write as _;
         self.find_secrets.insert(pc, secret);
         let text = self
@@ -106,7 +107,7 @@ impl Keys {
                 let _ = writeln!(text, "{} {}", to_hex(k), to_hex(s));
                 text
             });
-        write_atomic(&self.dir.join("find_secrets"), text.as_bytes())?;
+        prostir_files::write_atomic(&self.dir.join("find_secrets"), text.as_bytes())?;
         Ok(())
     }
 }

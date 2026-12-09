@@ -31,6 +31,7 @@ shuffle = ["prostir-proto/test-support"]
 
 [dependencies]
 prostir-proto.workspace = true
+prostir-files.workspace = true
 anyhow.workspace = true
 log.workspace = true
 snow.workspace = true

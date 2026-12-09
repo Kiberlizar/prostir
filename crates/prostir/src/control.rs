@@ -120,15 +120,8 @@ impl Brain {
                 }
             }
             TrayCommand::ForgetHeadsets => {
-                let mut trusted = self.security.trusted.lock().unwrap();
-                info!("forgetting {} paired headset(s)", trusted.len());
-                if let Err(e) = trusted.clear() {
-                    warn!("cannot forget headsets: {e}");
-                }
-                drop(trusted);
-                self.keep_seen_of_paired();
                 // None trusted is left: no old secret stays valid.
-                self.security.new_find_secret(&[], |_| true);
+                self.store.forget_all();
                 let keys: Vec<[u8; 32]> = self.sessions.keys().copied().collect();
                 self.end_sessions(
                     keys,
@@ -136,6 +129,15 @@ impl Brain {
                     api::Reason::Forgotten,
                     || Ok(()),
                 );
+                // The person must hear it when it is not on disk yet: until it is, the
+                // headsets would be trusted again after a restart.
+                if !self.store.headsets_saved() {
+                    warn!("forgetting the headsets was not saved yet");
+                    platform::dialogs::notify(
+                        i18n::t("pc-control-headsets-forgotten-not-saved-title"),
+                        i18n::t("pc-control-headsets-forgotten-not-saved"),
+                    );
+                }
             }
             TrayCommand::PairNewHeadset => {
                 self.door.open_pairing(Instant::now(), door::pairing_time());

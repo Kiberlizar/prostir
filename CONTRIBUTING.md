@@ -66,6 +66,7 @@ All code is Rust, in a Cargo workspace (`crates/`):
 | Crate | What it is |
 |---|---|
 | `prostir-proto` | The wire protocol and the encryption, shared by the PC and the headset. Described in [PROTOCOL.md](PROTOCOL.md). |
+| `prostir-files` | Writing a file whole or not at all, the device's key and the file of trusted devices: used by the PC, the headset's shell and the test tools (standard library only). |
 | `prostir-layout` | Where the monitors go: layout rules (vector maths only, no input or output, nothing tied to an operating system), shared by the PC and the headset. |
 | `prostir-api` | The local API's types (requests, replies, events, state), shared by the PC program and its clients. Described in [LOCAL-API.md](LOCAL-API.md). |
 | `prostir-lang` | The translation engine (Fluent) and the built-in language files. |
@@ -194,15 +195,15 @@ Most of the work needs no headset.
 
 CI runs these on Linux with the pinned Rust. Run the ones for the crates you touched
 while working, and all of them once before you open the pull request. A change to
-`prostir-proto`, `prostir-layout`, `prostir-lang` or `lang/` is in both the PC and the
-headset checks.
+`prostir-proto`, `prostir-files`, `prostir-layout`, `prostir-lang` or `lang/` is in both the
+PC and the headset checks.
 
 PC (the `pc` job):
 
 ```sh
-cargo fmt -p prostir -p prostir-proto -p prostir-layout -p prostir-api -p prostir-testkit -p prostir-lang -p prostir-window --check
-cargo clippy -p prostir -p prostir-proto -p prostir-layout -p prostir-api -p prostir-testkit -p prostir-lang -p prostir-window --all-targets --locked -- -D warnings
-cargo test -p prostir -p prostir-proto -p prostir-layout -p prostir-api -p prostir-testkit -p prostir-lang --locked
+cargo fmt -p prostir -p prostir-proto -p prostir-files -p prostir-layout -p prostir-api -p prostir-testkit -p prostir-lang -p prostir-window --check
+cargo clippy -p prostir -p prostir-proto -p prostir-files -p prostir-layout -p prostir-api -p prostir-testkit -p prostir-lang -p prostir-window --all-targets --locked -- -D warnings
+cargo test -p prostir -p prostir-proto -p prostir-files -p prostir-layout -p prostir-api -p prostir-testkit -p prostir-lang --locked
 cargo test -p prostir-window --locked --lib --test texts --test window
 cargo clippy -p prostir --no-default-features --features fake-desktop,prostir-proto/rekey-often --all-targets --locked -- -D warnings
 cargo e2e --locked

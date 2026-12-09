@@ -100,7 +100,7 @@ fn wait_for_left(dir: &Path, within: Duration) {
 /// Writes `text` as `file` in `dir` now, whole or not at all: for what the app's files
 /// are to hold before it starts (the selftest's settings).
 pub fn write_now(dir: &Path, file: File, text: &str) -> io::Result<()> {
-    prostir_proto::secure::write_atomic(&dir.join(file.name()), text.as_bytes())
+    prostir_files::write_atomic(&dir.join(file.name()), text.as_bytes())
 }
 
 /// What the files held at the start.
@@ -583,7 +583,7 @@ fn write_file(
         warn!("{} is written by a newer start: not saved", path.display());
         return;
     }
-    let written = prostir_proto::secure::write_atomic(path, text.as_bytes());
+    let written = prostir_files::write_atomic(path, text.as_bytes());
     drop(writers);
     if let Err(e) = written {
         warn!("cannot save {}: {e}", path.display());

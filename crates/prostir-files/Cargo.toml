@@ -1,0 +1,30 @@
+[package]
+name = "prostir-files"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+authors.workspace = true
+repository.workspace = true
+homepage.workspace = true
+rust-version.workspace = true
+description = "How Prostir writes its files whole or not at all, and keeps its key and trusted devices in them"
+
+# Only the standard library, the text formats of `prostir-proto` and, on Windows, one
+# system call: the one place
+# where the PC, the headset's shell and the test tools write a file atomically, load
+# their key and keep the devices they trust. The headset's core never calls it (its
+# clippy.toml bars it).
+[dependencies]
+prostir-proto.workspace = true
+
+# On Windows, the rename through an open handle (`SetFileInformationByHandle`), which
+# replaces a file others have open and is flushed to the disk with that handle.
+[target.'cfg(windows)'.dependencies]
+windows-sys = { version = "0.61", features = [
+    "Win32_Foundation",
+    "Win32_Storage_FileSystem",
+    "Win32_System_WindowsProgramming",
+] }
+
+[lints]
+workspace = true

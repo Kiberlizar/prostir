@@ -384,13 +384,17 @@ the other side.
 
 ### Trust
 
-Each side keeps a *trust store*: one line per paired peer, `<public key hex> <label>`,
-written atomically with mode `0600`. A peer is trusted if and only if its static public
+Each side keeps a *trust store*: one entry per paired peer, its public key in hex and a
+label, written atomically with mode `0600`. A peer is trusted if and only if its static public
 key from the handshake is in the store.
 
-- Host: `~/.config/prostir/paired_headsets`. The label is the `name` from `PairBegin`
-  (or `headset` if empty). The tray item "Forget paired headsets" clears the file.
-- Headset: a file inside the app. The label is the name the PC gives itself in its
+- Host: the `paired KEY LABEL` lines of `~/.config/prostir/headsets.txt`, which also
+  holds each headset's rights, when it was last seen and the find secret it is still
+  owed, so that forgetting one is a single atomic write (earlier builds kept the trust
+  store as `paired_headsets`, read once and removed). The label is the `name` from
+  `PairBegin` (or `headset` if empty). The tray item "Forget paired headsets" clears
+  the file.
+- Headset: a file inside the app, a line `<public key hex> <label>` for each PC. The label is the name the PC gives itself in its
   session (`PcInfo`), its IP address until then, or "PC (USB)". Settings → PC lists and
   forgets entries; forgetting a PC also drops its find secret and last address.
 

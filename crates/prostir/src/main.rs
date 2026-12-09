@@ -109,7 +109,6 @@ struct Brain {
     set_primary: bool,
     store: Store,
     control: Control,
-    security: Arc<pairing::Security>,
     /// For the sessions' readers.
     events: EventSink,
     displays: Option<Displays>,
@@ -185,7 +184,6 @@ impl Brain {
         set_primary: bool,
         store: Store,
         control: Control,
-        security: Arc<pairing::Security>,
         events: EventSink,
         api: api::Outlet,
         door: door::Door,
@@ -197,7 +195,6 @@ impl Brain {
             set_primary,
             store,
             control,
-            security,
             events,
             displays: None,
             sessions: BTreeMap::new(),
@@ -459,9 +456,14 @@ impl Brain {
                     self.code_tried();
                 }
             }
-            Event::Paired { name } => {
+            Event::Paired { key, name } => {
                 info!("a headset paired: the pairing window closes");
-                self.door.paired(name);
+                self.store.pair(key, &name);
+                self.door.paired(if name.is_empty() {
+                    i18n::t("pc-pairing-headset").into()
+                } else {
+                    name
+                });
                 self.code_tried();
             }
             Event::WrongCode => {
@@ -1171,7 +1173,7 @@ fn full_with(
     // Prostir ran for this user before (0.1, which kept no choice about autostart),
     // looked at before the store writes anything.
     let ran_before = store::config_dir().is_some_and(|d| !store::first_start(&d));
-    let mut store = Store::open(store::config_dir(), run);
+    let mut store = Store::open(store::config_dir(), run)?;
     store.start_with(&args.monitors);
     // Starting with the session is on by default: the first start turns it on, and
     // the choice is kept, so turned off it stays off through every update.
@@ -1198,7 +1200,10 @@ fn full_with(
         platform::keep_adb_reverse(port);
     }
 
-    let security = Arc::new(pairing::Security::load()?);
+    let security = Arc::new(pairing::Security {
+        identity: store.identity(),
+        trust: store.trust(),
+    });
     let pairing_open = find::PairingOpen::default();
     if let Some(udp) = sockets.udp {
         let responder = find::Responder::new(port, platform::hostname());
@@ -1217,7 +1222,7 @@ fn full_with(
     let listening = listen::spawn(
         sockets.tcp,
         sockets.first,
-        security.clone(),
+        security,
         tray.clone(),
         events.clone(),
     )?;
@@ -1242,7 +1247,6 @@ fn full_with(
         !args.keep_primary,
         store,
         control,
-        security,
         events,
         outlet,
         door,
@@ -1351,16 +1355,21 @@ mod tests {
                 std::env::temp_dir().join(format!("prostir-loop-{name}-{}", std::process::id()));
             let (events, received) = events::channel();
             let asked = Asked::default();
-            let security = Arc::new(pairing::Security::in_dir(&dir));
-            let listener = std::net::TcpListener::bind(("127.0.0.1", 0)).unwrap();
-            let listening =
-                listen::spawn(listener, None, Arc::clone(&security), None, events.clone()).unwrap();
             let run = store::Run {
                 bitrate: None,
                 codec: None,
                 software: None,
                 screens: None,
             };
+            // The PC's key and its paired headsets (none), in the test's own directory.
+            std::fs::create_dir_all(&dir).unwrap();
+            let store = store::Store::open(Some(dir.clone()), run).unwrap();
+            let security = Arc::new(pairing::Security {
+                identity: store.identity(),
+                trust: store.trust(),
+            });
+            let listener = std::net::TcpListener::bind(("127.0.0.1", 0)).unwrap();
+            let listening = listen::spawn(listener, None, security, None, events.clone()).unwrap();
             let control = Control {
                 tray: None,
                 shown: None,
@@ -1372,9 +1381,8 @@ mod tests {
             let brain = Brain::new(
                 Duration::ZERO,
                 false,
-                store::Store::open(None, run),
+                store,
                 control,
-                security,
                 events.clone(),
                 api::channel().0,
                 door::Door::new(find::PairingOpen::default(), false, Instant::now()),
@@ -1433,6 +1441,8 @@ mod tests {
     impl Drop for Loop {
         fn drop(&mut self) {
             self.brain.listening.stop();
+            // What the store still had to write lands before its directory goes.
+            let _ = self.brain.store.headsets_saved();
             let _ = std::fs::remove_dir_all(&self.dir);
         }
     }

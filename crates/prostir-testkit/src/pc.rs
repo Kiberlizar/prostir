@@ -19,13 +19,14 @@ use std::thread::JoinHandle;
 use std::time::{Duration, Instant};
 
 use anyhow::{Context, Result, anyhow, bail};
+use prostir_files::TrustFile;
 use prostir_proto::discovery::{Answer, FindSecret, MAX_ANSWER, MAX_QUERY, QueryRef, flags};
 use prostir_proto::handshake::{self, First};
 use prostir_proto::link::tcp::{Accepted, NoiseTcp, Plain};
 use prostir_proto::link::{Class, Closer, Link, RecordReceiver, RecordSender};
 use prostir_proto::packet::{self, CURSOR_KIND, FRAGMENT, lane};
 use prostir_proto::request::Outcome;
-use prostir_proto::secure::{Identity, TrustStore};
+use prostir_proto::secure::Identity;
 use prostir_proto::state::{
     Access, Display, DisplayId, DisplayKind, DisplayState, Displays, Encoding, ErrorCode, Gen,
     HeadsetCaps, HeadsetState, HostCaps, Limits, MicDevice, Mode, PcInfo, PcState, Sound, Wanted,
@@ -382,7 +383,7 @@ impl FakePc {
     /// Starts listening on `127.0.0.1` on a free port (TCP for the sessions, UDP of the
     /// same number for the queries).
     pub fn start(config: PcConfig) -> Result<Self> {
-        let identity = Identity::load_or_create(&config.identity)
+        let identity = prostir_files::identity(&config.identity)
             .with_context(|| format!("the fake PC's key in {}", config.identity.display()))?;
         let (listener, udp) = ports()?;
         let addr = listener.local_addr()?;
@@ -553,9 +554,9 @@ pub fn trust_each_other(
     pc_label: &str,
 ) -> Result<([u8; 32], [u8; 32])> {
     std::fs::create_dir_all(headset_dir)?;
-    let headset = Identity::load_or_create(&headset_dir.join("identity"))?;
-    let pc = Identity::load_or_create(pc_identity)?;
-    let mut trusted = TrustStore::load(&headset_dir.join("paired_hosts"));
+    let headset = prostir_files::identity(&headset_dir.join("identity"))?;
+    let pc = prostir_files::identity(pc_identity)?;
+    let mut trusted = TrustFile::load(&headset_dir.join("paired_hosts"));
     if !trusted.contains(&pc.public) {
         trusted.add(pc.public, pc_label)?;
     }

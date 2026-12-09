@@ -8,6 +8,7 @@ on:
     paths:
       - "crates/prostir/**"
       - "crates/prostir-proto/**"
+      - "crates/prostir-files/**"
       - "crates/prostir-layout/**"
       - "lang/**"
       - "crates/prostir-api/**"
@@ -23,6 +24,7 @@ on:
     paths:
       - "crates/prostir/**"
       - "crates/prostir-proto/**"
+      - "crates/prostir-files/**"
       - "crates/prostir-layout/**"
       - "lang/**"
       - "crates/prostir-api/**"
@@ -68,9 +70,9 @@ jobs:
           toolchain: 1.100.0
           components: rustfmt, clippy
       - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
-      - run: cargo fmt -p prostir -p prostir-proto -p prostir-layout -p prostir-api -p prostir-testkit -p prostir-lang -p prostir-window --check
-      - run: cargo clippy -p prostir -p prostir-proto -p prostir-layout -p prostir-api -p prostir-testkit -p prostir-lang -p prostir-window --all-targets --locked -- -D warnings
-      - run: cargo test -p prostir -p prostir-proto -p prostir-layout -p prostir-api -p prostir-testkit -p prostir-lang --locked
+      - run: cargo fmt -p prostir -p prostir-proto -p prostir-files -p prostir-layout -p prostir-api -p prostir-testkit -p prostir-lang -p prostir-window --check
+      - run: cargo clippy -p prostir -p prostir-proto -p prostir-files -p prostir-layout -p prostir-api -p prostir-testkit -p prostir-lang -p prostir-window --all-targets --locked -- -D warnings
+      - run: cargo test -p prostir -p prostir-proto -p prostir-files -p prostir-layout -p prostir-api -p prostir-testkit -p prostir-lang --locked
       # The settings window, driven without drawing; its pictures need a graphics card
       # (or lavapipe), which the runner does not have.
       - run: cargo test -p prostir-window --locked --lib --test texts --test window
@@ -91,9 +93,9 @@ jobs:
   # types, the translations), built and tested; then the program and its settings
   # window, built and checked with clippy against GStreamer's own Windows packages.
   # The platform for Windows is a skeleton (crates/prostir/src/platform/windows), so
-  # the program's tests are built but not run here yet: most of what they check is
-  # the Linux platform's, and those of Windows come with its parts. The settings
-  # window's tests run as on Linux, without drawing.
+  # the program's tests are built but not run here yet, but for the store's (its
+  # files): most of what they check is the Linux platform's, and those of Windows come
+  # with its parts. The settings window's tests run as on Linux, without drawing.
   windows:
     name: Windows (${{ matrix.os }})
     runs-on: ${{ matrix.os }}
@@ -119,9 +121,9 @@ jobs:
           components: clippy
       - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
       - name: Clippy, shared crates
-        run: cargo clippy -p prostir-proto -p prostir-layout -p prostir-api -p prostir-lang --all-targets --locked -- -D warnings
+        run: cargo clippy -p prostir-proto -p prostir-files -p prostir-layout -p prostir-api -p prostir-lang --all-targets --locked -- -D warnings
       - name: Tests, shared crates
-        run: cargo test -p prostir-proto -p prostir-layout -p prostir-api -p prostir-lang --locked
+        run: cargo test -p prostir-proto -p prostir-files -p prostir-layout -p prostir-api -p prostir-lang --locked
 
       # GStreamer for the program: the installer from gstreamer.freedesktop.org, kept
       # in the cache between runs and checked against its checksum each time, then
@@ -190,6 +192,10 @@ jobs:
       # The window driven without drawing, as on Linux.
       - name: Tests, the settings window
         run: cargo test -p prostir-window --locked --lib --test texts --test window
-      # Built and linked against GStreamer, not run (see the job's comment).
+      # Built and linked against GStreamer; of them, only the store's run (see the
+      # job's comment): it writes the program's files, whose system calls differ on
+      # Windows (a directory cannot be opened as a file there, for one).
       - name: Tests of the program, built
         run: cargo test -p prostir --locked --no-run
+      - name: Tests of the store, run
+        run: cargo test -p prostir --locked --bin prostir -- "store::"

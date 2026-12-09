@@ -30,6 +30,7 @@ crate-type = ["cdylib", "rlib"]
 
 [dependencies]
 prostir-proto.workspace = true
+prostir-files.workspace = true
 prostir-layout.workspace = true
 prostir-lang.workspace = true
 glam.workspace = true

@@ -185,7 +185,8 @@ fn a_headset_without_the_right_moves_nothing() {
     dir.save_screens("next 200\nrow\nscreen 0 640x360\nscreen 1 480x272\n");
     let mut keys = dir.pair();
     let key = prostir_proto::secure::to_hex(&keys.identity.public);
-    dir.save_settings(&format!("mirror off\naccess {key} main\n"));
+    dir.save_settings("mirror off\n");
+    dir.add_to_headsets(&format!("access {key} main\n"));
     let options = Options {
         input: false,
         ..with_input("touch")
@@ -349,7 +350,7 @@ fn may_click(v: &View) -> bool {
 
 /// A headset paired anew has no input right: its clicks reach nothing, and the PC
 /// asks the person once, in a notification with Allow and Not now and in the tray.
-/// Allowed, the right is in `settings.txt` and the headset has it at once (`INPUT`
+/// Allowed, the right is in `headsets.txt` and the headset has it at once (`INPUT`
 /// named during the session): then its click lands.
 #[test]
 fn a_fresh_pairing_clicks_only_once_allowed() {
@@ -398,14 +399,14 @@ fn a_fresh_pairing_clicks_only_once_allowed() {
     let key = prostir_proto::secure::to_hex(&keys.identity.public);
     let line = format!("access {key} main input mic changes private\n");
     let saved = (0..50).find_map(|_| {
-        let text = dir.saved("settings.txt");
+        let text = dir.saved("headsets.txt");
         if text.contains(&line) {
             return Some(text);
         }
         std::thread::sleep(Duration::from_millis(100));
         None
     });
-    assert!(saved.is_some(), "{}", dir.saved("settings.txt"));
+    assert!(saved.is_some(), "{}", dir.saved("headsets.txt"));
     open_input(&mut pc, &mut headset, one);
     headset
         .send(&button(one, 10_256, 9_128, Button::Left, true))

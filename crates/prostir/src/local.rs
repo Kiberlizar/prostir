@@ -962,28 +962,23 @@ impl Brain {
     fn forget(&mut self, which: &str) -> CtlReply {
         let key = match self.paired_headset(which) {
             Ok(key) => key,
+            // Forgotten already, maybe by a forget that was not saved yet: asked again,
+            // the person hears whether it is on disk now.
+            Err(_) if !self.store.headsets_saved() => {
+                return CtlReply::failed(ApiError::Other, t("pc-local-forgetting-not-saved"));
+            }
             Err(reply) => return reply,
         };
-        let removed = self.security.trusted.lock().unwrap().remove(&key);
-        if let Err(e) = removed {
-            warn!("cannot forget the headset: {e}");
-            return CtlReply::failed(ApiError::Other, e.to_string());
-        }
-        info!(
-            "forgot headset {}",
-            prostir_proto::secure::fingerprint(&key)
-        );
-        self.keep_seen_of_paired();
         // It can no longer find the PC; the headsets still trusted get the new secret
         // now, in their sessions, or at their next (the one they have stays valid for
         // them until then).
         let sessions = &self.sessions;
-        let secret = self
-            .security
-            .new_find_secret(&[key], |k| *k != key && sessions.contains_key(k));
-        for (other, session) in &self.sessions {
-            if *other != key {
-                session.send(prostir_proto::HostMsg::FindSecret { secret });
+        let secret = self.store.forget(&key, |k| sessions.contains_key(k));
+        if let Some(secret) = secret {
+            for (other, session) in &self.sessions {
+                if *other != key {
+                    session.send(prostir_proto::HostMsg::FindSecret { secret });
+                }
             }
         }
         self.end_session(
@@ -992,6 +987,13 @@ impl Brain {
             api::Reason::Forgotten,
             Ok(()),
         );
+        // Said done only once it is on disk: a headset said forgotten (a stolen one)
+        // must not be trusted again at the next start. Not saved, it stays forgotten
+        // while Prostir runs, and the writer tries again until it is.
+        if !self.store.headsets_saved() {
+            warn!("forgetting the headset was not saved");
+            return CtlReply::failed(ApiError::Other, t("pc-local-forgetting-not-saved"));
+        }
         done()
     }
 
@@ -1012,22 +1014,20 @@ impl Brain {
     fn paired_headset(&self, which: &str) -> Result<[u8; 32], CtlReply> {
         let which = which.trim();
         let found: Vec<[u8; 32]> = {
-            let trusted = self.security.trusted.lock().unwrap();
-            let by_key: Vec<[u8; 32]> = trusted
-                .entries()
+            let peers = self.store.peers();
+            let by_key: Vec<[u8; 32]> = peers
                 .iter()
-                .filter(|(key, _)| {
-                    prostir_proto::secure::fingerprint(key).eq_ignore_ascii_case(which)
-                        || prostir_proto::secure::to_hex(key).eq_ignore_ascii_case(which)
+                .filter(|p| {
+                    prostir_proto::secure::fingerprint(&p.key).eq_ignore_ascii_case(which)
+                        || prostir_proto::secure::to_hex(&p.key).eq_ignore_ascii_case(which)
                 })
-                .map(|(key, _)| *key)
+                .map(|p| p.key)
                 .collect();
             if by_key.is_empty() {
-                trusted
-                    .entries()
+                peers
                     .iter()
-                    .filter(|(_, name)| name == which)
-                    .map(|(key, _)| *key)
+                    .filter(|p| p.name == which)
+                    .map(|p| p.key)
                     .collect()
             } else {
                 by_key
@@ -1046,24 +1046,9 @@ impl Brain {
         }
     }
 
-    /// When each headset was seen is kept for the paired ones only.
-    pub(crate) fn keep_seen_of_paired(&mut self) {
-        let paired: Vec<[u8; 32]> = {
-            let trusted = self.security.trusted.lock().unwrap();
-            trusted.entries().iter().map(|(key, _)| *key).collect()
-        };
-        self.store.keep_seen_of(&paired);
-    }
-
     /// A headset's name as it was paired.
     pub(crate) fn headset_name(&self, key: &[u8; 32]) -> String {
-        self.security
-            .trusted
-            .lock()
-            .unwrap()
-            .label(key)
-            .unwrap_or_default()
-            .to_owned()
+        self.store.peers().name(key).unwrap_or_default().to_owned()
     }
 
     /// A headset's session ended: said on the local API.
@@ -1126,6 +1111,7 @@ impl Brain {
         #[cfg(test)]
         STATES_BUILT.with(|n| n.set(n.get() + 1));
         let wanted = self.store.wanted();
+        let peers = self.store.peers();
         let mut order: Vec<_> = self.sessions.iter().collect();
         order.sort_by_key(|(_, s)| s.id);
         let lead = self
@@ -1134,23 +1120,21 @@ impl Brain {
             .and_then(|key| self.sessions.get(&key))
             .or_else(|| order.first().map(|(_, s)| *s));
         let headsets = {
-            let trusted = self.security.trusted.lock().unwrap();
             let mut keys: Vec<[u8; 32]> = order.iter().map(|(key, _)| **key).collect();
             keys.extend(
-                trusted
-                    .entries()
+                peers
                     .iter()
-                    .map(|(key, _)| *key)
+                    .map(|p| p.key)
                     .filter(|key| !self.sessions.contains_key(key)),
             );
             keys.iter()
                 .map(|key| {
-                    let access = wanted.access_of(key);
+                    let access = peers.access_of(key);
                     let session = self.sessions.get(key);
                     let seen = self.store.last_seen(key);
                     api::Headset {
                         key: prostir_proto::secure::fingerprint(key),
-                        name: trusted.label(key).unwrap_or_default().to_owned(),
+                        name: peers.name(key).unwrap_or_default().to_owned(),
                         model: session.map(|s| s.caps().model.clone()).unwrap_or_default(),
                         app: seen.map(|s| s.app.clone()).unwrap_or_default(),
                         last_seen: seen.map(|s| s.at),
