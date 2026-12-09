@@ -168,6 +168,8 @@ struct Brain {
     scene_epoch: local::SceneEpoch,
     /// The headsets asked for the input right while Prostir runs (see `allow_input`).
     input_asks: allow_input::Asks,
+    /// How the person at the PC is asked (see `allow_input`).
+    input_question: allow_input::InputQuestion,
 }
 
 impl Brain {
@@ -187,6 +189,7 @@ impl Brain {
         api: api::Outlet,
         door: door::Door,
         listening: listen::Listening,
+        input_question: allow_input::InputQuestion,
     ) -> Self {
         Self {
             linger,
@@ -223,6 +226,7 @@ impl Brain {
             kept_scene: None,
             scene_epoch: local::SceneEpoch::default(),
             input_asks: allow_input::Asks::default(),
+            input_question,
         }
     }
 
@@ -1214,6 +1218,7 @@ fn full_with(
         door.open_pairing(now, door::pairing_time());
         info!("pairing a new headset: from the notice");
     }
+    let input_question = allow_input::notice_question(events.clone());
     let mut brain = Brain::new(
         Duration::from_secs(args.linger),
         !args.keep_primary,
@@ -1224,6 +1229,7 @@ fn full_with(
         outlet,
         door,
         listening,
+        input_question,
     );
 
     // The local API has a state to give from the moment it is on the bus.
@@ -1283,7 +1289,9 @@ fn full_with(
 
 #[cfg(test)]
 mod tests {
+    use std::cell::RefCell;
     use std::collections::VecDeque;
+    use std::rc::Rc;
     use std::sync::Arc;
     use std::sync::mpsc::Receiver;
     use std::time::{Duration, Instant};
@@ -1307,7 +1315,12 @@ mod tests {
         received: Receiver<Event>,
         /// The PC's keys, made for the test.
         dir: std::path::PathBuf,
+        /// The headsets the person at the PC was asked about, and the name each had.
+        asked: Asked,
     }
+
+    /// The headsets the person at the PC was asked about, with the name each had.
+    type Asked = Rc<RefCell<Vec<([u8; 32], String)>>>;
 
     /// The headset of the session `Loop::with_session` opens.
     const HEADSET: [u8; 32] = [7; 32];
@@ -1319,6 +1332,7 @@ mod tests {
             let dir =
                 std::env::temp_dir().join(format!("prostir-loop-{name}-{}", std::process::id()));
             let (events, received) = events::channel();
+            let asked = Asked::default();
             let security = Arc::new(pairing::Security::in_dir(&dir));
             let listener = std::net::TcpListener::bind(("127.0.0.1", 0)).unwrap();
             let listening =
@@ -1347,12 +1361,17 @@ mod tests {
                 api::channel().0,
                 door::Door::new(find::PairingOpen::default(), false, Instant::now()),
                 listening,
+                {
+                    let asked = Rc::clone(&asked);
+                    Box::new(move |key, name| asked.borrow_mut().push((key, name.to_owned())))
+                },
             );
             Self {
                 brain,
                 events,
                 received,
                 dir,
+                asked,
             }
         }
 
@@ -1492,6 +1511,7 @@ mod tests {
         }
         assert_eq!(the_loop.settle(), (0, 0), "1000 pointer positions");
         assert!(!the_loop.brain.input_asks.asked(&HEADSET));
+        assert!(the_loop.asked.borrow().is_empty(), "nobody was asked");
         the_loop.say(ClientMsg::MouseButton {
             id: DisplayId(1),
             u: 0,
@@ -1516,6 +1536,9 @@ mod tests {
             the_loop.say(pointer());
         }
         assert_eq!(the_loop.settle(), (0, 0), "the next 1000");
+        let asked = the_loop.asked.borrow();
+        assert_eq!(asked.len(), 1, "the person was asked once: {asked:?}");
+        assert_eq!(asked[0].0, HEADSET);
     }
 
     fn read(args: &[&str]) -> Result<Cli, clap::Error> {
