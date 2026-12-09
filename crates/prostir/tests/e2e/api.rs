@@ -1092,7 +1092,7 @@ fn a_scale_that_could_not_be_set_is_not_taken() {
 /// the set kept for next time have it, and the monitor's output stays as it is.
 #[test]
 fn a_scale_given_on_the_desktop_is_taken() {
-    let (dir, pc, _keys, _headset) = session("api-outside-scale", &Options::default());
+    let (dir, mut pc, _keys, _headset) = session("api-outside-scale", &Options::default());
     let Some(bus) = &pc.bus else {
         return;
     };
@@ -1110,7 +1110,10 @@ fn a_scale_given_on_the_desktop_is_taken() {
         std::thread::sleep(Duration::from_millis(50));
     };
     assert_eq!(a.mode.scale, 100);
-    let made = pc.count_log(&format!("fake desktop: created {}", a.output));
+    // It may run before the line of its making is read.
+    let created = format!("fake desktop: created {}", a.output);
+    pc.wait_log(SOON, &created);
+    let made = pc.count_log(&created);
     pc.desktop(&format!("scale {} 150", a.output));
     let want = (
         (f64::from(a.mode.w) / 1.5).round() as u32,
@@ -1338,8 +1341,9 @@ fn a_failed_monitor_is_tried_again() {
         !why.contains(&failed.name),
         "named once, by the window: {why}"
     );
+    // It may stand failed before the line of its last try is read.
+    pc.wait_log(SOON, "fake monitor 2 is broken");
     let tries = pc.count_log("fake monitor 2 is broken");
-    assert!(tries > 0);
     let request = format!(r#"{{"request":"retry_monitor","id":{}}}"#, failed.id);
     call(&bus, "Call", &(request.as_str(),)).unwrap();
     pc.wait_log_after(SOON, "fake monitor 2 is broken", tries);

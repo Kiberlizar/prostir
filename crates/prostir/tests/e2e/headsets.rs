@@ -74,6 +74,8 @@ fn two_headsets_get_the_same_monitors() {
     let mut second = showing(&pc, &mut b);
     assert_eq!(first.view().order(), second.view().order());
     assert_eq!(first.view().order().len(), 2);
+    // They may show before the lines of their making are read.
+    pc.wait_log_after(SOON, "fake desktop: created", 1);
     assert_eq!(pc.count_log("fake desktop: created"), 2, "none made anew");
     let access = |h: &FakeHeadset| h.view().pc.access.unwrap();
     assert!(access(&first).is_main());

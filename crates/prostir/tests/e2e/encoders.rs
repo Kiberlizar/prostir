@@ -312,6 +312,9 @@ fn a_source_that_fails_once_is_tried_again() {
         "{:?}",
         asked.elapsed()
     );
+    // It may show before these lines are read.
+    pc.wait_log(SOON, "its stream is gone (fail-source)");
+    pc.wait_log(SOON, "trying it once more");
     assert_eq!(pc.count_log("its stream is gone (fail-source)"), 1);
     assert_eq!(pc.count_log("trying it once more"), 1);
     assert_eq!(pc.count_log(" did not start: "), 0);
@@ -390,6 +393,8 @@ fn one_monitor_whose_encoder_breaks_starts_again_alone() {
         ..Options::default()
     };
     let (_dir, mut pc, mut keys, mut headset) = crate::session("encoder-breaks", &options);
+    // The monitors may show before their sources' starts are read.
+    pc.wait_log(SOON, "fake screen Fake-1: started");
     let first = pc.source_starts()["Fake-1"];
     // Its monitor may show before its encoder's line is logged.
     pc.wait_log(SOON, "Prostir-2: encoding with");
@@ -459,6 +464,8 @@ fn a_monitor_the_desktop_closed_is_made_again_alone() {
         ..Options::default()
     };
     let (_dir, mut pc, _keys, mut headset) = crate::session("output-closed", &options);
+    // The monitors may show before their sources' starts are read.
+    pc.wait_log(SOON, "fake screen Fake-1: started");
     let first = pc.source_starts()["Fake-1"];
     pc.desktop("close Fake-2");
     pc.wait_log(SOON, "fake desktop: closed Fake-2");
