@@ -7,6 +7,12 @@
 //! descriptor alone would leave the lock held for that moment, which under load is
 //! long. So the lock is let go with `File::unlock` (`LOCK_UN`), which lets go of it
 //! for every copy.
+//!
+//! std's `File::try_lock`, `try_lock_shared` and `unlock` use `flock` on Linux today,
+//! but their documentation says this may change. This module depends on the lock
+//! belonging to the open file and being let go for every copy of it, which a lock of
+//! another kind (a per-process `fcntl` lock, say) would not do. The test
+//! `let_go_while_a_starting_program_shares_it` fails if std ever changes that.
 
 use std::fs::TryLockError;
 use std::io::{Seek, Write};
