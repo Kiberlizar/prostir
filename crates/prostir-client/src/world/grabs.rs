@@ -296,7 +296,6 @@ impl World {
             grab.clear();
         }
         self.unbent_first.clear();
-        self.paused = [false, false];
         for same in &mut self.same_size {
             same.clear();
         }
@@ -705,7 +704,7 @@ impl World {
         if !self.holding() {
             self.unbent_first.clear();
         }
-        (self.grabs[free].sized_at, self.paused[free]) = (None, false);
+        (self.grabs[free].sized_at, self.grabs[free].paused) = (None, false);
         (self.grabs[free].carrying, self.grabs[free].carried_for) = (false, 0.0);
         self.grabs.get_mut(free)?.held = Some(thing);
         Some(at)
@@ -878,7 +877,7 @@ impl World {
                 {
                     self.grabs[i].sized_at = Some((hand, *now));
                     (self.grabs[i].carrying, self.grabs[i].carried_for) = (false, 0.0);
-                    self.paused[i] = false;
+                    self.grabs[i].paused = false;
                 }
                 return;
             }
@@ -933,7 +932,7 @@ impl World {
             && (self.resizing.is_some()
                 || (0..2).any(|i| {
                     self.grabs[i].held.is_some_and(|h| h.display().is_some())
-                        && (self.resizes_in(i) || self.paused[i])
+                        && (self.resizes_in(i) || self.grabs[i].paused)
                 }))
     }
 
@@ -972,7 +971,7 @@ impl World {
                 (self.placements, self.apart) = (placed, kept);
             }
         }
-        (self.grabs[slot].sized_at, self.paused[slot]) = (None, true);
+        (self.grabs[slot].sized_at, self.grabs[slot].paused) = (None, true);
         (self.grabs[slot].carrying, self.grabs[slot].carried_for) = (false, 0.0);
         if let (Some(t), Some(at)) = (&mut self.grabs[slot].taken, self.placements.get(&id)) {
             t.0 = *at;
@@ -1409,7 +1408,7 @@ impl World {
             if self.grabs[i].sized_at.is_none()
                 && let Some(p) = self.placements.get(&id)
             {
-                (self.grabs[i].sized_at, self.paused[i]) = (Some((p.position, *p)), false);
+                (self.grabs[i].sized_at, self.grabs[i].paused) = (Some((p.position, *p)), false);
                 (self.grabs[i].carrying, self.grabs[i].carried_for) = (false, 0.0);
             }
         }
@@ -1480,7 +1479,6 @@ impl World {
                 }
                 if let Some(i) = slot {
                     self.grabs[i].clear();
-                    self.paused[i] = false;
                 }
                 self.end_resize(s);
                 if self.physical().iter().any(|p| p.0 == id) {
@@ -1514,7 +1512,6 @@ impl World {
     pub(super) fn free_hand(&mut self, slot: usize) {
         self.grabs[slot].clear();
         self.same_size[slot].clear();
-        self.paused[slot] = false;
         if !self.holding() {
             // The cuts first looked at in the hold are of the hold that ended.
             self.unbent_first.clear();
@@ -1676,7 +1673,8 @@ impl World {
             if let Some(i) = slot
                 && let Some(now) = self.placements.get(&id)
             {
-                (self.grabs[i].sized_at, self.paused[i]) = (Some((now.position, *now)), false);
+                (self.grabs[i].sized_at, self.grabs[i].paused) =
+                    (Some((now.position, *now)), false);
                 (self.grabs[i].carrying, self.grabs[i].carried_for) = (false, 0.0);
             }
             self.apart.owe(0);
