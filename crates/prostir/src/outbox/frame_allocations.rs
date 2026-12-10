@@ -36,6 +36,10 @@
 //! The outbox's `try_next` is what the writer's `next` is without waiting and without
 //! the ping that comes every second, so the test drives the writer through it: a
 //! module under `outbox` can reach it, which is why the test lives here.
+//!
+//! A frame that is not a keyframe and waits more than `MAX_AGE` (120 ms) between the
+//! router and `try_next` is dropped by the outbox, so a stall that long on a loaded
+//! machine would fail `assert_delivered`; it cannot make the test pass wrongly.
 
 use std::collections::BTreeSet;
 use std::io;
@@ -278,14 +282,14 @@ fn within(what: &str, taken: Tally, limit: &Limit) {
 
 /// The fields before a frame's data, built in a new `Vec` for every frame and every
 /// session: `HostMsg::encode` (prostir-proto) writes them with `Vec::with_capacity`
-/// (21 bytes) while the data itself moves into the message as it is. No open issue
-/// names it; #386 changes `Encoded`, the message it goes into.
+/// (21 bytes) while the data itself moves into the message as it is. #656 removes it;
+/// #386 changes `Encoded`, the message it goes into.
 const FRAME_HEADERS: u64 = COUNTED as u64;
 /// The nodes of the map of frames sent to a session (`Delivery::sent` in the router,
 /// frame number to time): a leaf for about every 6 frames, an inner node now and then,
 /// and all of it freed again every 257 frames when the map starts over. Amortized it
-/// is about one allocation in six frames. No open issue names it; #622 moves the
-/// per-session delivery state this map is part of.
+/// is about one allocation in six frames. #656 removes it; #622 moves the per-session
+/// delivery state this map is part of.
 const SENT_MAP_NODES: u64 = 101;
 /// The small allocations of the two above, in bytes, for a session, with room for a
 /// platform whose clock is larger (the nodes hold a time each): 21 bytes a header and
