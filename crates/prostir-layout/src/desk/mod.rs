@@ -575,4 +575,31 @@ mod tests {
             }
         }
     }
+
+    /// A piece with nothing placed to rest on, no piece of its row placed and a target
+    /// across goes at the target, its top at 0: the last fallback of `place_piece`. With
+    /// anything placed, the place centred on the highest placed output rests on it and
+    /// the mouse crosses there, so `plan` never comes here; this keeps the fallback
+    /// from going anywhere else all the same.
+    #[test]
+    fn a_piece_with_nothing_to_rest_on_goes_at_its_target() {
+        let piece = [Member {
+            id: 1u8,
+            size: Size { w: 1920, h: 1080 },
+        }];
+        for dir in [Dir::Up, Dir::Down] {
+            let spots = place_piece(&piece, dir, &[], &[], (None, None), &Unseen, Some(500));
+            assert_eq!(
+                spots,
+                vec![Spot {
+                    id: 1,
+                    x: 500,
+                    y: 0,
+                    w: 1920,
+                    h: 1080,
+                }],
+                "{dir:?}"
+            );
+        }
+    }
 }
