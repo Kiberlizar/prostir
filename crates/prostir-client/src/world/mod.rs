@@ -187,7 +187,7 @@ fn streams(
 
 /// What one hand does with what it holds, from when it takes it (see [`World::hold`])
 /// until it lets go (see [`World::let_go`]). A hand that lets go keeps nothing of it.
-#[derive(Default)]
+#[derive(Debug, Default, PartialEq)]
 struct HandGrab {
     /// What the hand holds.
     held: Option<Thing>,

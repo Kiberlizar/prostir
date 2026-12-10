@@ -1342,6 +1342,50 @@ fn the_other_hand_pulls_one_out_of_the_group() {
     }
 }
 
+/// Both hands let go, or the hands are no longer the app's (`cancel_holds`): neither
+/// keeps anything of its hold, not the group it carried, where it took its monitor, a
+/// resize or a carry on after it. One hand holds a row's anchor and carries the row,
+/// the other takes one of the row out, makes it wider and carries it on round the eye.
+#[test]
+fn hands_that_let_go_keep_nothing_of_the_hold() {
+    for cancel in [false, true] {
+        let mut sim = Sim::at_desk();
+        sim.s.drag = Drag::Row;
+        let eye = sim.head.0;
+        let all = group_of(&mut sim, k(1));
+        let anchor = sim.world.anchor_of(&all).unwrap();
+        let other = *all.iter().find(|id| **id != anchor).unwrap();
+        sim.world.hold(Thing::Display(anchor), &sim.s).unwrap();
+        let from = sim.world.hold(Thing::Display(other), &sim.s).unwrap();
+        let wider = Placement {
+            width: from.width * 1.2,
+            ..from
+        };
+        sim.world.drag(&sim.s, Thing::Display(other), wider, eye);
+        for i in 1..=10 {
+            let p = turned(&sim.place(other), eye, 0.02 * i as f32);
+            sim.world.drag(&sim.s, Thing::Display(other), p, eye);
+            sim.frame(0.011);
+        }
+        let g = &sim.world.grabs;
+        assert!(
+            !g[0].group.is_empty() && !g[0].same_size.is_empty(),
+            "the row"
+        );
+        assert!(g[1].taken.is_some_and(|t| t.1), "resized");
+        assert!(g[1].sized_at.is_some() || g[1].paused, "carried on");
+        if cancel {
+            sim.world.cancel_holds(&sim.s);
+        } else {
+            sim.world.let_go(Thing::Display(other), &sim.s, sim.now);
+            sim.world.let_go(Thing::Display(anchor), &sim.s, sim.now);
+        }
+        for grab in &sim.world.grabs {
+            assert_eq!(*grab, HandGrab::default(), "cancel {cancel}");
+        }
+    }
+}
+
 /// The magnet gives a monitor its neighbour's size (step 8.5) only when the hand moved
 /// it there: taken and let go where it stands, or resized with both hands, it keeps
 /// its own, and a row never creeps to the size of one of it.
