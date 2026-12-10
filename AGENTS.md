@@ -308,7 +308,11 @@ Say what you know, what the options are and which you would pick, then wait.
 
 Every pull request description has these headings, filled in by the author with what
 they understand. Give the person a draft and say which parts they must check; do not
-fill "AI tools" or "What I am unsure about" with generic text.
+fill "AI tools" or "What I am unsure about" with generic text. Keep the whole description
+under about 350 words: what a reviewer needs before reading the diff, not the story of
+the work (no logs, no step-by-step arithmetic, no "the reviewer should check" lists).
+"AI tools" names the tool and how each part was checked (tests, a check that a test fails
+without the fix, an independent review); who asked for the change does not belong there.
 
 ```markdown
 Fixes #<issue number>
