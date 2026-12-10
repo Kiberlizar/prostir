@@ -564,13 +564,14 @@ mod tests {
     /// wait for it): a second of the headset's microphone, sent after them, still
     /// reaches the PC's end of it whole and in order, piece by piece as the reader
     /// reads it. The loop hears of the stream's start and no more of it. Were the
-    /// pieces to go through the loop, none would come: the test takes no event.
+    /// pieces to go through the loop, none would come: the test takes no event. Only 4
+    /// of the `IN_FLIGHT` places in the loop's queue are taken: with all of them taken
+    /// the reader stops, and the microphone waits with it, by design.
     #[test]
     fn the_microphone_reaches_the_sound_writer_while_the_loop_is_busy() {
         const PIECES: u32 = 100;
         let (written, at_the_writer) = std::sync::mpsc::channel();
-        let mic = Arc::new(crate::displays::MicTap::default());
-        mic.set(Some(Arc::new(Written(written))));
+        let mic = Arc::new(crate::displays::MicTap::with(Arc::new(Written(written))));
         let ups = Arc::new(ups::Ups::new(true, true));
         let (script, headset) = fed();
         let reading = reader_with(Box::new(script), true, Arc::clone(&ups), mic);

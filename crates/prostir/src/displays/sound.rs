@@ -31,9 +31,15 @@ impl MicTap {
         }
     }
 
-    pub(crate) fn set(&self, mic: Option<Arc<dyn MicWriter>>) {
+    fn set(&self, mic: Option<Arc<dyn MicWriter>>) {
         let old = std::mem::replace(&mut *self.0.lock().unwrap(), mic);
         drop(old);
+    }
+
+    /// A tap with `writer` as the PC's end, for a test.
+    #[cfg(test)]
+    pub(crate) fn with(writer: Arc<dyn MicWriter>) -> Self {
+        Self(Mutex::new(Some(writer)))
     }
 }
 
