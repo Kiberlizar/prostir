@@ -573,6 +573,7 @@ mod tests {
     use std::sync::{Arc, Mutex};
 
     use super::*;
+    use crate::alloc_count::allocations;
 
     /// An `appsrc` as the encoder's, and the memory of each frame that came out of it.
     fn pipeline() -> (gst::Pipeline, gst_app::AppSrc, Arc<Mutex<Vec<usize>>>) {
@@ -1079,47 +1080,6 @@ mod tests {
         assert_eq!(taken, 0, "allocations in the feed's frames");
         drop(pictures);
         pipeline.set_state(gst::State::Null).unwrap();
-    }
-
-    thread_local! {
-        /// Allocations made on this thread (other tests run on threads of their own).
-        static ALLOCS: std::cell::Cell<u64> = const { std::cell::Cell::new(0) };
-    }
-
-    /// The system's allocator, counting this thread's allocations for
-    /// `a_frame_takes_no_memory` (the only allocator of the program's tests).
-    struct Counting;
-
-    fn count() {
-        let _ = ALLOCS.try_with(|n| n.set(n.get() + 1));
-    }
-
-    // SAFETY: every call is passed on to the system's allocator as it came; counting
-    // touches only a thread-local number, which needs no memory.
-    unsafe impl std::alloc::GlobalAlloc for Counting {
-        unsafe fn alloc(&self, layout: std::alloc::Layout) -> *mut u8 {
-            count();
-            // SAFETY: as the caller promised for `alloc`.
-            unsafe { std::alloc::System.alloc(layout) }
-        }
-
-        unsafe fn dealloc(&self, ptr: *mut u8, layout: std::alloc::Layout) {
-            // SAFETY: as the caller promised for `dealloc`.
-            unsafe { std::alloc::System.dealloc(ptr, layout) }
-        }
-
-        unsafe fn realloc(&self, ptr: *mut u8, layout: std::alloc::Layout, size: usize) -> *mut u8 {
-            count();
-            // SAFETY: as the caller promised for `realloc`.
-            unsafe { std::alloc::System.realloc(ptr, layout, size) }
-        }
-    }
-
-    #[global_allocator]
-    static ALLOCATOR: Counting = Counting;
-
-    fn allocations() -> u64 {
-        ALLOCS.with(std::cell::Cell::get)
     }
 
     /// A file of `bytes` in memory.
