@@ -673,6 +673,7 @@ impl Session {
         self.input_quota.close();
         displays.router.detach(self.id);
         displays.levels_detach(self.id);
+        displays.keyframes_detach(self.id);
         displays.input(crate::input::Ev::Release { from: self.id });
         let closing = Closing {
             id: self.id,

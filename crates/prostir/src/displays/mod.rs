@@ -34,6 +34,7 @@ use crate::worker::{self, Desk, Done, Job, JobId, Layout, Primary, Wanted, Wante
 
 mod arrange;
 mod encoding;
+mod keyframes;
 mod parts;
 mod physical;
 mod placing;
@@ -238,6 +239,9 @@ pub struct Displays {
     /// Where the headsets with a session look, their "Focus" and the active monitor:
     /// how many frames each stream gets (see [`Displays::levels_follow`]).
     priority: Priority,
+    /// When the encoders are asked for keyframes for the headsets (see
+    /// `displays/keyframes.rs`).
+    keyframes: crate::keyframes::Keyframes,
     /// When the levels last handed to the router change by themselves (a stream the
     /// gaze left gets fewer frames), as they were handed (see
     /// [`Displays::levels_in_time`]).
@@ -390,6 +394,7 @@ impl Displays {
             facts: None,
             cursor_apart: false,
             priority: Priority::default(),
+            keyframes: crate::keyframes::Keyframes::default(),
             levels_next: None,
             sound,
             input,
@@ -786,7 +791,6 @@ impl Displays {
     /// panels, the PC's own displays).
     pub fn tick(&mut self) {
         self.router.report();
-        self.router.pending_keyframes();
         self.sync_audio();
         // A way in for a recording that broke is made anew (nothing is asked), on the
         // sound thread.

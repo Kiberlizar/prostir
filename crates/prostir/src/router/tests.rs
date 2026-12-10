@@ -1,4 +1,5 @@
 use super::*;
+use crate::keyframes::{HEADSET_KEYFRAMES, KEYFRAME_EVERY, Keyframes};
 
 /// A headset that decodes H.264 and H.265 up to 8K.
 fn headset() -> state::HeadsetCaps {
@@ -106,6 +107,78 @@ fn told_too_big(events: &std::sync::mpsc::Receiver<crate::events::Event>) -> Vec
             _ => None,
         })
         .collect()
+}
+
+/// A router and the control loop's keyframe decisions next to it, as `Displays`
+/// makes them (`displays/keyframes.rs`): the headsets the router finds waiting go to
+/// the decisions, and each frame or tick is followed by the decision about it, at
+/// the time now.
+struct Asking {
+    router: Router,
+    events: std::sync::mpsc::Receiver<crate::events::Event>,
+    keyframes: Keyframes,
+}
+
+impl Asking {
+    fn new() -> Self {
+        let (router, events) = telling();
+        Self {
+            router,
+            events,
+            keyframes: Keyframes::default(),
+        }
+    }
+
+    /// What the router says of stream `id`, with what each outbox has queued, as
+    /// `Displays::keyframe_facts` reads it.
+    fn facts(&self, id: ScreenId) -> Option<Facts> {
+        let (mut facts, outboxes) = self.router.keyframe_facts(id)?;
+        if facts.takers.len() > 1 {
+            for (taker, outbox) in facts.takers.iter_mut().zip(&outboxes) {
+                taker.queued = taker.waits && outbox.keyframe_waiting(id.wire());
+            }
+        }
+        Some(facts)
+    }
+
+    /// The headsets the router said began to wait, handed to the decisions.
+    fn told(&mut self) {
+        for event in self.events.try_iter() {
+            if let crate::events::Event::KeyframeWait(session, id, since) = event {
+                self.keyframes.waits(session, id, since);
+            }
+        }
+    }
+
+    /// Whether the decision about stream `id` now asks its encoder for a keyframe.
+    fn decide(&mut self, id: ScreenId) -> bool {
+        self.told();
+        let facts = self.facts(id);
+        self.keyframes.decide(id, Instant::now(), facts.as_ref())
+    }
+
+    /// A frame of stream `id`: whether a keyframe is asked of its encoder, at once by
+    /// the router (a stream without its size yet) or by the decision right after.
+    fn frame(&mut self, id: ScreenId, keyframe: bool) -> bool {
+        let key_now = frame(&self.router, id, keyframe);
+        let asked = self.decide(id);
+        key_now || asked
+    }
+
+    /// A headset asks for a keyframe of stream `id`, as its session hands it on.
+    fn keyframe_asked(&mut self, id: ScreenId) {
+        if let Some(facts) = self.facts(id) {
+            self.keyframes.headset_asked(id, Instant::now(), &facts);
+        }
+    }
+
+    /// A pass of the control loop: how many streams' encoders it asks for a keyframe
+    /// whose time came.
+    fn pending_keyframes(&mut self) -> usize {
+        self.told();
+        let due = self.keyframes.due_streams(Instant::now());
+        due.into_iter().filter(|id| self.decide(*id)).count()
+    }
 }
 
 /// The frames in `msgs`: their generation and number.
@@ -282,28 +355,28 @@ fn a_stream_waits_for_its_display_in_the_list() {
 /// one that leaves takes nothing from the other.
 #[test]
 fn a_stream_fans_out_to_every_headset() {
-    let router = Router::new();
+    let mut rig = Asking::new();
     let s = id(1);
-    let a = attach(&router, 1, headset());
-    router.publish(1, &BTreeSet::from([s]));
-    router.add_stream(s, Codec::H264, "test".into());
-    keyframe(&router, s);
-    frame(&router, s, false);
+    let a = attach(&rig.router, 1, headset());
+    rig.router.publish(1, &BTreeSet::from([s]));
+    rig.router.add_stream(s, Codec::H264, "test".into());
+    keyframe(&rig.router, s);
+    rig.frame(s, false);
     assert_eq!(frames(&sent(&a)).len(), 2);
-    let b = attach(&router, 2, headset());
-    router.publish(2, &BTreeSet::from([s]));
+    let b = attach(&rig.router, 2, headset());
+    rig.router.publish(2, &BTreeSet::from([s]));
     // Not a keyframe: the new one waits for one, and the encoder is asked.
-    assert!(frame(&router, s, false));
+    assert!(rig.frame(s, false));
     assert!(matches!(sent(&b)[..], [HostMsg::StreamStart { .. }]));
     assert_eq!(frames(&sent(&a)).len(), 1, "the first one goes on");
-    frame(&router, s, true);
+    rig.frame(s, true);
     let (ga, gb) = (frames(&sent(&a)), frames(&sent(&b)));
     assert_eq!(gb.len(), 1);
     assert_eq!(gb[0].1, 0, "numbered from 0 for the new one");
     assert_ne!(ga[0].0, gb[0].0, "a generation each");
     assert_eq!(ga[0].1, 3, "the first one counts on");
-    router.detach(1);
-    frame(&router, s, false);
+    rig.router.detach(1);
+    rig.frame(s, false);
     assert_eq!(frames(&sent(&b)).len(), 1, "the other one goes on");
     assert!(sent(&a).is_empty());
 }
@@ -376,45 +449,20 @@ fn a_problem_goes_to_every_headset() {
     assert_eq!(router.headsets().len(), 2);
 }
 
-/// Alone, a headset asks for a keyframe whenever the stream may; next to others,
-/// one that keeps asking asks less and less often (300 ms, 600 ms, 1.2 s, then
-/// every 2 s), never while its last keyframe still waits, and as often as at first
-/// once it went 4 s without asking.
-#[test]
-fn a_headset_that_keeps_losing_frames_asks_for_keyframes_less_often() {
-    let t0 = Instant::now();
-    let ms = |n| t0 + Duration::from_millis(n);
-    let mut alone = KeyAsks::default();
-    assert!((0..5).all(|i| alone.due(ms(i), false, true)));
-    let mut asks = KeyAsks::default();
-    assert!(asks.due(ms(0), true, false));
-    assert!(!asks.due(ms(299), true, false));
-    assert!(asks.due(ms(300), true, false));
-    assert!(!asks.due(ms(899), true, false));
-    assert!(!asks.due(ms(900), true, true), "its keyframe still waits");
-    assert!(asks.due(ms(900), true, false));
-    assert!(!asks.due(ms(2099), true, false));
-    assert!(asks.due(ms(2100), true, false));
-    assert!(!asks.due(ms(4099), true, false), "2 s at most");
-    assert!(asks.due(ms(4100), true, false));
-    assert!(asks.due(ms(8100), true, false), "kept up for 4 s");
-    assert!(asks.due(ms(8400), true, false), "300 ms again");
-}
-
 /// A headset that waits for a keyframe while its last one still sits in its queue
 /// does not ask the encoder for another, which the other headset would get too;
 /// once its queue drained, it asks.
 #[test]
 fn a_headset_behind_asks_no_keyframe_for_the_others() {
-    let router = Router::new();
+    let mut rig = Asking::new();
     let s = id(6);
-    let a = attach(&router, 1, headset());
-    let b = attach(&router, 2, headset());
+    let a = attach(&rig.router, 1, headset());
+    let b = attach(&rig.router, 2, headset());
     for session in [1, 2] {
-        router.publish(session, &BTreeSet::from([s]));
+        rig.router.publish(session, &BTreeSet::from([s]));
     }
-    router.add_stream(s, Codec::H264, "test".into());
-    keyframe(&router, s);
+    rig.router.add_stream(s, Codec::H264, "test".into());
+    keyframe(&rig.router, s);
     let _ = sent(&a);
     // The second one lost a frame; its keyframe is still queued, never sent.
     let need = |router: &Router| {
@@ -428,13 +476,13 @@ fn a_headset_behind_asks_no_keyframe_for_the_others() {
             .unwrap();
         d.need_keyframe = true;
     };
-    need(&router);
-    assert!(!frame(&router, s, false), "no keyframe for it yet");
+    need(&rig.router);
+    assert!(!rig.frame(s, false), "no keyframe for it yet");
     assert_eq!(frames(&sent(&a)).len(), 1, "the first one goes on");
     // Sent now: it asks.
     let _ = sent(&b);
-    assert!(frame(&router, s, false));
-    assert!(!frame(&router, s, false), "not again at once");
+    assert!(rig.frame(s, false));
+    assert!(!rig.frame(s, false), "not again at once");
 }
 
 /// A stream sending frames to a headset is live; a headset that waits for a fresh
@@ -491,36 +539,33 @@ fn a_still_stream_starves_a_headset_that_waits_for_its_picture() {
 /// next frame or the next tick, and only once.
 #[test]
 fn a_keyframe_asked_again_soon_comes_after_the_window() {
-    let router = Router::new();
+    let mut rig = Asking::new();
     let s = id(4);
-    let _outbox = attach(&router, 1, headset());
-    router.publish(1, &BTreeSet::from([s]));
-    router.add_stream(s, Codec::H264, "test".into());
-    keyframe(&router, s);
-    assert!(
-        !frame(&router, s, false),
-        "a stream that flows asks nothing"
-    );
-    router.keyframe_asked(s);
-    router.keyframe_asked(s);
-    router.keyframe_asked(s);
-    assert!(!frame(&router, s, false), "not within the 300 ms");
-    assert_eq!(router.pending_keyframes(), 0);
+    let _outbox = attach(&rig.router, 1, headset());
+    rig.router.publish(1, &BTreeSet::from([s]));
+    rig.router.add_stream(s, Codec::H264, "test".into());
+    keyframe(&rig.router, s);
+    assert!(!rig.frame(s, false), "a stream that flows asks nothing");
+    rig.keyframe_asked(s);
+    rig.keyframe_asked(s);
+    rig.keyframe_asked(s);
+    assert!(!rig.frame(s, false), "not within the 300 ms");
+    assert_eq!(rig.pending_keyframes(), 0);
     std::thread::sleep(HEADSET_KEYFRAMES + Duration::from_millis(20));
-    assert!(frame(&router, s, false), "asked once the window is over");
-    assert!(!frame(&router, s, false), "once for all three");
-    assert_eq!(router.pending_keyframes(), 0);
+    assert!(rig.frame(s, false), "asked once the window is over");
+    assert!(!rig.frame(s, false), "once for all three");
+    assert_eq!(rig.pending_keyframes(), 0);
 
     // On a still screen no frame comes: the tick asks.
-    router.keyframe_asked(s);
+    rig.keyframe_asked(s);
     std::thread::sleep(HEADSET_KEYFRAMES + Duration::from_millis(20));
-    router.keyframe_asked(s);
-    router.keyframe_asked(s);
-    assert_eq!(router.pending_keyframes(), 0, "the window began again");
+    rig.keyframe_asked(s);
+    rig.keyframe_asked(s);
+    assert_eq!(rig.pending_keyframes(), 0, "the window began again");
     std::thread::sleep(HEADSET_KEYFRAMES + Duration::from_millis(20));
-    assert_eq!(router.pending_keyframes(), 1);
-    assert_eq!(router.pending_keyframes(), 0, "only once");
-    assert!(!frame(&router, s, false), "asked already");
+    assert_eq!(rig.pending_keyframes(), 1);
+    assert_eq!(rig.pending_keyframes(), 0, "only once");
+    assert!(!rig.frame(s, false), "asked already");
 }
 
 /// A screen that went still after new pictures gets one keyframe, once for each still
@@ -762,51 +807,69 @@ fn typing_with_pauses_makes_no_extra_keyframes() {
 /// stands still: it waits, and the tick asks for it once the 300 ms are over.
 #[test]
 fn a_keyframe_the_router_needs_soon_after_another_is_not_lost() {
-    let router = Router::new();
+    let mut rig = Asking::new();
     let s = id(7);
-    let _first = attach(&router, 1, headset());
-    router.publish(1, &BTreeSet::from([s]));
-    router.add_stream(s, Codec::H264, "test".into());
-    keyframe(&router, s);
+    let _first = attach(&rig.router, 1, headset());
+    rig.router.publish(1, &BTreeSet::from([s]));
+    rig.router.add_stream(s, Codec::H264, "test".into());
+    keyframe(&rig.router, s);
     // Taken off and put on again: the next frame asks for a keyframe for it.
-    router.set_worn(1, false);
-    frame(&router, s, false);
-    router.set_worn(1, true);
-    assert!(frame(&router, s, false), "asked at once");
+    rig.router.set_worn(1, false);
+    rig.frame(s, false);
+    rig.router.set_worn(1, true);
+    assert!(rig.frame(s, false), "asked at once");
     // Another headset comes within the 300 ms, and the screen goes still after one
     // more frame: that frame may not ask, the keyframe waits for the window.
-    let _second = attach(&router, 2, headset());
-    router.publish(2, &BTreeSet::from([s]));
-    assert!(!frame(&router, s, false), "not within the 300 ms");
-    assert_eq!(router.pending_keyframes(), 0, "not yet");
+    let _second = attach(&rig.router, 2, headset());
+    rig.router.publish(2, &BTreeSet::from([s]));
+    assert!(!rig.frame(s, false), "not within the 300 ms");
+    assert_eq!(rig.pending_keyframes(), 0, "not yet");
     std::thread::sleep(KEYFRAME_EVERY + Duration::from_millis(20));
-    assert_eq!(
-        router.pending_keyframes(),
-        1,
-        "asked once the window is over"
-    );
-    assert_eq!(router.pending_keyframes(), 0, "only once");
+    assert_eq!(rig.pending_keyframes(), 1, "asked once the window is over");
+    assert_eq!(rig.pending_keyframes(), 0, "only once");
     // The keyframe answers it: nothing waits any more.
-    frame(&router, s, true);
+    rig.frame(s, true);
     std::thread::sleep(KEYFRAME_EVERY + Duration::from_millis(20));
-    assert_eq!(router.pending_keyframes(), 0);
+    assert_eq!(rig.pending_keyframes(), 0);
+}
+
+/// A headset that waits for a keyframe is taken off, the control loop forgets that
+/// it waits, and it is put on again before a frame comes: the next frame it skips
+/// says again that it waits, and the keyframe is asked for.
+#[test]
+fn a_headset_put_on_again_while_it_waited_is_told_again() {
+    let mut rig = Asking::new();
+    let s = id(9);
+    let _outbox = attach(&rig.router, 1, headset());
+    rig.router.publish(1, &BTreeSet::from([s]));
+    rig.router.add_stream(s, Codec::H264, "test".into());
+    keyframe(&rig.router, s);
+    rig.router.lose_frames(1, s);
+    assert!(rig.frame(s, false), "asked at once");
+    // Off the head: the loop's next look finds it waiting no more.
+    rig.router.set_worn(1, false);
+    std::thread::sleep(KEYFRAME_EVERY + Duration::from_millis(20));
+    assert_eq!(rig.pending_keyframes(), 0, "nobody waits");
+    // On again, and frames come: it waits, and says so.
+    rig.router.set_worn(1, true);
+    assert!(rig.frame(s, false), "asked again");
 }
 
 /// A keyframe that goes out answers a request that waited for the window.
 #[test]
 fn a_keyframe_going_out_answers_a_waiting_request() {
-    let router = Router::new();
+    let mut rig = Asking::new();
     let s = id(6);
-    let _outbox = attach(&router, 1, headset());
-    router.publish(1, &BTreeSet::from([s]));
-    router.add_stream(s, Codec::H264, "test".into());
-    keyframe(&router, s);
-    router.keyframe_asked(s);
-    router.keyframe_asked(s);
-    frame(&router, s, true);
+    let _outbox = attach(&rig.router, 1, headset());
+    rig.router.publish(1, &BTreeSet::from([s]));
+    rig.router.add_stream(s, Codec::H264, "test".into());
+    keyframe(&rig.router, s);
+    rig.keyframe_asked(s);
+    rig.keyframe_asked(s);
+    rig.frame(s, true);
     std::thread::sleep(HEADSET_KEYFRAMES + Duration::from_millis(20));
-    assert_eq!(router.pending_keyframes(), 0, "answered by the keyframe");
-    assert!(!frame(&router, s, false));
+    assert_eq!(rig.pending_keyframes(), 0, "answered by the keyframe");
+    assert!(!rig.frame(s, false));
 }
 
 /// Sound stops going out after 200 ms of silence, and comes again with the first

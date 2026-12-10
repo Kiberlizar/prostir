@@ -2,12 +2,14 @@
 //! session: each session's connection (its outbox) gets the streams on its own terms.
 //!
 //! A stream is encoded once and fans out. What is shared belongs to the stream (its
-//! size and codec, when a keyframe was last asked for); what each headset has of it
+//! size and codec, when its last keyframe came); what each headset has of it
 //! belongs to the session (whether the stream was announced to it and in which
 //! generation, the frame numbers, whether it waits for a keyframe, how long frames took
 //! to show). So one headset that drops frames, is taken off, or cannot decode a stream
 //! changes nothing for the others: the encoder is asked for a keyframe that all get,
-//! and a stream too big for one headset still goes to the rest.
+//! and a stream too big for one headset still goes to the rest. When to ask for that
+//! keyframe the control loop decides (`keyframes.rs`): the router tells it when a
+//! headset begins to wait for one.
 //!
 //! The mouse pointer, where the desktop tells it apart from the pictures, fans out
 //! here too (see `cursor.rs`): each headset hears where it is across the picture of a
@@ -30,6 +32,7 @@ use prostir_proto::{AUDIO_CHANNELS, Codec, HostMsg, MAX_SOUND_PIECE};
 use crate::cursor::{self, At, Pointer, Told};
 use crate::encoder::{EncoderEvent, FrameTiming, Gate, Level};
 use crate::events::SessionId;
+use crate::keyframes::{Facts, Taker};
 use crate::locks::{self, Ordered};
 use crate::outbox::Outbox;
 use crate::platform::{CursorEvent, OutputKey};
@@ -94,57 +97,6 @@ impl Quiet {
             self.held += 1;
             Pass::Hold
         }
-    }
-}
-
-/// A keyframe is asked of an encoder at most this often, whichever headset waits.
-const KEYFRAME_EVERY: Duration = Duration::from_millis(300);
-/// A headset that keeps losing frames while others get the same stream asks for a
-/// keyframe less and less often, down to once in this (each one costs the others).
-const KEYFRAME_SLOWEST: Duration = Duration::from_secs(2);
-/// Without asking for this long, such a headset counts as keeping up again.
-const KEYFRAME_RECOVERED: Duration = Duration::from_secs(4);
-
-/// When one headset asks for keyframes of a stream others get too: every 300 ms at
-/// first, then twice as long each time it asks again, up to 2 s, and every 300 ms
-/// again once it went 4 s without asking.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-struct KeyAsks {
-    every: Duration,
-    last: Option<Instant>,
-}
-
-impl Default for KeyAsks {
-    fn default() -> Self {
-        Self {
-            every: KEYFRAME_EVERY,
-            last: None,
-        }
-    }
-}
-
-impl KeyAsks {
-    /// Whether this headset asks for a keyframe at `now`: `shared` when other headsets
-    /// get the stream too (alone, it asks whenever the stream may), `waiting` when its
-    /// keyframe asked before still waits to go out to it.
-    fn due(&mut self, now: Instant, shared: bool, waiting: bool) -> bool {
-        if !shared {
-            *self = Self::default();
-            return true;
-        }
-        if waiting {
-            return false;
-        }
-        match self.last {
-            Some(t) if now.duration_since(t) >= KEYFRAME_RECOVERED => {
-                self.every = KEYFRAME_EVERY;
-            }
-            Some(t) if now.duration_since(t) < self.every => return false,
-            Some(_) => self.every = (self.every * 2).min(KEYFRAME_SLOWEST),
-            None => {}
-        }
-        self.last = Some(now);
-        true
     }
 }
 
@@ -325,28 +277,25 @@ struct StreamSlot {
     size: Option<(u32, u32)>,
     /// What the encoder makes, announced with the stream.
     codec: Codec,
-    /// When a keyframe was last asked for: asking again on every frame while waiting
-    /// would make the encoder emit one huge keyframe after another.
-    keyframe_asked: Option<Instant>,
-    /// When the encoder started, for the log of how long its first picture took.
+    /// When the encoder started, for the log of how long its first picture took (and
+    /// for the control loop, which tells one encoder of the stream from the next).
     since: Instant,
-    /// When its last two frames came.
+    /// When its last two frames came, and its last keyframe.
     last_frames: [Option<Instant>; 2],
+    keyframe_at: Option<Instant>,
     /// Asks its encoder for a keyframe, once the encoder runs.
     keyframer: Option<crate::encoder::Keyframer>,
-    /// When a headset last asked for a keyframe of it.
-    headset_asked: Option<Instant>,
-    /// A headset asked again within [`HEADSET_KEYFRAMES`] of that: one keyframe is
-    /// asked for once the time is up (every request within it counts as this one).
-    headset_pending: bool,
-    /// A headset waits for a keyframe the router could not ask for yet (within
-    /// [`KEYFRAME_EVERY`] of the one before, or not yet that headset's turn): asked for
-    /// with the next frame, or by the tick on a still screen (see
-    /// [`Router::pending_keyframes`]).
-    key_pending: bool,
+    /// How many keyframes the control loop asked of its encoder (see
+    /// [`Router::ask_keyframe`]), for tests.
+    #[cfg(test)]
+    asked: u32,
     /// Where a frame's deliveries are listed, kept between frames so a frame
     /// allocates nothing for them (see [`Router::fan_out`]).
     outs: Vec<Out>,
+    /// The headsets a frame found waiting for a keyframe, and after it those that only
+    /// began to wait with it (the control loop hears of them): kept between frames
+    /// like `outs`.
+    waits: Vec<SessionId>,
     /// What its encoder made since the last report, and in the window before.
     tally: Tally,
     measured: Option<StreamStats>,
@@ -393,9 +342,6 @@ fn big_frame(bytes: usize, kbps: u32) -> bool {
     kbps > 0 && bytes as u64 * 8 * BUDGET_RATE > BIG_FRAMES * u64::from(kbps) * 1000
 }
 
-/// Keyframes headsets ask for, of one stream, at most this often.
-const HEADSET_KEYFRAMES: Duration = Duration::from_millis(300);
-
 /// Two frames within this: the picture moves, so a keyframe asked for comes soon.
 const FLOWING: Duration = Duration::from_millis(500);
 
@@ -410,25 +356,6 @@ impl StreamSlot {
             self.behind_ms = 0;
         }
         self.sharpens && !self.slowed && self.behind_ms >= SLOW_DOWN_AFTER_MS
-    }
-
-    /// Whether a keyframe a headset asked for within 300 ms of the one before is to be
-    /// asked for now; then it counts as asked.
-    fn pending_due(&mut self, now: Instant) -> bool {
-        let due = self.headset_pending
-            && self
-                .headset_asked
-                .is_none_or(|t| now.duration_since(t) >= HEADSET_KEYFRAMES);
-        if due {
-            self.headset_pending = false;
-            self.headset_asked = Some(now);
-            debug!(
-                "{}: a keyframe asked for within {} ms of the one before, asked for now",
-                self.name,
-                HEADSET_KEYFRAMES.as_millis()
-            );
-        }
-        due
     }
 
     /// When it is to get the keyframe of a still screen (see
@@ -465,14 +392,17 @@ struct Delivery {
     shown: Histogram,
     /// Frames not queued because the stream waited for a keyframe.
     skipped: u32,
+    /// The control loop was told that it waits for a keyframe (see
+    /// [`Router::fan_out`]): not again until a frame is queued for it, it stops or
+    /// starts taking the stream, or it needs a keyframe for another reason (frames
+    /// dropped, a new size).
+    waits_told: bool,
     /// Frames came that this headset did not get (its display not in its list yet, or
     /// the headset taken off), so it needs a fresh picture.
     held: bool,
     /// The picture is larger than this headset decodes in its codec: nothing of it
     /// goes to it.
     too_big: bool,
-    /// When it asks for keyframes.
-    key_asks: KeyAsks,
     /// Since when this headset waits for a fresh picture (it just came, or was put on
     /// again): until a keyframe is queued for it.
     fresh_since: Option<Instant>,
@@ -489,9 +419,9 @@ impl Default for Delivery {
             sent: SentFrames::default(),
             shown: Histogram::default(),
             skipped: 0,
+            waits_told: false,
             held: false,
             too_big: false,
-            key_asks: KeyAsks::default(),
             fresh_since: None,
         }
     }
@@ -668,9 +598,11 @@ pub struct Router {
     pub snapshot: Ordered<Option<(ScreenId, std::sync::mpsc::SyncSender<Vec<u8>>)>>,
     inner: Ordered<RouterInner>,
     /// The control loop, told when a keyframe is asked of a still screen (its source
-    /// then has to send a picture: see [`Router::keyframe_asked`]) and when a stream is
-    /// larger than every headset decodes (`Event::TooBig`: its display is to stand
-    /// failed, which is the control loop's to say).
+    /// then has to send a picture: see [`Router::on_event`]), when a headset begins to
+    /// wait for a keyframe (`Event::KeyframeWait`: when to ask for one is the control
+    /// loop's to say) and when a stream is larger than every headset decodes
+    /// (`Event::TooBig`: its display is to stand failed, which is the control loop's to
+    /// say).
     events: Ordered<Option<crate::events::EventSink>>,
 }
 
@@ -773,6 +705,12 @@ impl Router {
             return Vec::new();
         }
         r.worn = worn;
+        // Taken off it stops taking the streams, and put on it waits for keyframes: the
+        // control loop, which forgets a headset that stops taking, hears again once it
+        // skips a frame.
+        for d in r.streams.values_mut() {
+            d.waits_told = false;
+        }
         if !worn {
             return Vec::new();
         }
@@ -960,6 +898,13 @@ impl Router {
             return Vec::new();
         };
         let new: Vec<ScreenId> = ids.difference(&r.published).copied().collect();
+        // A stream it no longer takes, or takes now: the control loop hears again once
+        // it skips a frame of it (see `set_worn`).
+        for id in r.published.symmetric_difference(ids) {
+            if let Some(d) = r.streams.get_mut(id) {
+                d.waits_told = false;
+            }
+        }
         r.published.clone_from(ids);
         let now = Instant::now();
         let fresh: Vec<ScreenId> = new
@@ -1268,14 +1213,14 @@ impl Router {
             keeps_pointer: false,
             size: None,
             codec,
-            keyframe_asked: None,
             since: Instant::now(),
             last_frames: [None; 2],
+            keyframe_at: None,
             keyframer: None,
-            headset_asked: None,
-            headset_pending: false,
-            key_pending: false,
+            #[cfg(test)]
+            asked: 0,
             outs: Vec::new(),
+            waits: Vec::new(),
             tally: Tally::default(),
             measured: None,
             changed: None,
@@ -1349,7 +1294,8 @@ impl Router {
         }
     }
 
-    /// Where to say that a keyframe was asked of a still screen.
+    /// Where to say that a keyframe was asked of a still screen, that a headset waits
+    /// for one, or that a stream is too big for every headset.
     pub fn send_events_to(&self, events: crate::events::EventSink) {
         *self.events.lock() = Some(events);
     }
@@ -1367,80 +1313,83 @@ impl Router {
         self.tell(crate::events::Event::StillPicture(id));
     }
 
-    /// A headset asks for a keyframe of stream `id` (from its reader, without the
-    /// control loop): at most every 300 ms for each stream, whoever asks, or keyframes
-    /// would follow one another. A request within the 300 ms is never lost (no
-    /// keyframe comes on its own any more): it waits, together with any others, and
-    /// one keyframe is asked for once the time is up, with the stream's next frame or
-    /// the next tick (see [`Router::pending_keyframes`]), whichever comes first.
-    pub fn keyframe_asked(&self, id: ScreenId) {
+    /// What the control loop decides stream `id`'s keyframes by (see
+    /// `crate::keyframes`), and the outbox of each headset it goes to, in the order of
+    /// `Facts::takers`. Only the router's lock is taken: whether a keyframe still
+    /// waits in an outbox, the caller reads after letting it go.
+    pub fn keyframe_facts(&self, id: ScreenId) -> Option<(Facts, Vec<Arc<Outbox>>)> {
         let now = Instant::now();
+        let inner = self.inner.lock();
+        let slot = inner.streams.get(&id)?;
+        let (takers, outboxes) = inner
+            .receivers
+            .iter()
+            .filter(|(_, r)| r.worn && r.published.contains(&id))
+            .filter_map(|(session, r)| {
+                let d = r.streams.get(&id).filter(|d| !d.too_big)?;
+                let taker = Taker {
+                    session: *session,
+                    waits: d.need_keyframe,
+                    queued: false,
+                };
+                Some((taker, Arc::clone(&r.tx)))
+            })
+            .unzip();
+        let facts = Facts {
+            name: slot.name.clone(),
+            started: slot.since,
+            keyframe_at: slot.keyframe_at,
+            last_frame: slot.last_frames[0],
+            flowing: slot.flowing(now),
+            takers,
+        };
+        Some((facts, outboxes))
+    }
+
+    /// Asks the encoder of stream `id` for a keyframe, as the control loop decided for
+    /// the headsets, and on a still screen (`still`) for its picture too: a capture
+    /// pushing its own frames sends its last one again (the control loop starts over
+    /// one that sends its picture only when it starts).
+    pub fn ask_keyframe(&self, id: ScreenId, still: bool) {
         let keyframer = {
             let mut inner = self.inner.lock();
             let Some(slot) = inner.streams.get_mut(&id) else {
                 return;
             };
-            if slot
-                .headset_asked
-                .is_some_and(|t| now.duration_since(t) < HEADSET_KEYFRAMES)
+            #[cfg(test)]
             {
-                debug!(
-                    "{}: a keyframe asked for: within {} ms of the one before, it waits",
-                    slot.name,
-                    HEADSET_KEYFRAMES.as_millis()
-                );
-                slot.headset_pending = true;
-                return;
+                slot.asked += 1;
             }
-            match slot.headset_asked {
-                Some(t) => debug!(
-                    "{}: a keyframe asked for: at once, {} ms after the one before",
-                    slot.name,
-                    now.duration_since(t).as_millis()
-                ),
-                None => debug!("{}: a keyframe asked for: at once, the first", slot.name),
-            }
-            slot.headset_asked = Some(now);
-            slot.headset_pending = false;
-            (slot.keyframer.clone(), !slot.flowing(now))
+            slot.keyframer.clone()
         };
-        if let Some(k) = &keyframer.0 {
+        if let Some(k) = keyframer {
             k.ask();
-        }
-        if keyframer.1 {
-            self.picture_now(id, keyframer.0.as_ref());
+            if still {
+                k.picture_again();
+            }
         }
     }
 
-    /// Asks for the keyframes headsets asked for within 300 ms of the one before,
-    /// once that time is up (see [`Router::keyframe_asked`]), and those the router
-    /// could not ask for yet when a headset began to wait for one (see
-    /// [`Router::fan_out`]); how many.
-    pub fn pending_keyframes(&self) -> usize {
-        let now = Instant::now();
+    /// How many keyframes the control loop asked of the encoder of stream `id`.
+    #[cfg(test)]
+    pub fn keyframes_asked(&self, id: ScreenId) -> u32 {
+        self.inner.lock().streams.get(&id).map_or(0, |s| s.asked)
+    }
+
+    /// Takes frames of stream `id` from the queue of the headset of `session` as too
+    /// late to send, as its outbox does when its network is backed up: it waits for a
+    /// keyframe.
+    #[cfg(test)]
+    pub fn lose_frames(&self, session: SessionId, id: ScreenId) {
         let mut inner = self.inner.lock();
-        let RouterInner {
-            streams, receivers, ..
-        } = &mut *inner;
-        let keyframers: Vec<_> = streams
-            .iter_mut()
-            .filter_map(|(id, s)| {
-                let headset = s.pending_due(now);
-                let router = Self::router_pending_due(s, receivers, *id, now);
-                (headset || router).then(|| (*id, s.keyframer.clone(), !s.flowing(now)))
-            })
-            .collect();
-        drop(inner);
-        let n = keyframers.len();
-        for (id, k, still) in keyframers {
-            if let Some(k) = &k {
-                k.ask();
-            }
-            if still {
-                self.picture_now(id, k.as_ref());
-            }
+        if let Some(d) = inner
+            .receivers
+            .get_mut(&session)
+            .and_then(|r| r.streams.get_mut(&id))
+        {
+            d.need_keyframe = true;
+            d.waits_told = false;
         }
-        n
     }
 
     /// Asks for one keyframe of each stream whose screen went still `after` ago and
@@ -1642,6 +1591,7 @@ impl Router {
             for lost in r.tx.take_dropped() {
                 if let Some(d) = r.streams.get_mut(&ScreenId::from_wire(lost)) {
                     d.need_keyframe = true;
+                    d.waits_told = false;
                 }
             }
         }
@@ -1669,6 +1619,7 @@ impl Router {
                     let d = r.streams.entry(id).or_default();
                     d.announced = false;
                     d.need_keyframe = true;
+                    d.waits_told = false;
                     d.too_big = too_big;
                     fit_one |= !too_big;
                 }
@@ -1710,7 +1661,9 @@ impl Router {
                 // A keyframe is sharp; a big frame after it is not.
                 slot.coarse =
                     !keyframe && slot.sharpens && (slot.coarse || big_frame(data.len(), slot.kbps));
+                let now = Instant::now();
                 if keyframe {
+                    slot.keyframe_at = Some(now);
                     let mut wanted = self.snapshot.lock();
                     if wanted.as_ref().is_some_and(|(want, _)| *want == id)
                         && let Some((_, tx)) = wanted.take()
@@ -1718,26 +1671,25 @@ impl Router {
                         let _ = tx.try_send(data.clone());
                     }
                 }
-                // A keyframe a headset asked for meanwhile, due now: with this frame
-                // (each request is answered, none dropped), and with the still
-                // screen's one apart from it.
-                // A keyframe going out now answers what waited.
-                if keyframe {
-                    slot.headset_pending = false;
+                let key_now = Self::fan_out(slot, receivers, id, pts_us, keyframe, data);
+                // Headsets that began to wait for a keyframe with this frame: the
+                // control loop decides when one is asked for (see `crate::keyframes`).
+                for session in &slot.waits {
+                    self.tell(crate::events::Event::KeyframeWait(*session, id, now));
                 }
-                let pending = slot.pending_due(Instant::now());
-                let ask = Self::fan_out(slot, receivers, id, pts_us, keyframe, data) || pending;
                 // The keyframe comes with the next frame: on a still screen, now.
-                if ask && !slot.flowing(Instant::now()) {
+                if key_now && !slot.flowing(now) {
                     self.picture_now(id, slot.keyframer.as_ref());
                 }
-                ask
+                key_now
             }
         }
     }
 
     /// A frame of stream `id` to every headset that takes it now; whether to ask the
-    /// encoder for a keyframe.
+    /// encoder for a keyframe at once (a stream without its size yet). The headsets
+    /// that begin to wait for a keyframe with it are left in `slot.waits`: each is
+    /// told once, until a frame is queued for it again or it stops taking the stream.
     fn fan_out(
         slot: &mut StreamSlot,
         receivers: &mut BTreeMap<SessionId, Receiver>,
@@ -1747,17 +1699,17 @@ impl Router {
         data: Vec<u8>,
     ) -> bool {
         slot.last_frames = [Some(Instant::now()), slot.last_frames[0]];
-        // Asked at once (a stream without its size yet), or at most every 300 ms for
-        // the headsets that wait for one (`want_key`).
+        // Asked at once (a stream without its size yet); the headsets that wait for
+        // one (`want_key`) the control loop asks for.
         let mut key_now = false;
-        let mut want_key: Vec<SessionId> = Vec::new();
+        let mut want_key = std::mem::take(&mut slot.waits);
+        want_key.clear();
         let mut outs = std::mem::take(&mut slot.outs);
-        // Headsets the stream goes to now.
-        let mut takers = 0;
         for (session, r) in receivers.iter_mut() {
             let d = r.streams.entry(id).or_default();
             // Larger than this headset decodes: nothing of it goes there.
             if d.too_big {
+                d.waits_told = false;
                 continue;
             }
             // Taken off, or its display not in the list it has yet: nothing of it
@@ -1766,9 +1718,9 @@ impl Router {
                 d.need_keyframe = true;
                 d.held = true;
                 d.skipped += u32::from(r.worn);
+                d.waits_told = false;
                 continue;
             }
-            takers += 1;
             let start = if d.announced {
                 None
             } else {
@@ -1846,6 +1798,7 @@ impl Router {
             };
             if r.tx.video(id.wire(), keyframe, msg) {
                 d.need_keyframe = false;
+                d.waits_told = false;
                 if keyframe {
                     d.fresh_since = None;
                 }
@@ -1863,89 +1816,15 @@ impl Router {
         for session in over {
             receivers.remove(&session);
         }
-        if keyframe && want_key.is_empty() {
-            slot.keyframe_asked = None;
-        }
-        // Not asked now, it waits: on a still screen no frame comes to ask again.
-        let ask =
-            !want_key.is_empty() && Self::ask_keyframe(slot, receivers, id, &want_key, takers > 1);
-        slot.key_pending = !want_key.is_empty() && !ask;
-        key_now || ask
-    }
-
-    /// Whether the keyframe the router could not ask for of stream `id` (see
-    /// `key_pending`) is to be asked for now, as [`Router::fan_out`] would with the
-    /// next frame: for the headsets that still wait for one, once the time since the
-    /// last one asked is up, and each as often as it may ask.
-    fn router_pending_due(
-        slot: &mut StreamSlot,
-        receivers: &mut BTreeMap<SessionId, Receiver>,
-        id: ScreenId,
-        now: Instant,
-    ) -> bool {
-        if !slot.key_pending
-            || slot
-                .keyframe_asked
-                .is_some_and(|t| now.duration_since(t) < KEYFRAME_EVERY)
-        {
-            return false;
-        }
-        let takes = |r: &Receiver| r.worn && r.published.contains(&id);
-        let shared = receivers.values().filter(|r| takes(r)).count() > 1;
-        let (mut waiting, mut ask) = (false, false);
-        for r in receivers.values_mut().filter(|r| takes(r)) {
-            let queued = shared && r.tx.keyframe_waiting(id.wire());
-            if let Some(d) = r
-                .streams
-                .get_mut(&id)
-                .filter(|d| !d.too_big && d.need_keyframe)
-            {
-                waiting = true;
-                ask |= d.key_asks.due(now, shared, queued);
-            }
-        }
-        // Nobody waits any more (a keyframe came, the headset went): nothing to ask.
-        slot.key_pending = waiting && !ask;
-        if ask {
-            slot.keyframe_asked = Some(now);
-            debug!("{}: a keyframe that waited is asked for now", slot.name);
-        }
-        ask
-    }
-
-    /// Whether the headsets of `sessions`, which wait for a keyframe of stream `id`,
-    /// ask the encoder for one now: at most every 300 ms for the stream, and while
-    /// other headsets get it too (`shared`), each at most as often as its
-    /// [`KeyAsks`] lets it and not while its last keyframe still waits to go to it.
-    /// So one headset that keeps losing frames does not make keyframes for all.
-    fn ask_keyframe(
-        slot: &mut StreamSlot,
-        receivers: &mut BTreeMap<SessionId, Receiver>,
-        id: ScreenId,
-        sessions: &[SessionId],
-        shared: bool,
-    ) -> bool {
-        let now = Instant::now();
-        if slot
-            .keyframe_asked
-            .is_some_and(|t| now.duration_since(t) < KEYFRAME_EVERY)
-        {
-            return false;
-        }
-        let mut ask = false;
-        for session in sessions {
-            let Some(r) = receivers.get_mut(session) else {
-                continue;
-            };
-            let waiting = shared && r.tx.keyframe_waiting(id.wire());
-            if let Some(d) = r.streams.get_mut(&id) {
-                ask |= d.key_asks.due(now, shared, waiting);
-            }
-        }
-        if ask {
-            slot.keyframe_asked = Some(now);
-        }
-        ask
+        // Told once, as it begins to wait (a headset gone meanwhile is not told).
+        want_key.retain(|session| {
+            receivers
+                .get_mut(session)
+                .and_then(|r| r.streams.get_mut(&id))
+                .is_some_and(|d| !std::mem::replace(&mut d.waits_told, true))
+        });
+        slot.waits = want_key;
+        key_now
     }
 }
 
