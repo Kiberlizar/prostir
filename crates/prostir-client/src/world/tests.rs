@@ -1374,6 +1374,9 @@ fn hands_that_let_go_keep_nothing_of_the_hold() {
         );
         assert!(g[1].taken.is_some_and(|t| t.1), "resized");
         assert!(g[1].sized_at.is_some() || g[1].paused, "carried on");
+        // Carried on far enough for a few frames: counted, or long enough that the
+        // resize waits.
+        assert!(g[1].paused || g[1].carried_for > 0.0, "counted");
         if cancel {
             sim.world.cancel_holds(&sim.s);
         } else {

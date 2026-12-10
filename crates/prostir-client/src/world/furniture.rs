@@ -52,9 +52,9 @@ impl World {
     /// (the drag is cut short: the window's file is not written for it).
     pub fn set_keyboard_tracked(&mut self, on: bool) {
         if on && !self.keyboard_tracked {
-            for g in &mut self.grabs {
-                if g.held == Some(Thing::Keyboard) {
-                    g.held = None;
+            for slot in 0..self.grabs.len() {
+                if self.grabs[slot].held == Some(Thing::Keyboard) {
+                    self.free_hand(slot);
                 }
             }
         }
