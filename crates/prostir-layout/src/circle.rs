@@ -118,9 +118,18 @@ fn chord_angle(width: f32, radius: f32) -> f32 {
 /// monitor into different rows. It stands instead on [`least_radius`], where it takes
 /// [`MAX_ONE`], as [`fit_radius`] and `place` stand a monitor too wide for its circle,
 /// rather than at the eye or behind it. No arrangement asks for this today: every
-/// caller passes at least [`least_radius`] of the width. Only an input that gave NaN
-/// takes the other branch, so every arrangement keeps its bits.
+/// caller passes at least [`least_radius`] of the width.
+///
+/// The other branch is taken exactly where `width / 2 / radius` is above 1 (a zero
+/// radius included), each such input one that gave NaN before, so every input that
+/// gave a number keeps its bits. Not every NaN is caught: a negative width or radius
+/// (an argument below -1), and 0 by 0 or a NaN coming in, still give NaN. No caller
+/// passes them; the debug check says so.
 fn standing_radius(width: f32, radius: f32) -> f32 {
+    debug_assert!(
+        width.is_finite() && width > 0.0 && radius.is_finite() && radius > 0.0,
+        "a monitor {width} m wide on a circle of {radius} m"
+    );
     if width / 2.0 / radius > 1.0 {
         least_radius(width)
     } else {
@@ -1665,7 +1674,7 @@ mod tests {
     fn a_monitor_wider_than_its_circle_stands_on_the_least_radius() {
         let w = 5120.0 * METRES_PER_PIXEL;
         let least = least_radius(w);
-        for radius in [0.0, 0.11, 0.5, 1.0, 1.2, w / 2.0 * 0.999] {
+        for radius in [0.11, 0.5, 1.0, 1.2, w / 2.0 * 0.999] {
             assert!(on_cylinder_before(0.3, -0.08, w, radius).position.is_nan());
             let p = on_cylinder(0.3, -0.08, w, radius);
             assert_eq!(p, on_cylinder(0.3, -0.08, w, least), "{radius}");
@@ -1704,7 +1713,11 @@ mod tests {
                         moved += 1;
                         assert!(w / 2.0 / radius > 1.0, "{w} on {radius}");
                     } else {
-                        assert_eq!(before, now, "{w} on {radius}");
+                        let bits = |p: Placement| {
+                            let (v, q) = (p.position, p.rotation);
+                            [v.x, v.y, v.z, q.x, q.y, q.z, q.w, p.width].map(f32::to_bits)
+                        };
+                        assert_eq!(bits(before), bits(now), "{w} on {radius}");
                         assert_eq!(
                             angular_width(w, radius).to_bits(),
                             (2.0 * m::asin(w / 2.0 / radius)).to_bits(),
