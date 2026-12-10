@@ -576,9 +576,10 @@ that shows the code sends it right after its `PairBegin`. The host MUST read the
 client's `PairMsg` and then `PairConfirm`, and MUST end the connection on any other
 message it knows in their place (one with a tag it does not know is skipped, as
 everywhere, see [Packets](#packets)). When the host answers a `PairBegin` with a
-`PairResult` and no `PairMsg` of its own (it makes no attempt, see below), it MUST skip
-one `PairMsg` that comes next, the client's half sent before it heard the answer, and
-MUST handle any other next message as it would without that `PairBegin`.
+`PairResult` and no `PairMsg` of its own (it makes no attempt, see below), and that
+`PairBegin` had `headset_shows`, it MUST skip one `PairMsg` that comes next, the
+client's half sent before it heard the answer, and MUST handle any other next message
+as it would without that `PairBegin`.
 
 On success both sides MUST add the other's static key to their trust store. The
 connection stays open, and the client continues with `Open`.
