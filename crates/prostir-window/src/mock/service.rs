@@ -1,0 +1,759 @@
+//! What the mock does with a request. `Inner::apply` changes the state the way the
+//! service of LOCAL-API.md would and `scene_request` answers for the headset's
+//! arrangement. `MockHandle` is how a test plays the headset, the session bus and the
+//! clock, and the `Client` impl is what the window talks to.
+
+use std::sync::Arc;
+use std::time::{Duration, Instant};
+
+use super::samples::{display, headset, kept, reseen};
+use super::{Inner, Mock, MockHandle, PAIR_SECONDS, WRONG_CODE};
+use crate::api::*;
+use crate::sync::{lock, wait};
+
+/// The monitor of PC `pc` (0: this one) in `scene`.
+fn monitor_mut(scene: &mut Scene, pc: u8, id: u32) -> Option<&mut SceneMonitor> {
+    if pc == 0 {
+        scene.monitors.iter_mut().find(|m| m.id == id)
+    } else {
+        scene
+            .others
+            .iter_mut()
+            .find(|o| (o.pc, o.monitor.id) == (pc, id))
+            .map(|o| &mut o.monitor)
+    }
+}
+
+/// The farthest up or down the headset lets a monitor's centre go.
+const PITCH_LIMIT: f64 = 60.0;
+
+impl Mock {
+    pub fn handle(&self) -> MockHandle {
+        MockHandle {
+            inner: Arc::clone(&self.inner),
+            gate: Arc::clone(&self.gate),
+        }
+    }
+
+    /// The state now (tests).
+    pub fn state(&self) -> State {
+        lock(&self.inner).state.clone()
+    }
+}
+
+impl MockHandle {
+    /// Starts or stops the service, telling the window as the bus would.
+    pub fn set_running(&self, on: bool) {
+        let sink = {
+            let mut i = lock(&self.inner);
+            i.running = on;
+            i.sink.clone()
+        };
+        if let Some(sink) = sink {
+            sink(if on {
+                Change::Appeared
+            } else {
+                Change::Vanished
+            });
+        }
+    }
+
+    /// Refuses the next request with `e`, as a service with a problem would.
+    pub fn refuse_next(&self, e: ClientError) {
+        lock(&self.inner).refuse = Some(e);
+    }
+
+    /// Starts or stops the service without the bus telling the window: what a missed
+    /// signal looks like.
+    pub fn set_running_quietly(&self, on: bool) {
+        lock(&self.inner).running = on;
+    }
+
+    /// Lets the service stop answering for its state, or answer again.
+    pub fn set_silent(&self, on: bool) {
+        lock(&self.inner).silent = on;
+    }
+
+    /// Makes it a Prostir older than the window, or this version again.
+    pub fn set_old(&self, on: bool) {
+        lock(&self.inner).old = on;
+    }
+
+    /// Holds the answers to `place_around` back (the requests are read at once, the
+    /// headset takes its time), or lets them through. For a window that talks to the
+    /// service on a thread of its own.
+    pub fn hold_answers(&self, on: bool) {
+        lock(&self.inner).hold_answers = on;
+        if !on {
+            self.gate.notify_all();
+        }
+    }
+
+    /// Every request asked so far.
+    pub fn calls(&self) -> Vec<Request> {
+        lock(&self.inner).calls.clone()
+    }
+
+    pub fn state(&self) -> State {
+        lock(&self.inner).state.clone()
+    }
+
+    /// Changes the state and tells the window, as a change on the PC would.
+    pub fn change(&self, f: impl FnOnce(&mut State)) {
+        let mut i = lock(&self.inner);
+        f(&mut i.state);
+        i.publish();
+    }
+
+    /// A hand in the headset puts monitor `id` of PC `pc` (0: this one) at `yaw`, `pitch`.
+    pub fn hand_moves(&self, pc: u8, id: u32, yaw: f64, pitch: f64) {
+        let mut i = lock(&self.inner);
+        let Some(seq) = i.state.scene.as_mut().and_then(|scene| {
+            let m = monitor_mut(scene, pc, id)?;
+            m.yaw = yaw;
+            m.pitch = pitch;
+            reseen(m);
+            scene.seq += 1;
+            Some(scene.seq)
+        }) else {
+            return;
+        };
+        i.moved.push(((pc, id), seq));
+        i.publish();
+    }
+
+    /// A hand in the headset takes monitor `id` of PC `pc` (or lets it go).
+    pub fn hold(&self, pc: u8, id: u32, on: bool) {
+        let mut i = lock(&self.inner);
+        if let Some(scene) = i.state.scene.as_mut()
+            && let Some(m) = monitor_mut(scene, pc, id)
+        {
+            m.held = on;
+            scene.seq += 1;
+        }
+        i.publish();
+    }
+
+    /// The headset placed the monitors added: they stand where it put them, running.
+    pub fn place_new(&self) {
+        let mut i = lock(&self.inner);
+        if i.place_new(None) {
+            i.publish();
+        }
+    }
+
+    /// Moves time on: the pairing window, a headset turning up, a monitor added placed
+    /// (live mocks only).
+    pub fn tick(&self) {
+        let mut i = lock(&self.inner);
+        if i.tick() {
+            i.publish();
+        }
+    }
+}
+
+impl Inner {
+    fn publish(&mut self) {
+        self.revision += 1;
+        if let Some(sink) = self.sink.clone() {
+            let snap = Snapshot {
+                revision: self.revision,
+                state: Box::new(self.state.clone()),
+            };
+            sink(Change::State(snap));
+        }
+    }
+
+    /// Places the monitors added (those added `after` ago at least, if given): whether
+    /// any was.
+    fn place_new(&mut self, after: Option<Duration>) -> bool {
+        let due = |since: &Instant| after.is_none_or(|a| since.elapsed() >= a);
+        let (now, later): (Vec<_>, Vec<_>) = std::mem::take(&mut self.placing)
+            .into_iter()
+            .partition(|(_, _, t)| due(t));
+        self.placing = later;
+        for (id, rect, _) in &now {
+            if let Some(d) = self.state.displays.iter_mut().find(|d| d.id == *id) {
+                d.desk = Some(*rect);
+                d.placing = false;
+                d.state = DisplayState::Running;
+            }
+        }
+        !now.is_empty()
+    }
+
+    /// The pairing window in real time, a monitor added placed about a second later;
+    /// whether anything changed.
+    fn tick(&mut self) -> bool {
+        let placed = self.live && self.place_new(Some(Duration::from_secs(1)));
+        placed | self.pairing_tick()
+    }
+
+    fn pairing_tick(&mut self) -> bool {
+        let (Some(since), true) = (self.pairing_since, self.live) else {
+            return false;
+        };
+        let gone = since.elapsed().as_secs() as u32;
+        let Some(p) = &mut self.state.pairing else {
+            return false;
+        };
+        if gone >= PAIR_SECONDS {
+            self.state.pairing = None;
+            self.state.nearby.clear();
+            self.pairing_since = None;
+            return true;
+        }
+        p.seconds_left = PAIR_SECONDS - gone;
+        if gone >= 4 && p.code_for.is_none() {
+            p.code_for = Some("Quest 3S".into());
+            p.headset = Some("Quest 3S".into());
+            self.state.nearby = vec!["Quest 3S".into()];
+            return true;
+        }
+        false
+    }
+
+    /// What the headset's arrangement answers: `None` for a request that is not about it
+    /// (or one it does not change here), else what became of it. The headset puts a
+    /// monitor within its limits, and says where in the scene it publishes before the
+    /// answer.
+    fn scene_request(&mut self, r: &Request, connected: bool) -> Option<Result<(), ClientError>> {
+        let asks_scene = matches!(
+            r,
+            Request::PlaceAround { .. } | Request::Curve { .. } | Request::Distance { .. }
+        );
+        let changes = matches!(
+            r,
+            Request::Preset { .. }
+                | Request::Follow { .. }
+                | Request::Cinema { .. }
+                | Request::Lock { .. }
+                | Request::ResetArrangement
+        );
+        if !asks_scene && !changes {
+            return None;
+        }
+        if !connected {
+            return Some(Err(refused(ApiError::NotConnected, "Шолом не підключено.")));
+        }
+        let Some(scene) = self.state.scene.as_mut() else {
+            return asks_scene.then(|| {
+                Err(refused(
+                    ApiError::Unsupported,
+                    "Цей шолом не показує розстановку ПК.",
+                ))
+            });
+        };
+        let busy = || {
+            refused(
+                ApiError::Busy,
+                "Зараз не можна: монітор у руці або кінотеатр.",
+            )
+        };
+        Some(match r {
+            Request::PlaceAround {
+                pc,
+                id,
+                seen,
+                yaw,
+                pitch,
+                distance_m,
+                width_m,
+            } => {
+                if scene.cinema {
+                    return Some(Err(busy()));
+                }
+                let stale = seen.is_some_and(|seen| {
+                    self.moved
+                        .iter()
+                        .any(|(key, at)| *key == (*pc, *id) && *at > seen)
+                });
+                let (near, far) = (scene.near_m, scene.far_m);
+                let (min, max) = (scene.width_min_m, scene.width_max_m);
+                let Some(m) = monitor_mut(scene, *pc, *id) else {
+                    return Some(Err(refused(
+                        ApiError::UnknownDisplay,
+                        "Такого монітора немає.",
+                    )));
+                };
+                if m.held {
+                    return Some(Err(busy()));
+                }
+                if stale {
+                    return Some(Err(refused(
+                        ApiError::Stale,
+                        "Монітор перемістили в шоломі.",
+                    )));
+                }
+                if let (Some(yaw), Some(pitch)) = (yaw, pitch) {
+                    m.yaw = *yaw;
+                    m.pitch = pitch.clamp(-PITCH_LIMIT, PITCH_LIMIT);
+                }
+                let ratio = m.height_m / m.width_m;
+                if let Some(d) = distance_m {
+                    // It keeps the size it looks: its width grows with the distance.
+                    let d = d.clamp(near, far);
+                    m.width_m = (m.width_m * d / m.distance_m).clamp(min, max);
+                    m.distance_m = d;
+                }
+                if let Some(w) = width_m {
+                    m.width_m = w.clamp(min, max);
+                }
+                m.height_m = m.width_m * ratio;
+                reseen(m);
+                scene.seq += 1;
+                Ok(())
+            }
+            Request::Curve { curve } => {
+                if !scene.curves {
+                    return Some(Err(refused(
+                        ApiError::Unsupported,
+                        "Цей шолом не малює вигнуті монітори.",
+                    )));
+                }
+                scene.curve = *curve;
+                scene.seq += 1;
+                Ok(())
+            }
+            Request::Distance { distance_m } => {
+                if scene.cinema {
+                    return Some(Err(busy()));
+                }
+                if !(scene.near_m..=scene.far_m).contains(distance_m) {
+                    return Some(Err(refused(ApiError::BadArgument, "Поза межами шолома.")));
+                }
+                // Everything grows or shrinks about the eye and looks the same.
+                let k = distance_m / scene.distance_m;
+                let scale = |m: &mut SceneMonitor| {
+                    m.distance_m *= k;
+                    m.width_m *= k;
+                    m.height_m *= k;
+                    reseen(m);
+                };
+                scene.monitors.iter_mut().for_each(scale);
+                scene.others.iter_mut().for_each(|o| scale(&mut o.monitor));
+                scene.distance_m = *distance_m;
+                scene.seq += 1;
+                Ok(())
+            }
+            Request::Preset { preset } => {
+                scene.mode = match preset {
+                    0 => SceneMode::Around,
+                    1 => SceneMode::Wall,
+                    2 => SceneMode::Lying,
+                    _ => return Some(Err(refused(ApiError::BadArgument, "Такого режиму немає."))),
+                };
+                scene.seq += 1;
+                Ok(())
+            }
+            Request::Follow { on } => {
+                scene.follow = *on;
+                scene.seq += 1;
+                Ok(())
+            }
+            Request::Cinema { on } => {
+                scene.cinema = *on;
+                scene.seq += 1;
+                Ok(())
+            }
+            Request::Lock { on } => {
+                scene.locked = *on;
+                scene.seq += 1;
+                Ok(())
+            }
+            Request::ResetArrangement => {
+                // The monitors of this PC in a row in front, at the standard size.
+                let n = scene.monitors.len() as f64;
+                let distance = scene.distance_m;
+                for (i, m) in scene.monitors.iter_mut().enumerate() {
+                    *m = SceneMonitor {
+                        yaw: (i as f64 - (n - 1.0) / 2.0) * 40.0,
+                        pitch: 0.0,
+                        distance_m: distance,
+                        width_m: 1.2,
+                        height_m: 0.675,
+                        ..m.clone()
+                    };
+                    reseen(m);
+                }
+                scene.seq += 1;
+                Ok(())
+            }
+            _ => return None,
+        })
+    }
+
+    fn display_mut(&mut self, id: u32) -> Result<&mut Display, ClientError> {
+        self.state
+            .displays
+            .iter_mut()
+            .find(|d| d.id == id)
+            .ok_or_else(|| refused(ApiError::UnknownDisplay, "Такого дисплея немає."))
+    }
+
+    /// What the request changes; `Ok(Some(id))` for a monitor made.
+    fn apply(&mut self, r: &Request) -> Result<Option<u32>, ClientError> {
+        let connected = self.state.connected().is_some();
+        if let Some(done) = self.scene_request(r, connected) {
+            return done.map(|()| None);
+        }
+        let s = &mut self.state;
+        let virtuals = s
+            .displays
+            .iter()
+            .filter(|d| d.kind == DisplayKind::Virtual)
+            .count();
+        match r {
+            Request::Recenter
+            | Request::LineUp
+            | Request::ShowMouse
+            | Request::ResetArrangement
+            | Request::Profile { .. }
+            | Request::Cinema { .. }
+            | Request::Focus { .. }
+            | Request::Follow { .. }
+            | Request::Lock { .. }
+            | Request::Preset { .. }
+            | Request::PlaceAround { .. }
+            | Request::Curve { .. }
+            | Request::Distance { .. } => {
+                if !connected {
+                    return Err(refused(ApiError::NotConnected, "Шолом не підключено."));
+                }
+            }
+            Request::NoLimits { on } => {
+                let Some(session) = s.headsets.iter_mut().find_map(|h| h.session.as_mut()) else {
+                    return Err(refused(ApiError::NotConnected, "Шолом не підключено."));
+                };
+                session.no_limits = Some(*on);
+            }
+            Request::RenameProfile { profile, name } => {
+                let Some(session) = s.headsets.iter_mut().find_map(|h| h.session.as_mut()) else {
+                    return Err(refused(ApiError::NotConnected, "Шолом не підключено."));
+                };
+                let at = session
+                    .profiles
+                    .iter()
+                    .position(|p| p == profile)
+                    .or_else(|| {
+                        profile
+                            .parse::<usize>()
+                            .ok()
+                            .and_then(|n| n.checked_sub(1))
+                            .filter(|i| *i < session.profiles.len())
+                    });
+                let Some(at) = at else {
+                    return Err(refused(ApiError::NoSuchProfile, "Такого профілю немає."));
+                };
+                session.profiles[at].clone_from(name);
+            }
+            Request::AddMonitor { w, h, scale } => {
+                if s.limits.displays_max.is_some_and(|m| virtuals as u32 >= m) {
+                    return Err(refused(ApiError::Limit, "Більше моніторів не вміщається."));
+                }
+                let id = s.displays.iter().map(|d| d.id).max().unwrap_or(0) + 1;
+                let n = (1..)
+                    .find(|n| !s.displays.iter().any(|d| d.name == format!("Prostir-{n}")))
+                    .unwrap_or(1);
+                let name = format!("Prostir-{n}");
+                let mut d = if connected {
+                    let right = s
+                        .displays
+                        .iter()
+                        .filter_map(|d| d.desk)
+                        .map(|r| r.x + r.w as i32)
+                        .max()
+                        .unwrap_or(0);
+                    // Nowhere until the headset placed it (see `MockHandle::place_new`).
+                    let mut d = display(id, &name, *w, *h, right, 0);
+                    let Some(desk) = d.desk.take() else {
+                        unreachable!("`display` gives a monitor a place on the desktop");
+                    };
+                    self.placing.push((id, desk, Instant::now()));
+                    d.state = DisplayState::Starting;
+                    d.placing = true;
+                    d
+                } else {
+                    // Kept for the next headset.
+                    kept(id, &name, *w, *h)
+                };
+                d.mode.scale = *scale;
+                s.displays.insert(virtuals, d);
+                return Ok(Some(id));
+            }
+            Request::RemoveMonitor { id } => {
+                let Some(d) = s.displays.iter().find(|d| d.id == *id) else {
+                    return Err(refused(ApiError::UnknownDisplay, "Такого монітора немає."));
+                };
+                if d.kind != DisplayKind::Virtual {
+                    return Err(refused(ApiError::UnknownDisplay, "Такого монітора немає."));
+                }
+                if connected && virtuals == 1 {
+                    return Err(refused(
+                        ApiError::LastDisplay,
+                        "Останній монітор лишається.",
+                    ));
+                }
+                s.displays.retain(|d| d.id != *id);
+                if s.primary == Some(*id) {
+                    s.primary = s.displays.first().map(|d| d.id);
+                }
+            }
+            Request::RetryMonitor { id } => {
+                let d = self.display_mut(*id)?;
+                d.state = DisplayState::Running;
+                d.failure = None;
+                d.desk = Some(DeskRect {
+                    x: 0,
+                    y: 0,
+                    w: d.mode.w,
+                    h: d.mode.h,
+                });
+            }
+            Request::ShowPhysical { id, shown } => self.display_mut(*id)?.shown = *shown,
+            Request::SetScale { id, scale } => {
+                if !self.state.limits.scales.contains(scale) {
+                    return Err(refused(ApiError::BadSize, "Такого масштабу немає."));
+                }
+                let d = self.display_mut(*id)?;
+                d.mode.scale = *scale;
+                d.auto_scale = false;
+            }
+            Request::SetScaleAuto { id, on } => {
+                let d = self.display_mut(*id)?;
+                if d.kind != DisplayKind::Virtual {
+                    return Err(refused(ApiError::BadArgument, "Лише монітор Prostir."));
+                }
+                d.auto_scale = *on;
+            }
+            Request::SetPrimary { id } => {
+                self.display_mut(*id)?;
+                self.state.primary = Some(*id);
+            }
+            Request::Place { id, x, y } => {
+                // The monitors are on the desktop while a headset is connected, and
+                // while they wait for it to come back.
+                if !connected && s.pc.phase == Phase::Idle {
+                    return Err(refused(
+                        ApiError::Unsupported,
+                        "Монітори ще не на стільниці.",
+                    ));
+                }
+                let d = self.display_mut(*id)?;
+                if let Some(r) = &mut d.desk {
+                    r.x = *x;
+                    r.y = *y;
+                }
+            }
+            Request::SetQuality { mbit } => {
+                if !(5..=100).contains(mbit) {
+                    return Err(refused(ApiError::BadArgument, "Від 5 до 100 Мбіт/с."));
+                }
+                s.encoding.bitrate = *mbit;
+            }
+            Request::SetSharp { on } => {
+                s.encoding.sharp_by_size &= *on == s.encoding.sharp;
+                s.encoding.sharp = *on;
+            }
+            Request::SetCodec { codec, cpu } => {
+                s.encoding.codec = match codec {
+                    CodecChoice::H264 => Codec::H264,
+                    CodecChoice::H265 | CodecChoice::Auto => Codec::H265,
+                };
+                s.encoding.cpu = *cpu;
+            }
+            Request::SetCounting { counting } => s.counting = Some(*counting),
+            Request::PairNewHeadset
+            | Request::StopPairing
+            | Request::StopPairingAttempt
+            | Request::PairingCode { .. }
+                if !self.pairing_steps =>
+            {
+                return Err(refused(
+                    ApiError::Unsupported,
+                    "Сполучення з вікна з'явиться в наступній версії.",
+                ));
+            }
+            Request::PairNewHeadset => {
+                s.pairing = Some(Pairing {
+                    seconds_left: PAIR_SECONDS,
+                    seconds_total: PAIR_SECONDS,
+                    ..Default::default()
+                });
+                self.pairing_since = Some(Instant::now());
+            }
+            Request::StopPairing => {
+                s.pairing = None;
+                s.nearby.clear();
+                self.pairing_since = None;
+            }
+            // The headset goes; the window stays open for the next one.
+            Request::StopPairingAttempt => {
+                if let Some(p) = &mut s.pairing {
+                    p.code_for = None;
+                    p.headset = None;
+                }
+            }
+            Request::PairingCode { code } => {
+                let Some(p) = &mut s.pairing else {
+                    return Err(refused(ApiError::NotAllowed, "Сполучення не відкрито."));
+                };
+                let Some(name) = p.code_for.clone() else {
+                    return Err(refused(
+                        ApiError::NotAllowed,
+                        "Жоден шолом не чекає на код.",
+                    ));
+                };
+                if code == WRONG_CODE || code.len() != 6 {
+                    p.last = Some(PairResult::Wrong);
+                } else {
+                    let taken = s.headsets.iter().filter(|h| h.name == name).count();
+                    let shown = if taken == 0 {
+                        name
+                    } else {
+                        format!("{name} ({})", taken + 1)
+                    };
+                    let key = format!("{:06x}", 0xa0000 + s.headsets.len());
+                    s.headsets.push(headset(&key, &shown, 0));
+                    // Pairing closes once a headset is paired.
+                    s.pairing = None;
+                    s.nearby.clear();
+                    self.pairing_since = None;
+                }
+            }
+            Request::ForgetHeadset { headset } => {
+                let before = s.headsets.len();
+                s.headsets
+                    .retain(|h| h.key != *headset && h.name != *headset);
+                if s.headsets.len() == before {
+                    return Err(refused(ApiError::BadArgument, "Такого шолома немає."));
+                }
+            }
+            Request::ForgetAll => s.headsets.clear(),
+            Request::SetInput { headset, on } => {
+                let Some(h) = s
+                    .headsets
+                    .iter_mut()
+                    .find(|h| h.key == *headset || h.name == *headset)
+                else {
+                    return Err(refused(ApiError::BadArgument, "Такого шолома немає."));
+                };
+                h.rights.retain(|r| r != "input");
+                if *on {
+                    h.rights.insert(0, "input".into());
+                }
+                h.asks_input = false;
+            }
+            Request::SoundToHeadset { on } => s.sound.to_headset = *on,
+            // As the service: only while the headset shares its volume.
+            Request::Volume { level } => match &mut s.sound.volume {
+                Some(v) => v.level = (*level).min(100),
+                None => {
+                    return Err(refused(
+                        ApiError::Unsupported,
+                        "Гучність цього шолома з ПК не змінюється: лише його кнопками.",
+                    ));
+                }
+            },
+            Request::SetMic { .. } => {
+                return Err(refused(
+                    ApiError::Unsupported,
+                    "Мікрофон вмикають і вимикають у шоломі.",
+                ));
+            }
+            // The window never asks for one; a made-up PC has no picture.
+            Request::Screenshot { .. } => {
+                return Err(refused(ApiError::Capture, "Знімка немає."));
+            }
+            Request::Autostart { on } => s.autostart = Some(*on),
+            Request::WindowLook {
+                theme,
+                palette,
+                language,
+            } => {
+                s.window = WindowLook {
+                    theme: *theme,
+                    palette: palette.clone(),
+                    language: language.clone(),
+                }
+            }
+            Request::ShowSettings | Request::Quit => {}
+        }
+        Ok(None)
+    }
+}
+
+fn refused(code: ApiError, message: &str) -> ClientError {
+    ClientError::Refused {
+        code,
+        message: message.into(),
+    }
+}
+
+impl Client for Mock {
+    fn get_state(&self) -> Result<Snapshot, ClientError> {
+        let mut i = lock(&self.inner);
+        if !i.running {
+            return Err(ClientError::NotRunning);
+        }
+        if i.silent {
+            return Err(ClientError::TimedOut);
+        }
+        if i.old {
+            return Err(ClientError::TooOld);
+        }
+        i.tick();
+        Ok(Snapshot {
+            revision: i.revision,
+            state: Box::new(i.state.clone()),
+        })
+    }
+
+    fn call(&self, request: &Request) -> Result<Answer, ClientError> {
+        let mut i = lock(&self.inner);
+        if !i.running {
+            return Err(ClientError::NotRunning);
+        }
+        i.calls.push(request.clone());
+        while i.hold_answers && matches!(request, Request::PlaceAround { .. }) {
+            i = wait(&self.gate, i);
+        }
+        if let Some(e) = i.refuse.take() {
+            return Err(e);
+        }
+        let id = i.apply(request)?;
+        // As the service: the state with the change goes out before the answer.
+        i.publish();
+        Ok(Answer {
+            id,
+            seconds_left: matches!(request, Request::PairNewHeadset).then_some(PAIR_SECONDS),
+            revision: i.revision,
+            ..Default::default()
+        })
+    }
+
+    fn watch(&self, sink: Sink) -> Result<(), ClientError> {
+        let live = {
+            let mut i = lock(&self.inner);
+            i.sink = Some(Arc::new(sink));
+            i.live
+        };
+        if live {
+            // The pairing window counts down without the window asking.
+            let handle = self.handle();
+            std::thread::Builder::new()
+                .name("mock-clock".into())
+                .spawn(move || {
+                    loop {
+                        std::thread::sleep(Duration::from_millis(500));
+                        if Arc::strong_count(&handle.inner) < 2 {
+                            return;
+                        }
+                        handle.tick();
+                    }
+                })
+                .map_err(|e| ClientError::Broken(e.to_string()))?;
+        }
+        Ok(())
+    }
+}
