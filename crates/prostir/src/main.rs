@@ -9,6 +9,8 @@
         reason = "the Windows platform is a skeleton that reaches little of the core yet"
     )
 )]
+#[cfg(test)]
+mod alloc_count;
 mod allow_input;
 mod api;
 mod brain;
