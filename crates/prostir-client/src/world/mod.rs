@@ -134,6 +134,9 @@ struct Screen {
     shown: Option<Placement>,
     /// How far it has faded in (0 to 1) since its stream showed (none: it does not).
     appear: Option<f32>,
+    /// How bright it is now while its stream shows, easing towards 1 or the dimmed
+    /// level of focus mode.
+    brightness: Option<f32>,
 }
 
 impl Screen {
@@ -340,8 +343,6 @@ pub struct World {
 
     // The arrangement.
     placements: BTreeMap<DisplayKey, Placement>,
-    /// Current brightness of each monitor, easing towards 1 or the dimmed level.
-    brightness: BTreeMap<DisplayKey, f32>,
     /// Where layouts are centred and which way they face (head position, yaw).
     center: (Vec3, f32),
     /// The circle around the head the arrangement stands on (it grows for many
@@ -553,7 +554,6 @@ impl World {
             lineup: Vec::new(),
             sizes: Vec::new(),
             placements: BTreeMap::new(),
-            brightness: BTreeMap::new(),
             center: (Vec3::ZERO, 0.0),
             radius: layout::RADIUS,
             ppd,
@@ -642,7 +642,10 @@ impl World {
 
     /// How bright monitor `id` is now (focus mode), 0 to 1.
     pub fn brightness(&self, id: DisplayKey) -> f32 {
-        self.brightness.get(&id).copied().unwrap_or(1.0)
+        self.screens
+            .get(&id)
+            .and_then(|s| s.brightness)
+            .unwrap_or(1.0)
     }
 
     /// The desk arrangement as kept, and the screen cinema shows.

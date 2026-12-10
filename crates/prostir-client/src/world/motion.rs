@@ -608,13 +608,18 @@ impl World {
     /// Focus mode: monitors without the mouse (on `focus`, as the PC says) fade to a
     /// dim level, the one in a hand never.
     pub fn brighten(&mut self, s: &Settings, dt: f32, focus: Option<DisplayKey>) {
-        for (id, _) in streams(&self.screens) {
+        for (&id, screen) in &mut self.screens {
+            // As `appear`: a monitor whose stream does not show is not drawn.
+            if screen.stream.is_none() {
+                screen.brightness = None;
+                continue;
+            }
             let in_hand = self.held.contains(&Some(Thing::Display(id)));
             let target = match focus {
                 Some(f) if s.focus && f != id && !in_hand => DIMMED,
                 _ => 1.0,
             };
-            let b = self.brightness.entry(id).or_insert(1.0);
+            let b = screen.brightness.get_or_insert(1.0);
             let step = dt * 5.0;
             *b = if *b < target {
                 (*b + step).min(target)
@@ -622,10 +627,5 @@ impl World {
                 (*b - step).max(target)
             };
         }
-        // As `appear`: a monitor whose stream ended is not drawn, and a removed one
-        // never again.
-        let screens = &self.screens;
-        self.brightness
-            .retain(|id, _| stream(screens, *id).is_some());
     }
 }
