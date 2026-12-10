@@ -216,6 +216,13 @@ meet them everywhere yet (see the end of this section); new and changed code doe
    sound slice or input event makes no new `Vec`, `String` or `Box` and no `format!`:
    keep the buffer in a struct and clear and refill it, or `std::mem::take` it and put
    it back.
+6. **A long file is a question, not a verdict.** Split by topic, not by line count. A
+   file over about 1000 lines (not counting its `#[cfg(test)]` module) is a reason to
+   look for a second topic in it before adding more: if there is one, move it out first,
+   in a commit of its own that only moves code (hard rule 10). If the file is one topic
+   that reads as a whole, leave it, and say so in your report. The same holds for a
+   function over about 150 lines and for a type with many fields or several maps keyed
+   by the same id: those usually hide state with two owners, which is worse than length.
 
 Where the code is now: clippy over the workspace's non-test code (2026-12-08) finds 398
 `unwrap_used` (most of them `lock().unwrap()` in `prostir`), 60 `expect_used`, 161
