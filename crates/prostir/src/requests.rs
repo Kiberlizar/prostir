@@ -296,7 +296,7 @@ fn carry_out(
             // a session decodes it, else H.264 (the choice stays saved). Nothing
             // changes while a display streaming now would be too big for the headset
             // in it.
-            let headsets = displays.router.headsets();
+            let headsets = displays.headsets();
             let fits = Displays::codec_for(codec, &headsets);
             let (_, would) = crate::encoder::pick(fits, software).context(UserError::Encoder)?;
             if let Some((w, h)) = displays.too_big_for(would, asker.caps) {

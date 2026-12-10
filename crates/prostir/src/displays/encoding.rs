@@ -131,9 +131,9 @@ impl Displays {
         Some(state::clip(&line, 120))
     }
 
-    /// The headset of `session`, which decodes what `caps` says, came (attached to the
-    /// router just before): the streams larger than every headset with a session
-    /// decodes now stand failed, before the headset hears of them.
+    /// The headset of `session`, which decodes what `caps` says, came: the streams
+    /// larger than every headset with a session decodes now stand failed, before the
+    /// headset hears of them.
     pub fn fits_attach(&mut self, session: SessionId, caps: &state::HeadsetCaps) {
         self.fits.attach(session, caps.clone());
         self.too_big_now();
@@ -272,8 +272,8 @@ impl Displays {
                 .all(|h| h.has(state::caps::headset::ROWS_UP))
     }
 
-    /// The headsets with a session are `headsets` now (one is about to be attached to
-    /// the router, or one left), or the desktop said whether it tells the pointer: the
+    /// The headsets with a session are `headsets` now (one is about to get its route,
+    /// or one left), or the desktop said whether it tells the pointer: the
     /// pointer goes apart from the pictures while the desktop tells it and every one of
     /// them draws it ([`crate::cursor::apart_for`]), else into the pictures, and the
     /// router hears so. Without a headset nothing changes: one that loses its

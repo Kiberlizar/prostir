@@ -22,12 +22,10 @@ impl Session {
         // while the headset is off the head, and so nothing is pressed after the
         // release below.
         self.publish_route();
-        let fresh = displays.router.set_worn(self.id, worn);
         if !worn {
             // Nothing stays pressed on the PC by a headset off the head.
             displays.input(input::Ev::Release { from: self.id });
         }
-        self.fresh.extend(fresh);
         let denied = self.tray_line().mic_denied;
         if denied && !self.mic_denied {
             warn!("the headset's microphone has no permission: the system does not let it record");

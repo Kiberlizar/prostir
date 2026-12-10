@@ -178,9 +178,8 @@ impl Displays {
             .count();
         // Nor more streams than a headset connected now decodes at once.
         let streams = self
-            .router
+            .fits
             .headsets()
-            .iter()
             .map(streams_max)
             .min()
             .unwrap_or(usize::MAX);

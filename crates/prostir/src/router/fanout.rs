@@ -10,7 +10,7 @@ use log::info;
 use prostir_proto::state::Gen;
 use prostir_proto::{AUDIO_CHANNELS, HostMsg, MAX_SOUND_PIECE};
 
-use super::{Receiver, Router, StreamSlot};
+use super::{Receiver, Router, RouterInner, Routes, StreamSlot, joined, send_audio};
 use crate::events::SessionId;
 use crate::screen::ScreenId;
 
@@ -110,24 +110,32 @@ impl Router {
         let samples = (pcm.len() / frame) as u64;
         let at = inner.audio_at;
         inner.audio_at += samples;
-        let primed = match inner.quiet.pass(&pcm) {
+        let RouterInner {
+            routes,
+            receivers,
+            quiet,
+            ..
+        } = &mut *inner;
+        let primed = match quiet.pass(&pcm) {
             Pass::Hold => return,
             Pass::Send => 0,
             Pass::AfterSilence(n) => n,
         };
         // The silence that primes a headset's player is the slices held back right
         // before: as far back as it got sound.
-        for r in inner.receivers.values_mut().filter(|r| r.worn) {
+        for (_, route, r) in joined(routes, receivers).filter(|(_, route, _)| route.worn) {
             let since = at - r.audio_from;
             for i in (1..=u64::from(primed)).rev() {
                 if let Some(back) = since.checked_sub(i * samples) {
-                    r.send_audio(back, vec![0; pcm.len()]);
+                    send_audio(&route.tx, r, back, vec![0; pcm.len()]);
                 }
             }
         }
-        let mut worn = inner.receivers.values_mut().filter(|r| r.worn).peekable();
+        let mut worn = joined(routes, receivers)
+            .filter(|(_, route, _)| route.worn)
+            .peekable();
         let mut pcm = Some(pcm);
-        while let Some(r) = worn.next() {
+        while let Some((_, route, r)) = worn.next() {
             let pcm = if worn.peek().is_some() {
                 pcm.clone()
             } else {
@@ -135,7 +143,7 @@ impl Router {
             };
             if let Some(pcm) = pcm {
                 let since = at - r.audio_from;
-                r.send_audio(since, pcm);
+                send_audio(&route.tx, r, since, pcm);
             }
         }
     }
@@ -146,6 +154,7 @@ impl Router {
     /// told once, until a frame is queued for it again or it stops taking the stream.
     pub(super) fn fan_out(
         slot: &mut StreamSlot,
+        routes: &Routes,
         receivers: &mut BTreeMap<SessionId, Receiver>,
         id: ScreenId,
         pts_us: u64,
@@ -159,7 +168,7 @@ impl Router {
         let mut want_key = std::mem::take(&mut slot.waits);
         want_key.clear();
         let mut outs = std::mem::take(&mut slot.outs);
-        for (session, r) in receivers.iter_mut() {
+        for (session, route, r) in joined(routes, receivers) {
             let d = r.streams.entry(id).or_default();
             // Larger than this headset decodes: nothing of it goes there.
             if d.too_big {
@@ -168,10 +177,10 @@ impl Router {
             }
             // Taken off, or its display not in the list it has yet: nothing of it
             // goes, and it gets a fresh picture once it is worn and listed.
-            if !r.worn || !r.published.contains(&id) {
+            if !route.worn || !route.published.contains(&id) {
                 d.need_keyframe = true;
                 d.held = true;
-                d.skipped += u32::from(r.worn);
+                d.skipped += u32::from(route.worn);
                 d.waits_told = false;
                 continue;
             }
@@ -197,11 +206,11 @@ impl Router {
             let frame = keyframe || !d.need_keyframe;
             if !frame {
                 d.skipped += 1;
-                want_key.push(*session);
+                want_key.push(session);
             }
             if start.is_some() || frame {
                 outs.push(Out {
-                    session: *session,
+                    session,
                     start,
                     frame,
                 });
@@ -211,12 +220,13 @@ impl Router {
         let mut frames = outs.iter().filter(|o| o.frame).count();
         let mut over = Vec::new();
         for out in outs.drain(..) {
-            let Some(r) = receivers.get_mut(&out.session) else {
+            let (Some(route), Some(r)) = (routes.get(out.session), receivers.get_mut(&out.session))
+            else {
                 continue;
             };
             let d = r.streams.entry(id).or_default();
             if let Some(start) = out.start {
-                if !r.tx.control(start) {
+                if !route.tx.control(start) {
                     over.push(out.session);
                     frames -= usize::from(out.frame);
                     continue;
@@ -250,7 +260,7 @@ impl Router {
                 keyframe,
                 data: bytes.unwrap_or_default(),
             };
-            if r.tx.video(id.wire(), keyframe, msg) {
+            if route.tx.video(id.wire(), keyframe, msg) {
                 d.need_keyframe = false;
                 d.waits_told = false;
                 if keyframe {

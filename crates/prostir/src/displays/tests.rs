@@ -272,9 +272,13 @@ fn the_gaze_sets_the_frame_gates() {
     let (mut displays, _events, [(a, gate_a), (b, gate_b)]) = gated();
     displays.levels_attach(1, &gazing(), true);
     let outbox = Arc::new(crate::outbox::Outbox::default());
-    displays
-        .router
-        .attach(1, Arc::clone(&outbox), gazing(), true);
+    let route = crate::router::Route {
+        tx: Arc::clone(&outbox),
+        headset: gazing(),
+        worn: true,
+        published: std::collections::BTreeSet::new(),
+    };
+    displays.set_routes(Routes::new([(1, route)].into()));
     assert_eq!(
         (gate_a.level(), gate_b.level()),
         (Level::Full, Level::Full),

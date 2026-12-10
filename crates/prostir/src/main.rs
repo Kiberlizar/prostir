@@ -728,6 +728,8 @@ impl Brain {
             s.volume_due();
             s.publish(displays, &self.store, self.focus);
         }
+        // What each headset was told it may get goes to the router once told.
+        displays.follow_routes(sessions::routes(self.sessions.values()));
         displays.still_keyframes();
         displays.restart_starved();
         // A monitor the gaze left a moment ago gets fewer frames once its time is up.
@@ -1545,6 +1547,34 @@ mod tests {
             the_loop
         }
 
+        /// A headset of the router's own, session 2, given stream `s`, apart from the
+        /// loop's session 1 (which lists no displays: the desktop has none). The loop
+        /// hands the router its table first, as its first pass would, then the router
+        /// gets that table with this headset too: the loop hands it another only when
+        /// its sessions change.
+        fn router_headset(&mut self, s: crate::screen::ScreenId) {
+            use prostir_proto::state::{Decoder, HeadsetCaps};
+
+            let headset = HeadsetCaps {
+                decoders: vec![Decoder {
+                    codec: 0,
+                    max_w: 7680,
+                    max_h: 4320,
+                }],
+                ..HeadsetCaps::default()
+            };
+            let displays = self.brain.displays.as_mut().unwrap();
+            displays.set_routes(crate::sessions::routes(self.brain.sessions.values()));
+            let route = crate::router::Route {
+                tx: Arc::new(crate::outbox::Outbox::default()),
+                headset,
+                worn: true,
+                published: [s].into(),
+            };
+            let routes = displays.routes().with(2, route);
+            displays.router.set_routes(Arc::new(routes));
+        }
+
         /// A message of the headset of session 1.
         fn say(&self, msg: ClientMsg) {
             self.events.send(Event::Headset(
@@ -1586,7 +1616,6 @@ mod tests {
     #[test]
     fn the_loop_wakes_for_a_stream_a_headset_waits_for_in_vain() {
         use prostir_proto::Codec;
-        use prostir_proto::state::{Decoder, HeadsetCaps};
 
         use crate::encoder::EncoderEvent;
         use crate::screen::ScreenId;
@@ -1615,20 +1644,9 @@ mod tests {
                 timing: None,
             },
         );
-        let caps = HeadsetCaps {
-            decoders: vec![Decoder {
-                codec: 0,
-                max_w: 7680,
-                max_h: 4320,
-            }],
-            ..HeadsetCaps::default()
-        };
         // Its stream sent its keyframe before the headset came: it waits for one.
         std::thread::sleep(Duration::from_millis(2));
-        // A headset of the router's own: the loop's session lists no displays (the
-        // desktop has none), and each pass says so to the router for it.
-        router.attach(2, Arc::new(crate::outbox::Outbox::default()), caps, true);
-        router.publish(2, &std::collections::BTreeSet::from([s]));
+        the_loop.router_headset(s);
         let starved = the_loop.brain.displays.as_ref().unwrap().starved_due();
         assert!(starved.is_some());
         assert_eq!(
@@ -1835,10 +1853,8 @@ mod tests {
     /// asked again within 300 ms, it waits, and the loop wakes for it.
     #[test]
     fn a_keyframe_after_a_loss_is_asked_for_within_one_pass() {
-        use std::collections::BTreeSet;
-
         use prostir_proto::Codec;
-        use prostir_proto::state::{Decoder, DisplayId, Gen, HeadsetCaps};
+        use prostir_proto::state::{DisplayId, Gen};
 
         use crate::encoder::EncoderEvent;
         use crate::screen::ScreenId;
@@ -1848,18 +1864,7 @@ mod tests {
         // Its events go to the loop, as `Displays::create` has them.
         router.send_events_to(the_loop.events.clone());
         let s = ScreenId::from_wire(DisplayId(3));
-        let caps = HeadsetCaps {
-            decoders: vec![Decoder {
-                codec: 0,
-                max_w: 7680,
-                max_h: 4320,
-            }],
-            ..HeadsetCaps::default()
-        };
-        // A headset of the router's own: the loop's session (number 1) lists no
-        // displays (the desktop has none), and each pass says so to the router for it.
-        router.attach(2, Arc::new(crate::outbox::Outbox::default()), caps, true);
-        let _ = router.publish(2, &BTreeSet::from([s]));
+        the_loop.router_headset(s);
         router.add_stream(s, Codec::H264, "test".into());
         router.on_event(
             s,
@@ -2089,6 +2094,83 @@ mod tests {
             route.carry(1, &pointer(), Instant::now(), None),
             Carried::Dropped
         );
+    }
+
+    /// A message that the headset of session 1 is on the head (`worn`) or not.
+    fn presence(worn: bool) -> ClientMsg {
+        ClientMsg::Presence {
+            part: prostir_proto::state::Presence { worn },
+        }
+    }
+
+    /// The loop builds its route table after the events and hands it to the router
+    /// whole, a new one, only when it routes anything otherwise: the table before is
+    /// left as it was, and one alike is not handed over at all.
+    #[test]
+    fn the_loop_replaces_the_route_table_whole_and_only_on_a_change() {
+        let mut the_loop = Loop::with_session("routes-replaced", 0);
+        let router = Arc::clone(&the_loop.brain.displays.as_ref().unwrap().router);
+        assert_eq!(router.routes().version(), 0, "none yet");
+        the_loop.say(presence(true));
+        the_loop.settle();
+        let first = router.routes();
+        assert_eq!(first.version(), 1);
+        assert!(first.get(1).is_some_and(|r| r.worn));
+        assert!(Arc::ptr_eq(
+            the_loop.brain.displays.as_ref().unwrap().routes(),
+            &first
+        ));
+
+        // Nothing changed: the router keeps the very table it has.
+        the_loop.say(presence(true));
+        the_loop.settle();
+        assert!(Arc::ptr_eq(&router.routes(), &first));
+
+        // Taken off: a new table, the next; the one before is as it was.
+        the_loop.say(presence(false));
+        the_loop.settle();
+        let off = router.routes();
+        assert_eq!(off.version(), 2);
+        assert!(off.get(1).is_some_and(|r| !r.worn));
+        assert!(first.get(1).is_some_and(|r| r.worn), "not changed in place");
+    }
+
+    /// After every event of a sequence (a headset taken off and put on, a second
+    /// session that opens, the first that ends), the routes the router delivers by
+    /// are those the loop builds from its sessions now.
+    #[test]
+    fn the_routes_of_the_router_are_the_loops_after_every_event() {
+        let mut the_loop = Loop::with_session("routes-follow", 0);
+        let router = Arc::clone(&the_loop.brain.displays.as_ref().unwrap().router);
+        let follows = |the_loop: &Loop, what: &str| {
+            let now = crate::sessions::routes(the_loop.brain.sessions.values());
+            assert!(now.same(&router.routes()), "{what}");
+        };
+        for (worn, what) in [(false, "taken off"), (true, "put on"), (false, "off again")] {
+            the_loop.say(presence(worn));
+            the_loop.settle();
+            follows(&the_loop, what);
+        }
+
+        // A second headset's session: the table has it once the loop looked.
+        let access = Access {
+            role: role::GUEST,
+            perms: 0,
+        };
+        the_loop
+            .brain
+            .sessions
+            .insert([8; 32], Session::idle(2, access));
+        the_loop.brain.headsets_changed();
+        follows(&the_loop, "a second session");
+        assert!(router.routes().get(2).is_some());
+
+        // The first ends: nothing more goes to it.
+        the_loop
+            .brain
+            .end_session(HEADSET, None, api::Reason::Other, Ok(()));
+        follows(&the_loop, "the first ended");
+        assert!(router.routes().get(1).is_none());
     }
 
     fn read(args: &[&str]) -> Result<Cli, clap::Error> {

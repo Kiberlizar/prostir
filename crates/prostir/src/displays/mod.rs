@@ -26,7 +26,7 @@ use crate::platform::{
     DesktopCaps, MonitorSpec, OutputKey, PhysicalDisplay, Scales, Sides, WindowList,
 };
 use crate::priority::Priority;
-use crate::router::Router;
+use crate::router::{Router, Routes};
 use crate::screen::{Screen, ScreenId, ScreenKind, ScreenState};
 use crate::starved::STARVED;
 use crate::store::{LEGACY_LAPTOP, Physical, PhysicalKey, SavedScreens, Settings};
@@ -228,6 +228,8 @@ pub struct Displays {
     /// `encoding::NOTHING_STREAMS` ends the sessions (see [`Displays::healthy`]).
     streamed_at: Instant,
     pub router: Arc<Router>,
+    /// The route table the router was last given (see [`Displays::set_routes`]).
+    routes: Arc<Routes>,
     cfg: EncoderConfig,
     /// Every headset with a session is connected over USB (see [`Displays::set_usb`]).
     usb: bool,
@@ -387,6 +389,7 @@ impl Displays {
             fitted_down: false,
             streamed_at: Instant::now(),
             router,
+            routes: Arc::default(),
             cfg: EncoderConfig {
                 codec: settings.codec,
                 bitrate_kbps: settings.bitrate * 1000,
@@ -928,7 +931,7 @@ impl Displays {
         self.sync_audio();
     }
 
-    /// A headset just connected (the router is attached): every stream starts over
+    /// A headset just connected (the router has its route): every stream starts over
     /// once, so each monitor sends its picture now, monitors kept from the last
     /// session too (the other headsets get a keyframe of it). The encoders run from
     /// here; [`Displays::worn`] pauses them again if no headset is worn.
@@ -974,6 +977,37 @@ impl Displays {
 
     pub fn streaming(&self) -> bool {
         self.streaming
+    }
+
+    /// The route table as the sessions stand now (see `sessions::routes`): the router
+    /// gets it whole, only if it routes anything otherwise than the one it has.
+    /// Returns the streams a headset needs a fresh picture of (see
+    /// [`Router::set_routes`]).
+    pub fn set_routes(&mut self, routes: Routes) -> Vec<ScreenId> {
+        let Some(next) = routes.after(&self.routes) else {
+            return Vec::new();
+        };
+        self.routes = Arc::new(next);
+        self.router.set_routes(Arc::clone(&self.routes))
+    }
+
+    /// The same as [`Displays::set_routes`], with a fresh picture of each stream a
+    /// headset needs one of.
+    pub fn follow_routes(&mut self, routes: Routes) {
+        for id in self.set_routes(routes) {
+            self.fresh_picture(id);
+        }
+    }
+
+    /// The route table the router was last given.
+    #[cfg(test)]
+    pub fn routes(&self) -> &Arc<Routes> {
+        &self.routes
+    }
+
+    /// What the headset of each session decodes.
+    pub fn headsets(&self) -> Vec<state::HeadsetCaps> {
+        self.fits.headsets().cloned().collect()
     }
 
     /// A fresh picture of screen `id` as a keyframe, though nothing on it moves: the

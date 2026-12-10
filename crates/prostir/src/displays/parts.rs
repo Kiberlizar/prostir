@@ -146,7 +146,7 @@ impl Displays {
         // list, stand failed for it alone.
         let streams_max = headset.map_or(usize::MAX, streams_max);
         let mut streams = 0;
-        let several = self.router.receivers() > 1;
+        let several = self.fits.len() > 1;
         let displays = order
             .into_iter()
             .filter_map(|id| self.screens.get(&id))
