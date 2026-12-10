@@ -306,7 +306,7 @@ impl Displays {
                 move |news| {
                     events.send(crate::events::Event::Input(news));
                 },
-                move |p| router.pointing(p),
+                move |p| router.cursor().pointing(p),
             )
         };
         Self::with_workers(

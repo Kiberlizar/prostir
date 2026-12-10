@@ -4,8 +4,10 @@ use prostir_proto::MAX_SOUND_PIECE;
 use prostir_proto::state::Gen;
 
 use super::*;
+use crate::cursor::At;
 use crate::encoder::FrameTiming;
 use crate::keyframes::{HEADSET_KEYFRAMES, KEYFRAME_EVERY, Keyframes};
+use crate::platform::{CursorEvent, OutputKey};
 use crate::stats::StreamStats;
 
 /// A headset that decodes H.264 and H.265 up to 8K.
@@ -1153,14 +1155,16 @@ fn the_pointer_goes_to_headsets_that_all_draw_it() {
     let router = Router::new();
     let s = id(1);
     router.add_stream(s, Codec::H264, "Prostir-1".into());
-    router.set_stream_output(s, OutputKey::new("Fake-1"), false);
+    router
+        .cursor()
+        .set_output(s, OutputKey::new("Fake-1"), false);
     size(&router, s);
-    router.set_cursor_apart(true);
+    router.cursor().set_apart(true);
     let first = attach(&router, 1, drawing());
     router.list(1, &BTreeSet::from([s]));
     sent(&first);
-    router.cursor(look(1));
-    router.cursor(moved("Fake-1", 63, 0));
+    router.cursor().event(look(1));
+    router.cursor().event(moved("Fake-1", 63, 0));
     let (looks, places) = pointer(&first);
     let shape = looks[0];
     assert_eq!(looks.len(), 1);
@@ -1175,10 +1179,10 @@ fn the_pointer_goes_to_headsets_that_all_draw_it() {
         }]
     );
     // The same again: nothing; on an output not streamed: nowhere, the same look.
-    router.cursor(moved("Fake-1", 63, 0));
-    router.cursor(look(1));
+    router.cursor().event(moved("Fake-1", 63, 0));
+    router.cursor().event(look(1));
     assert_eq!(pointer(&first), (vec![], vec![]));
-    router.cursor(moved("eDP-1", 5, 5));
+    router.cursor().event(moved("eDP-1", 5, 5));
     assert_eq!(
         pointer(&first).1,
         [At {
@@ -1186,12 +1190,12 @@ fn the_pointer_goes_to_headsets_that_all_draw_it() {
             ..At::NOWHERE
         }]
     );
-    router.cursor(CursorEvent::Hidden);
+    router.cursor().event(CursorEvent::Hidden);
     assert_eq!(pointer(&first).1, [At::NOWHERE]);
 
     // A second headset that draws it gets the look and the place it has now.
-    router.cursor(look(2));
-    router.cursor(moved("Fake-1", 0, 31));
+    router.cursor().event(look(2));
+    router.cursor().event(moved("Fake-1", 0, 31));
     sent(&first);
     let second = attach(&router, 2, drawing());
     router.list(2, &BTreeSet::from([s]));
@@ -1207,17 +1211,17 @@ fn the_pointer_goes_to_headsets_that_all_draw_it() {
         })
     );
     // One that does not: into the pictures, both told it is nowhere, then nothing.
-    router.set_cursor_apart(false);
+    router.cursor().set_apart(false);
     let old = attach(&router, 3, headset());
     assert_eq!(pointer(&first), (vec![], vec![At::NOWHERE]));
     assert_eq!(pointer(&second), (vec![], vec![At::NOWHERE]));
-    router.cursor(moved("Fake-1", 9, 9));
+    router.cursor().event(moved("Fake-1", 9, 9));
     assert_eq!(pointer(&first), (vec![], vec![]));
     assert_eq!(pointer(&old), (vec![], vec![]));
     // It leaves: apart again; what the desktop says next goes out, no look again.
     router.close(3);
-    router.set_cursor_apart(true);
-    router.cursor(moved("Fake-1", 0, 0));
+    router.cursor().set_apart(true);
+    router.cursor().event(moved("Fake-1", 0, 0));
     let (looks, places) = pointer(&first);
     assert!(looks.is_empty());
     assert_eq!(places.last().map(|a| (a.u, a.v)), Some((0, 0)));
@@ -1234,23 +1238,28 @@ fn the_pointer_goes_only_when_apart_and_the_headset_is_worn() {
     let router = Router::new();
     let s = id(1);
     router.add_stream(s, Codec::H264, "Prostir-1".into());
-    router.set_stream_output(s, OutputKey::new("Fake-1"), false);
+    router
+        .cursor()
+        .set_output(s, OutputKey::new("Fake-1"), false);
     size(&router, s);
     let first = attach(&router, 1, drawing());
     router.list(1, &BTreeSet::from([s]));
-    assert!(!router.cursor_apart(), "not said yet");
-    router.cursor(look(1));
-    router.cursor(moved("Fake-1", 1, 1));
+    assert!(!router.cursor().apart(), "not said yet");
+    router.cursor().event(look(1));
+    router.cursor().event(moved("Fake-1", 1, 1));
     assert_eq!(pointer(&first), (vec![], vec![]));
-    router.set_cursor_apart(true);
+    router.cursor().set_apart(true);
     router.close(1);
-    assert!(router.cursor_apart(), "kept: the router decides none of it");
+    assert!(
+        router.cursor().apart(),
+        "kept: the router decides none of it"
+    );
     let first = attach(&router, 1, drawing());
     router.list(1, &BTreeSet::from([s]));
     sent(&first);
     // Off the head: nothing; on again: where it is now.
     router.wear(1, false);
-    router.cursor(moved("Fake-1", 2, 2));
+    router.cursor().event(moved("Fake-1", 2, 2));
     assert_eq!(pointer(&first), (vec![], vec![]));
     router.wear(1, true);
     let (_, places) = pointer(&first);
@@ -1262,22 +1271,26 @@ fn the_pointer_goes_only_when_apart_and_the_headset_is_worn() {
 #[test]
 fn a_panel_keeps_the_pointer_and_a_scaled_picture_scales_it() {
     let router = Router::new();
-    router.set_cursor_apart(true);
+    router.cursor().set_apart(true);
     let (panel, big) = (id(1), id(2));
     router.add_stream(panel, Codec::H264, "Prostir-1".into());
-    router.set_stream_output(panel, OutputKey::new("Panel-1"), true);
+    router
+        .cursor()
+        .set_output(panel, OutputKey::new("Panel-1"), true);
     size(&router, panel);
     router.add_stream(big, Codec::H264, "Prostir-2".into());
-    router.set_stream_output(big, OutputKey::new("Big-2"), false);
+    router
+        .cursor()
+        .set_output(big, OutputKey::new("Big-2"), false);
     size(&router, big);
     let first = attach(&router, 1, drawing());
     router.list(1, &BTreeSet::from([panel, big]));
     sent(&first);
-    router.cursor(look(1));
-    router.cursor(moved("Panel-1", 3, 3));
+    router.cursor().event(look(1));
+    router.cursor().event(moved("Panel-1", 3, 3));
     assert_eq!(pointer(&first).1.last().map(|a| a.display), Some(None));
     // The 64x32 stream of a picture of 128x64: the 2x2 look goes as 1x1.
-    router.cursor(CursorEvent::Moved {
+    router.cursor().event(CursorEvent::Moved {
         output: OutputKey::new("Big-2"),
         x: 127,
         y: 0,

@@ -112,7 +112,7 @@ fn encoders_hand_frames_to_the_router() {
         .map(|n| ScreenId::from_wire(DisplayId(n)))
         .collect();
     router.set_routes(Arc::new(table(&outboxes, &ids)));
-    router.set_cursor_apart(true);
+    router.cursor().set_apart(true);
     let encoders: Vec<_> = ids.iter().map(|id| (*id, encoder(&router, *id))).collect();
     for (n, (id, hand)) in encoders.iter().enumerate() {
         hand(EncoderEvent::Size {
@@ -121,7 +121,9 @@ fn encoders_hand_frames_to_the_router() {
             kbps: 20_000,
             sharpens: false,
         });
-        router.set_stream_output(*id, OutputKey::new(format!("out-{n}")), false);
+        router
+            .cursor()
+            .set_output(*id, OutputKey::new(format!("out-{n}")), false);
     }
     let done = AtomicBool::new(false);
     let start = Instant::now();
@@ -144,7 +146,7 @@ fn encoders_hand_frames_to_the_router() {
             let mut next = Instant::now();
             while !done_c.load(Ordering::Relaxed) {
                 x = (x + 1) % 1920;
-                router_c.cursor(CursorEvent::Moved {
+                router_c.cursor().event(CursorEvent::Moved {
                     output: OutputKey::new("out-0"),
                     x,
                     y: 500,

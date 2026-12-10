@@ -1,25 +1,30 @@
 //! The mouse pointer apart from the pictures (see `PROTOCOL.md`, "The mouse pointer"):
-//! what the router keeps of it and of what each headset was sent.
+//! what is kept of it and of what each headset was sent, and its way to the headsets.
 //!
 //! The desktop tells how the pointer looks and where it is ([`CursorEvent`], through
-//! a [`crate::platform::CursorSource`]); the router keeps the latest of it
-//! ([`Pointer`]) and tells each headset in its own terms: the display and the point
-//! across its picture, and a look it has ([`Told`]). The pictures leave the pointer
-//! out only while every headset with a session draws it ([`apart_for`]), which the
-//! control loop decides (`Displays::cursor_follow`) and hands the router.
+//! a [`crate::platform::CursorSource`]); the pointer's sender ([`CursorTx`]) keeps the
+//! latest of it ([`Pointer`]) and tells each headset in its own terms: the display and
+//! the point across its picture, and a look it has ([`Told`]). The pictures leave the
+//! pointer out only while every headset with a session draws it ([`apart_for`]), which
+//! the control loop decides (`Displays::cursor_follow`) and hands the sender.
 //!
 //! Real touches from a headset hide it, as a touch screen does ([`Pointing`]): from a
 //! finger down until the mouse moves again, the headsets hear `shape` 0.
 
-use std::collections::VecDeque;
+use std::collections::{BTreeMap, VecDeque};
+use std::sync::Arc;
 use std::time::{Duration, Instant};
 
-use log::warn;
+use log::{info, warn};
 use prostir_proto::state::{DisplayId, HeadsetCaps, caps};
-use prostir_proto::{CURSOR_SHAPES, HostMsg};
+use prostir_proto::{CURSOR_SHAPES, Codec, HostMsg};
 
+use crate::events::SessionId;
 use crate::input::Pointing;
+use crate::locks::{self, Ordered};
 use crate::platform::{CursorEvent, CursorImage, OutputKey};
+use crate::router::{Routes, same_headset};
+use crate::screen::ScreenId;
 
 /// A move the desktop tells this soon after the last finger lifted is the touch's own
 /// (told late, or the desktop putting the pointer where the finger was), not the
@@ -348,6 +353,260 @@ impl Told {
         }
         self.last = Some(at);
         true
+    }
+}
+
+/// Where a stream's picture is on the desktop, for the pointer.
+struct Place {
+    /// Its output on the desktop, where the pointer is said to be.
+    key: Option<OutputKey>,
+    /// Its frames keep the pointer (a window panel): it counts as on none of the
+    /// displays there.
+    keeps_pointer: bool,
+    /// Its size as streamed, once its encoder said it, and its codec: a headset that
+    /// does not decode it is told the pointer is on none of its displays.
+    size: Option<(u32, u32)>,
+    codec: Codec,
+}
+
+/// What is under the lock of the [`CursorTx`].
+struct Pointed {
+    /// The mouse pointer as the desktop said it last.
+    pointer: Pointer,
+    /// What each session's headset was sent of it.
+    told: BTreeMap<SessionId, Told>,
+    /// The pointer goes to the headsets apart from the pictures, as the control loop
+    /// decided (see `Displays::cursor_follow`): without it, nothing of the pointer goes
+    /// to any headset.
+    apart: bool,
+    /// Where each stream's picture is.
+    places: BTreeMap<ScreenId, Place>,
+    /// The control loop's route table, as the router had it last: who is told. A copy
+    /// of its own, so the pointer reads no lock of anyone else's.
+    routes: Arc<Routes>,
+}
+
+impl Pointed {
+    /// Tells the headsets on the head where the pointer is now and how it looks, where
+    /// that is news to them. Nothing while it is in the pictures.
+    fn tell(&mut self) {
+        if !self.apart {
+            return;
+        }
+        let Pointed {
+            pointer,
+            told,
+            places,
+            routes,
+            ..
+        } = self;
+        // The stream of the output it is on (not a window panel, whose frames keep the
+        // pointer), its point across that picture, and the picture's size as streamed.
+        let on = pointer.at().and_then(|(key, x, y, native)| {
+            places.iter().find_map(|(id, p)| {
+                (p.key.as_ref() == Some(key) && !p.keeps_pointer)
+                    .then(|| Some((*id, uv_of(x, y, native), p.size?, p.codec)))
+                    .flatten()
+            })
+        });
+        let look = pointer.look(on.map(|(_, _, size, _)| size));
+        let shape = look.map_or(0, |(id, _)| id);
+        for (session, route) in routes.iter() {
+            if !route.worn {
+                continue;
+            }
+            let at = match on {
+                Some((id, (u, v), (w, h), codec))
+                    if route.published.contains(&id) && route.headset.fits(codec, w, h) =>
+                {
+                    At {
+                        display: Some(id.wire()),
+                        u,
+                        v,
+                        shape,
+                    }
+                }
+                _ => At {
+                    shape,
+                    ..At::NOWHERE
+                },
+            };
+            let told = told.entry(session).or_default();
+            if !told.news(at) {
+                continue;
+            }
+            if told.needs(shape)
+                && let Some((_, msg)) = look
+            {
+                route.tx.control(msg.clone());
+            }
+            route.tx.cursor(at.msg());
+        }
+    }
+}
+
+/// The pointer's sender: the pointer as the desktop said it, what each headset was
+/// told of it, and where each stream's picture is, under a lock of its own
+/// (`locks::Level::Cursor`), beside the router. The desktop's pointer thread and the
+/// input thread hand it what they hear as it comes, many times a second, past the
+/// control loop (whose events are too few for it) and past every encoder: a move takes
+/// this lock and each headset's outbox in turn, nothing else. The control loop hands it
+/// whether the pointer is apart and, through the router, the route table; the desktop's
+/// worker says which output each stream is of and when to forget the pointer; the
+/// router says which streams come and go, and each encoder its new size, under its
+/// stream's lock.
+pub struct CursorTx {
+    state: Ordered<Pointed>,
+}
+
+impl Default for CursorTx {
+    fn default() -> Self {
+        Self {
+            state: Ordered::new(
+                locks::Level::Cursor,
+                Pointed {
+                    pointer: Pointer::default(),
+                    told: BTreeMap::new(),
+                    apart: false,
+                    places: BTreeMap::new(),
+                    routes: Arc::default(),
+                },
+            ),
+        }
+    }
+}
+
+impl CursorTx {
+    /// What the desktop says of the pointer (from its own thread): each headset hears
+    /// what is news to it, while the pointer is apart from the pictures.
+    pub fn event(&self, event: CursorEvent) {
+        let moved = matches!(event, CursorEvent::Moved { .. });
+        let mut state = self.state.lock();
+        if state.pointer.take(event) {
+            if moved {
+                state.pointer.desktop_moved(Instant::now());
+            }
+            state.tell();
+        }
+    }
+
+    /// What the input did to the pointer (from its thread): real touches hide it
+    /// until the mouse moves, and the headsets drawing it hear so.
+    pub fn pointing(&self, p: Pointing) {
+        let mut state = self.state.lock();
+        if state.pointer.touch(p, Instant::now()) {
+            let how = if state.pointer.touch_hides() {
+                "hides for touch"
+            } else {
+                "shows again"
+            };
+            info!("the mouse pointer {how}");
+            state.tell();
+        }
+    }
+
+    /// Forgets the pointer: the desktop stops telling it, or is about to tell it anew
+    /// (another desktop among them).
+    pub fn forget(&self) {
+        self.state.lock().pointer.clear();
+    }
+
+    /// The control loop decided whether the pointer goes apart from the pictures
+    /// (see `Displays::cursor_follow`): while it does, the headsets on the head hear
+    /// where it is; back into the pictures, each headset told where it was hears that
+    /// it is nowhere (the pictures have it now).
+    pub fn set_apart(&self, apart: bool) {
+        let mut state = self.state.lock();
+        if apart == state.apart {
+            return;
+        }
+        state.apart = apart;
+        if !apart {
+            let Pointed { routes, told, .. } = &mut *state;
+            for (session, route) in routes.iter() {
+                if let Some(told) = told.get_mut(&session)
+                    && told.told()
+                    && told.news(At::NOWHERE)
+                {
+                    route.tx.cursor(At::NOWHERE.msg());
+                }
+            }
+        }
+    }
+
+    /// Whether the pointer goes apart from the pictures now, as the control loop last
+    /// said (for tests: the control loop keeps its own decision).
+    #[cfg(test)]
+    pub fn apart(&self) -> bool {
+        self.state.lock().apart
+    }
+
+    /// Stream `id` is of output `key`, where the desktop says the pointer is; one
+    /// whose frames keep the pointer (`keeps_pointer`: a window panel) counts as on
+    /// none of the displays.
+    pub fn set_output(&self, id: ScreenId, key: OutputKey, keeps_pointer: bool) {
+        let mut state = self.state.lock();
+        if let Some(place) = state.places.get_mut(&id) {
+            place.key = Some(key);
+            place.keeps_pointer = keeps_pointer;
+            state.tell();
+        }
+    }
+
+    /// Stream `id` starts, or starts over with a new encoder making `codec`: where its
+    /// picture is, is not known until its output and size are said again. The router
+    /// calls it once the encoder before is retired, so a size that one still says
+    /// never reaches this place.
+    pub(crate) fn stream_started(&self, id: ScreenId, codec: Codec) {
+        self.state.lock().places.insert(
+            id,
+            Place {
+                key: None,
+                keeps_pointer: false,
+                size: None,
+                codec,
+            },
+        );
+    }
+
+    /// The encoder of stream `id` said its picture is `size` as streamed (on its
+    /// thread, under its stream's lock): the pointer on it can be told across it.
+    pub(crate) fn stream_sized(&self, id: ScreenId, size: (u32, u32)) {
+        let mut state = self.state.lock();
+        if let Some(place) = state.places.get_mut(&id) {
+            place.size = Some(size);
+            state.tell();
+        }
+    }
+
+    /// Stream `id` stopped: the pointer on it is on none of the displays.
+    pub(crate) fn stream_ended(&self, id: ScreenId) {
+        let mut state = self.state.lock();
+        if state.places.remove(&id).is_some() {
+            state.tell();
+        }
+    }
+
+    /// The control loop's table is `routes` now: a headset that came (a session, or a
+    /// session's new outbox or headset) starts from nothing told; then each on the head
+    /// hears the pointer where that is news (one that came, one put on again, one told
+    /// of other displays). Returns the table it had, to be let go of once its lock is.
+    pub(crate) fn follow_routes(&self, routes: &Arc<Routes>) -> Arc<Routes> {
+        let mut state = self.state.lock();
+        let before = std::mem::replace(&mut state.routes, Arc::clone(routes));
+        state
+            .told
+            .retain(|session, _| routes.get(*session).is_some());
+        for (session, route) in routes.iter() {
+            if !before
+                .get(session)
+                .is_some_and(|old| same_headset(old, route))
+            {
+                state.told.insert(session, Told::default());
+            }
+        }
+        state.tell();
+        before
     }
 }
 

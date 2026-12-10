@@ -1766,7 +1766,7 @@ mod tests {
         let apart = |the_loop: &Loop| {
             let displays = the_loop.brain.displays.as_ref().unwrap();
             let wanted = displays.desk().sent().unwrap().cursor_apart;
-            assert_eq!(displays.router.cursor_apart(), wanted);
+            assert_eq!(displays.router.cursor().apart(), wanted);
             wanted
         };
 

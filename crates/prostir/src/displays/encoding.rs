@@ -299,7 +299,7 @@ impl Displays {
                 "goes into the pictures"
             }
         );
-        self.router.set_cursor_apart(apart);
+        self.router.cursor().set_apart(apart);
     }
 
     /// How many frames each stream gets is decided anew at the time now
