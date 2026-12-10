@@ -12,72 +12,21 @@
 mod check;
 mod generator;
 mod pipeline;
+mod shrink;
 
 pub use check::*;
 pub use generator::*;
 pub use pipeline::*;
+pub use shrink::*;
 
 use std::collections::BTreeMap;
 use std::fmt::Write as _;
 
 use glam::{Quat, Vec3};
 use prostir_layout::circle::{self, Limits, Preset};
-use prostir_layout::desk::{Size, Spot};
 use prostir_layout::m;
 use prostir_layout::rows::rows_of;
 use prostir_layout::space::{Frame, Monitor, PixelSize, Placement};
-
-// ---------------------------------------------------------------- shrinking
-
-/// The smallest scene (fewest monitors) for which `fails` still holds: monitors are taken
-/// out one at a time while it does.
-pub fn shrink(scene: &Scene, fails: impl Fn(&Scene) -> bool) -> Scene {
-    let mut best = scene.clone();
-    'outer: loop {
-        for i in 0..best.monitors.len() {
-            if best.monitors.len() <= 1 {
-                break 'outer;
-            }
-            let mut s = best.clone();
-            let gone = s.monitors.remove(i).id;
-            if s.main == Some(gone) {
-                s.main = s.monitors.first().map(|m| m.id);
-            }
-            if fails(&s) {
-                best = s;
-                continue 'outer;
-            }
-        }
-        break;
-    }
-    best
-}
-
-pub fn sizes_of(scene: &Scene) -> Vec<(u8, Size)> {
-    scene
-        .monitors
-        .iter()
-        .map(|m| {
-            (
-                m.id,
-                Size {
-                    w: m.px.w as i32,
-                    h: m.px.h as i32,
-                },
-            )
-        })
-        .collect()
-}
-
-/// The plan as a short text.
-pub fn describe_plan(plan: &[Spot<u8>]) -> String {
-    let mut v = plan.to_vec();
-    v.sort_by_key(|s| s.id);
-    v.iter()
-        .map(|s| format!("{}:{}x{}@{},{}", s.id, s.w, s.h, s.x, s.y))
-        .collect::<Vec<_>>()
-        .join(" ")
-}
 
 // ------------------------------------------------------------------ moving by hand
 
