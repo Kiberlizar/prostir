@@ -22,8 +22,10 @@ on:
   # from the pull request is checked out or run: its body is read as text, nothing more.
   pull_request_target:
     types: [opened, edited, reopened, closed]
+  # GitHub's cron is UTC only: 09:05 in Kyiv in winter (UTC+2), 10:05 in summer. Off the
+  # full hour, when GitHub delays scheduled runs.
   schedule:
-    - cron: "41 5 * * *"
+    - cron: "5 7 * * *"
   workflow_dispatch:
     inputs:
       dry_run:
