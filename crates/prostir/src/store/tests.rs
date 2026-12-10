@@ -1193,16 +1193,17 @@ fn a_failed_write_is_tried_again_on_its_own() {
     let _ = std::fs::remove_dir_all(dir);
 }
 
-/// A write that takes longer than the two seconds quitting waits (a busy disk: on
-/// Windows CI one flush can take over a second) is waited for in the tests, so what
-/// they read is what the writer wrote. The writer held stands for the slow disk.
+/// The tests' wait for the writer outlasts the 2 s that quitting waits: a write held
+/// for 2.2 s (a busy disk; on Windows CI one flush can take over a second) is still
+/// said saved, and what the test reads is what the writer wrote. The program itself
+/// still gives up after 2 s.
 #[test]
-fn a_slow_disk_is_waited_for() {
+fn tests_wait_past_the_quit_wait() {
     let dir = with_samples("slow-disk");
     let mut store = Store::open(Some(dir.clone()), Run::default()).unwrap();
     let held = store.hold_writer();
     let slow = std::thread::spawn(move || {
-        std::thread::sleep(Duration::from_millis(2500));
+        std::thread::sleep(Duration::from_millis(2200));
         drop(held);
     });
     assert!(store.forget(&[0x5c; 32], |_| false).is_some());
