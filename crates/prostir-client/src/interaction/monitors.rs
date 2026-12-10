@@ -761,7 +761,10 @@ impl Hands {
     /// drags. A hand's button waits: moved past the freeze,
     /// it goes down where it pressed; let go, a click (a right one held long with the
     /// middle pinch take); held still, "hold" takes the monitor.
-    #[allow(clippy::too_many_arguments, reason = "the frame's parts, each needed")]
+    #[expect(
+        clippy::too_many_arguments,
+        reason = "the time, the hand and its input, the head, the press under way (a copy of the hand's phase), whether its source switched and the scene: the caller holds each apart"
+    )]
     fn ray_press(
         &mut self,
         now: Instant,
@@ -1039,7 +1042,10 @@ impl Hands {
 
     /// A monitor taken with a fist or a middle pinch: it moves with the ray from the
     /// shoulder through the palm while the gesture holds, and is let go as it ends.
-    #[allow(clippy::too_many_arguments, reason = "the frame's parts, each needed")]
+    #[expect(
+        clippy::too_many_arguments,
+        reason = "the time, the hand and its input, the head, the carry under way (a copy of the hand's phase), whether its source switched and the scene: the caller holds each apart"
+    )]
     fn palm_carry(
         &mut self,
         now: Instant,

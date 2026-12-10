@@ -1,7 +1,10 @@
 //! What the window tests share: a window on the mock service, and clicking its
 //! controls the way a person would.
 
-#![allow(dead_code)]
+#![allow(
+    dead_code,
+    reason = "each test binary that includes this module uses only some of its helpers"
+)]
 
 use eframe::egui::{self, Role};
 use egui_kittest::Harness;

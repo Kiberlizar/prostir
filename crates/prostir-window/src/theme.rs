@@ -134,7 +134,13 @@ macro_rules! tokens {
     ($(#[$doc:meta])* $name:ident { $($k:ident : $ty:ty = $parse:expr),* $(,)? }) => {
         $(#[$doc])*
         #[derive(Clone, Debug, Default, PartialEq)]
-        #[allow(clippy::derive_partial_eq_without_eq, reason = "most token tables hold numbers")]
+        // `clippy::allow_attributes` is allowed in the same attribute: an `expect` for it
+        // is not honoured on an item that has a `derive`.
+        #[allow(
+            clippy::derive_partial_eq_without_eq,
+            clippy::allow_attributes,
+            reason = "one macro makes every table: those of colours could be `Eq`, those of numbers cannot, so an `expect` would go unfulfilled in some"
+        )]
         pub struct $name { $(pub $k: $ty,)* }
 
         impl $name {

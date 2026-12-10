@@ -115,7 +115,7 @@ pub fn sync_dir(path: &Path) -> io::Result<()> {
 
 /// The system calls of Windows: a rename through an open handle.
 #[cfg(windows)]
-#[allow(
+#[expect(
     unsafe_code,
     reason = "renaming through a handle has no safe wrapper in the standard library"
 )]

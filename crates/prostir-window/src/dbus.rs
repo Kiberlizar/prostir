@@ -67,7 +67,7 @@ impl DbusClient {
     }
 }
 
-#[allow(clippy::needless_pass_by_value, reason = "made for map_err(broken)")]
+#[expect(clippy::needless_pass_by_value, reason = "made for map_err(broken)")]
 fn broken(e: zbus::Error) -> ClientError {
     ClientError::Broken(e.to_string())
 }
@@ -263,7 +263,7 @@ pub(crate) mod tests {
             (self.revision, r#"{"v":1,"pc":{"name":"desk"}}"#.into())
         }
 
-        #[allow(clippy::needless_pass_by_value, reason = "a D-Bus method's argument")]
+        #[expect(clippy::needless_pass_by_value, reason = "a D-Bus method's argument")]
         fn call(&mut self, request: String) -> Result<String, ServiceError> {
             if request.contains("remove_monitor") {
                 return Err(ServiceError::LastDisplay("Keep one monitor.".into()));

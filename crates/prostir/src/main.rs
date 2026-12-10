@@ -4,7 +4,7 @@
 // have, this goes.
 #![cfg_attr(
     windows,
-    allow(
+    expect(
         dead_code,
         reason = "the Windows platform is a skeleton that reaches little of the core yet"
     )

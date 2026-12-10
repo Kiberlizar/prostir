@@ -163,7 +163,6 @@ pub(super) fn segmented_rows(
 }
 
 /// A big square button with a title and its state underneath: what is on is lit.
-#[allow(clippy::too_many_arguments)]
 pub(super) fn tile(
     items: &mut Vec<Item>,
     r: Rect,

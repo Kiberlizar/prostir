@@ -576,7 +576,6 @@ pub fn stick<K: Key>(
 /// size only where `size_from` says so: `Some(except)`, from a neighbour not among
 /// `except`; `None`, never (a monitor resized or not moved by the hand keeps its size).
 /// Worked out in `scratch`; allocates nothing once it is large enough.
-#[allow(clippy::too_many_arguments)]
 pub fn stick_group<K: Key>(
     placements: &BTreeMap<K, Placement>,
     (monitors, curve): (&[(K, u32, u32)], Option<f32>),
@@ -732,7 +731,6 @@ pub fn stick_on_wall<K: Key>(
 
 /// [`stick_group`] on a wall: the group moved in the wall's plane, on top of none of
 /// the monitors that stay, `size_from` as there. Worked out in `scratch`.
-#[allow(clippy::too_many_arguments)]
 pub fn stick_group_on_wall<K: Key>(
     placements: &BTreeMap<K, Placement>,
     monitors: &[(K, u32, u32)],

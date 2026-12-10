@@ -143,7 +143,10 @@ pub fn line_up<K: Copy + Ord>(
 /// The pairs it keeps glued, as [`glued_pairs`] gives them, are added to `kept`.
 /// `curve`: the radius of the cylinder the monitors are drawn on (none flat), for what
 /// goes through what in the room.
-#[allow(clippy::too_many_arguments)]
+#[expect(
+    clippy::too_many_arguments,
+    reason = "`line_up`'s inputs, then the pairs to keep glued, where the kept ones go and the curve: things the caller holds apart"
+)]
 pub fn line_up_keeping<K: Copy + Ord>(
     all: &[Monitor<K>],
     frame: &Frame,
@@ -379,7 +382,10 @@ fn is_flat(poses: &[Pose]) -> bool {
 
 /// [`line_up`] of the monitors without the laptop screen, the pairs of `keep` glued
 /// too (see [`line_up_keeping`]); the pairs it keeps glued added to `glued_out`.
-#[allow(clippy::too_many_arguments)]
+#[expect(
+    clippy::too_many_arguments,
+    reason = "`line_up_keeping`'s inputs, with the laptop screen taken out of the monitors and given on its own, and the rows as the eye sees them in place of the earlier ones"
+)]
 fn line_up_rows<K: Copy + Ord>(
     monitors: &[Monitor<K>],
     frame: &Frame,
@@ -1008,7 +1014,10 @@ fn straighten_flat<K: Copy + Ord>(row: &[(K, Placement, PixelSize)]) -> Vec<(K, 
 /// `curve`. Corners and rows are taken in that frame: where two
 /// monitors are too far apart around the eye to be projected together, covering falls
 /// back to angles, which must be the whole's own.
-#[allow(clippy::too_many_arguments)]
+#[expect(
+    clippy::too_many_arguments,
+    reason = "the row and what it keeps apart from, the placements it is among, the laptop screen, the frame's turn, the row's shift and the rows as first seen: the parts of one test of a row's move"
+)]
 fn apart<K: Copy + Ord>(
     row: &[K],
     inner: &[K],

@@ -117,7 +117,14 @@ impl From<&String> for Arg {
 macro_rules! number_arg {
     ($($t:ty),*) => {$(
         impl From<$t> for Arg {
-            #[allow(trivial_numeric_casts, reason = "one macro for every number type, f64 too")]
+            #[expect(
+                clippy::allow_attributes,
+                reason = "the `allow` below cannot be an `expect`: it would go unfulfilled in the expansions for the other number types"
+            )]
+            #[allow(
+                trivial_numeric_casts,
+                reason = "one macro for every number type: only `f64 as f64` is a cast to the same type"
+            )]
             fn from(n: $t) -> Self {
                 Arg::Number(n as f64)
             }

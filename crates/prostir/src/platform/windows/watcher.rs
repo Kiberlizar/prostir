@@ -15,10 +15,6 @@ pub fn sort(_sockets: &Sockets) -> Result<Option<Sorted>> {
 }
 
 /// The sockets' watcher: not there yet.
-#[allow(
-    clippy::needless_pass_by_value,
-    reason = "the same signature as Linux's watcher, which owns the sockets"
-)]
 pub fn watch(_sockets: Sockets, _start: Start, _window: bool) -> Result<i32> {
     bail!("{}", t("pc-windows-the-watcher-does-not-run-yet"))
 }

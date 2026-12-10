@@ -68,7 +68,7 @@ pub fn waker() -> io::Result<(Waker, Woken)> {
 }
 
 impl Waker {
-    #[allow(
+    #[expect(
         clippy::needless_pass_by_ref_mut,
         reason = "the same signature as Linux's, which writes to its pipe"
     )]

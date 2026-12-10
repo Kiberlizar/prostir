@@ -80,7 +80,7 @@ pub fn run(mock: bool) -> eframe::Result {
 
     #[cfg(unix)]
     let bus = dbus::session();
-    #[cfg_attr(not(unix), allow(unused_mut, reason = "set on the session bus"))]
+    #[cfg_attr(not(unix), expect(unused_mut, reason = "set on the session bus"))]
     let mut presented = None;
     #[cfg(unix)]
     if let Ok(conn) = &bus {

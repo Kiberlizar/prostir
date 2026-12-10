@@ -330,7 +330,7 @@ impl Rest for String {
 
 /// Fails to compile when two tags are the same.
 #[doc(hidden)]
-#[allow(
+#[expect(
     clippy::indexing_slicing,
     reason = "run at compile time: an index out of range fails the build"
 )]
@@ -349,7 +349,7 @@ pub const fn assert_distinct(tags: &[u8]) {
 /// Fails to compile when a field that is not late follows a late one: a late field
 /// may be missing only together with every field after it.
 #[doc(hidden)]
-#[allow(
+#[expect(
     clippy::indexing_slicing,
     reason = "run at compile time: an index out of range fails the build"
 )]
@@ -367,7 +367,7 @@ pub const fn assert_late_last(late: &[bool]) {
 /// Fails to compile when a field whose value has late fields (see [`Wire::HAS_LATE`])
 /// is not the last: what follows it would be read in its place where it ends early.
 #[doc(hidden)]
-#[allow(
+#[expect(
     clippy::indexing_slicing,
     reason = "run at compile time: an index out of range fails the build"
 )]
@@ -383,7 +383,7 @@ pub const fn assert_nested_last(nested: &[bool]) {
 /// late fields) make a value whose bytes may end early: one is late, or the last one's
 /// value has late fields.
 #[doc(hidden)]
-#[allow(
+#[expect(
     clippy::indexing_slicing,
     reason = "run at compile time: an index out of range fails the build"
 )]
@@ -677,7 +677,14 @@ macro_rules! wire_enum {
         impl $name {
             /// Whether a variant's bytes may end early (see `Wire::HAS_LATE`): a message
             /// enum's are the message's, which may.
-            #[allow(dead_code)]
+            #[expect(
+                clippy::allow_attributes,
+                reason = "the `allow` below cannot be an `expect`: it would go unfulfilled in the expansions that read the constant"
+            )]
+            #[allow(
+                dead_code,
+                reason = "read only by the enums that are a `Wire` themselves, not by a message's"
+            )]
             pub(crate) const HAS_LATE_FIELDS: bool = false $($(
                 || $crate::wire::has_late(
                     &[$( $crate::wire::is_late!($($($mode)*)?) ),*],
@@ -695,7 +702,15 @@ macro_rules! wire_enum {
             }
 
             // An enum without fields in any variant writes nothing here.
-            #[allow(unused_variables, clippy::ptr_arg)]
+            #[expect(
+                clippy::allow_attributes,
+                reason = "the `allow` below cannot be an `expect`: it would go unfulfilled in the expansions of enums that have fields"
+            )]
+            #[allow(
+                unused_variables,
+                clippy::ptr_arg,
+                reason = "an enum with no fields in any variant leaves `out` unused, so it needs no `Vec` either"
+            )]
             pub(crate) fn put_fields(&self, out: &mut Vec<u8>) -> Result<(), $crate::wire::WireError> {
                 match self {
                     $(
@@ -709,7 +724,14 @@ macro_rules! wire_enum {
 
             /// The variant with `tag`, its fields read from `r`; `None` for a tag no
             /// variant has.
-            #[allow(unused_variables)]
+            #[expect(
+                clippy::allow_attributes,
+                reason = "the `allow` below cannot be an `expect`: it would go unfulfilled in the expansions of enums that have fields"
+            )]
+            #[allow(
+                unused_variables,
+                reason = "an enum with no fields in any variant leaves `r` unused"
+            )]
             pub(crate) fn get_fields(
                 tag: u8,
                 r: &mut $crate::wire::Reader<'_>,

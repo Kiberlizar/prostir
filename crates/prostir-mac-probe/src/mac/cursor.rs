@@ -30,7 +30,10 @@ type Shape = ((f64, f64), (f64, f64));
 /// the main thread does not answer.
 fn shape() -> Option<Option<Shape>> {
     on_main(Duration::from_secs(3), |_mtm| {
-        #[allow(deprecated)]
+        #[expect(
+            deprecated,
+            reason = "`currentCursor` is only this program's pointer; the probe asks for the one the system shows"
+        )]
         let cursor = NSCursor::currentSystemCursor()?;
         let size = cursor.image().size();
         let hot = cursor.hotSpot();

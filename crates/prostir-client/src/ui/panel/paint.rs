@@ -265,7 +265,10 @@ impl Panel {
         );
     }
 
-    #[allow(clippy::too_many_arguments)]
+    #[expect(
+        clippy::too_many_arguments,
+        reason = "the canvas, where the text starts, its size, weight and colour, and the text: each caller has them as separate values"
+    )]
     pub(in crate::ui) fn draw_text(
         &mut self,
         c: &mut Canvas<'_>,

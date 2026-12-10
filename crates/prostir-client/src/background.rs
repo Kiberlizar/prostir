@@ -285,7 +285,10 @@ pub fn aurora() -> Vec<u8> {
     out
 }
 
-#[allow(clippy::too_many_arguments)]
+#[expect(
+    clippy::too_many_arguments,
+    reason = "the picture's pixels and size, the star's centre, its two radii, its brightness and its colour: separate numbers of one drawing call"
+)]
 fn plot_star(
     out: &mut [u8],
     w: usize,

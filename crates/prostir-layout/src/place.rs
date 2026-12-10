@@ -70,7 +70,10 @@ pub fn place_within<K: Copy + Ord>(
 /// [`place_within`], but only a place in view (see `space::in_view`), seen over or
 /// behind none of `monitors` by more than `slack` of either's face; `None` where there
 /// is none.
-#[allow(clippy::too_many_arguments)]
+#[expect(
+    clippy::too_many_arguments,
+    reason = "`place_within`'s inputs and how much covering it takes: separate quantities of the call"
+)]
 pub fn place_in_view_within<K: Copy + Ord>(
     monitors: &[Monitor<K>],
     frame: &Frame,

@@ -818,7 +818,10 @@ fn pointing_about_the_menu_takes_no_memory() {
 #[test]
 fn the_allocator_counts() {
     let start = allocations();
-    #[cfg_attr(not(feature = "preview"), expect(unused_mut))]
+    #[cfg_attr(
+        not(feature = "preview"),
+        expect(unused_mut, reason = "only the preview build changes `l` below")
+    )]
     let mut l = connected(16);
     let made = allocations();
     assert!(made > start);

@@ -115,7 +115,7 @@ fn ended(status: libc::c_int) -> Option<i32> {
 /// The sockets' watcher: holds `sockets` and starts the full program with `start`
 /// when a headset comes, until asked to quit. `window`: start it at once for the
 /// settings window (`prostir` when nothing ran). Its exit code.
-#[allow(
+#[expect(
     clippy::needless_pass_by_value,
     reason = "the watcher owns the sockets and how to start until it returns"
 )]
