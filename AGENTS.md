@@ -269,6 +269,11 @@ The way of working that keeps this project reliable. Follow it even for small ch
     way in. A review only reads and files; it does not fix.
 12. **Report plainly.** Say what was done, what was checked and how, what failed and what
     you are unsure about. Do not present a guess as a fact.
+13. **Claim an issue before you start on it.** Check that nobody holds it (no assignee, no
+    open pull request that says it fixes it), then comment `/take` on it, on a line of its
+    own, as the person you work for. That comment is part of starting the task, so it needs
+    no separate permission under hard rule 12. If the bot refuses, pick another issue.
+    `/drop` gives one back. CONTRIBUTING.md, "Taking an issue", has the rules.
 
 ## Stop and ask
 

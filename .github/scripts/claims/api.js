@@ -1,0 +1,173 @@
+// The repository side of the bot: issues, comments, assignees and pull requests, through
+// the Octokit client that actions/github-script gives (authenticated with GITHUB_TOKEN).
+// Kept thin and free of decisions, so that the handlers can be tested with a fake of it.
+// In a dry run every write is only logged.
+
+'use strict';
+
+const { sameLogin, toMs } = require('./rules.js');
+
+function makeApi({ github, owner, repo, log, dryRun }) {
+  const base = { owner, repo };
+  const maintainers = new Map();
+  let openPulls = null;
+
+  async function getIssue(number) {
+    try {
+      const { data } = await github.rest.issues.get({ ...base, issue_number: number });
+      return data;
+    } catch (error) {
+      // A number that is not an issue here, or one that was deleted or moved.
+      if (error.status === 404 || error.status === 410) return null;
+      throw error;
+    }
+  }
+
+  return {
+    repoFullName: `${owner}/${repo}`,
+
+    getIssue,
+
+    // Every open issue, without pull requests (the issues API lists both).
+    async listOpenIssues() {
+      const all = await github.paginate(github.rest.issues.listForRepo, {
+        ...base,
+        state: 'open',
+        per_page: 100,
+      });
+      return all.filter((issue) => !issue.pull_request);
+    },
+
+    // Every open pull request, drafts too, on any base branch. Read once per run.
+    async listOpenPulls() {
+      if (!openPulls) {
+        const all = await github.paginate(github.rest.pulls.list, {
+          ...base,
+          state: 'open',
+          per_page: 100,
+        });
+        openPulls = all.map((pr) => ({
+          number: pr.number,
+          body: pr.body || '',
+          author: pr.user ? pr.user.login : '',
+          updatedAt: pr.updated_at,
+        }));
+      }
+      return openPulls;
+    },
+
+    // The open sub-issues of an issue, as { number, assignees }. The summary that comes
+    // with the issue saves a call for the many issues that have none.
+    async openSubIssues(issue) {
+      const summary = issue.sub_issues_summary;
+      if (summary && summary.total === 0) return [];
+      try {
+        const subs = await github.paginate('GET /repos/{owner}/{repo}/issues/{issue_number}/sub_issues', {
+          ...base,
+          issue_number: issue.number,
+          per_page: 100,
+        });
+        return subs
+          .filter((sub) => sub.state === 'open')
+          .map((sub) => ({ number: sub.number, assignees: (sub.assignees || []).map((a) => a.login) }));
+      } catch (error) {
+        if (error.status === 404) return [];
+        throw error;
+      }
+    },
+
+    // Write, maintain or admin. Anyone else (a stranger to a public repository gets
+    // "read", someone unknown a 404) is a contributor with the claim limit.
+    async isMaintainer(login) {
+      const key = login.toLowerCase();
+      if (!maintainers.has(key)) {
+        let maintainer = false;
+        try {
+          const { data } = await github.rest.repos.getCollaboratorPermissionLevel({ ...base, username: login });
+          maintainer =
+            ['admin', 'maintain', 'write'].includes(data.role_name) || ['admin', 'write'].includes(data.permission);
+        } catch (error) {
+          if (error.status !== 404) throw error;
+        }
+        maintainers.set(key, maintainer);
+      }
+      return maintainers.get(key);
+    },
+
+    // The numbers of the open issues assigned to this person, pull requests left out.
+    async openAssignedIssues(login) {
+      const all = await github.paginate(github.rest.issues.listForRepo, {
+        ...base,
+        state: 'open',
+        assignee: login,
+        per_page: 100,
+      });
+      return all.filter((issue) => !issue.pull_request).map((issue) => issue.number);
+    },
+
+    // True when the person is assigned afterwards. GitHub answers success but leaves out
+    // a login it may not assign (someone who has not taken part in the issue), so the
+    // answer's list of assignees is what counts.
+    async addAssignee(number, login) {
+      if (dryRun) {
+        log.info(`Dry run: would assign @${login} to #${number}.`);
+        return true;
+      }
+      const { data } = await github.rest.issues.addAssignees({ ...base, issue_number: number, assignees: [login] });
+      return (data.assignees || []).some((a) => sameLogin(a.login, login));
+    },
+
+    // True when none of the logins is assigned afterwards.
+    async removeAssignees(number, logins) {
+      if (dryRun) {
+        log.info(`Dry run: would unassign ${logins.map((l) => `@${l}`).join(', ')} from #${number}.`);
+        return true;
+      }
+      const { data } = await github.rest.issues.removeAssignees({ ...base, issue_number: number, assignees: logins });
+      return !(data.assignees || []).some((a) => logins.some((l) => sameLogin(a.login, l)));
+    },
+
+    async comment(number, body) {
+      if (dryRun) {
+        log.info(`Dry run: would comment on #${number}: ${body.split('\n').pop()}`);
+        return;
+      }
+      await github.rest.issues.createComment({ ...base, issue_number: number, body });
+    },
+
+    async closeIssue(number) {
+      if (dryRun) {
+        log.info(`Dry run: would close #${number}.`);
+        return;
+      }
+      await github.rest.issues.update({ ...base, issue_number: number, state: 'closed', state_reason: 'completed' });
+    },
+
+    // The comments of an issue as { author, isBot, body, at }, where "at" is the last
+    // time the comment was written or edited.
+    async listComments(number) {
+      const all = await github.paginate(github.rest.issues.listComments, { ...base, issue_number: number, per_page: 100 });
+      return all.map((c) => ({
+        author: c.user ? c.user.login : '',
+        isBot: Boolean(c.user && c.user.type === 'Bot'),
+        body: c.body || '',
+        createdAt: c.created_at,
+        at: c.updated_at || c.created_at,
+      }));
+    },
+
+    // When this person was last assigned to the issue, in milliseconds, or null.
+    async assignedAt(number, login) {
+      const events = await github.paginate(github.rest.issues.listEvents, { ...base, issue_number: number, per_page: 100 });
+      let latest = null;
+      for (const event of events) {
+        if (event.event !== 'assigned' || !event.assignee || !sameLogin(event.assignee.login, login)) continue;
+        const at = toMs(event.created_at);
+        if (at !== null && (latest === null || at > latest)) latest = at;
+      }
+      return latest;
+    },
+  };
+}
+
+module.exports = { makeApi };
