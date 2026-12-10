@@ -330,29 +330,8 @@ pub(super) fn place_piece<K: Copy + Ord, V: View<K>>(
     let (left, right) = bounds;
     let free =
         |x: i32| left.is_none_or(|l| x >= l.right()) && right.is_none_or(|r| x + width <= r.x);
-    let goal = {
-        let options: Vec<i32> = candidates.iter().map(|c| c.0).collect();
-        let tolerance = |o: i32| {
-            candidates
-                .iter()
-                .filter(|c| c.0 == o)
-                .map(|c| c.1)
-                .max()
-                .unwrap_or(0)
-        };
-        options
-            .iter()
-            .copied()
-            .map(|o| (o, (wanted - f64::from(o)).abs()))
-            .filter(|(o, d)| *d <= f64::from(tolerance(*o)) + 0.5)
-            .min_by(|a, b| a.1.total_cmp(&b.1).then(a.0.cmp(&b.0)))
-            .map_or_else(|| wanted.clamp(-1.0e9, 1.0e9).round() as i32, |(o, _)| o)
-    };
-    let mut xs: Vec<i32> = candidates.iter().map(|c| c.0).collect();
-    xs.push(goal);
-    xs.push(goal.clamp(lo, hi));
-    xs.sort_unstable();
-    xs.dedup();
+    let goal = snapped_goal(&candidates, wanted);
+    let xs = places_to_try(&candidates, goal, &window);
 
     let adjacent_ids: Vec<K> = adjacent.iter().map(|s| s.id).collect();
     type Key = (
@@ -747,6 +726,42 @@ fn candidates_across<K: Copy>(
         candidates.push((r.x - width, noise(narrowest)));
     }
     candidates
+}
+
+/// The goal across: the nearest of the `candidates` within its snapping distance of
+/// `wanted` (the lower of two as near), else `wanted` rounded. A goal a pixel or two off
+/// an edge lined up would leave a step the user did not mean, so within noise it is
+/// the edge.
+fn snapped_goal(candidates: &[(i32, i32)], wanted: f64) -> i32 {
+    let options: Vec<i32> = candidates.iter().map(|c| c.0).collect();
+    let tolerance = |o: i32| {
+        candidates
+            .iter()
+            .filter(|c| c.0 == o)
+            .map(|c| c.1)
+            .max()
+            .unwrap_or(0)
+    };
+    options
+        .iter()
+        .copied()
+        .map(|o| (o, (wanted - f64::from(o)).abs()))
+        .filter(|(o, d)| *d <= f64::from(tolerance(*o)) + 0.5)
+        .min_by(|a, b| a.1.total_cmp(&b.1).then(a.0.cmp(&b.0)))
+        .map_or_else(|| wanted.clamp(-1.0e9, 1.0e9).round() as i32, |(o, _)| o)
+}
+
+/// Every place across a layout is tried at: the candidates, the goal and the goal
+/// within the reach window, each once, left to right. The goal may be none of the
+/// candidates when nothing was near enough to snap to, and it is tried all the same.
+fn places_to_try(candidates: &[(i32, i32)], goal: i32, window: &Window) -> Vec<i32> {
+    let (lo, hi) = (window.lo, window.hi);
+    let mut xs: Vec<i32> = candidates.iter().map(|c| c.0).collect();
+    xs.push(goal);
+    xs.push(goal.clamp(lo, hi));
+    xs.sort_unstable();
+    xs.dedup();
+    xs
 }
 
 /// Weighted mean of `(value, weight)`; `None` without weight. A mean, not a median: it
