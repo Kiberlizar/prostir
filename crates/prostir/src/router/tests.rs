@@ -1689,3 +1689,39 @@ fn the_last_headset_that_takes_a_frame_gets_it_whole() {
     assert_eq!(frames(&sent(&takes)).len(), 1);
     assert!(frames(&sent(&waits)).is_empty());
 }
+
+/// A headset off is marked anew after each new table: told of the stream's display
+/// again while off, the frames it misses after that still count, so put on again it
+/// needs a fresh picture, gets a keyframe and frames again.
+#[test]
+fn a_headset_off_is_marked_anew_after_a_new_table() {
+    let router = Router::new();
+    let s = id(5);
+    let outbox = attach(&router, 41, headset());
+    router.list(41, &BTreeSet::from([s]));
+    let tx = router.add_stream(s, Codec::H264, "test".into());
+    keyframe(&router, s);
+    assert_eq!(frames(&sent(&outbox)).len(), 1);
+    // Taken off: one frame marks it.
+    router.wear(41, false);
+    router.stream_event(&tx, frame_of(false));
+    // Told of the display again while off: a fresh picture is due, and the next frame,
+    // which it misses, marks it again.
+    router.list(41, &BTreeSet::new());
+    assert_eq!(router.list(41, &BTreeSet::from([s])), [s]);
+    router.stream_event(&tx, frame_of(false));
+    // Put on again, it needs a fresh picture of what it missed.
+    assert_eq!(
+        router.wear(41, true),
+        [s],
+        "the frame it missed went unmarked"
+    );
+    router.stream_event(&tx, frame_of(false));
+    assert!(
+        frames(&sent(&outbox)).is_empty(),
+        "a frame before the keyframe"
+    );
+    router.stream_event(&tx, frame_of(true));
+    router.stream_event(&tx, frame_of(false));
+    assert_eq!(frames(&sent(&outbox)).len(), 2);
+}
