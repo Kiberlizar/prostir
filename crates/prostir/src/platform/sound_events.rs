@@ -339,7 +339,13 @@ impl Watcher {
             let shared = shared.clone();
             std::thread::Builder::new()
                 .name("sound-events".into())
-                .spawn(move || follow(&mut system, &events, &shared, &woken, first_pause))
+                .spawn(move || {
+                    let end = EndWatch {
+                        shared: &shared,
+                        events: &events,
+                    };
+                    follow(&mut system, end.events, end.shared, &woken, first_pause);
+                })
         };
         match thread {
             Ok(_) => Some(Self {
@@ -361,6 +367,26 @@ impl Drop for Watcher {
         if let Some(end) = current.as_ref() {
             end.end();
         }
+    }
+}
+
+/// Tells the control loop that the watcher's thread ended, however it ends
+/// ([`Event::SoundWatchEnded`]): also when it panics, or the headset's volume and the
+/// recordings from its microphone would no longer be followed, and nobody would know.
+/// As asked when its watcher was dropped. The control loop starts a new watcher once
+/// (see `Displays::sound_watch_ended`): following the sound system is no security
+/// boundary, and a new watcher reads everything again, as after `pactl subscribe`
+/// ended. It writes nothing to the log: a panic is there already (the panic hook).
+struct EndWatch<'a> {
+    shared: &'a Shared,
+    events: &'a EventSink,
+}
+
+impl Drop for EndWatch<'_> {
+    fn drop(&mut self) {
+        let asked = self.shared.stopped.load(Ordering::SeqCst);
+        // Once the control loop is gone (the program quits), this goes nowhere.
+        self.events.send(Event::SoundWatchEnded { asked });
     }
 }
 
@@ -619,6 +645,8 @@ mod tests {
         reads: usize,
         lines: Option<std::fs::File>,
         subscriptions: usize,
+        /// Reading the volume panics, as a bug would.
+        panics: bool,
     }
 
     #[derive(Clone, Default)]
@@ -666,6 +694,11 @@ mod tests {
 
         fn volume(&mut self) -> Option<Reading> {
             let mut m = self.0.lock().unwrap();
+            if m.panics {
+                // Let go first: the memory stays usable for whoever ends the lines.
+                drop(m);
+                panic!("a bug while reading the volume");
+            }
             m.reads += 1;
             (!m.silent).then_some(Reading {
                 level: m.volume.0,
@@ -976,8 +1009,38 @@ mod tests {
             assert!(Instant::now() < until, "the subscription did not end");
             std::thread::sleep(Duration::from_millis(10));
         }
+        assert_eq!(ended(&events), Some(true), "as asked");
         assert!(matches!(
             events.recv_timeout(Duration::from_millis(300)),
+            Err(mpsc::RecvTimeoutError::Disconnected)
+        ));
+    }
+
+    /// Whether the watcher's thread said that it ended as asked, within 5 s; `None` for
+    /// another event or none.
+    fn ended(events: &mpsc::Receiver<Event>) -> Option<bool> {
+        match events.recv_timeout(Duration::from_secs(5)) {
+            Ok(Event::SoundWatchEnded { asked }) => Some(asked),
+            _ => None,
+        }
+    }
+
+    /// A watcher whose thread panics tells the control loop that it ended, not as
+    /// asked, once.
+    #[test]
+    fn a_watcher_that_panics_tells_its_owner() {
+        let system = System::with(|m| {
+            m.indices = Indices {
+                sink: Some(5),
+                mic: None,
+            };
+            m.panics = true;
+        });
+        let (sink, events) = crate::events::channel();
+        let _watcher = Watcher::start_with(system, sink, Duration::from_millis(50)).unwrap();
+        assert_eq!(ended(&events), Some(false), "it panicked");
+        assert!(matches!(
+            events.recv_timeout(Duration::from_secs(5)),
             Err(mpsc::RecvTimeoutError::Disconnected)
         ));
     }

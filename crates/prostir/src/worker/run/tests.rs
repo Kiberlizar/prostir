@@ -1203,3 +1203,47 @@ fn a_scale_refused_in_place_is_kept_and_not_asked_again() {
     let made = calls.iter().filter(|c| c.starts_with("make")).count();
     assert_eq!(made, 1, "{calls:?}");
 }
+
+/// What the owner of a worker's thread (number 7) hears within 5 s: whether it
+/// panicked. Panics on any other event, or none.
+fn desk_gone(told: &std::sync::mpsc::Receiver<Event>) -> bool {
+    match told.recv_timeout(Duration::from_secs(5)) {
+        Ok(Event::Desk(7, Done::Gone { panicked })) => panicked,
+        Ok(_) => panic!("another event"),
+        Err(e) => panic!("the owner was not told: {e}"),
+    }
+}
+
+/// The thread is gone with its sink: nothing more comes.
+fn nothing_more(told: &std::sync::mpsc::Receiver<Event>) {
+    assert_eq!(
+        told.recv_timeout(Duration::from_secs(5)).err(),
+        Some(std::sync::mpsc::RecvTimeoutError::Disconnected)
+    );
+}
+
+/// A worker whose thread panics is gone, so the next one may start and quitting does
+/// not wait for it, and tells the control loop that it panicked, once.
+#[test]
+fn a_worker_that_panics_is_gone_and_says_so() {
+    let (events, told) = crate::events::channel();
+    let gone: Gone = Arc::default();
+    desk_thread(Arc::clone(&gone), events, 7, || {
+        panic!("a bug in the worker")
+    })
+    .unwrap();
+    assert!(desk_gone(&told), "it panicked");
+    assert!(*gone.0.lock().unwrap(), "the next worker may start");
+    nothing_more(&told);
+}
+
+/// A worker that ends is gone and says so once, not as a panic.
+#[test]
+fn a_worker_that_ends_says_so_once() {
+    let (events, told) = crate::events::channel();
+    let gone: Gone = Arc::default();
+    desk_thread(Arc::clone(&gone), events, 7, || {}).unwrap();
+    assert!(!desk_gone(&told), "it ended");
+    assert!(*gone.0.lock().unwrap());
+    nothing_more(&told);
+}

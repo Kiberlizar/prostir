@@ -8,7 +8,7 @@
 //! nothing); the control loop lets its share go before it asks for the microphone to
 //! go, so the last share, and what letting it go runs, is this thread's.
 
-use std::sync::{Arc, Condvar, Mutex};
+use std::sync::{Arc, Condvar, Mutex, PoisonError};
 use std::time::{Duration, Instant};
 
 use log::{info, warn};
@@ -60,6 +60,9 @@ pub enum SoundDone {
     MicFailed(MicAvailability),
     /// It is gone.
     MicOff,
+    /// The sound thread ended: it let everything go as asked, or (`panicked`) what it
+    /// made went with it unwound. Said once, last, however it ends (see [`EndSound`]).
+    Gone { panicked: bool },
 }
 
 impl SoundDone {
@@ -181,17 +184,9 @@ impl Sound {
             audio_made: Instant::now(),
             mic_made: Instant::now(),
         };
-        let mark_gone = move || {
-            let (lock, ring) = &*gone;
-            *lock.lock().unwrap() = true;
-            ring.notify_all();
-        };
-        let spawned = std::thread::Builder::new()
-            .name("sound".into())
-            .spawn(move || {
-                thread.run();
-                mark_gone();
-            });
+        let spawned = sound_thread(gone, thread.events.clone(), generation, move || {
+            thread.run();
+        });
         if let Err(e) = spawned {
             warn!("no thread for the sound: {e}");
         }
@@ -210,6 +205,60 @@ impl Sound {
 impl Drop for Sound {
     fn drop(&mut self) {
         self.inbox.quit();
+    }
+}
+
+/// The sound thread, doing `work` with [`EndSound`] to say its end.
+fn sound_thread(
+    gone: Gone,
+    events: EventSink,
+    generation: u64,
+    work: impl FnOnce() + Send + 'static,
+) -> std::io::Result<()> {
+    std::thread::Builder::new()
+        .name("sound".into())
+        .spawn(move || {
+            let mut end = EndSound {
+                gone,
+                events,
+                generation,
+                panicked: true,
+            };
+            work();
+            end.panicked = false;
+        })
+        .map(drop)
+}
+
+/// Says that the sound thread ended, however it ends: also when it panics, or quitting
+/// would wait for it, the program would never leave when idle, and the control loop
+/// would think the sound and the microphone it made still there. Sets `gone`, then
+/// tells the control loop ([`SoundDone::Gone`]), which starts the sound thread again
+/// once (see `Displays::sound_broke`): it is no security boundary, and what it made
+/// went with it unwound (their own drop gives the sound back), so a new one starts
+/// from nothing, as the first did. Not a second time: a thread that panicked twice may
+/// do so with each try. It writes nothing to the log: a panic is there already (the
+/// panic hook).
+struct EndSound {
+    gone: Gone,
+    events: EventSink,
+    generation: u64,
+    /// The work did not return: the thread unwinds.
+    panicked: bool,
+}
+
+impl Drop for EndSound {
+    fn drop(&mut self) {
+        let (lock, ring) = &*self.gone;
+        *lock.lock().unwrap_or_else(PoisonError::into_inner) = true;
+        ring.notify_all();
+        // Once the control loop is gone (the program quits), this goes nowhere.
+        self.events.send(Event::SoundDevices(
+            self.generation,
+            SoundDone::Gone {
+                panicked: self.panicked,
+            },
+        ));
     }
 }
 
@@ -413,5 +462,55 @@ impl Thread {
                 self.recorded = None;
             }
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use std::sync::mpsc::{Receiver, RecvTimeoutError};
+
+    /// What the owner of a sound thread (number 7) hears within 5 s: whether it
+    /// panicked. Panics on any other event, or none.
+    fn sound_gone(told: &Receiver<Event>) -> bool {
+        match told.recv_timeout(Duration::from_secs(5)) {
+            Ok(Event::SoundDevices(7, SoundDone::Gone { panicked })) => panicked,
+            Ok(_) => panic!("another event"),
+            Err(e) => panic!("the owner was not told: {e}"),
+        }
+    }
+
+    /// The thread is gone with its sink: nothing more comes.
+    fn nothing_more(told: &Receiver<Event>) {
+        assert_eq!(
+            told.recv_timeout(Duration::from_secs(5)).err(),
+            Some(RecvTimeoutError::Disconnected)
+        );
+    }
+
+    /// A sound thread that panics is gone, so quitting does not wait for it, and tells
+    /// the control loop that it panicked, once.
+    #[test]
+    fn a_sound_thread_that_panics_is_gone_and_says_so() {
+        let (events, told) = crate::events::channel();
+        let gone: Gone = Arc::default();
+        sound_thread(Arc::clone(&gone), events, 7, || {
+            panic!("a bug in the sound")
+        })
+        .unwrap();
+        assert!(sound_gone(&told), "it panicked");
+        assert!(*gone.0.lock().unwrap(), "quitting does not wait for it");
+        nothing_more(&told);
+    }
+
+    /// A sound thread that ends is gone and says so once, not as a panic.
+    #[test]
+    fn a_sound_thread_that_ends_says_so_once() {
+        let (events, told) = crate::events::channel();
+        let gone: Gone = Arc::default();
+        sound_thread(Arc::clone(&gone), events, 7, || {}).unwrap();
+        assert!(!sound_gone(&told), "it ended");
+        assert!(*gone.0.lock().unwrap());
+        nothing_more(&told);
     }
 }

@@ -50,6 +50,10 @@ pub enum Event {
     /// The sound system changed: the headset's device moved, or a program began or
     /// stopped recording from the headset microphone.
     Sound(SoundEvent),
+    /// The thread following the sound system (`sound-events`) ended: as asked (its
+    /// watcher dropped), or not (it panicked). One that ended on its own is started
+    /// again once (`Displays::sound_watch_ended`).
+    SoundWatchEnded { asked: bool },
     /// A session's connection ended: its end (`UnexpectedEof`), silence (`TimedOut`),
     /// or an error. Nothing more comes from it.
     SessionEnded(SessionId, std::io::Error),

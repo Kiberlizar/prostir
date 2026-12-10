@@ -342,8 +342,12 @@ pub enum Done {
     /// Nothing left to do of what was handed over, up to the count given (see
     /// `Inbox::want`).
     Settled(u64),
-    /// The worker put everything back and ended.
-    Gone,
+    /// The worker ended: it put everything back, or (`panicked`) it panicked, its
+    /// outputs and encoders gone with it but the desktop not put back. Said once, last,
+    /// however it ends (see `run::EndDesk`).
+    Gone {
+        panicked: bool,
+    },
 }
 
 /// What the worker starts from.

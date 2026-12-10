@@ -526,6 +526,11 @@ impl Brain {
                 self.end_session(key, None, why, result);
             }
             Event::Sound(sound) => self.sound(sound),
+            Event::SoundWatchEnded { asked } => {
+                if let Some(displays) = &mut self.displays {
+                    displays.sound_watch_ended(asked);
+                }
+            }
             Event::Tray(command) => self.tray(command),
             Event::Ctl(request, reply) => self.ctl(request, reply),
             Event::PairTurn { ask, reply } => self.pairing.ask(ask, reply, Instant::now()),
@@ -2611,5 +2616,25 @@ mod tests {
             the_loop.brain.leaves_at(until + first_wait * 2),
             "it leaves once the pause is over"
         );
+    }
+
+    /// The control loop ends the program, to be started again, when the desktop's
+    /// worker of its screens panics; not when one let go before does, nor when one
+    /// ends without a panic (no desktop).
+    #[test]
+    fn the_loop_quits_when_the_desktop_worker_panics() {
+        let mut the_loop = Loop::new("desk-panics");
+        the_loop.brain.displays = Some(Displays::idle(&the_loop.events));
+        let gone = |panicked| crate::worker::Done::Gone { panicked };
+        the_loop.events.send(Event::Desk(1, gone(true)));
+        the_loop.events.send(Event::Desk(0, gone(false)));
+        the_loop.settle();
+        assert!(
+            !the_loop.brain.quit,
+            "not the worker of its screens, or no panic"
+        );
+        the_loop.events.send(Event::Desk(0, gone(true)));
+        the_loop.settle();
+        assert!(the_loop.brain.quit && the_loop.brain.desk_gave_up);
     }
 }
