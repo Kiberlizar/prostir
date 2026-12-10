@@ -64,7 +64,7 @@ jobs:
           packages: >-
             libgstreamer1.0-dev libgstreamer-plugins-base1.0-dev libpipewire-0.3-dev libclang-dev pkg-config
             gstreamer1.0-plugins-base gstreamer1.0-plugins-good gstreamer1.0-plugins-bad
-            gstreamer1.0-plugins-ugly gstreamer1.0-tools dbus-daemon
+            gstreamer1.0-plugins-ugly gstreamer1.0-tools dbus-daemon mesa-vulkan-drivers
       - uses: dtolnay/rust-toolchain@39008827e6b4319a349e9a42dfc90579dd25f1ca # stable branch
         with:
           toolchain: 1.100.0
@@ -73,9 +73,19 @@ jobs:
       - run: cargo fmt -p prostir -p prostir-proto -p prostir-files -p prostir-layout -p prostir-api -p prostir-testkit -p prostir-lang -p prostir-window --check
       - run: cargo clippy -p prostir -p prostir-proto -p prostir-files -p prostir-layout -p prostir-api -p prostir-testkit -p prostir-lang -p prostir-window --all-targets --locked -- -D warnings
       - run: cargo test -p prostir -p prostir-proto -p prostir-files -p prostir-layout -p prostir-api -p prostir-testkit -p prostir-lang --locked
-      # The settings window, driven without drawing; its pictures need a graphics card
-      # (or lavapipe), which the runner does not have.
+      # The settings window, driven without drawing.
       - run: cargo test -p prostir-window --locked --lib --test texts --test window
+      # Pictures of every page, drawn by lavapipe (Mesa's Vulkan on the processor, from
+      # mesa-vulkan-drivers): a look that changed fails here. A change made on purpose is
+      # written again with UPDATE_SNAPSHOTS=1; the differences are kept when it fails.
+      - name: Pictures of the settings window
+        run: cargo test -p prostir-window --locked --test pictures
+      - name: Differences of the pictures
+        if: failure()
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
+        with:
+          name: window-pictures
+          path: crates/prostir-window/tests/snapshots/*.png
       # The PC app with the fake desktop, driven by a fake headset (crates/prostir/tests/e2e).
       - name: Clippy with the fake desktop
         run: cargo clippy -p prostir --no-default-features --features fake-desktop,prostir-proto/rekey-often --all-targets --locked -- -D warnings
