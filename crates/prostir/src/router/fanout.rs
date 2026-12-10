@@ -2,12 +2,13 @@
 //! frame to every headset that takes its stream, each with its own start and numbers,
 //! and a slice of sound to every headset on the head, held back while silent.
 
+use std::sync::Arc;
 use std::time::Instant;
 
 use log::info;
 use prostir_proto::{AUDIO_CHANNELS, MAX_SOUND_PIECE};
 
-use super::{Router, RouterInner, StreamSlot, big_frame};
+use super::{Router, Routes, StreamSlot, big_frame, same_headset};
 use crate::encoder::FrameTiming;
 use crate::events::{Event, EventSink};
 use crate::locks::{self, Ordered};
@@ -88,18 +89,63 @@ impl Router {
             }
             return;
         }
-        let mut inner = self.inner.lock();
+        self.sound.send(pcm, frame);
+    }
+}
+
+/// The PC's sound on its way to the headsets, under a lock of its own
+/// (`locks::Level::Stream`, as a stream's sender): its capture waits for no encoder,
+/// and no encoder for it.
+pub(super) struct SoundTx {
+    state: Ordered<Sound>,
+}
+
+/// What is under the lock of the [`SoundTx`].
+struct Sound {
+    /// The PC's sound, held back while silent.
+    quiet: Quiet,
+    /// Samples (one for both channels) of the PC's sound so far, sent or held back:
+    /// the clock of the slices' `at`.
+    audio_at: u64,
+    /// The control loop's route table, as the router had it last (see
+    /// `StreamSlot::routes`).
+    routes: Arc<Routes>,
+}
+
+impl Default for SoundTx {
+    fn default() -> Self {
+        Self {
+            state: Ordered::new(
+                locks::Level::Stream,
+                Sound {
+                    quiet: Quiet::default(),
+                    audio_at: 0,
+                    routes: Arc::default(),
+                },
+            ),
+        }
+    }
+}
+
+impl SoundTx {
+    /// A slice of sound of whole samples, `frame` bytes each, at most a message long
+    /// (see [`Router::send_audio`]).
+    fn send(&self, pcm: Vec<u8>, frame: usize) {
+        let mut sound = self.state.lock();
         let samples = (pcm.len() / frame) as u64;
-        let at = inner.audio_at;
-        inner.audio_at += samples;
-        let RouterInner { routes, quiet, .. } = &mut *inner;
-        let primed = match quiet.pass(&pcm) {
+        let at = sound.audio_at;
+        sound.audio_at += samples;
+        let primed = match sound.quiet.pass(&pcm) {
             Pass::Hold => return,
             Pass::Send => 0,
             Pass::AfterSilence(n) => n,
         };
         // The last headset takes the slice as it is, the others a copy.
-        let mut worn = routes.iter().filter(|(_, route)| route.worn).peekable();
+        let mut worn = sound
+            .routes
+            .iter()
+            .filter(|(_, route)| route.worn)
+            .peekable();
         let mut pcm = Some(pcm);
         while let Some((_, route)) = worn.next() {
             let pcm = if worn.peek().is_some() {
@@ -111,6 +157,32 @@ impl Router {
                 route.tx.deliver_audio(at, samples, primed, pcm);
             }
         }
+    }
+
+    /// The control loop's table is `routes` now: each headset that came (see
+    /// `same_headset`) gets the sound from here on, its clock starting now. Returns the
+    /// table it had, to be let go of once its lock is.
+    pub(super) fn follow_routes(&self, routes: &Arc<Routes>) -> Arc<Routes> {
+        let mut sound = self.state.lock();
+        let before = std::mem::replace(&mut sound.routes, Arc::clone(routes));
+        for (session, route) in routes.iter() {
+            if before
+                .get(session)
+                .is_some_and(|old| same_headset(old, route))
+            {
+                continue;
+            }
+            route.tx.deliveries(|ds| {
+                ds.audio_seq = 0;
+                ds.audio_from = sound.audio_at;
+            });
+        }
+        before
+    }
+
+    /// Slices held back as silence since the counts were last taken.
+    pub(super) fn take_silent(&self) -> u32 {
+        std::mem::take(&mut self.state.lock().quiet.held)
     }
 }
 

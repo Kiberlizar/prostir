@@ -62,7 +62,7 @@ mod fanout;
 mod routes;
 mod stats;
 
-use fanout::Quiet;
+use fanout::SoundTx;
 pub use fanout::StreamTx;
 pub use routes::{Route, Routes};
 use stats::Tally;
@@ -334,11 +334,6 @@ struct RouterInner {
     told: BTreeMap<SessionId, Told>,
     /// Encoders started: the number of the last (see [`StreamSlot::epoch`]).
     encoders: u64,
-    /// The PC's sound, held back while silent.
-    quiet: Quiet,
-    /// Samples (one for both channels) of the PC's sound so far, sent or held back:
-    /// the clock of the slices' `at`.
-    audio_at: u64,
     /// The mouse pointer as the desktop said it last.
     pointer: Pointer,
     /// The pointer goes to the headsets apart from the pictures, as the control loop
@@ -412,6 +407,8 @@ impl RouterInner {
 /// Delivers encoder output and sound to every headset with a session.
 pub struct Router {
     inner: Ordered<RouterInner>,
+    /// The PC's sound on its way, under its own lock.
+    sound: SoundTx,
     /// The control loop, told when a keyframe is asked of a still screen (its source
     /// then has to send a picture: see [`Router::stream_event`]), when a headset begins
     /// to wait for a keyframe (`Event::KeyframeWait`: when to ask for one is the
@@ -443,13 +440,12 @@ impl Router {
                     places: BTreeMap::new(),
                     told: BTreeMap::new(),
                     encoders: 0,
-                    quiet: Quiet::default(),
-                    audio_at: 0,
                     pointer: Pointer::default(),
                     cursor_apart: false,
                     levels: Levels::default(),
                 },
             ),
+            sound: SoundTx::default(),
             events,
         }
     }
@@ -490,27 +486,19 @@ impl Router {
         let now = Instant::now();
         let mut inner = self.inner.lock();
         let before = std::mem::replace(&mut inner.routes, Arc::clone(&routes));
-        let RouterInner {
-            streams,
-            told,
-            audio_at,
-            ..
-        } = &mut *inner;
+        let RouterInner { streams, told, .. } = &mut *inner;
         told.retain(|session, _| routes.get(*session).is_some());
         for (session, route) in routes.iter() {
-            if before
+            // A headset that came: the pointer anew.
+            if !before
                 .get(session)
                 .is_some_and(|old| same_headset(old, route))
             {
-                continue;
+                told.insert(session, Told::default());
             }
-            // A headset that came: it gets the sound from now on, and the pointer anew.
-            told.insert(session, Told::default());
-            route.tx.deliveries(|ds| {
-                ds.audio_seq = 0;
-                ds.audio_from = *audio_at;
-            });
         }
+        // It gets the sound from now on.
+        let sound_before = self.sound.follow_routes(&routes);
         let mut fresh = Vec::new();
         for (id, stream) in streams.iter() {
             let mut slot = stream.slot.lock();
@@ -525,6 +513,7 @@ impl Router {
         inner.tell_cursor(None);
         drop(inner);
         drop(before);
+        drop(sound_before);
         fresh.sort_unstable();
         fresh.dedup();
         fresh
@@ -723,7 +712,7 @@ impl Router {
                 .find(|m| m.id == id)
                 .map_or_else(String::new, |m| m.name.clone())
         };
-        let mut inner = self.inner.lock();
+        let inner = self.inner.lock();
         let sessions = inner
             .routes
             .iter()
@@ -751,8 +740,8 @@ impl Router {
                 })
             })
             .collect();
-        let silent = std::mem::take(&mut inner.quiet.held);
         drop(inner);
+        let silent = self.sound.take_silent();
         Counts {
             streams: made,
             sessions,
