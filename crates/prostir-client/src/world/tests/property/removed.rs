@@ -348,7 +348,7 @@ fn a_removed_monitor_leaves_no_brightness_size_allowance_or_hold() {
         [Some(Thing::Display(other)), None],
         "held"
     );
-    assert!(w.taken[1].is_none(), "taken");
+    assert!(w.grabs[1].taken.is_none(), "taken");
     assert_eq!(w.resizing, None, "resizing");
 }
 

@@ -295,7 +295,6 @@ impl World {
         for grab in &mut self.grabs {
             grab.clear();
         }
-        self.taken = [None, None];
         self.unbent_first.clear();
         self.sized_at = [None, None];
         (self.carrying, self.carried_for) = ([false; 2], [0.0; 2]);
@@ -346,7 +345,7 @@ impl World {
         let group = &self.grabs[slot].group;
         // Where the group stood when taken (it is one piece with the anchor): how it is
         // seen and what it may hide is as there, not a little more each frame.
-        let taken = self.taken[slot].map_or(*before, |t| t.0);
+        let taken = self.grabs[slot].taken.map_or(*before, |t| t.0);
         let back = taken.width / before.width.max(1e-3);
         let member = |i: usize, moved: bool| {
             let (k, at) = match i.checked_sub(1) {
@@ -522,7 +521,7 @@ impl World {
     /// size: the hand moved it (a centimetre or more) and did not resize it, and it is
     /// a monitor (not one of the PC's own displays).
     fn may_resize(&self, id: DisplayKey, slot: Option<usize>) -> bool {
-        let Some((taken, resized)) = slot.and_then(|i| self.taken[i]) else {
+        let Some((taken, resized)) = slot.and_then(|i| self.grabs[i].taken) else {
             return false;
         };
         !resized
@@ -704,7 +703,7 @@ impl World {
                 at
             }
         };
-        self.taken[free] = thing.display().map(|_| (at, false));
+        self.grabs[free].taken = thing.display().map(|_| (at, false));
         if !self.holding() {
             self.unbent_first.clear();
         }
@@ -943,7 +942,7 @@ impl World {
     /// Whether the monitor hand `slot` holds was resized in it, and is not carried on
     /// since as any monitor is (see [`World::carry_on`]).
     pub(super) fn resizes_in(&self, slot: usize) -> bool {
-        self.taken[slot].is_some_and(|t| t.1) && self.sized_at[slot].is_some()
+        self.grabs[slot].taken.is_some_and(|t| t.1) && self.sized_at[slot].is_some()
     }
 
     /// Monitor `id`, resized in hand `slot` (not with both hands now), is carried on in
@@ -977,7 +976,7 @@ impl World {
         }
         (self.sized_at[slot], self.paused[slot]) = (None, true);
         (self.carrying[slot], self.carried_for[slot]) = (false, 0.0);
-        if let (Some(t), Some(at)) = (&mut self.taken[slot], self.placements.get(&id)) {
+        if let (Some(t), Some(at)) = (&mut self.grabs[slot].taken, self.placements.get(&id)) {
             t.0 = *at;
         }
     }
@@ -1407,7 +1406,7 @@ impl World {
         let Some(i) = self.slot_of(id) else {
             return;
         };
-        if let Some((_, resized)) = self.taken[i].as_mut() {
+        if let Some((_, resized)) = self.grabs[i].taken.as_mut() {
             *resized = true;
             if self.sized_at[i].is_none()
                 && let Some(p) = self.placements.get(&id)
@@ -1477,13 +1476,12 @@ impl World {
                     && !resized
                     && !self.carries_all(s, id)
                     && !self.in_resize()
-                    && let Some((taken, _)) = self.taken[i]
+                    && let Some((taken, _)) = self.grabs[i].taken
                 {
                     moved |= self.clear_dropped(s, id, i, &taken);
                 }
                 if let Some(i) = slot {
                     self.grabs[i].clear();
-                    self.taken[i] = None;
                     (self.sized_at[i], self.paused[i], self.carrying[i]) = (None, false, false);
                 }
                 self.end_resize(s);
@@ -1518,7 +1516,6 @@ impl World {
     pub(super) fn free_hand(&mut self, slot: usize) {
         self.grabs[slot].clear();
         self.same_size[slot].clear();
-        self.taken[slot] = None;
         (self.sized_at[slot], self.paused[slot], self.carrying[slot]) = (None, false, false);
         if !self.holding() {
             // The cuts first looked at in the hold are of the hold that ended.
@@ -1726,7 +1723,7 @@ impl World {
                 }
             } else if !self.carries_all(s, id)
                 && !self.in_resize()
-                && let Some((taken, _)) = self.taken[slot]
+                && let Some((taken, _)) = self.grabs[slot].taken
             {
                 self.clear_dropped(s, id, slot, &taken);
             }

@@ -196,15 +196,20 @@ struct HandGrab {
     /// hold to hold and only cleared, so taking a group allocates nothing once it is
     /// large enough.
     group: Vec<DisplayKey>,
+    /// Where the monitor it holds stood when taken, and whether it was resized since
+    /// (with both hands, or a controller's stick): the magnet gives it its neighbour's
+    /// size only when the hand moved it and did not resize it.
+    taken: Option<(Placement, bool)>,
 }
 
 impl HandGrab {
     /// The hand let go: it holds nothing, and keeps nothing of what it held.
     fn clear(&mut self) {
         // Every field named, so one added later cannot be left out of the reset.
-        let Self { held, group } = self;
+        let Self { held, group, taken } = self;
         *held = None;
         group.clear();
+        *taken = None;
     }
 }
 
@@ -428,10 +433,6 @@ pub struct World {
 
     /// What each hand holds, and what it does with it.
     grabs: [HandGrab; 2],
-    /// Where the monitor each hand holds stood when taken, and whether it was resized
-    /// since (with both hands, or a controller's stick): the magnet gives it its
-    /// neighbour's size only when the hand moved it and did not resize it.
-    taken: [Option<(Placement, bool)>; 2],
     /// Where the hand put the monitor it holds in the last frame that resized it, and
     /// where it stood then, while that resize goes on: carried on further than
     /// [`CARRY_TURN`] from there with no other size asked for, it moves as any monitor
@@ -604,7 +605,6 @@ impl World {
             keyboard_tracked: false,
             wrist: None,
             grabs: Default::default(),
-            taken: [None, None],
             sized_at: [None, None],
             unbent_first: FirstCuts::new(),
             carrying: [false, false],
