@@ -41,6 +41,7 @@ const ALL_CODE: &[(&str, &str)] = &[
     ("link.rs", include_str!("../src/link.rs")),
     ("run.rs", include_str!("../src/run.rs")),
     ("mock.rs", include_str!("../src/mock.rs")),
+    ("mock/samples.rs", include_str!("../src/mock/samples.rs")),
     ("portal.rs", include_str!("../src/portal.rs")),
     ("snap.rs", include_str!("../src/snap.rs")),
     ("theme.rs", include_str!("../src/theme.rs")),
