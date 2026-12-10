@@ -531,7 +531,7 @@ fn all_together_made_smaller_cuts_no_deeper_than_it_did() {
     desk.sim.after(1000);
     for (id, p) in places {
         desk.sim.world.placements.insert(k(id), p);
-        desk.sim.world.shown.insert(k(id), p);
+        desk.sim.world.screens.get_mut(&k(id)).unwrap().shown = Some(p);
     }
     let depth = |desk: &Trial| {
         let w = &desk.sim.world;
@@ -573,7 +573,7 @@ fn all_together_grows_with_two_in_each_other_as_deep_scaled() {
         ..one
     };
     desk.sim.world.placements.insert(k(2), through);
-    desk.sim.world.shown.insert(k(2), through);
+    desk.sim.world.screens.get_mut(&k(2)).unwrap().shown = Some(through);
     let depth = |desk: &Trial| {
         let w = &desk.sim.world;
         let face = |n: u32| {

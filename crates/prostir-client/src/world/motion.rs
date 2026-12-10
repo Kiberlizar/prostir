@@ -17,7 +17,7 @@ use prostir_layout::m;
 use std::collections::BTreeMap;
 use std::time::Instant;
 
-use super::{Clear, HIDDEN, World, window};
+use super::{Clear, HIDDEN, Kind, World, shown_at, streams};
 
 /// Focus mode: how bright a monitor without the mouse is.
 const DIMMED: f32 = 0.4;
@@ -334,7 +334,7 @@ impl World {
             .physical()
             .iter()
             .map(|p| p.0)
-            .find(|id| self.streams.contains_key(id) && self.placements.contains_key(id));
+            .find(|id| self.streams(*id) && self.placements.contains_key(id));
         let sizes = self
             .sizes
             .iter()
@@ -485,7 +485,11 @@ impl World {
         // About a quarter of a second to settle.
         let k = 1.0 - m::exp(-dt * 12.0);
         for (id, target) in &self.placements {
-            match self.shown.get_mut(id) {
+            // Only what is here is drawn: one that comes back starts where it goes.
+            let Some(screen) = self.screens.get_mut(id) else {
+                continue;
+            };
+            match &mut screen.shown {
                 Some(drawn) if !self.moving.contains(id) => {
                     drawn.position = drawn.position.lerp(target.position, k);
                     drawn.rotation = drawn.rotation.slerp(target.rotation, k);
@@ -495,19 +499,20 @@ impl World {
                     }
                 }
                 Some(drawn) => *drawn = *target,
-                None => {
-                    self.shown.insert(*id, *target);
-                }
+                None => screen.shown = Some(*target),
             }
         }
-        let placements = &self.placements;
-        self.shown.retain(|id, _| placements.contains_key(id));
-        for id in self.streams.keys() {
-            let a = self.appear.entry(*id).or_insert(0.0);
-            *a = (*a + dt / 0.3).min(1.0);
+        for (id, screen) in &mut self.screens {
+            if !self.placements.contains_key(id) {
+                screen.shown = None;
+            }
         }
-        let streams = &self.streams;
-        self.appear.retain(|id, _| streams.contains_key(id));
+        // Faded in from when its stream shows, again each time it starts.
+        for screen in self.screens.values_mut() {
+            screen.appear = screen
+                .stream
+                .map(|_| (screen.appear.unwrap_or(0.0) + dt / 0.3).min(1.0));
+        }
         self.clarify(s);
     }
 
@@ -520,47 +525,41 @@ impl World {
         let (eye, ppd, dev) = (self.center.0, self.ppd, self.dev);
         let Self {
             placements,
-            streams,
-            listed,
-            clear,
+            screens,
             ..
         } = self;
-        for (id, at) in placements.iter() {
-            let Some(&(width, _)) = streams.get(id) else {
+        for (id, screen) in screens.iter_mut() {
+            let (Some(at), Some((width, _))) = (placements.get(id), screen.stream) else {
+                screen.clear = None;
                 continue;
             };
-            let curve = curve.filter(|_| !window(listed, *id));
+            let window = screen.listed.is_some_and(|l| l.kind == Kind::Window);
+            let curve = curve.filter(|_| !window);
             let made_for = (*at, width, eye, curve, dev);
-            if clear.get(id).is_some_and(|c| c.made_for == made_for) {
+            if screen.clear.is_some_and(|c| c.made_for == made_for) {
                 continue;
             }
             let scale = ppd.map(|ppd| clarity::shown(at, width, eye, curve, ppd));
             // Supersampled before by the scale, or not: it changes only well past the
             // line (see `clarity::quality`).
-            let was = clear
-                .get(id)
+            let was = screen
+                .clear
                 .filter(|c| c.made_for.4.super_sampling == clarity::Filter::Auto)
                 .map(|c| c.quality.super_sampling);
-            let c = Clear {
+            screen.clear = Some(Clear {
                 made_for,
                 scale,
                 quality: clarity::quality(scale, &dev, was),
-            };
-            match clear.get_mut(id) {
-                Some(kept) => *kept = c,
-                None => {
-                    clear.insert(*id, c);
-                }
-            }
+            });
         }
-        clear.retain(|id, _| placements.contains_key(id) && streams.contains_key(id));
     }
 
     /// The compositor's filters for monitor `id`'s layer, by the scale it is shown at
     /// (see `clarity::quality`); as for a scale not known until its place is known.
     pub fn layer_quality(&self, id: DisplayKey) -> Quality {
-        self.clear
+        self.screens
             .get(&id)
+            .and_then(|s| s.clear)
             .map_or_else(|| clarity::quality(None, &self.dev, None), |c| c.quality)
     }
 
@@ -568,7 +567,10 @@ impl World {
     /// middle, where it goes, seen from the arrangement's eye (where the head was when
     /// it was laid out or brought in front, not where it is now); `None`: not known.
     pub fn shown_scale(&self, id: DisplayKey) -> Option<f32> {
-        self.clear.get(&id).and_then(|c| c.scale)
+        self.screens
+            .get(&id)
+            .and_then(|s| s.clear)
+            .and_then(|c| c.scale)
     }
 
     /// The monitors in the order to draw them, far from `head` to near, two at about
@@ -584,14 +586,14 @@ impl World {
         order.clear();
         let held = self.held;
         order.extend(
-            self.streams
-                .keys()
+            streams(&self.screens)
+                .map(|(id, _)| id)
                 // Gone from view as soon as asked to go; back if the PC does not remove it.
-                .filter(|id| !hidden(**id))
+                .filter(|id| !hidden(*id))
                 .filter_map(|id| {
-                    let d = self.shown.get(id)?.position.distance(head);
-                    let in_hand = held.contains(&Some(Thing::Display(*id)));
-                    Some((if in_hand { -1.0 } else { d }, *id))
+                    let d = shown_at(&self.screens, id)?.position.distance(head);
+                    let in_hand = held.contains(&Some(Thing::Display(id)));
+                    Some((if in_hand { -1.0 } else { d }, id))
                 }),
         );
         layout::draw_order(&mut order, &self.drawn);
@@ -604,13 +606,18 @@ impl World {
     /// Focus mode: monitors without the mouse (on `focus`, as the PC says) fade to a
     /// dim level, the one in a hand never.
     pub fn brighten(&mut self, s: &Settings, dt: f32, focus: Option<DisplayKey>) {
-        for id in self.streams.keys() {
-            let in_hand = self.held.contains(&Some(Thing::Display(*id)));
+        for (&id, screen) in &mut self.screens {
+            // As `appear`: a monitor whose stream does not show is not drawn.
+            if screen.stream.is_none() {
+                screen.brightness = None;
+                continue;
+            }
+            let in_hand = self.held.contains(&Some(Thing::Display(id)));
             let target = match focus {
-                Some(f) if s.focus && f != *id && !in_hand => DIMMED,
+                Some(f) if s.focus && f != id && !in_hand => DIMMED,
                 _ => 1.0,
             };
-            let b = self.brightness.entry(*id).or_insert(1.0);
+            let b = screen.brightness.get_or_insert(1.0);
             let step = dt * 5.0;
             *b = if *b < target {
                 (*b + step).min(target)
@@ -618,9 +625,5 @@ impl World {
                 (*b - step).max(target)
             };
         }
-        // As `appear`: a monitor whose stream ended is not drawn, and a removed one
-        // never again.
-        let streams = &self.streams;
-        self.brightness.retain(|id, _| streams.contains_key(id));
     }
 }

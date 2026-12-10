@@ -107,13 +107,8 @@ impl Trial {
         let w = &self.sim.world;
         let thing = Some(Thing::Display(gone));
         let found = [
-            ("listed", w.listed.contains_key(&gone)),
-            ("streams", w.streams.contains_key(&gone)),
+            ("screens", w.screens.contains_key(&gone)),
             ("placements", w.placements.contains_key(&gone)),
-            ("shown", w.shown.contains_key(&gone)),
-            ("appear", w.appear.contains_key(&gone)),
-            ("brightness", w.brightness.contains_key(&gone)),
-            ("clear", w.clear.contains_key(&gone)),
             ("placed_for", w.placed_for.contains_key(&gone)),
             ("lineup", w.lineup.iter().any(|m| m.0 == gone)),
             ("sizes", w.sizes.iter().any(|m| m.0 == gone)),
@@ -323,7 +318,10 @@ fn a_removed_monitor_leaves_no_brightness_size_allowance_or_hold() {
     sim.s.focus = true;
     let third = (1..=3).map(k).find(|m| *m != gone && *m != other);
     sim.world.brighten(&sim.s, 0.1, third);
-    assert!(sim.world.brightness.contains_key(&gone), "its brightness");
+    assert!(
+        sim.world.screens[&gone].brightness.is_some(),
+        "its brightness"
+    );
 
     sim.world.stream_ended(gone);
     let mut displays: Vec<Display> = three().into_iter().filter(|d| k(d.id.0) != gone).collect();
@@ -335,7 +333,10 @@ fn a_removed_monitor_leaves_no_brightness_size_allowance_or_hold() {
     sim.list(displays);
     sim.settled();
     let w = &sim.world;
-    assert!(!w.brightness.contains_key(&gone), "brightness");
+    assert!(
+        !w.screens.contains_key(&gone),
+        "its Screen, brightness and all"
+    );
     assert!(!w.placed_for.contains_key(&gone), "placed_for");
     assert!(
         !w.pc_base.iter().any(|a| a.0 == gone || a.1 == gone),

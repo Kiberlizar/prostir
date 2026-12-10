@@ -119,6 +119,72 @@ struct Listed {
     paused: Option<ErrorCode>,
 }
 
+/// A display that is here now: listed by its PC in this session, or streaming, or both
+/// (a stream may come before the list says what it is). Removing a monitor removes its
+/// `Screen`, and nothing of it is left. Its place is not here: a place is the desk's,
+/// kept while the monitor is away so it comes back to it (see `World::placements`).
+#[derive(Debug, Clone, Copy, Default)]
+struct Screen {
+    /// As the PC's list says (none: not listed, its stream came first or stays on).
+    listed: Option<Listed>,
+    /// Its stream shows, this many pixels.
+    stream: Option<PixelSize>,
+    /// Where it is drawn, while it has a place: follows `World::placements`, easing
+    /// into new spots.
+    shown: Option<Placement>,
+    /// How far it has faded in (0 to 1) since its stream showed (none: it does not).
+    appear: Option<f32>,
+    /// How bright it is now while its stream shows, easing towards 1 or the dimmed
+    /// level of focus mode.
+    brightness: Option<f32>,
+    /// How sharp its layer is shown, while it has a place and its stream shows (see
+    /// [`World::layer_quality`]).
+    clear: Option<Clear>,
+}
+
+impl Screen {
+    /// Neither listed nor streaming: not here any more.
+    fn gone(&self) -> bool {
+        self.listed.is_none() && self.stream.is_none()
+    }
+}
+
+/// Display `id`'s `Screen`, made now if it is not here yet: drawn where it goes, if it
+/// has a place. A monitor that comes back stands at its place at once, also where that
+/// place changed while it was away.
+fn here<'a>(
+    screens: &'a mut BTreeMap<DisplayKey, Screen>,
+    placements: &BTreeMap<DisplayKey, Placement>,
+    id: DisplayKey,
+) -> &'a mut Screen {
+    screens.entry(id).or_insert_with(|| Screen {
+        shown: placements.get(&id).copied(),
+        ..Screen::default()
+    })
+}
+
+/// Display `id` as its PC's list says.
+fn listed(screens: &BTreeMap<DisplayKey, Screen>, id: DisplayKey) -> Option<Listed> {
+    screens.get(&id)?.listed
+}
+
+/// The size of display `id`'s stream, while it shows.
+fn stream(screens: &BTreeMap<DisplayKey, Screen>, id: DisplayKey) -> Option<PixelSize> {
+    screens.get(&id)?.stream
+}
+
+/// Where display `id` is drawn now.
+fn shown_at(screens: &BTreeMap<DisplayKey, Screen>, id: DisplayKey) -> Option<&Placement> {
+    screens.get(&id)?.shown.as_ref()
+}
+
+/// Every stream that shows, with its size, by key.
+fn streams(
+    screens: &BTreeMap<DisplayKey, Screen>,
+) -> impl Iterator<Item = (DisplayKey, PixelSize)> + '_ {
+    screens.iter().filter_map(|(id, s)| Some((*id, s.stream?)))
+}
+
 /// Two monitors that may not stay as they are, but one of which could not be moved when
 /// the other was resized (the other hand held it, or it did not show): put apart once
 /// both show and no hand holds either (see [`World::put_apart`]).
@@ -269,10 +335,8 @@ pub struct World {
     last: Option<PcId>,
     /// Cinema: one screen shown, the desk arrangement kept aside (see `set_cinema`).
     cinema: bool,
-    /// The PCs' displays as their lists last said (none of a PC outside its session).
-    listed: BTreeMap<DisplayKey, Listed>,
-    /// Every stream shown, and its size in pixels.
-    streams: BTreeMap<DisplayKey, PixelSize>,
+    /// The displays here now (see [`Screen`]).
+    screens: BTreeMap<DisplayKey, Screen>,
     /// The runtime draws curved layers.
     curve_supported: bool,
     /// The monitors left to right (each PC's order first, by PC, those no order has
@@ -283,12 +347,6 @@ pub struct World {
 
     // The arrangement.
     placements: BTreeMap<DisplayKey, Placement>,
-    /// Where each display is drawn: follows `placements`, easing into new spots.
-    shown: BTreeMap<DisplayKey, Placement>,
-    /// How far each monitor has faded in (0 to 1) since it appeared.
-    appear: BTreeMap<DisplayKey, f32>,
-    /// Current brightness of each monitor, easing towards 1 or the dimmed level.
-    brightness: BTreeMap<DisplayKey, f32>,
     /// Where layouts are centred and which way they face (head position, yaw).
     center: (Vec3, f32),
     /// The circle around the head the arrangement stands on (it grows for many
@@ -306,8 +364,6 @@ pub struct World {
     /// The arrangement before a size of "For development" laid it out again.
     #[cfg(feature = "preview")]
     before_dev: Option<BeforeDev>,
-    /// How sharp each monitor's layer is (see [`World::layer_quality`]).
-    clear: BTreeMap<DisplayKey, Clear>,
     /// How far up the arrangement's frame is tilted (see `layout::frame`): lying down,
     /// a band overhead seen from below. The arrangement's own, as a profile keeps it:
     /// a preset sets it when it lays the monitors out.
@@ -437,9 +493,9 @@ pub fn floor_height(y: f32) -> Option<f32> {
     (-2.2..=-0.5).contains(&y).then_some(y)
 }
 
-/// A window panel, as `listed` says.
-fn window(listed: &BTreeMap<DisplayKey, Listed>, id: DisplayKey) -> bool {
-    listed.get(&id).is_some_and(|l| l.kind == Kind::Window)
+/// A window panel, as its PC's list says.
+fn window(screens: &BTreeMap<DisplayKey, Screen>, id: DisplayKey) -> bool {
+    listed(screens, id).is_some_and(|l| l.kind == Kind::Window)
 }
 
 /// The turn round `eye` that takes the way to `from` to the way to `to`, upright (no
@@ -495,15 +551,11 @@ impl World {
             pcs: BTreeMap::new(),
             last: None,
             cinema: s.cinema,
-            listed: BTreeMap::new(),
-            streams: BTreeMap::new(),
+            screens: BTreeMap::new(),
             curve_supported,
             lineup: Vec::new(),
             sizes: Vec::new(),
             placements: BTreeMap::new(),
-            shown: BTreeMap::new(),
-            appear: BTreeMap::new(),
-            brightness: BTreeMap::new(),
             center: (Vec3::ZERO, 0.0),
             radius: layout::RADIUS,
             ppd,
@@ -511,7 +563,6 @@ impl World {
             dev,
             #[cfg(feature = "preview")]
             before_dev: None,
-            clear: BTreeMap::new(),
             tilt: layout::tilt(s.preset),
             placed_for: BTreeMap::new(),
             desk,
@@ -582,17 +633,20 @@ impl World {
 
     /// Where display `id` is drawn now.
     pub fn shown(&self, id: DisplayKey) -> Option<&Placement> {
-        self.shown.get(&id)
+        shown_at(&self.screens, id)
     }
 
     /// How far monitor `id` has faded in, 0 to 1.
     pub fn appear(&self, id: DisplayKey) -> f32 {
-        self.appear.get(&id).copied().unwrap_or(1.0)
+        self.screens.get(&id).and_then(|s| s.appear).unwrap_or(1.0)
     }
 
     /// How bright monitor `id` is now (focus mode), 0 to 1.
     pub fn brightness(&self, id: DisplayKey) -> f32 {
-        self.brightness.get(&id).copied().unwrap_or(1.0)
+        self.screens
+            .get(&id)
+            .and_then(|s| s.brightness)
+            .unwrap_or(1.0)
     }
 
     /// The desk arrangement as kept, and the screen cinema shows.
@@ -688,15 +742,15 @@ impl World {
 
     /// The height of display `id` where it goes.
     pub fn height_of(&self, id: DisplayKey) -> f32 {
-        match (self.placements.get(&id), self.streams.get(&id)) {
-            (Some(p), Some(&(w, h))) => p.width * (h as f32 / w as f32),
+        match (self.placements.get(&id), stream(&self.screens, id)) {
+            (Some(p), Some((w, h))) => p.width * (h as f32 / w as f32),
             _ => 0.0,
         }
     }
 
     /// The height of display `id` drawn at `p`.
     fn height_at(&self, id: DisplayKey, p: &Placement) -> Option<f32> {
-        let &(w, h) = self.streams.get(&id)?;
+        let (w, h) = stream(&self.screens, id)?;
         Some(p.width * (h as f32 / w as f32))
     }
 

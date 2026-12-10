@@ -16,7 +16,7 @@ use prostir_proto::state::{DisplayId, DisplayKind, DisplayState, Displays, Error
 use std::ops::Bound;
 use std::time::Instant;
 
-use super::{ARRANGE_AFTER, Kind, Listed, PcView, World, window};
+use super::{ARRANGE_AFTER, Kind, Listed, PcView, World, here, listed, stream, streams, window};
 
 impl World {
     // ---- What there is ----
@@ -47,7 +47,7 @@ impl World {
 
     /// A window panel.
     pub fn is_window(&self, id: DisplayKey) -> bool {
-        window(&self.listed, id)
+        window(&self.screens, id)
     }
 
     /// The main PC's own displays shown in the headset, in its list's order, with
@@ -63,7 +63,7 @@ impl World {
 
     /// A stream of display `id` shows.
     pub fn streams(&self, id: DisplayKey) -> bool {
-        self.streams.contains_key(&id)
+        stream(&self.screens, id).is_some()
     }
 
     /// The streams of every PC together that show, and the monitor being added (once
@@ -73,21 +73,20 @@ impl World {
         let adding = self
             .adding
             .as_ref()
-            .is_some_and(|a| a.id.is_none_or(|id| !self.streams.contains_key(&id)));
-        self.streams.len() + usize::from(adding)
+            .is_some_and(|a| a.id.is_none_or(|id| !self.streams(id)));
+        streams(&self.screens).count() + usize::from(adding)
     }
 
     /// The displays of PC `pc` whose streams show.
     pub fn streams_of(&self, pc: PcId) -> impl Iterator<Item = DisplayKey> + '_ {
-        self.streams.keys().copied().filter(move |k| k.pc == pc)
+        streams(&self.screens)
+            .map(|(id, _)| id)
+            .filter(move |k| k.pc == pc)
     }
 
     /// The window panels whose streams show, with their sizes in pixels (by their keys).
     pub fn windows(&self) -> impl Iterator<Item = (DisplayKey, PixelSize)> + '_ {
-        self.streams
-            .iter()
-            .filter(|(id, _)| self.is_window(**id))
-            .map(|(id, size)| (*id, *size))
+        streams(&self.screens).filter(|(id, _)| self.is_window(*id))
     }
 
     /// The monitors left to right: in the PC's order, unknown ones at the end, with
@@ -99,7 +98,7 @@ impl World {
     /// Why display `id` sends no pictures for a while, as the PC says (`Paused`): it
     /// keeps its place and its last picture.
     pub fn paused(&self, id: DisplayKey) -> Option<ErrorCode> {
-        self.listed.get(&id).and_then(|l| l.paused)
+        listed(&self.screens, id).and_then(|l| l.paused)
     }
 
     /// The main PC's own displays shown, whether their streams show yet or not, with
@@ -110,11 +109,8 @@ impl World {
         self.physical()
             .iter()
             .filter_map(|&(id, desk)| {
-                let (w, h) = self
-                    .streams
-                    .get(&id)
-                    .copied()
-                    .or_else(|| self.listed.get(&id).map(|l| l.size))?;
+                let (w, h) = stream(&self.screens, id)
+                    .or_else(|| listed(&self.screens, id).map(|l| l.size))?;
                 Some((id, w, h, desk))
             })
             .collect()
@@ -126,7 +122,7 @@ impl World {
         self.physical()
             .iter()
             .map(|p| p.0)
-            .filter(|id| !self.streams.contains_key(id))
+            .filter(|id| !self.streams(*id))
     }
 
     /// The monitors and the PC's own displays kept left to right again, after what they
@@ -135,17 +131,14 @@ impl World {
         self.lineup.clear();
         for view in self.pcs.values() {
             for &id in &view.order {
-                if let Some(&(w, h)) = self.streams.get(&id) {
+                if let Some((w, h)) = stream(&self.screens, id) {
                     self.lineup.push((id, w, h));
                 }
             }
         }
         let known = self.lineup.len();
-        for (&id, &(w, h)) in &self.streams {
-            if self
-                .listed
-                .get(&id)
-                .is_some_and(|l| l.kind == Kind::Monitor)
+        for (id, (w, h)) in streams(&self.screens) {
+            if listed(&self.screens, id).is_some_and(|l| l.kind == Kind::Monitor)
                 && !self.pcs.get(&id.pc).is_some_and(|v| v.order.contains(&id))
             {
                 self.lineup.push((id, w, h));
@@ -157,10 +150,10 @@ impl World {
         self.sizes.clear();
         self.sizes.extend_from_slice(&self.lineup);
         let main = self.pc();
-        let streams = &self.streams;
+        let screens = &self.screens;
         if let Some(view) = main.and_then(|pc| self.pcs.get(&pc)) {
             for (id, _) in &view.physical {
-                if let Some(&(w, h)) = streams.get(id) {
+                if let Some((w, h)) = stream(screens, *id) {
                     self.sizes.push((*id, w, h));
                 }
             }
@@ -171,7 +164,7 @@ impl World {
             view.sizes
                 .extend(self.lineup.iter().filter(|m| m.0.pc == *pc).copied());
             for (id, _) in &view.physical {
-                if let Some(&(w, h)) = streams.get(id) {
+                if let Some((w, h)) = stream(screens, *id) {
                     view.sizes.push((*id, w, h));
                 }
             }
@@ -210,9 +203,9 @@ impl World {
             view.arrange = None;
             view.on_desk.clear();
         }
-        self.listed.retain(|k, _| k.pc != pc);
-        // Its streams went with the connection (the app drops their decoders).
-        self.streams.retain(|k, _| k.pc != pc);
+        // Its list and its streams went with the connection (the app drops their
+        // decoders): none of its displays is here.
+        self.screens.retain(|k, _| k.pc != pc);
         self.switch = None;
         self.relist();
     }
@@ -240,12 +233,19 @@ impl World {
             return &self.gone;
         }
         let key = |id: DisplayId| DisplayKey::new(pc, id);
-        for (k, l) in &self.listed {
-            if k.pc == pc && l.kind != Kind::Physical && displays.get(k.id).is_none() {
+        for (k, screen) in &self.screens {
+            let was = screen
+                .listed
+                .filter(|l| k.pc == pc && l.kind != Kind::Physical);
+            if was.is_some() && displays.get(k.id).is_none() {
                 self.gone.push(*k);
             }
         }
-        self.listed.retain(|k, _| k.pc != pc);
+        // Listed anew: a display the list leaves out is here only while its stream
+        // stays (see above).
+        for (_, screen) in self.screens.iter_mut().filter(|(k, _)| k.pc == pc) {
+            screen.listed = None;
+        }
         for d in &displays.displays {
             let kind = match &d.kind {
                 DisplayKind::Virtual => Kind::Monitor,
@@ -258,16 +258,14 @@ impl World {
                 _ => None,
             };
             let size = (d.mode.w, d.mode.h);
-            self.listed.insert(
-                key(d.id),
-                Listed {
-                    kind,
-                    size,
-                    failed,
-                    paused,
-                },
-            );
+            here(&mut self.screens, &self.placements, key(d.id)).listed = Some(Listed {
+                kind,
+                size,
+                failed,
+                paused,
+            });
         }
+        self.screens.retain(|_, screen| !screen.gone());
         let view = self.pcs.entry(pc).or_default();
         // Shown only now, within the session: of the group as it stands, not where it
         // stood when last shown (plans/pc-display-placement.md, section 4).
@@ -370,8 +368,8 @@ impl World {
         let mut waiting = std::mem::take(&mut self.waiting);
         waiting.clear();
         waiting.extend(
-            self.streams
-                .keys()
+            streams(&self.screens)
+                .map(|(id, _)| id)
                 .filter(|id| !self.placements.contains_key(id)),
         );
         // By number: the same list placed the same way every time.
@@ -395,7 +393,7 @@ impl World {
         head: (Vec3, Vec3),
         now: Instant,
     ) {
-        self.streams.insert(id, size);
+        here(&mut self.screens, &self.placements, id).stream = Some(size);
         self.relist();
         self.stream_shown(id, s, head, now);
     }
@@ -403,17 +401,23 @@ impl World {
     /// The stream of display `id` ended; the display keeps its place (only the list
     /// says it is gone).
     pub fn stream_ended(&mut self, id: DisplayKey) {
-        if self.streams.remove(&id).is_some() {
+        let Some(screen) = self.screens.get_mut(&id) else {
+            return;
+        };
+        if screen.stream.take().is_some() {
+            if screen.gone() {
+                self.screens.remove(&id);
+            }
             self.relist();
         }
     }
 
     /// A stream of display `id` shows: it gets its place.
     fn stream_shown(&mut self, id: DisplayKey, s: &Settings, head: (Vec3, Vec3), now: Instant) {
-        let Some(kind) = self.listed.get(&id).map(|l| l.kind) else {
+        let Some(kind) = listed(&self.screens, id).map(|l| l.kind) else {
             return;
         };
-        let size = self.streams.get(&id).copied();
+        let size = stream(&self.screens, id);
         if let (Kind::Monitor, Some(size)) = (kind, size)
             && !self.cinema
             && self.fit_to_stream(id, size)
@@ -488,10 +492,9 @@ impl World {
         let Self {
             pcs,
             placements,
-            streams,
+            screens,
             center,
             tilt,
-            listed,
             desk,
             saves,
             ..
@@ -503,9 +506,9 @@ impl World {
         // the desktop rearrange (and blink) once per arriving monitor. One that could
         // not start does not hold the others up: it keeps its place if it had one, and
         // one that never had a place gets one only once it streams.
-        let due =
-            |id: &DisplayKey| streams.contains_key(id) || listed.get(id).is_some_and(|l| !l.failed);
-        let complete = view.order.iter().any(|id| streams.contains_key(id))
+        let shows = |id: &DisplayKey| stream(screens, *id).is_some();
+        let due = |id: &DisplayKey| shows(id) || listed(screens, *id).is_some_and(|l| !l.failed);
+        let complete = view.order.iter().any(shows)
             && view
                 .order
                 .iter()
@@ -562,7 +565,7 @@ impl World {
             rows.iter()
                 .flat_map(Row::ids)
                 .map(|id| DisplayKey::new(pc, id))
-                .filter(|id| listed.get(id).is_some_and(|l| l.kind == Kind::Monitor)),
+                .filter(|id| listed(screens, *id).is_some_and(|l| l.kind == Kind::Monitor)),
         );
         // Kept for the next start too.
         if desk.keep_rows(pc, &desktop.rows) {

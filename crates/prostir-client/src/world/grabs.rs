@@ -19,8 +19,8 @@ use std::time::Instant;
 
 use super::{
     BUTTON_SIZE, FirstCuts, Full, KEYBOARD_ASPECT, Kind, Listed, Owed, Pickable, STEP_WORK, Seen,
-    World, anchor_at, attach_height, lying_flat, moved_along, panel_height, window,
-    wrist_menu_height,
+    World, anchor_at, attach_height, listed, lying_flat, moved_along, panel_height, shown_at,
+    stream, window, wrist_menu_height,
 };
 
 /// Two of a piece by their places in it, how deep they cut when first looked at, and
@@ -90,7 +90,7 @@ impl World {
     /// Whether the whole arrangement goes along with monitor `id` in a hand, as one
     /// piece ("All together": monitors and the laptop screen, not window panels).
     fn carries_all(&self, s: &Settings, id: DisplayKey) -> bool {
-        s.drag == Drag::All && !self.cinema && !self.is_window(id) && self.streams.contains_key(&id)
+        s.drag == Drag::All && !self.cinema && !self.is_window(id) && self.streams(id)
     }
 
     /// `after`, where monitor `id` goes from `before` in a hand, at a size what goes
@@ -109,7 +109,7 @@ impl World {
         after: Placement,
     ) -> Placement {
         let (p, spent) = if self.carries_all(s, id) {
-            let along = |other| other != id && !window(&self.listed, other);
+            let along = |other| other != id && !window(&self.screens, other);
             let p = one_scale(&self.placements, along, before, after);
             let mut first = std::mem::take(&mut self.unbent_first);
             let out = self.unbent(s, id, (before, p), along, &mut first, 4 * STEP_WORK);
@@ -279,10 +279,10 @@ impl World {
         if !self.carries_all(s, id) {
             return;
         }
-        let listed = &self.listed;
+        let screens = &self.screens;
         carry_along(
             &mut self.placements,
-            |other| other != id && !window(listed, other),
+            |other| other != id && !window(screens, other),
             before,
             after,
         );
@@ -481,8 +481,8 @@ impl World {
             group.retain(|f| {
                 Some(*f) != held
                     && !self.groups[other].contains(f)
-                    && !window(&self.listed, *f)
-                    && self.streams.contains_key(f)
+                    && !window(&self.screens, *f)
+                    && self.streams(*f)
             });
             if s.drag == Drag::Row && self.anchor_of(&group) == Some(id) {
                 group.retain(|f| *f != id);
@@ -506,11 +506,10 @@ impl World {
             }
         }
         // Nor the sizes of the PC's own displays, which are as the PC makes them.
-        let listed = &self.listed;
         same.extend(
-            listed
+            self.screens
                 .iter()
-                .filter(|(_, l)| l.kind == Kind::Physical)
+                .filter(|(_, sc)| sc.listed.is_some_and(|l| l.kind == Kind::Physical))
                 .map(|(k, _)| *k),
         );
         self.groups[slot] = group;
@@ -525,10 +524,7 @@ impl World {
             return false;
         };
         !resized
-            && self
-                .listed
-                .get(&id)
-                .is_some_and(|l| l.kind == Kind::Monitor)
+            && listed(&self.screens, id).is_some_and(|l| l.kind == Kind::Monitor)
             && self
                 .placements
                 .get(&id)
@@ -562,11 +558,11 @@ impl World {
                 .moving
                 .iter()
                 .chain(self.resizing.iter())
-                .any(|id| self.streams.contains_key(id) && !window(&self.listed, *id));
+                .any(|id| self.streams(*id) && !window(&self.screens, *id));
         if carrying {
-            let listed = &self.listed;
+            let screens = &self.screens;
             self.moving
-                .extend(self.placements.keys().filter(|id| !window(listed, **id)));
+                .extend(self.placements.keys().filter(|id| !window(screens, **id)));
         }
     }
 
@@ -616,7 +612,7 @@ impl World {
             || s.drag == Drag::All
             || self.tilt != 0.0
             || self.is_window(id)
-            || !self.streams.contains_key(&id)
+            || !self.streams(id)
         {
             return None;
         }
@@ -677,24 +673,24 @@ impl World {
                     group.retain(|f| *f != id);
                 }
                 self.take_group(s, id, free);
-                let (shown, group) = (&self.shown, &self.groups[free]);
+                let (screens, group) = (&self.screens, &self.groups[free]);
                 for (other, p) in &mut self.placements {
                     if group.contains(other)
-                        && let Some(drawn) = shown.get(other)
+                        && let Some(drawn) = shown_at(screens, *other)
                     {
                         *p = *drawn;
                     }
                 }
                 let target = self.placements.get_mut(&id)?;
-                if let Some(drawn) = self.shown.get(&id) {
+                if let Some(drawn) = shown_at(&self.screens, id) {
                     *target = *drawn;
                 }
                 let at = *target;
                 if carries {
-                    let (listed, shown) = (&self.listed, &self.shown);
+                    let screens = &self.screens;
                     for (other, p) in &mut self.placements {
-                        if !window(listed, *other)
-                            && let Some(drawn) = shown.get(other)
+                        if !window(screens, *other)
+                            && let Some(drawn) = shown_at(screens, *other)
                         {
                             *p = *drawn;
                         }
@@ -750,10 +746,9 @@ impl World {
 
     /// The height of display `id`'s picture over its width (none: not known yet).
     fn aspect_of(&self, id: DisplayKey) -> f32 {
-        self.streams
-            .get(&id)
-            .or_else(|| self.placed_for.get(&id))
-            .map_or(9.0 / 16.0, |&(w, h)| h as f32 / w.max(1) as f32)
+        stream(&self.screens, id)
+            .or_else(|| self.placed_for.get(&id).copied())
+            .map_or(9.0 / 16.0, |(w, h)| h as f32 / w.max(1) as f32)
     }
 
     /// `thing`, in a hand, is now at `p` (worked out from where it was, see
@@ -1005,9 +1000,11 @@ impl World {
             Kind::Window => false,
         };
         let away = self
-            .listed
+            .screens
             .iter()
-            .filter(move |(k, l)| !self.streams.contains_key(k) && shown(k, l))
+            .filter(|(_, sc)| sc.stream.is_none())
+            .filter_map(|(k, sc)| Some((k, sc.listed?)))
+            .filter(move |(k, l)| shown(k, l))
             .map(|(k, l)| {
                 let (w, h) = self.placed_for.get(k).copied().unwrap_or(l.size);
                 (*k, w, h)
@@ -1260,12 +1257,12 @@ impl World {
             if self.is_window(*other) || find(*other).is_some() {
                 continue;
             }
-            let listed = || self.listed.get(other).map(|l| l.size);
+            let as_listed = || listed(&self.screens, *other).map(|l| l.size);
             let (w, h) = self
                 .placed_for
                 .get(other)
                 .copied()
-                .or_else(listed)
+                .or_else(as_listed)
                 .unwrap_or((16, 9));
             let there = (p, p.width * h as f32 / w.max(1) as f32);
             for (mine, px, first, now) in self.apart.all().filter(|a| a.2 != a.3) {
@@ -1302,7 +1299,7 @@ impl World {
             let (Some(mine), Some(other)) = (placed(o.mine), placed(o.other)) else {
                 continue;
             };
-            let here = |k| self.streams.contains_key(&k) && self.held_by_other(k, None).is_none();
+            let here = |k| self.streams(k) && self.held_by_other(k, None).is_none();
             if !here(o.mine) || !here(o.other) {
                 self.owed.push(o);
                 continue;
@@ -1852,7 +1849,7 @@ impl World {
         if hidden(id) || !self.placements.contains_key(&id) {
             return None;
         }
-        let p = self.shown.get(&id)?;
+        let p = shown_at(&self.screens, id)?;
         Some((p, self.height_at(id, p)?))
     }
 
@@ -1888,9 +1885,7 @@ impl World {
     ) -> Option<DisplayKey> {
         self.placements
             .iter()
-            .filter(|(id, _)| {
-                !self.is_window(**id) && self.streams.contains_key(*id) && !hidden(**id)
-            })
+            .filter(|(id, _)| !self.is_window(**id) && self.streams(**id) && !hidden(**id))
             .max_by(|a, b| {
                 let score = |p: &Placement| (p.position - head).normalize_or_zero().dot(forward);
                 score(a.1).total_cmp(&score(b.1)).then(b.0.cmp(a.0))

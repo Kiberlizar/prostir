@@ -720,7 +720,7 @@ fn the_keyboard_window_covers_the_monitors() {
         ..m
     };
     sim.world.placements.insert(k(2), nearer);
-    sim.world.shown.insert(k(2), nearer);
+    sim.world.screens.get_mut(&k(2)).unwrap().shown = Some(nearer);
     let pick = |sim: &Sim, ray| {
         sim.world
             .pick(ray, &sim.s, Pickable::default(), |_| false)
@@ -761,7 +761,7 @@ fn of_monitors_the_one_on_top_is_hit() {
     };
     let stand = |sim: &mut Sim, n: u32, p: Placement| {
         sim.world.placements.insert(k(n), p);
-        sim.world.shown.insert(k(n), p);
+        sim.world.screens.get_mut(&k(n)).unwrap().shown = Some(p);
     };
     stand(&mut sim, 1, flat(0.0, -1.0));
     stand(&mut sim, 2, flat(0.5, -1.04));
@@ -3999,4 +3999,30 @@ fn the_map_shows_an_arrangement_held_back() {
         shown[1] > on_the_map(&sim, 1).expect("on the map")[1],
         "raised: {shown:?}"
     );
+}
+
+/// A monitor that comes back (its PC's session begins again) is drawn at its place from
+/// the first frame, also where that place changed while it was away. Before, the spot
+/// where it was drawn was kept while it was away and eased toward its place unseen, so
+/// one back soon after its place changed eased in from that stale spot, and one back
+/// later did not.
+#[test]
+fn a_monitor_that_comes_back_is_drawn_at_its_place() {
+    for away_a_while in [false, true] {
+        let mut sim = Sim::at_desk();
+        sim.world.disconnected(PC);
+        let mut p = sim.place(k(1));
+        p.position += Vec3::new(0.0, 0.3, 0.0);
+        sim.world.placements.insert(k(1), p);
+        if away_a_while {
+            sim.after(1000);
+        }
+        sim.connect(PC);
+        sim.list(three());
+        sim.stream(1, QHD);
+        assert!(
+            near(&sim.drawn(k(1)), &sim.place(k(1))),
+            "away a while: {away_a_while}"
+        );
+    }
 }
