@@ -450,7 +450,7 @@ fn video_through_the_encrypting_socket() {
     let headset = std::thread::spawn(move || {
         let identity = Identity::generate().expect("a new key pair");
         let stream = TcpStream::connect(addr).expect("the listener waits");
-        let mut link = NoiseTcp::connect(stream, &identity, Arc::new(Plain))
+        let mut link = NoiseTcp::connect(stream, &identity, Arc::new(Plain), |_| true)
             .expect("the handshake with the PC's end");
         let mut records = 0u64;
         while link.receiver.recv().is_ok() {

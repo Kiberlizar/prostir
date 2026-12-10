@@ -389,6 +389,20 @@ reader waits for all the bytes a length says, within its read timeout (see
 [Limits and timeouts](#limits-and-timeouts)), and MUST NOT read a message from fewer.
 After the third message both sides switch to transport mode (see [Records](#records)).
 
+The second message shows the client the host's static key before the third shows the
+host the client's. A client SHOULD NOT send the third message to a host whose key it
+neither trusts nor is to pair with as its user agreed: it closes the connection after
+the second message instead, so such a host never learns the client's key, which would
+tell the device apart on any network. The bytes of the first two messages are the same
+either way. The current client sends the third message only to a trusted host and to
+the one its user agreed to pair with, and offers any other to its user by the key the
+second message showed (`go_on` of `NoiseTcp::connect`, `KeyWithheld` in
+`crates/prostir-proto/src/link/tcp.rs`; `until_welcome` in
+`crates/prostir-client/src/net/link.rs`). A host takes a connection closed after its
+second message as any other closed connection; the current host logs it as a
+connection rejected because the headset closed it before the handshake's last message,
+and keeps nothing of it.
+
 Why this is hybrid: mixing the pre-shared key in sets the chaining key to
 `HKDF(ck, ss)`, where `ck` already holds `ee`, `es` and `se`, and the transport keys
 come from it. Someone with a quantum computer who learns `ck` from a recording still
@@ -465,8 +479,10 @@ A host MUST serve only trusted headsets. Before trust it MUST NOT send any messa
 `PairResult`, `Error` and `Incompatible`, and MUST NOT create monitors. A client MUST
 NOT send `Open` to a host it does not trust. A client SHOULD pair with a host it does
 not trust only after its user agreed: the current client asks in the menu (the
-agreement holds for 10 minutes), and until then closes the connection right after the
-handshake (implementation-defined).
+agreement holds for 10 minutes, for the key the menu showed), and until then closes
+the connection after the handshake's second message, before its own key goes (see
+[Noise handshake](#noise-handshake)). So such a host hears no `Hello` either, and the
+client learns its version only once its user agreed to pair (implementation-defined).
 
 ### Pairing with a 6-digit code
 
@@ -2619,9 +2635,13 @@ files, the person at the PC and the user wearing the headset are trusted (see
   and checked before anything is allocated ([Packets](#packets); `HostMsg::limits`,
   `ClientMsg::limits` in `crates/prostir-proto/src/lib.rs`, `Assembler::push` in
   `packet.rs`).
-- **A PC the headset does not trust.** A headset sends `Open`, and with it its state,
-  only to a PC it trusts, and pairs with a new one only after its user agreed
-  ([Trust](#trust); `pair_if_approved` in `crates/prostir-client/src/net/link.rs`). Up
+- **A PC the headset does not trust.** A headset sends its own key, in the
+  handshake's third message, only to a PC it trusts or the one its user agreed to pair
+  with, and closes the connection after the second message to any other
+  ([Noise handshake](#noise-handshake); `go_on` and `KeyWithheld` in `link/tcp.rs`,
+  `until_welcome` in `crates/prostir-client/src/net/link.rs`). It sends `Open`, and
+  with it its state, only to a PC it trusts, and pairs with a new one only after its
+  user agreed ([Trust](#trust); `pair_if_approved` in the same file). Up
   to the PC's `Welcome` it waits at most 10 s in all (`SETUP_WITHIN`) and skips at
   most 4 messages (`handshake::MAX_BEFORE_ANSWER`). After the `Welcome` pairing has a
   deadline of its own, 600 s in all (`PAIR_WITHIN`), and skips at most 12 messages
@@ -2632,7 +2652,8 @@ files, the person at the PC and the user wearing the headset are trusted (see
   and 4 for each trusted PC (`ANSWERS_OF_ONE_PC`, both in
   `crates/prostir-client/src/net/discovery.rs`). Someone who copies a real answer to
   their own address gets a handshake that shows a key the headset does not trust,
-  which is offered to the user as a new PC, never taken for the trusted one.
+  which is offered to the user as a new PC, never taken for the trusted one, and does
+  not get the headset's key.
 - **Finding and following devices through discovery.** A paired PC answers only a
   query with a tag made from its find secret, which it gives only to its trusted
   headsets (`discovery::find_tag`, `Responder::consider` in `crates/prostir/src/find.rs`).
@@ -2699,14 +2720,15 @@ Someone who only listens learns:
   hold.
 
 Someone who takes part learns more. Anyone who connects to a PC gets its public key
-(Noise `XX` sends it to the initiator), and a headset sends its public key to every PC
-it finishes a handshake with, trusted or not, before it looks that PC's key up: the
-current headset shows it to every PC it dials, such as the PC at the end of its USB
-cable, the one PC that answers every query while it trusts none, a trusted PC's last
-address that another device now holds, the address in `host.txt` or one picked in the
-menu, and whoever copied a real answer to their own address (#661). The keys stay
-the same for as long as the devices keep them, so they tell devices apart across
-networks.
+(Noise `XX` sends it to the initiator). A headset looks the PC's key up after the
+second message and sends its own in the third only to a PC it trusts or the one its
+user agreed to pair with. Any other PC it dials (the PC at the end of its USB cable,
+the one PC that answers every query while it trusts none, a trusted PC's last address
+that another device now holds, the address in `host.txt` or one picked in the menu,
+whoever copied a real answer to their own address) learns only that a headset of this
+protocol dialed, with the ephemeral and ML-KEM keys, new for each connection. The
+long-term keys stay the same for as long as the devices keep them, so they tell
+devices apart across networks to whoever has them.
 
 ### Out of scope
 
@@ -2748,10 +2770,10 @@ networks.
   window is open, and opening it lifts the pause (the next wrong code pauses 30 s
   again, not longer), so a stranger can pause pairing only within a window the person
   opened, until they open it again. Paired headsets connect as before; only pairing a new one waits.
-- **A headset shows its key to the PCs it dials.** See
-  [What a passive observer learns](#what-a-passive-observer-learns): an active attacker
-  who answers as a PC learns the headset's public key, and with it can tell the
-  headset apart later (#661).
+- **The PC the user agreed to pair with learns the headset's key**, whether the codes
+  then match or not: a stranger the user agreed to pair with can tell the headset
+  apart later. Every other PC that is not trusted learns nothing of it (see
+  [What a passive observer learns](#what-a-passive-observer-learns)).
 - **Discovery for a new headset.** A flood of queries without the PC's tag, from many
   addresses, uses up the 200 looked at and 20 answers a second, so a new headset may
   get no answer. The PC's own headsets keep their budget, and typing the address or a

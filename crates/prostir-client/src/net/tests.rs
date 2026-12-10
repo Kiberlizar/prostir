@@ -1337,6 +1337,79 @@ fn strangers_are_offered_to_the_user() {
     let _ = std::fs::remove_dir_all(&dir);
 }
 
+/// Whether the fake PC's next connection finished its handshake before it closed:
+/// whether the headset's last handshake message, which carries its key, came.
+fn pc_got_the_key(pc: &FakePc) -> bool {
+    let mut connected = false;
+    loop {
+        let e = pc
+            .events()
+            .recv_timeout(Duration::from_secs(10))
+            .expect("the fake PC's connection did not end");
+        match e.what {
+            Happened::Connected => connected = true,
+            Happened::Closed => return connected,
+            _ => {}
+        }
+    }
+}
+
+/// A PC the headset neither trusts nor was asked to pair with (at a trusted PC's last
+/// address, in `host.txt`, a copied answer) never gets the headset's key: the
+/// connection closes after the PC's handshake message, before the headset's last one.
+/// It is offered to the user all the same, by the key its message showed; a dial that
+/// does not take it lets it go so too. With the user's yes, the dial to pair with it
+/// sends the key.
+#[test]
+fn a_pc_neither_trusted_nor_agreed_to_gets_no_key() {
+    let dir = temp_dir("no-key");
+    let (pc, mut net, rx, _) = start(&dir, false, true);
+    let id = PcId::of(&pc.key());
+    dial(&net, 1, pc.addr());
+    let seen = until_ended(&rx, 1);
+    let offered = seen.iter().find_map(|e| match e {
+        NetEvent::PairOffer { key, why, .. } => Some((*key, *why)),
+        _ => None,
+    });
+    assert_eq!(offered, Some((pc.key(), OfferWhy::New)));
+    assert!(!pc_got_the_key(&pc), "offered without the key");
+    net.send(NetCmd::Dial {
+        step: StepId(2),
+        to: Dest::Addr(pc.addr()),
+        pair: None,
+        pc_shows_code: false,
+        takes: Takes::Only(vec![PcId::of(&[42; 32])]),
+    });
+    let let_go = until_ended(&rx, 2).iter().find_map(|e| match e {
+        NetEvent::Ended { ended, .. } => ended.let_go,
+        _ => None,
+    });
+    assert_eq!(let_go, Some(id));
+    assert!(!pc_got_the_key(&pc), "let go without the key");
+    // Agreed to pair with another PC: still none for this one.
+    net.send(NetCmd::Dial {
+        step: StepId(3),
+        to: Dest::Addr(pc.addr()),
+        pair: Some([42; 32]),
+        pc_shows_code: false,
+        takes: Takes::Any,
+    });
+    until_ended(&rx, 3);
+    assert!(!pc_got_the_key(&pc), "another PC agreed to");
+    net.send(NetCmd::Dial {
+        step: StepId(4),
+        to: Dest::Addr(pc.addr()),
+        pair: Some(pc.key()),
+        pc_shows_code: false,
+        takes: Takes::Any,
+    });
+    assert!(pc_got_the_key(&pc), "the PC agreed to pair with");
+    until_ended(&rx, 4);
+    assert!(net.stop(Duration::from_secs(2)));
+    pc.stop();
+    let _ = std::fs::remove_dir_all(&dir);
+}
+
 /// Nothing at an address, or a file without one: missed at once.
 #[test]
 fn nothing_there_is_missed() {
@@ -2098,20 +2171,21 @@ fn a_pc_that_drips_its_handshake_is_let_go() {
 }
 
 /// A PC's version in its refusal (`Incompatible`) reaches the menu as version-like
-/// characters only, and short: the PC is not trusted yet.
+/// characters only, and short: the PC is not trusted yet (the user agreed to pair
+/// with it, so the handshake went on).
 #[test]
 fn a_refusing_pcs_version_is_cleaned() {
     use prostir_proto::handshake;
     let dir = temp_dir("refusing-version");
     let listener = TcpListener::bind((Ipv4Addr::LOCALHOST, 0)).unwrap();
     let addr = listener.local_addr().unwrap();
-    let pc_dir = dir.join("pc");
+    let id = prostir_files::identity(&dir.join("pc").join("key")).unwrap();
+    let key = id.public;
     let pc = std::thread::spawn(move || {
         let (stream, _) = listener.accept().unwrap();
         stream
             .set_read_timeout(Some(Duration::from_secs(10)))
             .unwrap();
-        let id = prostir_files::identity(&pc_dir.join("key")).unwrap();
         let Accepted::Link(mut link) = NoiseTcp::accept(stream, &id, Arc::new(Plain)).unwrap()
         else {
             panic!("the classic suite");
@@ -2126,7 +2200,13 @@ fn a_refusing_pcs_version_is_cleaned() {
         link.close_gently();
     });
     let (mut net, rx) = net_alone(&dir.join("headset"), link::SETUP_WITHIN);
-    dial(&net, 1, addr);
+    net.send(NetCmd::Dial {
+        step: StepId(1),
+        to: Dest::Addr(addr),
+        pair: Some(key),
+        pc_shows_code: false,
+        takes: Takes::Any,
+    });
     let told: Vec<String> = until_ended(&rx, 1)
         .into_iter()
         .filter_map(|e| match e {

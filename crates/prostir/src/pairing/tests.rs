@@ -19,7 +19,7 @@ struct Headset {
 
 impl Headset {
     fn connect(stream: TcpStream, id: Identity) -> Self {
-        let link = NoiseTcp::connect(stream, &id, Arc::new(Plain)).unwrap();
+        let link = NoiseTcp::connect(stream, &id, Arc::new(Plain), |_| true).unwrap();
         Self {
             link,
             packets: HostMsg::assembler(),
