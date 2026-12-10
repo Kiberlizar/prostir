@@ -228,7 +228,7 @@ pc-tray-headset-battery-charging = Batería del visor: { $percent } %, cargando
 pc-tray-bring-the-monitors-in-front = Traer los monitores al frente
 pc-tray-no-limits = Sin límites
 pc-tray-video-quality = Calidad de vídeo
-pc-tray-sharper-text-about-2-ms-more = Texto más nítido (unos 2 ms más de codificación)
+pc-tray-sharper-text-about-2-ms-more = Texto más nítido (unos 2 ms más)
 pc-tray-count-this-pc-among-users = Contar este PC entre los usuarios
 pc-tray-start-with-the-system = Iniciar con el sistema
 pc-tray-settings = Ajustes…
@@ -494,7 +494,7 @@ pc-worker-run-encoders-kept = se mantuvo { $used }: { $asked } no arrancó
 
 pc-worker-run-outputs-its-output-on-the-desktop-is = su salida en el escritorio ya no existe
 # $number (Number): the monitor's number
-pc-worker-run-outputs-a-screen-sharing-program-changed-the = Un programa para compartir pantalla cambió el tamaño del monitor { $number }. Su tamaño se restauró, pero la imagen compartida puede dar un salto. Para evitarlo, compartir una ventana de aplicación en lugar del monitor.
+pc-worker-run-outputs-a-screen-sharing-program-changed-the = Un programa para compartir pantalla cambió el tamaño del monitor { $number }. Ya se restauró, pero lo compartido puede saltar. Para evitarlo, comparte una ventana en lugar del monitor.
 pc-worker-run-outputs-screen-sharing = Compartir pantalla
 
 ## src/worker/run/tests.rs

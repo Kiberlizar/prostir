@@ -573,7 +573,7 @@ pc-tray-quality-normal 0b32a7f72d2909a6 0b32a7f72d2909a6
 pc-tray-quality-usb-large 27e9eeb8f0afa274 4d2a70b8d2280e72
 pc-tray-quit 9ab8cbc86ae6beb9 fcd1890b656bf1bd
 pc-tray-settings 32c69a581b1b1fc7 be738d43cd47902b
-pc-tray-sharper-text-about-2-ms-more 35178a1553fe7c8e 766c13fd54737349
+pc-tray-sharper-text-about-2-ms-more 35178a1553fe7c8e ff554f914e283b44
 pc-tray-start-with-the-system 7dbe7ded45ac20d6 4723f254bc44b0d0
 pc-tray-stop-pairing bb7b397a2de1747e b40e4d9d1bff0798
 pc-tray-the-desktop-does-not-respond 6fed7b695f438f8f 1e89c06b1d5717f0
@@ -599,7 +599,7 @@ pc-worker-run-encoders-kept c04116390cf7f952 4dcd74cb67932258
 pc-worker-run-encoders-monitor-size f2dd4ee740cd61c0 00d655119f523ce4
 pc-worker-run-encoders-no-encoder-for-this-output 2a7d4772d2a01591 05bbc6148183afdf
 pc-worker-run-encoders-the-source-of-the-frames-fails dac8188012881204 dda70865eebb1930
-pc-worker-run-outputs-a-screen-sharing-program-changed-the 08344055f3960c00 78e54da9007157de
+pc-worker-run-outputs-a-screen-sharing-program-changed-the 08344055f3960c00 dc68386cf2da4bee
 pc-worker-run-outputs-its-output-on-the-desktop-is 3dadc9d32abe8a18 e5079d50dfb4917a
 pc-worker-run-outputs-screen-sharing c8840400e43f14e1 180dff23b6ef997f
 pc-worker-run-tests-kept-h-264-hevc-did-not 735d6c79781ca7ca 67f7db47beb77a24

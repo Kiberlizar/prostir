@@ -219,7 +219,7 @@ pc-tray-virtual-monitors-mirror = Monitor virtuali: { $n }, uno schermo del PC n
 pc-tray-pairing-code = Codice di abbinamento: { $code }
 pc-tray-other-headsets = Altri visori: { $n }
 pc-tray-the-desktop-does-not-respond = Il desktop non risponde
-pc-tray-no-access-to-the-desktop = Nessun accesso al desktop: vedi la finestra delle impostazioni
+pc-tray-no-access-to-the-desktop = Nessun accesso al desktop: vedi le impostazioni
 pc-tray-headset-microphone-no-permission = Microfono del visore: nessuna autorizzazione
 # $percent (Number): 0 to 100
 pc-tray-headset-battery = Batteria del visore: { $percent }%
@@ -497,7 +497,7 @@ pc-worker-run-encoders-kept = mantenuto { $used }: { $asked } non si è avviato
 
 pc-worker-run-outputs-its-output-on-the-desktop-is = la sua uscita sul desktop non c'è più
 # $number (Number): the monitor's number
-pc-worker-run-outputs-a-screen-sharing-program-changed-the = Un programma di condivisione dello schermo ha cambiato le dimensioni del monitor { $number }. Le dimensioni sono ripristinate, ma la condivisione potrebbe saltare. Per evitarlo, condividi la finestra di un'app invece del monitor.
+pc-worker-run-outputs-a-screen-sharing-program-changed-the = Un programma di condivisione dello schermo ha cambiato le dimensioni del monitor { $number }. Sono ripristinate, ma la condivisione può saltare. Per evitarlo, condividi una finestra invece del monitor.
 pc-worker-run-outputs-screen-sharing = Condivisione dello schermo
 
 ## src/worker/run/tests.rs

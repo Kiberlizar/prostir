@@ -552,7 +552,7 @@ pc-spec-bad-width 8e3ceee2b36ec6e6 2b61025a900492fc
 pc-spec-expected b4aa8f553e992195 49e11fc09bd1489a
 pc-spec-out-of-range ed05558df2549e63 046bc62ffb19904d
 pc-sway-no-screencopy b4a2f28a81840246 75a838a8fe868383
-pc-tray-allow-input 66397096e81c675b 1d3da87e05ab8149
+pc-tray-allow-input 66397096e81c675b 8ba9c33a8ccef037
 pc-tray-bring-the-monitors-in-front af042e0758fab773 e5bcba5c3c96ad6d
 pc-tray-count-this-pc-among-users de3333c145f77f3b 43cca336037ed60d
 pc-tray-forget-paired-headsets 75ca1a90da04459b f963f514053ae84e

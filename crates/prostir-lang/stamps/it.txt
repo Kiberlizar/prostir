@@ -561,7 +561,7 @@ pc-tray-headset-battery-charging 481bcb20c7b2927d e6a5b8f680959792
 pc-tray-headset-connected adb31bcfa4f6cf9f 57717f9d4fd36e28
 pc-tray-headset-microphone-no-permission 2649014e86fde7f8 6db54be3520341f0
 pc-tray-headset-taken-off-streaming-paused 0077eedd00d46b69 9e6d0a14d967aaa7
-pc-tray-no-access-to-the-desktop e9e42a75fde12106 f59343195ba511b9
+pc-tray-no-access-to-the-desktop e9e42a75fde12106 8b220ce3ba055003
 pc-tray-no-limits 8941977b2906ec30 1f58bcf7c32f7959
 pc-tray-no-virtual-monitors b0c98d7f00205f3d 659143a301dcd154
 pc-tray-other-headsets 8c45c0e124131ef6 78ff398df2de4389
@@ -599,7 +599,7 @@ pc-worker-run-encoders-kept c04116390cf7f952 e4e6a1585d9895bd
 pc-worker-run-encoders-monitor-size f2dd4ee740cd61c0 ac446c7eed7b8921
 pc-worker-run-encoders-no-encoder-for-this-output 2a7d4772d2a01591 2cfbb9f3e7dad8b3
 pc-worker-run-encoders-the-source-of-the-frames-fails dac8188012881204 8817d4d72f7070d7
-pc-worker-run-outputs-a-screen-sharing-program-changed-the 08344055f3960c00 88bebc6feacb8de0
+pc-worker-run-outputs-a-screen-sharing-program-changed-the 08344055f3960c00 8d80b2ba3f7a9f80
 pc-worker-run-outputs-its-output-on-the-desktop-is 3dadc9d32abe8a18 ad4064cc40aa25c4
 pc-worker-run-outputs-screen-sharing c8840400e43f14e1 ce1f9d901eca8bc4
 pc-worker-run-tests-kept-h-264-hevc-did-not 735d6c79781ca7ca d4dc5919147c3e2f
