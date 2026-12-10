@@ -457,47 +457,9 @@ fn line_up_rows<K: Copy + Ord>(
         };
         let pushed = stacking.least_move_apart(&outward, &inner, &out);
         // A row glued to the rows before it stays glued (see the module's description).
-        let stood = |k: K| local[&k].0;
-        let lined = |k: K| out[&k];
         stacking.pairs_to_keep_glued(&outward, &inner, kept[r], keep, &mut pairs);
         let target = stacking.where_seams_close(&outward, &rows, &pairs, &out);
-        // Never into one row with the rows before it, and never deeper into a monitor
-        // of them than OVERLAP_MAX where it did not cover it as it stood.
-        let target = target.filter(|&s| {
-            let covered = |p: K, u: K| {
-                let (a, b) = (
-                    seen_in(p, &stood, &local, turn, Vec3::ZERO),
-                    seen_in(u, &stood, &local, turn, Vec3::ZERO),
-                );
-                covers(
-                    &a.placement.corners(a.height()),
-                    &b.placement.corners(b.height()),
-                    0.001,
-                )
-            };
-            // Seen within the bound, a monitor of the row may still go through one of
-            // the row before it in the room (one nearer the eye than the other).
-            let through = |p: K, u: K| {
-                let (a, b) = (
-                    seen_in(p, &lined, &local, turn, Vec3::ZERO),
-                    seen_in(u, &lined, &local, turn, dir * s),
-                );
-                cut(
-                    &Face::shown(a.placement, a.height(), curve),
-                    &Face::shown(b.placement, b.height(), curve),
-                )
-            };
-            let fits = || {
-                inner.iter().all(|&p| {
-                    rows[r].iter().all(|&u| {
-                        (overlap(p, u, &lined, &local, turn, dir * s, over) <= OVERLAP_MAX
-                            || covered(p, u))
-                            && !through(p, u)
-                    })
-                })
-            };
-            stacking.apart(&rows[r], &inner, &out, dir * s, false) && fits()
-        });
+        let target = target.filter(|&s| stacking.may_close_at(&outward, &inner, &out, s));
         let shift = match target {
             Some(s) => {
                 if let Some(kept_glued) = glued_out.as_deref_mut() {
@@ -1004,6 +966,56 @@ impl<K: Copy + Ord> Stacking<'_, K> {
                 pairs.push((p, u));
             }
         }
+    }
+
+    /// Whether the row may stay glued `s` outwards (see [`Self::where_seams_close`]):
+    /// never into one row with `inner`, never through one of its monitors in the room,
+    /// and never deeper into one of them than [`OVERLAP_MAX`] where it did not cover it as
+    /// it stood. Else it is pushed clear as a row not glued is: a seam kept closed is
+    /// worth a little overlap as seen, not a row merged into another.
+    fn may_close_at(
+        &self,
+        outward: &Outward<'_, K>,
+        inner: &[K],
+        out: &BTreeMap<K, Placement>,
+        s: f32,
+    ) -> bool {
+        let Outward { row, dir, over, .. } = *outward;
+        let stood = |k: K| self.local[&k].0;
+        let lined = |k: K| out[&k];
+        let covered = |p: K, u: K| {
+            let (a, b) = (
+                seen_in(p, &stood, self.local, self.turn, Vec3::ZERO),
+                seen_in(u, &stood, self.local, self.turn, Vec3::ZERO),
+            );
+            covers(
+                &a.placement.corners(a.height()),
+                &b.placement.corners(b.height()),
+                0.001,
+            )
+        };
+        // Seen within the bound, a monitor of the row may still go through one of
+        // the row before it in the room (one nearer the eye than the other).
+        let through = |p: K, u: K| {
+            let (a, b) = (
+                seen_in(p, &lined, self.local, self.turn, Vec3::ZERO),
+                seen_in(u, &lined, self.local, self.turn, dir * s),
+            );
+            cut(
+                &Face::shown(a.placement, a.height(), self.curve),
+                &Face::shown(b.placement, b.height(), self.curve),
+            )
+        };
+        let fits = || {
+            inner.iter().all(|&p| {
+                row.iter().all(|&u| {
+                    (overlap(p, u, &lined, self.local, self.turn, dir * s, over) <= OVERLAP_MAX
+                        || covered(p, u))
+                        && !through(p, u)
+                })
+            })
+        };
+        self.apart(row, inner, out, dir * s, false) && fits()
     }
 
     /// How far the row moves outwards (negative: back) for its glued seams to close
