@@ -75,6 +75,7 @@ impl Brain {
                     // It no longer reads (or soon will not): no goodbye. Its new
                     // session takes its place, and its roles.
                     old.finish(None, displays);
+                    displays.cursor_follow(self.sessions.values().map(Session::caps));
                     self.headset_left(&key, api::Reason::Other);
                 }
             }
@@ -341,6 +342,8 @@ impl Brain {
         if let Some(closing) = session.finish(goodbye, displays) {
             self.closing.push(closing);
         }
+        // The pointer may go apart from the pictures without it.
+        displays.cursor_follow(self.sessions.values().map(Session::caps));
         match result {
             Ok(()) => info!("headset disconnected"),
             Err(e) => warn!("session ended: {e:#}"),

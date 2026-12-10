@@ -5,7 +5,8 @@
 //! a [`crate::platform::CursorSource`]); the router keeps the latest of it
 //! ([`Pointer`]) and tells each headset in its own terms: the display and the point
 //! across its picture, and a look it has ([`Told`]). The pictures leave the pointer
-//! out only while every headset with a session draws it ([`apart_for`]).
+//! out only while every headset with a session draws it ([`apart_for`]), which the
+//! control loop decides (`Displays::cursor_follow`) and hands the router.
 //!
 //! Real touches from a headset hide it, as a touch screen does ([`Pointing`]): from a
 //! finger down until the mouse moves again, the headsets hear `shape` 0.

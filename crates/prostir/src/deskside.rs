@@ -38,6 +38,8 @@ impl Brain {
         match news {
             DeskNews::None => {}
             DeskNews::Connected => {
+                // Whether the desktop tells the pointer is known now.
+                displays.cursor_follow(self.sessions.values().map(Session::caps));
                 self.desk_unusable = None;
                 // The sessions that waited for the desktop open now.
                 for accepted in std::mem::take(&mut self.waiting_desk) {

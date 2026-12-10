@@ -544,12 +544,10 @@ struct RouterInner {
     audio_at: u64,
     /// The mouse pointer as the desktop said it last.
     pointer: Pointer,
-    /// The pointer goes to the headsets apart from the pictures: every one of them
-    /// draws it (see [`cursor::apart_for`]).
+    /// The pointer goes to the headsets apart from the pictures, as the control loop
+    /// decided (see `Displays::cursor_follow`): without it, nothing of the pointer goes
+    /// to any headset.
     cursor_apart: bool,
-    /// The desktop tells the pointer apart from the pictures (`caps::pc::CURSOR`): without
-    /// it, nothing of the pointer goes to any headset.
-    cursor_source: bool,
     /// Where the headsets look, for how many frames each stream gets.
     priority: Priority,
 }
@@ -593,42 +591,6 @@ impl RouterInner {
             .filter(|(_, s)| s.size.is_some())
             .map(|(id, _)| *id)
             .collect()
-    }
-
-    /// Whether the pointer goes apart from the pictures for the headsets there are:
-    /// where the desktop tells it, and every one of them draws it.
-    fn cursor_apart_now(&self) -> bool {
-        self.cursor_source && cursor::apart_for(self.receivers.values().map(|r| &r.headset))
-    }
-
-    /// The headsets came or went: the pointer goes apart from the pictures, or back
-    /// into them. Back into them, each headset told where it was hears that it is
-    /// nowhere (the pictures have it now). Without a headset nothing changes: one
-    /// that loses its connection for a moment and comes back starts nothing over.
-    fn cursor_follow_headsets(&mut self) {
-        if self.receivers.is_empty() {
-            return;
-        }
-        let apart = self.cursor_apart_now();
-        if apart == self.cursor_apart {
-            return;
-        }
-        self.cursor_apart = apart;
-        info!(
-            "the mouse pointer {}",
-            if apart {
-                "goes apart from the pictures"
-            } else {
-                "goes into the pictures"
-            }
-        );
-        if !apart {
-            for r in self.receivers.values_mut() {
-                if r.cursor.told() && r.cursor.news(At::NOWHERE) {
-                    r.tx.cursor(At::NOWHERE.msg());
-                }
-            }
-        }
     }
 
     /// Tells the headsets on the head where the pointer is now and how it looks, where
@@ -722,7 +684,6 @@ impl Router {
                     audio_at: 0,
                     pointer: Pointer::default(),
                     cursor_apart: false,
-                    cursor_source: false,
                     priority: Priority::default(),
                 },
             ),
@@ -784,8 +745,8 @@ impl Router {
         inner.priority.attach(session, worn, tells);
         inner.set_levels(now);
         inner.receivers.insert(session, receiver);
-        // Its snapshot is queued: the pointer as it is now comes right after it.
-        inner.cursor_follow_headsets();
+        // Its snapshot is queued: the pointer as it is now comes right after it (the
+        // control loop decided with this headset counted, before attaching it).
         inner.tell_cursor(Some(session));
         // What was found for the headsets before is looked at again with this one.
         inner.too_big_for_all()
@@ -800,7 +761,6 @@ impl Router {
         inner.priority.detach(session);
         inner.set_levels(Instant::now());
         self.tell_too_big(&inner);
-        inner.cursor_follow_headsets();
     }
 
     /// The headset of `session` is on the head (`worn`) or not: frames and sound go to
@@ -1026,10 +986,30 @@ impl Router {
         fresh
     }
 
-    /// Whether the pictures leave the pointer out now: every headset with a session
-    /// draws it itself.
+    /// Whether the pointer goes apart from the pictures now, as the control loop last
+    /// said (for tests: the control loop keeps its own decision).
+    #[cfg(test)]
     pub fn cursor_apart(&self) -> bool {
         self.inner.lock().cursor_apart
+    }
+
+    /// The control loop decided whether the pointer goes apart from the pictures
+    /// (see `Displays::cursor_follow`): while it does, the headsets on the head hear
+    /// where it is; back into the pictures, each headset told where it was hears that
+    /// it is nowhere (the pictures have it now).
+    pub fn set_cursor_apart(&self, apart: bool) {
+        let mut inner = self.inner.lock();
+        if apart == inner.cursor_apart {
+            return;
+        }
+        inner.cursor_apart = apart;
+        if !apart {
+            for r in inner.receivers.values_mut() {
+                if r.cursor.told() && r.cursor.news(At::NOWHERE) {
+                    r.tx.cursor(At::NOWHERE.msg());
+                }
+            }
+        }
     }
 
     /// What the desktop says of the pointer (from its own thread): each headset hears
@@ -1063,14 +1043,6 @@ impl Router {
     /// Forgets the pointer: the desktop stops telling it, or is about to tell it anew.
     pub fn cursor_forget(&self) {
         self.inner.lock().pointer.clear();
-    }
-
-    /// Whether the desktop tells the pointer apart from the pictures (`caps::pc::CURSOR`):
-    /// only then does it go apart, with the headsets that all draw it.
-    pub fn set_cursor_source(&self, tells: bool) {
-        let mut inner = self.inner.lock();
-        inner.cursor_source = tells;
-        inner.cursor_follow_headsets();
     }
 
     /// Stream `id` is of output `key`, where the desktop says the pointer is; one

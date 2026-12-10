@@ -967,20 +967,20 @@ fn pointer(outbox: &Outbox) -> (Vec<u32>, Vec<At>) {
     (looks, places)
 }
 
-/// The pointer goes apart from the pictures only while every headset draws it: then
-/// each hears its look once and its place across the picture of a display it was told
-/// of; a headset that does not draw it brings it back into the pictures, and the other
-/// hears it is nowhere.
+/// While the pointer is apart from the pictures (the control loop decides it before a
+/// headset is attached and after one is detached, see `Displays::cursor_follow`), each
+/// headset hears its look once and its place across the picture of a display it was
+/// told of; back into the pictures (a headset that does not draw it came), every one
+/// told where it was hears it is nowhere.
 #[test]
 fn the_pointer_goes_to_headsets_that_all_draw_it() {
     let router = Router::new();
-    router.set_cursor_source(true);
     let s = id(1);
     router.add_stream(s, Codec::H264, "Prostir-1".into());
     router.set_stream_output(s, OutputKey::new("Fake-1"), false);
     size(&router, s);
+    router.set_cursor_apart(true);
     let first = attach(&router, 1, drawing());
-    assert!(router.cursor_apart());
     router.publish(1, &BTreeSet::from([s]));
     sent(&first);
     router.cursor(look(1));
@@ -1031,8 +1031,8 @@ fn the_pointer_goes_to_headsets_that_all_draw_it() {
         })
     );
     // One that does not: into the pictures, both told it is nowhere, then nothing.
+    router.set_cursor_apart(false);
     let old = attach(&router, 3, headset());
-    assert!(!router.cursor_apart());
     assert_eq!(pointer(&first), (vec![], vec![At::NOWHERE]));
     assert_eq!(pointer(&second), (vec![], vec![At::NOWHERE]));
     router.cursor(moved("Fake-1", 9, 9));
@@ -1040,7 +1040,7 @@ fn the_pointer_goes_to_headsets_that_all_draw_it() {
     assert_eq!(pointer(&old), (vec![], vec![]));
     // It leaves: apart again; what the desktop says next goes out, no look again.
     router.detach(3);
-    assert!(router.cursor_apart());
+    router.set_cursor_apart(true);
     router.cursor(moved("Fake-1", 0, 0));
     let (looks, places) = pointer(&first);
     assert!(looks.is_empty());
@@ -1050,11 +1050,11 @@ fn the_pointer_goes_to_headsets_that_all_draw_it() {
     assert_eq!(pointer(&first).1.last().map(|a| a.display), Some(None));
 }
 
-/// Nothing of the pointer goes where the desktop does not tell it; the last headset
-/// leaving changes nothing (one that comes back starts nothing over); a headset off
-/// the head is sent nothing, and hears where the pointer is once put on again.
+/// Nothing of the pointer goes until the control loop says it goes apart from the
+/// pictures; a headset off the head is sent nothing, and hears where the pointer is
+/// once put on again.
 #[test]
-fn the_pointer_goes_only_where_the_desktop_tells_it_and_the_headset_is_worn() {
+fn the_pointer_goes_only_when_apart_and_the_headset_is_worn() {
     let router = Router::new();
     let s = id(1);
     router.add_stream(s, Codec::H264, "Prostir-1".into());
@@ -1062,14 +1062,13 @@ fn the_pointer_goes_only_where_the_desktop_tells_it_and_the_headset_is_worn() {
     size(&router, s);
     let first = attach(&router, 1, drawing());
     router.publish(1, &BTreeSet::from([s]));
-    assert!(!router.cursor_apart(), "the desktop does not tell it");
+    assert!(!router.cursor_apart(), "not said yet");
     router.cursor(look(1));
     router.cursor(moved("Fake-1", 1, 1));
     assert_eq!(pointer(&first), (vec![], vec![]));
-    router.set_cursor_source(true);
-    assert!(router.cursor_apart());
+    router.set_cursor_apart(true);
     router.detach(1);
-    assert!(router.cursor_apart(), "kept without a headset");
+    assert!(router.cursor_apart(), "kept: the router decides none of it");
     let first = attach(&router, 1, drawing());
     router.publish(1, &BTreeSet::from([s]));
     sent(&first);
@@ -1087,7 +1086,7 @@ fn the_pointer_goes_only_where_the_desktop_tells_it_and_the_headset_is_worn() {
 #[test]
 fn a_panel_keeps_the_pointer_and_a_scaled_picture_scales_it() {
     let router = Router::new();
-    router.set_cursor_source(true);
+    router.set_cursor_apart(true);
     let (panel, big) = (id(1), id(2));
     router.add_stream(panel, Codec::H264, "Prostir-1".into());
     router.set_stream_output(panel, OutputKey::new("Panel-1"), true);

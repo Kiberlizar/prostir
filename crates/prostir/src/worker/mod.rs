@@ -447,6 +447,11 @@ impl Desk {
             done: 0,
         }
     }
+
+    /// The state wanted of the desktop, as last handed over.
+    pub(crate) fn sent(&self) -> Option<&Wanted> {
+        self.sent.as_ref()
+    }
 }
 
 impl Desk {

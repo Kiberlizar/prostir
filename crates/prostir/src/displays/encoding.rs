@@ -1,5 +1,6 @@
-//! How the screens encode: the codec for the headsets there are, displays too big for
-//! a headset, and encoders that failed or did not open.
+//! How the screens encode: the codec for the headsets there are, whether the pictures
+//! carry the mouse pointer, displays too big for a headset, and encoders that failed or
+//! did not open.
 
 use super::*;
 
@@ -241,6 +242,36 @@ impl Displays {
             && headsets
                 .iter()
                 .all(|h| h.has(state::caps::headset::ROWS_UP))
+    }
+
+    /// The headsets with a session are `headsets` now (one is about to be attached to
+    /// the router, or one left), or the desktop said whether it tells the pointer: the
+    /// pointer goes apart from the pictures while the desktop tells it and every one of
+    /// them draws it ([`crate::cursor::apart_for`]), else into the pictures, and the
+    /// router hears so. Without a headset nothing changes: one that loses its
+    /// connection for a moment and comes back starts no encoder over.
+    pub fn cursor_follow<'a>(
+        &mut self,
+        headsets: impl IntoIterator<Item = &'a state::HeadsetCaps>,
+    ) {
+        let mut headsets = headsets.into_iter().peekable();
+        if headsets.peek().is_none() {
+            return;
+        }
+        let apart = self.tells_cursor() && crate::cursor::apart_for(headsets);
+        if apart == self.cursor_apart {
+            return;
+        }
+        self.cursor_apart = apart;
+        info!(
+            "the mouse pointer {}",
+            if apart {
+                "goes apart from the pictures"
+            } else {
+                "goes into the pictures"
+            }
+        );
+        self.router.set_cursor_apart(apart);
     }
 
     /// The codec the streams go in when `codec` is chosen and the headsets with a
