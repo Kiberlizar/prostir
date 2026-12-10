@@ -2,16 +2,12 @@
 //! frame to every headset that takes its stream, each with its own start and numbers,
 //! and a slice of sound to every headset on the head, held back while silent.
 
-use std::collections::BTreeMap;
-use std::sync::atomic::{AtomicU32, Ordering};
 use std::time::Instant;
 
-use log::info;
-use prostir_proto::state::Gen;
-use prostir_proto::{AUDIO_CHANNELS, HostMsg, MAX_SOUND_PIECE};
+use prostir_proto::{AUDIO_CHANNELS, MAX_SOUND_PIECE};
 
-use super::{Receiver, Router, RouterInner, Routes, StreamSlot, joined, send_audio};
-use crate::events::SessionId;
+use super::{Router, RouterInner, Routes, StreamSlot};
+use crate::outbox::delivery::{Delivered, FrameOut, Taking};
 use crate::screen::ScreenId;
 
 /// Slices of sound that are nothing but zeros, in a row, after which no more go out:
@@ -68,24 +64,6 @@ impl Quiet {
     }
 }
 
-/// The generation of the next stream start: one counter for every stream of this run
-/// of the app, so a frame or a request of an older start is never taken for a new one,
-/// across sessions too.
-static NEXT_GEN: AtomicU32 = AtomicU32::new(1);
-
-fn next_gen() -> Gen {
-    Gen(NEXT_GEN.fetch_add(1, Ordering::Relaxed))
-}
-
-/// A frame to queue for one headset.
-pub(super) struct Out {
-    session: SessionId,
-    /// The stream's first frame for this headset: its start goes before it.
-    start: Option<HostMsg>,
-    /// The frame goes too (not when the headset waits for a keyframe).
-    frame: bool,
-}
-
 impl Router {
     /// Forwards a slice of PC sound to every headset on the head; dropped for one
     /// whose network is backed up (a tiny gap in sound beats growing latency). After
@@ -110,184 +88,83 @@ impl Router {
         let samples = (pcm.len() / frame) as u64;
         let at = inner.audio_at;
         inner.audio_at += samples;
-        let RouterInner {
-            routes,
-            receivers,
-            quiet,
-            ..
-        } = &mut *inner;
+        let RouterInner { routes, quiet, .. } = &mut *inner;
         let primed = match quiet.pass(&pcm) {
             Pass::Hold => return,
             Pass::Send => 0,
             Pass::AfterSilence(n) => n,
         };
-        // The silence that primes a headset's player is the slices held back right
-        // before: as far back as it got sound.
-        for (_, route, r) in joined(routes, receivers).filter(|(_, route, _)| route.worn) {
-            let since = at - r.audio_from;
-            for i in (1..=u64::from(primed)).rev() {
-                if let Some(back) = since.checked_sub(i * samples) {
-                    send_audio(&route.tx, r, back, vec![0; pcm.len()]);
-                }
-            }
-        }
-        let mut worn = joined(routes, receivers)
-            .filter(|(_, route, _)| route.worn)
-            .peekable();
+        // The last headset takes the slice as it is, the others a copy.
+        let mut worn = routes.iter().filter(|(_, route)| route.worn).peekable();
         let mut pcm = Some(pcm);
-        while let Some((_, route, r)) = worn.next() {
+        while let Some((_, route)) = worn.next() {
             let pcm = if worn.peek().is_some() {
                 pcm.clone()
             } else {
                 pcm.take()
             };
             if let Some(pcm) = pcm {
-                let since = at - r.audio_from;
-                send_audio(&route.tx, r, since, pcm);
+                route.tx.deliver_audio(at, samples, primed, pcm);
             }
         }
     }
 
-    /// A frame of stream `id` to every headset that takes it now; whether to ask the
+    /// A frame of stream `id` to every headset that takes it now (each numbered and
+    /// queued under its own outbox's lock, one after the other); whether to ask the
     /// encoder for a keyframe at once (a stream without its size yet). The headsets
     /// that begin to wait for a keyframe with it are left in `slot.waits`: each is
     /// told once, until a frame is queued for it again or it stops taking the stream.
     pub(super) fn fan_out(
         slot: &mut StreamSlot,
         routes: &Routes,
-        receivers: &mut BTreeMap<SessionId, Receiver>,
         id: ScreenId,
         pts_us: u64,
         keyframe: bool,
         data: Vec<u8>,
     ) -> bool {
         slot.last_frames = [Some(Instant::now()), slot.last_frames[0]];
-        // Asked at once (a stream without its size yet); the headsets that wait for
-        // one (`want_key`) the control loop asks for.
-        let mut key_now = false;
-        let mut want_key = std::mem::take(&mut slot.waits);
-        want_key.clear();
-        let mut outs = std::mem::take(&mut slot.outs);
-        for (session, route, r) in joined(routes, receivers) {
-            let d = r.streams.entry(id).or_default();
-            // Larger than this headset decodes: nothing of it goes there.
-            if d.too_big {
-                d.waits_told = false;
-                continue;
-            }
-            // Taken off, or its display not in the list it has yet: nothing of it
-            // goes, and it gets a fresh picture once it is worn and listed.
-            if !route.worn || !route.published.contains(&id) {
-                d.need_keyframe = true;
-                d.held = true;
-                d.skipped += u32::from(route.worn);
-                d.waits_told = false;
-                continue;
-            }
-            let start = if d.announced {
-                None
-            } else {
-                let Some((w, h)) = slot.size else {
-                    key_now = true;
-                    continue;
-                };
-                d.generation = next_gen();
-                d.seq = 0;
-                d.sent.clear();
-                Some(HostMsg::StreamStart {
-                    id: id.wire(),
-                    generation: d.generation,
-                    w,
-                    h,
-                    codec: slot.codec,
-                })
-            };
-            // Waiting for a keyframe: this frame cannot start its pictures.
-            let frame = keyframe || !d.need_keyframe;
-            if !frame {
-                d.skipped += 1;
-                want_key.push(session);
-            }
-            if start.is_some() || frame {
-                outs.push(Out {
-                    session,
-                    start,
-                    frame,
-                });
-            }
-        }
+        let mut waits = std::mem::take(&mut slot.waits);
+        waits.clear();
+        let frame = FrameOut {
+            id: id.wire(),
+            epoch: slot.epoch,
+            size: slot.size,
+            codec: slot.codec,
+            pts_us,
+            keyframe,
+            name: &slot.name,
+            since: slot.since,
+        };
+        let taking = |route: &super::Route| Taking {
+            worn: route.worn,
+            listed: route.worn && route.published.contains(&id),
+        };
+        // The last headset that takes the frame gets it as it is, the others a copy.
+        let fits = |session| !slot.too_big_for.contains(&session);
+        let mut takers = routes
+            .iter()
+            .filter(|(session, route)| taking(route).listed && fits(*session))
+            .count();
         let mut data = Some(data);
-        let mut frames = outs.iter().filter(|o| o.frame).count();
-        let mut over = Vec::new();
-        for out in outs.drain(..) {
-            let (Some(route), Some(r)) = (routes.get(out.session), receivers.get_mut(&out.session))
-            else {
-                continue;
-            };
-            let d = r.streams.entry(id).or_default();
-            if let Some(start) = out.start {
-                if !route.tx.control(start) {
-                    over.push(out.session);
-                    frames -= usize::from(out.frame);
-                    continue;
-                }
-                let (w, h) = slot.size.unwrap_or_default();
-                info!(
-                    "{}: stream {w}x{h} starts in the headset ({:?}), {} ms after its encoder",
-                    slot.name,
-                    d.generation,
-                    slot.since.elapsed().as_millis()
-                );
-                d.announced = true;
-                d.known = true;
-            }
-            if !out.frame {
-                continue;
-            }
-            // The last one takes the frame as it is, the others a copy.
-            frames -= 1;
-            let bytes = if frames == 0 {
-                data.take()
+        // Asked at once (a stream without its size yet); the headsets that wait for
+        // one the control loop asks for.
+        let mut key_now = false;
+        for (session, route) in routes.iter() {
+            let taking = taking(route);
+            let last = if taking.listed && fits(session) {
+                takers -= 1;
+                takers == 0
             } else {
-                data.clone()
+                false
             };
-            let seq = d.seq;
-            let msg = HostMsg::Frame {
-                id: id.wire(),
-                generation: d.generation,
-                seq,
-                pts_us,
-                keyframe,
-                data: bytes.unwrap_or_default(),
-            };
-            if route.tx.video(id.wire(), keyframe, msg) {
-                d.need_keyframe = false;
-                d.waits_told = false;
-                if keyframe {
-                    d.fresh_since = None;
-                }
-                d.seq += 1;
-                d.sent.sent(seq, Instant::now());
-            } else {
-                // Too much waiting already: drop until the next keyframe so the
-                // decoder never sees a broken reference chain.
-                d.need_keyframe = true;
-                want_key.push(out.session);
+            match route.tx.deliver_frame(&frame, taking, &mut data, last) {
+                Delivered::NoSize => key_now = true,
+                // Told once, as it begins to wait.
+                Delivered::Waits { began: true } => waits.push(session),
+                Delivered::Queued | Delivered::Waits { began: false } | Delivered::Nothing => {}
             }
         }
-        // Empty again, its room kept for the next frame.
-        slot.outs = outs;
-        for session in over {
-            receivers.remove(&session);
-        }
-        // Told once, as it begins to wait (a headset gone meanwhile is not told).
-        want_key.retain(|session| {
-            receivers
-                .get_mut(session)
-                .and_then(|r| r.streams.get_mut(&id))
-                .is_some_and(|d| !std::mem::replace(&mut d.waits_told, true))
-        });
-        slot.waits = want_key;
+        slot.waits = waits;
         key_now
     }
 }

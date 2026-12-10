@@ -6,6 +6,25 @@ fn d(n: u32) -> DisplayId {
     DisplayId(n)
 }
 
+/// The headset of `o` has stream `n` and takes its frames as they come.
+fn taking(o: &Outbox, n: u32) {
+    o.deliveries(|ds| {
+        let d = ds.of(d(n), 1).unwrap();
+        d.need_keyframe = false;
+        d.waits_told = true;
+    });
+}
+
+/// Whether the headset of `o` waits for a keyframe of stream `n`, and the control
+/// loop is to hear so again.
+fn waits_for_keyframe(o: &Outbox, n: u32) -> bool {
+    o.deliveries(|ds| {
+        ds.streams
+            .get(&d(n))
+            .is_some_and(|d| d.need_keyframe && !d.waits_told)
+    })
+}
+
 /// Takes the records the writer sends, with the lane and class it says for each, and
 /// reads them back as the headset would.
 #[derive(Default)]
@@ -236,6 +255,7 @@ fn streams_take_turns() {
 #[test]
 fn a_keyframe_replaces_older_frames() {
     let o = Outbox::default();
+    taking(&o, 1);
     let (mut lanes, mut out) = (Lanes::default(), Capture::default());
     assert!(o.video(d(1), false, frame(1, false, 2 * FRAGMENT)));
     send(&o, &mut lanes, &mut out, 1);
@@ -256,7 +276,7 @@ fn a_keyframe_replaces_older_frames() {
     assert_eq!(stats.video[&d(1)].dropped.replaced, 1);
     assert_eq!(stats.video[&d(2)].dropped.total(), 0);
     // Replaced by a keyframe: nothing to ask the encoder for.
-    assert!(o.take_dropped().is_empty());
+    assert!(!waits_for_keyframe(&o, 1));
 }
 
 /// A stream's start goes in its own lane, after the frame of the old size that is
@@ -285,13 +305,17 @@ fn a_stream_start_follows_the_frame_being_sent() {
 #[test]
 fn late_frames_are_dropped_until_a_keyframe() {
     let o = Outbox::default();
+    taking(&o, 1);
+    taking(&o, 2);
     o.video(d(1), false, frame(1, false, 10));
     o.video(d(1), false, frame(1, false, 10));
     // Another stream is not affected.
     std::thread::sleep(MAX_AGE + Duration::from_millis(20));
     o.video(d(2), false, frame(2, false, 10));
     assert_eq!(o.sent(), [frame(2, false, 10)]);
-    assert_eq!(o.take_dropped(), BTreeSet::from([d(1)]));
+    // Its headset waits for a keyframe from now on; the other's does not.
+    assert!(waits_for_keyframe(&o, 1));
+    assert!(!waits_for_keyframe(&o, 2));
     // Lost: the stream takes only a keyframe now.
     assert!(!o.video(d(1), false, frame(1, false, 10)));
     assert!(o.video(d(1), true, frame(1, true, 10)));

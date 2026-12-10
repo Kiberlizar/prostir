@@ -308,14 +308,14 @@ fn within(what: &str, taken: Tally, limit: &Limit) {
 /// The fields before a frame's data: `HostMsg::encode` (prostir-proto) writes them
 /// into an array, and `Encoded` keeps them in one, so they take no memory (#656).
 const FRAME_HEADERS: u64 = 0;
-/// The frames sent to a session (`Delivery::sent` in the router): a room of fixed
+/// The frames sent to a session (`Delivery::sent` in its outbox): a room of fixed
 /// size taken when the headset gets the stream, each frame in the place of one 256
 /// frames older, so a frame takes no memory (#656).
 const SENT_MAP_NODES: u64 = 0;
 /// Bytes of the two above, for a session.
 const SMALL_BYTES: u64 = 0;
 /// A copy of a frame's bytes for every session but the last, which takes the frame
-/// itself: `fan_out`'s `data.clone()` in the router. #386 shares one reference
+/// itself: `Outbox::deliver_frame`'s `data.clone()`. #386 shares one reference
 /// instead.
 const FRAME_COPIES: u64 = COUNTED as u64;
 
@@ -383,12 +383,14 @@ fn push_video(rig: &mut Rig, retable: bool) {
                 .expect("the first frame starts the stream in every session")
         })
         .collect();
-    // Frame `n` of the run is frame `n` of each session's stream: none is dropped.
+    // Frame `n` of the run is frame `n` of each session's stream: none is dropped. Each
+    // session's reader hands its headset's report to its own outbox.
+    let outboxes: Vec<Arc<Outbox>> = rig.sessions.iter().map(|s| Arc::clone(&s.outbox)).collect();
     let push = |router: &Router, id: ScreenId, (event, n): (EncoderEvent, usize)| {
         router.on_event(id, event);
         if n.is_multiple_of(SHOWN_EVERY) {
-            for (session, &generation) in (1..).zip(&generations) {
-                router.frame_shown(session, id, generation, n as u32);
+            for (outbox, &generation) in outboxes.iter().zip(&generations) {
+                outbox.frame_shown(id.wire(), generation, n as u32);
             }
         }
     };

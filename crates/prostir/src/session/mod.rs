@@ -31,7 +31,6 @@ use crate::events::{Event, EventSink, Quota, SessionId};
 use crate::input::route::{InputRoute, Places, Route};
 use crate::platform::audio::SinkVolume;
 use crate::platform::{notifications, sound_source};
-use crate::router::Router;
 use crate::screen::ScreenId;
 use crate::store::Store;
 use crate::{i18n, keep_screens, outbox, pacing, pairing, platform, publish, requests};
@@ -310,7 +309,6 @@ impl Session {
             packets,
             link::Shared {
                 outbox: outbox.clone(),
-                router: displays.router.clone(),
                 ups: ups.clone(),
                 mic: displays.mic_tap(),
                 route: Arc::clone(&route),

@@ -20,10 +20,9 @@
 //! It also counts what it does (see [`OutboxStats`]): how long frames and sound wait,
 //! what was sent, and what was dropped and why. The router logs that now and then.
 
-use std::collections::{BTreeMap, BTreeSet, VecDeque};
+use std::collections::{BTreeMap, VecDeque};
 use std::io;
-use std::sync::atomic::{AtomicBool, Ordering};
-use std::sync::{Arc, Condvar};
+use std::sync::Condvar;
 use std::time::{Duration, Instant};
 
 use log::warn;
@@ -34,6 +33,7 @@ use prostir_proto::stats::{Histogram, Pings, per_minute};
 use prostir_proto::{HostMsg, PcGoodbye};
 
 use crate::locks::{Level, Locked, Ordered};
+use delivery::Deliveries;
 
 /// Sound queued at most: 8 slices of 10 ms. Older slices make room for newer ones.
 const MAX_AUDIO: usize = 8;
@@ -158,10 +158,8 @@ struct State {
     /// The lane each stream sends in, from its first message to its end.
     stream_lanes: BTreeMap<DisplayId, u8>,
     video_bytes: usize,
-    /// Streams that lost a frame since the router last looked: they need a keyframe.
-    dropped: BTreeSet<DisplayId>,
-    /// Raised with `dropped`, shared with the outbox.
-    lost: Arc<AtomicBool>,
+    /// What the headset has of the streams and the sound (see `delivery.rs`).
+    deliveries: Deliveries,
     /// Bytes queued since the writer last asked: what the streams need.
     queued: usize,
     /// The round trip of the latest pong, until the writer takes it.
@@ -182,24 +180,13 @@ pub struct Outbox {
     /// Taken below the router's locks (see `locks.rs`).
     state: Ordered<State>,
     ready: Condvar,
-    /// Raised with `State::dropped` (the same flag): the router's every frame looks at
-    /// this, not at the queues behind the lock.
-    lost: Arc<AtomicBool>,
 }
 
 impl Default for Outbox {
     fn default() -> Self {
-        let lost = Arc::new(AtomicBool::new(false));
         Self {
-            state: Ordered::new(
-                Level::Outbox,
-                State {
-                    lost: lost.clone(),
-                    ..State::default()
-                },
-            ),
+            state: Ordered::new(Level::Outbox, State::default()),
             ready: Condvar::new(),
-            lost,
         }
     }
 }
@@ -275,17 +262,24 @@ impl Outbox {
     /// a stream goes in the stream's lane and drops its frames still waiting (they
     /// belong to the old size or codec).
     pub fn control(&self, msg: HostMsg) -> bool {
+        let mut s = self.lock();
+        let queued = self.control_locked(&mut s, msg);
+        unlock(s);
+        queued
+    }
+
+    /// [`Outbox::control`], with the queues held.
+    fn control_locked(&self, s: &mut State, msg: HostMsg) -> bool {
         let stream = match &msg {
             HostMsg::StreamStart { id, .. } => Some((*id, false)),
             HostMsg::StreamEnd { id, .. } => Some((*id, true)),
             _ => None,
         };
-        let mut s = self.lock();
         if s.closed || s.leaving {
             return false;
         }
         let Some(msg) = encode(msg) else {
-            self.close_locked(&mut s);
+            self.close_locked(s);
             return false;
         };
         s.queued += msg.len();
@@ -308,13 +302,12 @@ impl Outbox {
                          ending the session",
                         MAX_CONTROL_BYTES >> 20
                     );
-                    self.close_locked(&mut s);
+                    self.close_locked(s);
                     return false;
                 }
             }
         }
         self.ready.notify_one();
-        unlock(s);
         true
     }
 
@@ -339,13 +332,20 @@ impl Outbox {
     }
 
     /// Queues a slice of sound; the oldest goes when too many wait.
+    #[cfg(test)]
     pub fn audio(&self, msg: HostMsg) {
         let mut s = self.lock();
+        self.audio_locked(&mut s, msg);
+        unlock(s);
+    }
+
+    /// [`Outbox::audio`], with the queues held.
+    fn audio_locked(&self, s: &mut State, msg: HostMsg) {
         if s.closed || s.leaving {
             return;
         }
         let Some(msg) = encode(msg) else {
-            self.close_locked(&mut s);
+            self.close_locked(s);
             return;
         };
         if s.audio.len() >= MAX_AUDIO {
@@ -362,11 +362,18 @@ impl Outbox {
     /// waiting.
     pub fn video(&self, id: DisplayId, keyframe: bool, msg: HostMsg) -> bool {
         let mut s = self.lock();
+        let queued = self.video_locked(&mut s, id, keyframe, msg);
+        unlock(s);
+        queued
+    }
+
+    /// [`Outbox::video`], with the queues held.
+    fn video_locked(&self, s: &mut State, id: DisplayId, keyframe: bool, msg: HostMsg) -> bool {
         if s.closed || s.leaving {
             return false;
         }
         let Some(msg) = encode(msg) else {
-            self.close_locked(&mut s);
+            self.close_locked(s);
             return false;
         };
         if keyframe {
@@ -391,7 +398,6 @@ impl Outbox {
             msg,
         }));
         self.ready.notify_one();
-        unlock(s);
         true
     }
 
@@ -427,15 +433,6 @@ impl Outbox {
                 .iter()
                 .any(|i| matches!(i, Item::Frame(f) if f.keyframe))
         })
-    }
-
-    /// Streams that lost frames since the last call (empty at once, without the
-    /// lock, while none did).
-    pub fn take_dropped(&self) -> BTreeSet<DisplayId> {
-        if !self.lost.swap(false, Ordering::Relaxed) {
-            return BTreeSet::new();
-        }
-        std::mem::take(&mut self.lock().dropped)
     }
 
     /// Ends the session on purpose: the control messages waiting go out, then a
@@ -656,8 +653,12 @@ impl State {
                 } else {
                     stats.dropped.late += 1;
                     q.broken = true;
-                    self.dropped.insert(id);
-                    self.lost.store(true, Ordering::Relaxed);
+                    // Its headset waits for a keyframe from now on, and the control
+                    // loop hears so with the next frame it cannot take.
+                    if let Some(d) = self.deliveries.streams.get_mut(&id) {
+                        d.need_keyframe = true;
+                        d.waits_told = false;
+                    }
                 }
                 self.garbage.push(f.msg);
                 continue;

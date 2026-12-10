@@ -111,8 +111,8 @@ pub(super) fn spawn_writer(
 
 /// What the reader shares with the rest of the PC app.
 pub(super) struct Shared {
+    /// The session's outbox, which also keeps what its headset has of each stream.
     pub outbox: Arc<outbox::Outbox>,
-    pub router: Arc<Router>,
     /// The session's up streams.
     pub ups: Arc<ups::Ups>,
     /// The PC's end of the headset microphone.
@@ -217,7 +217,6 @@ pub(super) fn spawn_reader(
     receiver.set_idle_limit(Some(SILENCE));
     let Shared {
         outbox,
-        router,
         ups,
         mic,
         route,
@@ -256,14 +255,14 @@ pub(super) fn spawn_reader(
                         id: display,
                         generation,
                         seq,
-                    } => router.frame_shown(id, ScreenId::from_wire(display), generation, seq),
+                    } => outbox.frame_shown(display, generation, seq),
                     // A keyframe for frames long gone is dropped here; one for the
                     // generation it streams now goes to the control loop with the
                     // other messages (see below), which decides when to ask for it.
                     ClientMsg::RequestKeyframe {
                         id: display,
                         generation,
-                    } if !router.is_current(id, ScreenId::from_wire(display), generation) => {
+                    } if !outbox.is_current(display, generation) => {
                         info!(
                             "{}: a keyframe asked for {generation:?}, not the generation it \
                              streams now: none made",
@@ -351,6 +350,7 @@ mod tests {
     use crate::events::IN_FLIGHT;
     use crate::input::INPUT_IN_FLIGHT;
     use crate::input::route::tests::{one_display, route_of, to};
+    use crate::router::Router;
 
     /// A connection whose reading has a bug.
     struct Panics;
@@ -407,16 +407,22 @@ mod tests {
         ups: Arc<ups::Ups>,
         mic: Arc<crate::displays::MicTap>,
     ) -> Reading {
-        reader_routed(receiver, input, ups, mic, Arc::new(Router::new()))
+        reader_routed(
+            receiver,
+            input,
+            ups,
+            mic,
+            Arc::new(outbox::Outbox::default()),
+        )
     }
 
-    /// The same, with the router as the caller has it.
+    /// The same, with the session's outbox as the caller has it.
     fn reader_routed(
         receiver: Box<dyn RecordReceiver>,
         input: bool,
         ups: Arc<ups::Ups>,
         mic: Arc<crate::displays::MicTap>,
-        router: Arc<Router>,
+        outbox: Arc<outbox::Outbox>,
     ) -> Reading {
         let (events, rx) = crate::events::channel();
         let (to, watched) = crate::input::InputSender::watched();
@@ -425,10 +431,8 @@ mod tests {
         let quota = Quota::new();
         let input_quota = Quota::with(INPUT_IN_FLIGHT);
         let latest = Arc::new(Latest::default());
-        let outbox = Arc::new(outbox::Outbox::default());
         let shared = Shared {
             outbox: Arc::clone(&outbox),
-            router,
             ups,
             mic,
             route: Arc::clone(&route),
@@ -790,7 +794,7 @@ mod tests {
         });
         let ups = Arc::new(ups::Ups::new(false, false));
         let mic = Arc::new(crate::displays::MicTap::default());
-        let reading = reader_routed(Box::new(script), true, ups, mic, router);
+        let reading = reader_routed(Box::new(script), true, ups, mic, Arc::clone(&gets));
         // The quota's worth waits for the loop, and the reader holds one more (the
         // requests for the old generation in between were dropped).
         stays_at(&read, 2 * IN_FLIGHT + 2);

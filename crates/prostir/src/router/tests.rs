@@ -287,7 +287,7 @@ fn a_restarted_stream_is_announced_and_ended() {
         panic!("a start and its first frame")
     };
     assert_eq!(first, g);
-    assert!(router.is_current(1, s0, first));
+    assert!(outbox.is_current(s0.wire(), first));
     router.add_stream(s0, Codec::H264, "test".into());
     keyframe(&router, s0);
     let [
@@ -302,7 +302,7 @@ fn a_restarted_stream_is_announced_and_ended() {
         panic!("a start and its first frame")
     };
     assert!(second > first, "a new generation");
-    assert!(!router.is_current(1, s0, first), "the old one is over");
+    assert!(!outbox.is_current(s0.wire(), first), "the old one is over");
     router.add_stream(s0, Codec::H265, "test".into());
     router.remove_stream(s0);
     assert_eq!(
@@ -336,23 +336,24 @@ fn a_shown_frame_is_timed_from_when_it_was_sent() {
         HostMsg::StreamStart { generation, .. } => generation,
         ref other => panic!("{other:?}"),
     };
-    let shown = |router: &Router| {
-        let inner = router.inner.lock();
-        let d = &inner.receivers[&1].streams[&s];
-        (d.shown.count(), d.shown.max(), d.sent.len())
+    let shown = |outbox: &Outbox| {
+        outbox.deliveries(|ds| {
+            let d = &ds.streams[&s.wire()];
+            (d.shown.count(), d.shown.max(), d.sent.len())
+        })
     };
     // Another generation says nothing.
-    router.frame_shown(1, s, Gen(generation.0 + 1), 1);
-    assert_eq!(shown(&router).0, 0);
-    router.frame_shown(1, s, generation, 2);
-    let (count, max, waiting) = shown(&router);
+    outbox.frame_shown(s.wire(), Gen(generation.0 + 1), 1);
+    assert_eq!(shown(&outbox).0, 0);
+    outbox.frame_shown(s.wire(), generation, 2);
+    let (count, max, waiting) = shown(&outbox);
     assert_eq!(count, 1);
     assert!(max < Duration::from_secs(1), "{max:?}");
     assert_eq!(waiting, 1, "only the frame after it is still out");
     // Nor does a frame never sent, nor another session's report.
-    router.frame_shown(1, s, generation, 99);
-    router.frame_shown(2, s, generation, 3);
-    assert_eq!(shown(&router).0, 1);
+    outbox.frame_shown(s.wire(), generation, 99);
+    Outbox::default().frame_shown(s.wire(), generation, 3);
+    assert_eq!(shown(&outbox).0, 1);
 }
 
 /// A stream larger than the headset decodes in its codec never starts: no
@@ -597,18 +598,7 @@ fn a_headset_behind_asks_no_keyframe_for_the_others() {
     keyframe(&rig.router, s);
     let _ = sent(&a);
     // The second one lost a frame; its keyframe is still queued, never sent.
-    let need = |router: &Router| {
-        let mut inner = router.inner.lock();
-        let d = inner
-            .receivers
-            .get_mut(&2)
-            .unwrap()
-            .streams
-            .get_mut(&s)
-            .unwrap();
-        d.need_keyframe = true;
-    };
-    need(&rig.router);
+    b.deliveries(|ds| ds.streams.get_mut(&s.wire()).unwrap().need_keyframe = true);
     assert!(!rig.frame(s, false), "no keyframe for it yet");
     assert_eq!(frames(&sent(&a)).len(), 1, "the first one goes on");
     // Sent now: it asks.
