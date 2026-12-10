@@ -485,7 +485,8 @@ impl Router {
     pub fn set_routes(&self, routes: Arc<Routes>) -> Vec<ScreenId> {
         let now = Instant::now();
         let mut inner = self.inner.lock();
-        let before = std::mem::replace(&mut inner.routes, Arc::clone(&routes));
+        let before = std::mem::replace(&mut inner.routes, routes);
+        let routes = Arc::clone(&inner.routes);
         let RouterInner { streams, told, .. } = &mut *inner;
         told.retain(|session, _| routes.get(*session).is_some());
         for (session, route) in routes.iter() {
@@ -587,7 +588,8 @@ impl Router {
     #[cfg(test)]
     pub fn earlier_by(&self, session: SessionId, id: ScreenId, ago: Duration) {
         if let Some(stream) = self.stream(id) {
-            for t in stream.slot.lock().last_frames.iter_mut().flatten() {
+            let mut slot = stream.slot.lock();
+            for t in slot.last_frames.iter_mut().flatten() {
                 *t -= ago;
             }
         }
@@ -1156,7 +1158,7 @@ impl Router {
                 if inner
                     .streams
                     .get(&stream.id)
-                    .is_some_and(|s| std::ptr::eq(&**s, stream))
+                    .is_some_and(|s| std::ptr::eq(Arc::as_ptr(s), stream))
                     && let Some(place) = inner.places.get_mut(&stream.id)
                 {
                     place.size = Some((width, height));
