@@ -194,12 +194,12 @@ What the tags hide, and what they do not:
   query can send it again later and get the same PC's answer, which tells them that
   PC is still there.
 
-Limits: a host MUST drop unread a datagram that is not a whole query of 128 to 512
-bytes (the current host on Linux drops it in the kernel, with a socket filter,
+Limits: a host MUST drop without an answer a datagram that is not a whole query of 128
+to 512 bytes (the current host on Linux drops it in the kernel, with a socket filter,
 `platform::sockets::filter_queries`); an answer is always smaller than the smallest
 query, so a forged sender address gets less than it sent and a PC cannot be used to
-amplify traffic. A host SHOULD answer each nonce once only: the current host remembers
-a nonce it answered for 10 s whatever comes (`NONCES_KEPT_FOR`), and with no room left
+amplify traffic. A host SHOULD answer each nonce at most once within a short time: the
+current host remembers a nonce it answered for 10 s whatever comes (`NONCES_KEPT_FOR`), and with no room left
 to remember one, a query gets no answer. A host SHOULD bound how many queries it looks
 at and answers. The current host (implementation-defined values in
 `crates/prostir/src/find.rs`; the others are dropped) always looks at a query with its
@@ -626,7 +626,8 @@ current host does not count one when it has no dialog program. When the headset 
 the code and the host makes no attempt (another headset pairs, or the host has no
 code), the current host reads the next message and drops it unread, whatever it is,
 waiting for it up to its read timeout: it is the headset's `PairMsg`, sent right after
-`PairBegin`, so the next `PairBegin` can follow on the same connection.
+`PairBegin`, so the next `PairBegin` can follow on the same connection (#659 makes it
+drop only that `PairMsg`).
 
 Client (implementation-defined, `crates/prostir-client/src/net/link.rs`): read timeout
 10 s, 300 s while pairing; the whole setup up to the host's `Welcome` within 10 s
@@ -666,8 +667,8 @@ answer) never waits behind a whole video frame, and each packet is one encrypted
   own way, with a version or a suite of its own; nothing above changes with it.
 
 **What a lane promises.** A transport MUST deliver what arrives of one lane whole,
-each message once, in the order it was sent; a message MAY be missing only as its
-delivery class lets it be (below), and nothing else of the lane may be missing.
+each message once, in the order it was sent; a message MUST NOT be missing but as its
+delivery class lets it be (below).
 Messages of **different lanes have no order**: one sent after another in another lane
 may arrive first, and a receiver MUST NOT rely on an order between lanes. One TCP
 connection keeps every record in order, but no reader relies on that: a transport with a stream for each lane does not
@@ -796,9 +797,10 @@ packet.
 - A receiver MUST put together and skip a message with a tag it does not know. Before
   trust it SHOULD bound how many it skips, or how long: the current headset skips at
   most 4 before the host's answer to its hello (`handshake::MAX_BEFORE_ANSWER`) and
-  around a refusal to pair (`REFUSAL_MESSAGES`), and otherwise only its read timeouts
-  bound it; the current host bounds them by its setup deadline (see
-  [Limits and timeouts](#limits-and-timeouts)).
+  around a refusal to pair (`REFUSAL_MESSAGES`); while it pairs, nothing bounds them in
+  all (its 300 s is a timeout for each read, not for the attempt, see
+  [Residual risks](#residual-risks)); the current host bounds them by its setup
+  deadline (see [Limits and timeouts](#limits-and-timeouts)).
 - Lanes, and what this document promises about order and loss (such as "after a gap
   in a stream, the next frame is a keyframe", see [When frames are late](#when-frames-are-late)),
   are of this connection. A receiver SHOULD drop a stream's non-key frames after a gap
@@ -835,7 +837,8 @@ MUST end the connection on one (above):
 Before the session the host may not be trusted yet, and the headset is not trusted
 until it pairs, so what either can make the other allocate stays small. The biggest
 headset messages in use, `Open` and a piece of microphone sound, are around 1 KiB
-(`Open` up to about 17 KiB with 255 profiles of the longest names); 1 MiB leaves later
+(`Open` up to about 21 KiB with 255 profiles of the longest names, 17 KiB of it the
+`Profiles` part); 1 MiB leaves later
 versions room, and these limits are frozen with the release: large data (a file, the
 clipboard) still goes in pieces. A message complete in one packet takes no lane. A
 side MUST NOT apply the session column earlier than this: the headset once it has
@@ -2516,7 +2519,9 @@ files, the person at the PC and the user wearing the headset are trusted (see
   only to a PC it trusts, and pairs with a new one only after its user agreed
   ([Trust](#trust); `pair_if_approved` in `crates/prostir-client/src/net/link.rs`). Up
   to the PC's `Welcome` it waits at most 10 s in all (`SETUP_WITHIN`) and skips at
-  most 4 messages (`handshake::MAX_BEFORE_ANSWER`).
+  most 4 messages (`handshake::MAX_BEFORE_ANSWER`). After the `Welcome` that deadline
+  is dropped, and pairing has no time limit in all (see
+  [Residual risks](#residual-risks)).
 - **Forged discovery answers.** An answer is only a hint where to connect: it changes
   nothing a headset keeps ([Asking](#asking)). Only answers with the nonce of the
   headset's last query count, at most 8 from PCs that answer everyone (`ANSWERS_MAX`)
@@ -2555,7 +2560,9 @@ for a datagram, looks at 20 queries a second from one address and 200 in all, an
 answers 20 a second (`READ_PER_SOURCE`, `READ_PER_SECOND`, `ANSWERS_PER_SECOND`).
 Queries with its own tag have a budget of their own, 100 answers a second
 (`OWN_ANSWERS_PER_SECOND`), so a flood without the find secret cannot keep its own
-headsets out. An answer is always smaller than a query (`MAX_ANSWER` below
+headsets out. Queries with its tag skip the limits per address and in all, so someone
+who captured many of a headset's queries can send them again from any address and use
+up those 100 answers a second (each nonce gets one answer in 10 s). An answer is always smaller than a query (`MAX_ANSWER` below
 `MIN_QUERY`, checked when the code is compiled, `crates/prostir-proto/src/discovery.rs`),
 so a PC cannot be used to send more traffic to a forged sender than it got. A
 stranger's query that gives a name brings at most one notice on the PC a minute. The
@@ -2590,8 +2597,10 @@ Someone who only listens learns:
 Someone who takes part learns more. Anyone who connects to a PC gets its public key
 (Noise `XX` sends it to the initiator), and a headset sends its public key to every PC
 it finishes a handshake with, trusted or not, before it looks that PC's key up: the
-current headset does so with the PC at the end of its USB cable, and with the one PC
-that answers every query while it trusts none, to offer it to its user. The keys stay
+current headset shows it to every PC it dials, such as the PC at the end of its USB
+cable, the one PC that answers every query while it trusts none, a trusted PC's last
+address that another device now holds, the address in `host.txt` or one picked in the
+menu, and whoever copied a real answer to their own address (#661). The keys stay
 the same for as long as the devices keep them, so they tell devices apart across
 networks.
 
@@ -2621,23 +2630,35 @@ networks.
   `PairBegin` holds the one attempt a PC runs at a time (`PairingDesk`) for up to 300 s
   (`PAIRING_TIME`): when the PC shows its code, the host waits that long for the
   stranger's `PairMsg`; when the headset is to show the code, the host waits that long
-  for the code typed in the settings window while the pairing window is open, and up
-  to 120 s for a dialog otherwise. Other headsets that ask to pair meanwhile are told
+  for the code typed in the settings window while the settings window runs, and up to
+  120 s for a dialog otherwise. Other headsets that ask to pair meanwhile are told
   that another headset is pairing. A stranger can also make the PC show a dialog that
-  asks for a code; the person at the PC can cancel it.
+  asks for a code; the person at the PC can cancel it (#662).
 - **Wrong codes slow pairing down for everyone.** The pause after wrong codes is the
   PC's, not the peer's (`Limiter`, `crates/prostir/src/pairing/limiter.rs`): a stranger
   whose 4 attempts fail makes every headset wait 30 s before it may pair, and, failing
   an attempt each time a pause ends, can keep pairing closed most of the time with
   pauses of up to 900 s. Paired headsets connect as before; only pairing a new one
-  waits.
+  waits (#662).
+- **A headset can be held while it pairs.** The headset drops its setup deadline at the
+  PC's `Welcome` (`before_trust` in `crates/prostir-client/src/net/link.rs`), and while
+  it pairs its 300 s (`CODE_WITHIN`) is a timeout for each read, not for the attempt:
+  a PC the user agreed to pair with that sends something every few minutes (a message
+  of a tag the headset does not know, say) holds the connection with no end (#660).
+- **A headset shows its key to the PCs it dials.** See
+  [What a passive observer learns](#what-a-passive-observer-learns): an active attacker
+  who answers as a PC learns the headset's public key, and with it can tell the
+  headset apart later (#661).
 - **Discovery for a new headset.** A flood of queries without the PC's tag, from many
   addresses, uses up the 200 looked at and 20 answers a second, so a new headset may
   get no answer. The PC's own headsets keep their budget, and typing the address or a
   USB cable still work.
 - **Queries sent again.** A query captured and sent again after 10 s gets the same
   PC's answer, which tells that this PC is still there with the same find secret, and
-  its name and port. A headset the PC forgot can get answers the same way while an
+  its name and port. Many captured queries with the PC's tag, sent again from any
+  address, skip the limits per address and in all and can use up the 100 answers a
+  second the PC's own headsets have (see
+  [Denial of service on discovery](#denial-of-service-on-discovery)). A headset the PC forgot can get answers the same way while an
   older secret it holds stays valid (`STALE_KEPT`, `crates/prostir/src/find.rs`),
   though the PC no longer lets it connect.
 - **A future quantum attacker.** Someone who records connections today and can later
