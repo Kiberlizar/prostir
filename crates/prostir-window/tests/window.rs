@@ -49,6 +49,21 @@ fn pairing_by_name_and_keyboard() {
     assert_eq!(handle.state().headsets.len(), 3);
 }
 
+/// A headset pairs while pairing is open: the window names it, and its attempt can be
+/// stopped with pairing left open for another headset.
+#[test]
+fn the_headset_pairing_is_named_and_can_be_stopped() {
+    let (mut h, handle) = window(Mock::connected().pairing(), Setup::default());
+    open(&mut h, Page::Headsets);
+    h.get_by_label("Quest 3S зараз сполучається.");
+    press(&mut h, "Зупинити цю спробу");
+    assert_eq!(handle.calls(), [Request::StopPairingAttempt]);
+    let pairing = handle.state().pairing.expect("pairing stays open");
+    assert_eq!(pairing.headset, None);
+    assert!(h.query_by_label("Quest 3S зараз сполучається.").is_none());
+    assert!(h.query_by_label("Зупинити сполучення").is_some());
+}
+
 /// The headset's profiles: one is renamed by name and keyboard (its new name typed and
 /// sent with Enter, the profile named by its number, as it has no name), one by its
 /// name is given back its number with an empty name; a number only is never sent as
