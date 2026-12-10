@@ -623,7 +623,7 @@ run time.
   (`ui/tests/golden`, `hashes.txt`, `hashes-preview.txt`): a refactoring leaves them
   unchanged, a change of look on purpose rewrites them with `PROSTIR_BLESS=1` and the
   difference shows in review. The window has picture snapshots (`tests/pictures.rs`,
-  needs a GPU) and keyboard/screen-reader tests (`tests/window.rs`).
+  needs a GPU) and keyboard/screen-reader tests (`tests/window/`).
 - **Record and replay of interaction.** `interaction/record.rs` records every
   `FrameInput` with the room it started in; `interaction/record/tests.rs` plays scripted
   and real recordings (`tests/input/*.rec`) and compares the journal of what the hands
