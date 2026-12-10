@@ -10,8 +10,8 @@
 //!
 //! Who does what:
 //! - The encoders, the sound capture and the session loop queue messages here
-//!   ([`Outbox::control`], [`Outbox::cursor`], [`Outbox::audio`], [`Outbox::video`]),
-//!   never waiting.
+//!   ([`Outbox::control`], [`Outbox::cursor`], [`Outbox::deliver_audio`],
+//!   [`Outbox::video`]), never waiting.
 //! - The one writer thread takes the next packet to send with [`Outbox::next`]. A
 //!   message it started moves out of the queues into its [`Lanes`], so its packets are
 //!   cut and encrypted without holding the queues' lock. A message started is always
@@ -339,7 +339,7 @@ impl Outbox {
         unlock(s);
     }
 
-    /// [`Outbox::audio`], with the queues held.
+    /// A slice of sound queued, with the queues held (see [`Outbox::deliver_audio`]).
     fn audio_locked(&self, s: &mut State, msg: HostMsg) {
         if s.closed || s.leaving {
             return;
