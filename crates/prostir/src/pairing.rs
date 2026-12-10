@@ -23,7 +23,7 @@ use prostir_proto::link::{Class, Closer, Link, PeerInfo};
 use prostir_proto::packet::{self, Assembler, FRAGMENT, lane};
 use prostir_proto::secure::{self, Identity, Pairing, confirmation, tags_match};
 use prostir_proto::state::Part;
-use prostir_proto::{ClientMsg, HostMsg, PROTOCOL_VERSION};
+use prostir_proto::{ClientMsg, HostMsg, PROTOCOL_VERSION, PairRefusal};
 
 use crate::events::{Event, EventSink};
 use crate::platform::NoCode;
@@ -140,6 +140,8 @@ fn accept_within(
     let closer = Closer::new(move || {
         let _ = socket.shutdown(std::net::Shutdown::Both);
     });
+    // The person at the PC stops an attempt to pair so.
+    let stop = closer.clone();
     let deadline = deadlines.watch(closer, setup);
     let mut link = match NoiseTcp::accept(
         stream,
@@ -257,6 +259,7 @@ fn accept_within(
                     headset_shows,
                     name: name.clone(),
                     typed_to,
+                    stop: stop.clone(),
                 };
                 let ticket = match ask_the_loop(events, |reply| Event::PairTurn { ask, reply }) {
                     Some(Turn::Go(mut ticket)) => {
@@ -271,6 +274,7 @@ fn accept_within(
                                 "pc-pairing-too-many-wrong-codes-try-again",
                                 &[("n", minutes.into())],
                             ),
+                            PairRefusal::Other,
                         )?;
                         bail!(
                             "pairing paused after wrong codes ({} s left)",
@@ -282,6 +286,19 @@ fn accept_within(
                         refuse(
                             &mut conn,
                             t("pc-pairing-another-headset-is-pairing-with-this"),
+                            PairRefusal::Busy,
+                        )?;
+                        stale_half = headset_shows;
+                        continue;
+                    }
+                    // At once, with no dialog and nothing counted: outside the pairing
+                    // window a stranger cannot hold the attempt nor pause pairing.
+                    Some(Turn::Closed) => {
+                        info!("pairing is closed: the headset is told so");
+                        refuse(
+                            &mut conn,
+                            t("pc-pairing-pairing-is-not-open-on"),
+                            PairRefusal::Closed,
                         )?;
                         stale_half = headset_shows;
                         continue;
@@ -316,12 +333,20 @@ fn accept_within(
                     Err(NoCode::Gone) => {
                         bail!("the headset hung up while its code was asked for");
                     }
-                    Err(NoCode::Cancelled) => {
-                        refuse(&mut conn, t("pc-pairing-no-code-was-typed-on-the")).map(|_| None)
-                    }
+                    Err(NoCode::Cancelled) => refuse(
+                        &mut conn,
+                        t("pc-pairing-no-code-was-typed-on-the"),
+                        PairRefusal::Other,
+                    )
+                    .map(|_| None),
                     Err(NoCode::NoDialog) => {
                         shown = false;
-                        refuse(&mut conn, t("pc-pairing-the-pc-has-no-dialog-for")).map(|_| None)
+                        refuse(
+                            &mut conn,
+                            t("pc-pairing-the-pc-has-no-dialog-for"),
+                            PairRefusal::Other,
+                        )
+                        .map(|_| None)
                     }
                 };
                 conn.set_idle_limit(READ_TIME);
@@ -625,9 +650,14 @@ fn peer_version(app: &str) -> String {
         .collect()
 }
 
-fn refuse(conn: &mut Connection, why: &str) -> Result<bool> {
+/// No attempt for the headset's request: it is told `why`, in words and as a
+/// `reason`.
+fn refuse(conn: &mut Connection, why: &str, reason: PairRefusal) -> Result<bool> {
     conn.send(HostMsg::Error { text: why.into() })?;
-    conn.send(HostMsg::PairResult { tag: None })?;
+    conn.send(HostMsg::PairResult {
+        tag: None,
+        reason: reason.code(),
+    })?;
     Ok(false)
 }
 
@@ -662,6 +692,7 @@ fn pair(conn: &mut Connection, identity: &Identity, peer: &PeerInfo, code: &str)
     let ok = tags_match(&tag, &confirmation(&key, "headset", peer, own));
     conn.send(HostMsg::PairResult {
         tag: ok.then(|| confirmation(&key, "pc", peer, own)),
+        reason: PairRefusal::Other.code(),
     })?;
     Ok(ok)
 }

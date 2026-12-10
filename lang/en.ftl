@@ -364,6 +364,7 @@ pc-pairing-someone-typed-wrong-codes-several = Someone typed wrong codes several
 # $n (Number): minutes
 pc-pairing-too-many-wrong-codes-try-again = Too many wrong codes. Try again in { $n } min.
 pc-pairing-another-headset-is-pairing-with-this = Another headset is pairing with this PC right now. Try again in a minute.
+pc-pairing-pairing-is-not-open-on = Pairing is not open on this PC. On the PC, open the Prostir menu and choose "Pair a new headset", then try again.
 pc-pairing-no-code-was-typed-on-the = No code was typed on the PC
 pc-pairing-the-pc-has-no-dialog-for = The PC has no dialog for the code. Choose "The other way: code on the PC, type it here".
 pc-pairing-headset = Headset

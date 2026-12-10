@@ -178,6 +178,7 @@ fn pairing_does_not_hold_up_a_trusted_headset() {
     let pc = Pc::start(
         &dir,
         &Options {
+            pair: true,
             typed_code: Some("577215".into()),
             typed_code_delay: THINKING,
             ..Options::default()
@@ -251,6 +252,7 @@ fn strangers_pairing_at_once_get_one_dialog_and_the_pause() {
     let pc = Pc::start(
         &dir,
         &Options {
+            pair: true,
             typed_code: Some("000000".into()),
             typed_code_delay: Duration::from_secs(2),
             ..Options::default()

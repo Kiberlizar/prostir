@@ -7,6 +7,28 @@ const fn secs(s: u64) -> Duration {
     Duration::from_secs(s)
 }
 
+/// A pause lifted lets the next attempt go at once; the wrong codes stay counted, so
+/// that attempt failing pauses again, longer.
+#[test]
+fn a_lifted_pause_lets_the_next_attempt_go() {
+    let mut l = Limiter::new();
+    let now = Instant::now();
+    for _ in 0..4 {
+        l.begin(now);
+        let _ = l.failed(now);
+    }
+    assert_eq!(l.wait(now), Some(secs(30)));
+    l.lift();
+    assert_eq!(l.wait(now), None);
+    assert!(
+        l.remember_until().is_some(),
+        "the wrong codes are remembered"
+    );
+    l.begin(now);
+    let _ = l.failed(now);
+    assert_eq!(l.wait(now), Some(secs(60)));
+}
+
 /// One wrong code after another, each attempt starting as soon as it may and
 /// failing 5 s later: the pause each one sets, counted from its start while it runs
 /// and from its end after it, and whether the person at the PC is told then.

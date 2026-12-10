@@ -196,12 +196,17 @@ impl Brain {
         listening: listen::Listening,
         input_question: allow_input::InputQuestion,
     ) -> Self {
+        let mut pairing = pairing::PairingDesk::new(events.clone());
+        // Opened at the start (the notice's button that started this program).
+        if door.pairing_open() {
+            pairing.pairing_opened();
+        }
         Self {
             linger,
             set_primary,
             store,
             control,
-            pairing: pairing::PairingDesk::new(events.clone()),
+            pairing,
             events,
             displays: None,
             sessions: BTreeMap::new(),
@@ -519,7 +524,7 @@ impl Brain {
                 }
             }
             Event::Notice(true) => {
-                self.door.open_pairing(Instant::now(), door::pairing_time());
+                self.open_pairing();
                 info!("pairing a new headset: from the notice");
             }
             Event::Notice(false) => self.door.notice_up(false, Instant::now()),
@@ -572,6 +577,20 @@ impl Brain {
         // person at the PC the first time.
         let asked = wants_input && self.ask_input(key);
         changed || asked
+    }
+
+    /// Opens the pairing window (again from now if it is open): the seconds it stays
+    /// open. The desk takes a headset's turn from now on, and the pause after wrong
+    /// codes is lifted.
+    fn open_pairing(&mut self) -> u32 {
+        self.pairing.pairing_opened();
+        self.door.open_pairing(Instant::now(), door::pairing_time())
+    }
+
+    /// Closes the pairing window: a headset that asks to pair is told so.
+    fn stop_pairing(&mut self) {
+        self.door.stop_pairing();
+        self.pairing.pairing_closed();
     }
 
     /// The pairing attempt of ticket `ticket` ended so: the next connection gets its
@@ -659,6 +678,9 @@ impl Brain {
             self.drop_displays();
         }
         self.door.expire(now);
+        if !self.door.pairing_open() {
+            self.pairing.pairing_closed();
+        }
         self.pairing.expire(now);
         self.desk_answers_due(now);
         self.end_taken_off(now);
@@ -2090,6 +2112,7 @@ mod tests {
     #[test]
     fn the_tray_and_the_local_api_show_the_code_of_the_loops_desk() {
         let mut the_loop = Loop::new("pairing-code");
+        the_loop.brain.open_pairing();
         let api_code = |the_loop: &Loop| {
             the_loop
                 .brain
@@ -2103,6 +2126,7 @@ mod tests {
             headset_shows: false,
             name: "test headset".into(),
             typed_to: None,
+            stop: prostir_proto::link::Closer::new(|| {}),
         };
         the_loop.events.send(Event::PairTurn { ask, reply });
         the_loop.settle();
@@ -2135,12 +2159,14 @@ mod tests {
             the_loop.brain.leaves_at(start + first_wait * 2),
             "with nothing to remember, it leaves"
         );
+        the_loop.brain.open_pairing();
         for _ in 0..4 {
             let (reply, answer) = std::sync::mpsc::sync_channel(1);
             let ask = pairing::Ask {
                 headset_shows: false,
                 name: "guesser".into(),
                 typed_to: None,
+                stop: prostir_proto::link::Closer::new(|| {}),
             };
             the_loop.events.send(Event::PairTurn { ask, reply });
             the_loop.settle();
@@ -2150,6 +2176,8 @@ mod tests {
             assert!(ticket.end(pairing::Outcome::Failed));
             the_loop.settle();
         }
+        // Closed: the pairing window alone would keep the program.
+        the_loop.brain.stop_pairing();
         let failed = Instant::now();
         let until = the_loop.brain.pairing.remember_until().unwrap();
         let longest = Duration::from_secs(900);

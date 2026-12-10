@@ -302,6 +302,9 @@ pub struct Options {
     pub desk_answer: Option<u64>,
     /// `--linger`: seconds the monitors stay after the headset leaves.
     pub linger: u64,
+    /// `--pair`: the pairing window open from the start, as "Pair a new headset"
+    /// opens it; without it, a headset that asks to pair is told pairing is closed.
+    pub pair: bool,
     /// The pairing code the person at the PC types, if asked.
     pub typed_code: Option<String>,
     /// How long the person at the PC takes to type it.
@@ -423,6 +426,7 @@ impl Default for Options {
             desk_limits: None,
             desk_answer: None,
             linger: 30,
+            pair: false,
             typed_code: None,
             typed_code_delay: Duration::ZERO,
             broken_monitors: String::new(),
@@ -679,6 +683,7 @@ impl Pc {
             })
             .args((!options.watcher).then_some("--stay"))
             .args(options.software.then_some("--software"))
+            .args(options.pair.then_some("--pair"))
             .args(["--bitrate", &options.bitrate.to_string()])
             .args(["--linger", &options.linger.to_string()])
             .env("XDG_CONFIG_HOME", root.join("config"))

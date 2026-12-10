@@ -270,6 +270,9 @@ pub enum Request {
     /// until then `Unsupported`).
     PairNewHeadset,
     StopPairing,
+    /// Stops the attempt of the headset pairing now (`pairing.headset`), closing its
+    /// connection; the pairing window stays open for another headset.
+    StopPairingAttempt,
     /// The code a headset shows, typed on the PC (from step 6.8).
     PairingCode {
         code: String,
@@ -335,6 +338,7 @@ pub const REQUESTS: &[&str] = &[
     "window_look",
     "pair_new_headset",
     "stop_pairing",
+    "stop_pairing_attempt",
     "pairing_code",
     "forget_headset",
     "forget_all",
@@ -1117,6 +1121,8 @@ pub struct Pairing {
     pub pc_code: Option<String>,
     /// A headset showing a code and waiting for it to be typed here, by name.
     pub code_for: Option<String>,
+    /// The headset pairing now, by name: its attempt has the turn (from 0.2.0).
+    pub headset: Option<String>,
     /// How the last attempt ended, if one did.
     pub last: Option<PairResult>,
 }
@@ -1384,6 +1390,7 @@ mod tests {
             },
             Request::PairNewHeadset,
             Request::StopPairing,
+            Request::StopPairingAttempt,
             Request::PairingCode {
                 code: "123456".into(),
             },

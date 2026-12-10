@@ -76,6 +76,12 @@ impl Limiter {
         }
     }
 
+    /// The pause now is lifted: the next attempt may go at once. The wrong codes
+    /// counted stay, so the next one that fails pauses again.
+    pub(super) fn lift(&mut self) {
+        self.not_before = None;
+    }
+
     pub(super) fn succeeded(&mut self) {
         self.failures = 0;
         self.not_before = None;

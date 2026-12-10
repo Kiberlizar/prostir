@@ -352,6 +352,7 @@ pc-pairing-someone-typed-wrong-codes-several = Хтось кілька разі�
 # $n (Number): minutes
 pc-pairing-too-many-wrong-codes-try-again = Забагато неправильних кодів. Спробуйте за { $n } хв.
 pc-pairing-another-headset-is-pairing-with-this = Інший шолом саме сполучається з цим ПК. Спробуйте за хвилину.
+pc-pairing-pairing-is-not-open-on = Сполучення на цьому ПК не відкрито. На ПК відкрийте меню Prostir і натисніть «Сполучити новий шолом», потім спробуйте ще раз.
 pc-pairing-no-code-was-typed-on-the = На ПК код не введено
 pc-pairing-the-pc-has-no-dialog-for = На ПК немає вікна для коду. Виберіть «Навпаки: код на ноутбуці, ввести тут».
 pc-pairing-headset = Шолом
