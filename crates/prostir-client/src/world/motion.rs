@@ -507,12 +507,12 @@ impl World {
                 screen.shown = None;
             }
         }
-        for (id, _) in streams(&self.screens) {
-            let a = self.appear.entry(id).or_insert(0.0);
-            *a = (*a + dt / 0.3).min(1.0);
+        // Faded in from when its stream shows, again each time it starts.
+        for screen in self.screens.values_mut() {
+            screen.appear = screen
+                .stream
+                .map(|_| (screen.appear.unwrap_or(0.0) + dt / 0.3).min(1.0));
         }
-        let screens = &self.screens;
-        self.appear.retain(|id, _| stream(screens, *id).is_some());
         self.clarify(s);
     }
 

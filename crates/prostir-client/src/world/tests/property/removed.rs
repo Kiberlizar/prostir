@@ -109,7 +109,6 @@ impl Trial {
         let found = [
             ("screens", w.screens.contains_key(&gone)),
             ("placements", w.placements.contains_key(&gone)),
-            ("appear", w.appear.contains_key(&gone)),
             ("brightness", w.brightness.contains_key(&gone)),
             ("clear", w.clear.contains_key(&gone)),
             ("placed_for", w.placed_for.contains_key(&gone)),

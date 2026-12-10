@@ -132,6 +132,8 @@ struct Screen {
     /// Where it is drawn, while it has a place: follows `World::placements`, easing
     /// into new spots.
     shown: Option<Placement>,
+    /// How far it has faded in (0 to 1) since its stream showed (none: it does not).
+    appear: Option<f32>,
 }
 
 impl Screen {
@@ -338,8 +340,6 @@ pub struct World {
 
     // The arrangement.
     placements: BTreeMap<DisplayKey, Placement>,
-    /// How far each monitor has faded in (0 to 1) since it appeared.
-    appear: BTreeMap<DisplayKey, f32>,
     /// Current brightness of each monitor, easing towards 1 or the dimmed level.
     brightness: BTreeMap<DisplayKey, f32>,
     /// Where layouts are centred and which way they face (head position, yaw).
@@ -553,7 +553,6 @@ impl World {
             lineup: Vec::new(),
             sizes: Vec::new(),
             placements: BTreeMap::new(),
-            appear: BTreeMap::new(),
             brightness: BTreeMap::new(),
             center: (Vec3::ZERO, 0.0),
             radius: layout::RADIUS,
@@ -638,7 +637,7 @@ impl World {
 
     /// How far monitor `id` has faded in, 0 to 1.
     pub fn appear(&self, id: DisplayKey) -> f32 {
-        self.appear.get(&id).copied().unwrap_or(1.0)
+        self.screens.get(&id).and_then(|s| s.appear).unwrap_or(1.0)
     }
 
     /// How bright monitor `id` is now (focus mode), 0 to 1.
