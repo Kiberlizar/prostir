@@ -200,16 +200,27 @@ struct HandGrab {
     /// (with both hands, or a controller's stick): the magnet gives it its neighbour's
     /// size only when the hand moved it and did not resize it.
     taken: Option<(Placement, bool)>,
+    /// Where the hand put the monitor it holds in the last frame that resized it, and
+    /// where it stood then, while that resize goes on: carried on further than
+    /// [`CARRY_TURN`] from there with no other size asked for, it moves as any monitor
+    /// does (see [`World::carry_on`]); none then, and before it is resized.
+    sized_at: Option<(Vec3, Placement)>,
 }
 
 impl HandGrab {
     /// The hand let go: it holds nothing, and keeps nothing of what it held.
     fn clear(&mut self) {
         // Every field named, so one added later cannot be left out of the reset.
-        let Self { held, group, taken } = self;
+        let Self {
+            held,
+            group,
+            taken,
+            sized_at,
+        } = self;
         *held = None;
         group.clear();
         *taken = None;
+        *sized_at = None;
     }
 }
 
@@ -433,18 +444,15 @@ pub struct World {
 
     /// What each hand holds, and what it does with it.
     grabs: [HandGrab; 2],
-    /// Where the hand put the monitor it holds in the last frame that resized it, and
-    /// where it stood then, while that resize goes on: carried on further than
-    /// [`CARRY_TURN`] from there with no other size asked for, it moves as any monitor
-    /// does (see [`World::carry_on`]); none then, and before it is resized. Whether it
-    /// is that far now, and for how long it has been (seconds, counted by the frames).
-    sized_at: [Option<(Vec3, Placement)>; 2],
     /// Two of a piece scaled as one (see [`World::unbent`]) that cut into each other
     /// when first looked at in the hands' hold, how deep, and how wide the one held was
     /// then: no deeper while they hold it, frame after frame, than that as the piece is
     /// scaled. Lent to `unbent` for each look (it reads the rest of the world), and
     /// cleared when a hold begins and when the hands drop everything.
     unbent_first: FirstCuts,
+    /// Whether the monitor each hand holds is carried on that far now (see
+    /// `HandGrab::sized_at`), and for how long it has been (seconds, counted by the
+    /// frames).
     carrying: [bool; 2],
     carried_for: [f32; 2],
     /// Carried on so after a resize: the resize waits, the others' homes kept, until
@@ -605,7 +613,6 @@ impl World {
             keyboard_tracked: false,
             wrist: None,
             grabs: Default::default(),
-            sized_at: [None, None],
             unbent_first: FirstCuts::new(),
             carrying: [false, false],
             carried_for: [0.0, 0.0],
