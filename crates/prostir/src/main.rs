@@ -2151,6 +2151,109 @@ mod tests {
         assert_eq!(api_code(&the_loop), None, "the local API");
     }
 
+    /// A headset asks the control loop for its turn to pair: the answer, in words.
+    fn turn_asked(the_loop: &mut Loop, key: u8) -> &'static str {
+        let (reply, answer) = std::sync::mpsc::sync_channel(1);
+        let ask = pairing::Ask {
+            headset_shows: false,
+            name: "test headset".into(),
+            typed_to: None,
+            key: [key; 32],
+            from: std::net::Ipv4Addr::LOCALHOST.into(),
+            stop: prostir_proto::link::Closer::new(|| {}),
+        };
+        the_loop.events.send(Event::PairTurn { ask, reply });
+        the_loop.settle();
+        match answer.try_recv() {
+            Ok(pairing::Turn::Go(ticket)) => {
+                assert!(ticket.end(pairing::Outcome::NotAttempted));
+                the_loop.settle();
+                "go"
+            }
+            Ok(pairing::Turn::Closed) => "closed",
+            Ok(pairing::Turn::Busy) => "busy",
+            Ok(pairing::Turn::Paused(_)) => "paused",
+            Err(_) => "none",
+        }
+    }
+
+    /// The pairing window running out closes pairing as the control loop sees it: a
+    /// headset that asks after it is told that pairing is closed.
+    #[test]
+    fn pairing_closes_when_its_window_runs_out() {
+        let mut the_loop = Loop::new("pairing-runs-out");
+        assert_eq!(turn_asked(&mut the_loop, 1), "closed");
+        the_loop.brain.open_pairing();
+        assert_eq!(turn_asked(&mut the_loop, 1), "go");
+        // Its time is over now: the next pass closes it.
+        the_loop
+            .brain
+            .door
+            .open_pairing(Instant::now(), Duration::ZERO);
+        the_loop.brain.pass();
+        assert!(!the_loop.brain.door.pairing_open());
+        assert_eq!(turn_asked(&mut the_loop, 1), "closed");
+    }
+
+    /// "Stop pairing" in the tray closes pairing as the control loop sees it, at once
+    /// (a headset asking right after it is told so before the loop's next pass), and
+    /// stops the attempt under way: its connection is closed.
+    #[test]
+    fn stop_pairing_in_the_tray_closes_pairing() {
+        use std::sync::Arc;
+        use std::sync::atomic::{AtomicBool, Ordering};
+        let asking = |key: u8, stop: prostir_proto::link::Closer| pairing::Ask {
+            headset_shows: false,
+            name: "test headset".into(),
+            typed_to: None,
+            key: [key; 32],
+            from: std::net::Ipv4Addr::LOCALHOST.into(),
+            stop,
+        };
+        let mut the_loop = Loop::new("pairing-stopped");
+        the_loop
+            .events
+            .send(Event::Tray(crate::platform::TrayCommand::PairNewHeadset));
+        the_loop.settle();
+        let closed = Arc::new(AtomicBool::new(false));
+        let mark = Arc::clone(&closed);
+        let (reply, answer) = std::sync::mpsc::sync_channel(1);
+        let stop = prostir_proto::link::Closer::new(move || mark.store(true, Ordering::SeqCst));
+        the_loop.events.send(Event::PairTurn {
+            ask: asking(1, stop),
+            reply,
+        });
+        the_loop.settle();
+        let Ok(pairing::Turn::Go(mut ticket)) = answer.try_recv() else {
+            panic!("its turn")
+        };
+        ticket.hold();
+        the_loop
+            .events
+            .send(Event::Tray(crate::platform::TrayCommand::StopPairing));
+        let (reply, answer) = std::sync::mpsc::sync_channel(1);
+        the_loop.events.send(Event::PairTurn {
+            ask: asking(2, prostir_proto::link::Closer::new(|| {})),
+            reply,
+        });
+        the_loop.settle();
+        assert!(closed.load(Ordering::SeqCst), "the attempt is stopped");
+        assert!(
+            matches!(answer.try_recv(), Ok(pairing::Turn::Closed)),
+            "told at once"
+        );
+        drop(ticket);
+        the_loop.settle();
+        assert_eq!(turn_asked(&mut the_loop, 3), "closed");
+        // Stopped, the desk is closed at once, not only at the loop's next pass.
+        the_loop.brain.open_pairing();
+        the_loop.brain.stop_pairing();
+        let (reply, answer) = std::sync::mpsc::sync_channel(1);
+        let ask = asking(4, prostir_proto::link::Closer::new(|| {}));
+        the_loop.brain.pairing.ask(ask, reply, Instant::now());
+        assert!(matches!(answer.try_recv(), Ok(pairing::Turn::Closed)));
+    }
+
     /// A program that leaves when idle does not leave while it remembers wrong pairing
     /// codes: started afresh for the next connection, it would forget them and let a
     /// guesser start over. It leaves once the longest pause after the last one is over.
@@ -2172,6 +2275,8 @@ mod tests {
                 headset_shows: false,
                 name: "guesser".into(),
                 typed_to: None,
+                key: [0; 32],
+                from: std::net::Ipv4Addr::LOCALHOST.into(),
                 stop: prostir_proto::link::Closer::new(|| {}),
             };
             the_loop.events.send(Event::PairTurn { ask, reply });
@@ -2198,5 +2303,3 @@ mod tests {
         );
     }
 }
-                key: [0; 32],
-                from: std::net::Ipv4Addr::LOCALHOST.into(),
