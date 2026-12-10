@@ -1543,3 +1543,114 @@ fn a_headset_taken_off_does_not_hold_up_the_stream() {
     assert_eq!(frames(&sent(&off)).len(), 1);
     assert_eq!(frames(&sent(&on)).len(), 1);
 }
+
+/// A headset too small for a stream gets nothing of it, and the stream's frames do not
+/// touch its outbox: while its lock is held, another headset gets them at once.
+#[test]
+fn a_headset_too_small_does_not_hold_up_the_stream() {
+    let router = Router::new();
+    let s = id(5);
+    let fits = attach(&router, 41, headset());
+    let small = attach(&router, 42, small());
+    for session in [41, 42] {
+        router.list(session, &BTreeSet::from([s]));
+    }
+    let tx = router.add_stream(s, Codec::H264, "test".into());
+    size(&router, s);
+    let _ = sent(&small);
+    assert!(ends_while_held(&small, || {
+        router.stream_event(&tx, frame_of(true));
+    }));
+    assert_eq!(frames(&sent(&fits)).len(), 1);
+    assert!(frames(&sent(&small)).is_empty());
+}
+
+/// As [`two_encoders_never_wait_for_each_other`], with the router's own lock held as
+/// well (the control loop or the pointer's thread in the middle of something): a frame
+/// takes neither.
+#[test]
+fn a_frame_waits_neither_for_another_stream_nor_for_the_router() {
+    let router = Router::new();
+    let (a, b) = (id(5), id(6));
+    let outbox = attach(&router, 41, headset());
+    router.list(41, &BTreeSet::from([a, b]));
+    router.add_stream(a, Codec::H264, "a".into());
+    let b_tx = router.add_stream(b, Codec::H264, "b".into());
+    size(&router, a);
+    size(&router, b);
+    let a_tx = router.sender(a).expect("stream a");
+    let (done, delivered) = std::sync::mpsc::channel();
+    // In the order of the locks: the router's, then a stream's.
+    let registry = router.inner.lock();
+    let held = a_tx.slot.lock();
+    let came = std::thread::scope(|scope| {
+        scope.spawn(|| {
+            router.stream_event(&b_tx, frame_of(true));
+            let _ = done.send(());
+        });
+        let came = delivered.recv_timeout(Duration::from_secs(10));
+        drop(held);
+        drop(registry);
+        came
+    });
+    assert!(
+        came.is_ok(),
+        "b's frame waited for the router's lock or a's"
+    );
+    assert_eq!(frames(&sent(&outbox)).len(), 1);
+}
+
+/// New route tables handed over while an encoder sends (as the control loop does at
+/// any time) lose no frame and send none twice: each goes whole by the table before
+/// or the one after, which take it alike. A headset told of one display more and then
+/// not, again and again, gets every frame, numbered in order, in one generation.
+#[test]
+fn new_tables_while_frames_go_lose_and_repeat_nothing() {
+    const FRAMES: u32 = 20_000;
+    let router = Router::new();
+    let s = id(5);
+    let outbox = attach(&router, 41, headset());
+    router.list(41, &BTreeSet::from([s]));
+    let tx = router.add_stream(s, Codec::H264, "test".into());
+    size(&router, s);
+    let done = std::sync::atomic::AtomicBool::new(false);
+    let (got, tables) = std::thread::scope(|scope| {
+        let sending = scope.spawn(|| {
+            let mut got = Vec::new();
+            for n in 0..FRAMES {
+                router.stream_event(&tx, frame_of(n % 100 == 0));
+                // Taken as the writer would, so the queue never fills.
+                got.extend(sent(&outbox));
+            }
+            done.store(true, std::sync::atomic::Ordering::Relaxed);
+            got
+        });
+        let (one, two) = (BTreeSet::from([s]), BTreeSet::from([s, id(99)]));
+        let mut tables = 0u32;
+        while !done.load(std::sync::atomic::Ordering::Relaxed) {
+            let listed = if tables.is_multiple_of(2) { &two } else { &one };
+            router.list(41, listed);
+            tables += 1;
+        }
+        (sending.join().expect("the encoder's thread"), tables)
+    });
+    let starts = got
+        .iter()
+        .filter(|m| matches!(m, HostMsg::StreamStart { .. }))
+        .count();
+    assert_eq!(starts, 1, "started once");
+    let frames = frames(&got);
+    assert_eq!(
+        frames.len(),
+        FRAMES as usize,
+        "every frame, once ({tables} tables)"
+    );
+    assert!(
+        frames.iter().all(|(g, _)| *g == frames[0].0),
+        "one generation"
+    );
+    assert!(
+        frames.iter().zip(0..).all(|((_, seq), n)| *seq == n),
+        "in order"
+    );
+}
