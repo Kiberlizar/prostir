@@ -502,12 +502,12 @@ impl World {
         }
         let placements = &self.placements;
         self.shown.retain(|id, _| placements.contains_key(id));
-        for (id, _) in streams(&self.streams) {
+        for (id, _) in streams(&self.screens) {
             let a = self.appear.entry(id).or_insert(0.0);
             *a = (*a + dt / 0.3).min(1.0);
         }
-        let streams = &self.streams;
-        self.appear.retain(|id, _| streams.contains_key(id));
+        let screens = &self.screens;
+        self.appear.retain(|id, _| stream(screens, *id).is_some());
         self.clarify(s);
     }
 
@@ -521,12 +521,11 @@ impl World {
         let Self {
             placements,
             screens,
-            streams,
             clear,
             ..
         } = self;
         for (id, at) in placements.iter() {
-            let Some((width, _)) = stream(streams, *id) else {
+            let Some((width, _)) = stream(screens, *id) else {
                 continue;
             };
             let curve = curve.filter(|_| !window(screens, *id));
@@ -553,7 +552,7 @@ impl World {
                 }
             }
         }
-        clear.retain(|id, _| placements.contains_key(id) && streams.contains_key(id));
+        clear.retain(|id, _| placements.contains_key(id) && stream(screens, *id).is_some());
     }
 
     /// The compositor's filters for monitor `id`'s layer, by the scale it is shown at
@@ -584,7 +583,7 @@ impl World {
         order.clear();
         let held = self.held;
         order.extend(
-            streams(&self.streams)
+            streams(&self.screens)
                 .map(|(id, _)| id)
                 // Gone from view as soon as asked to go; back if the PC does not remove it.
                 .filter(|id| !hidden(*id))
@@ -604,7 +603,7 @@ impl World {
     /// Focus mode: monitors without the mouse (on `focus`, as the PC says) fade to a
     /// dim level, the one in a hand never.
     pub fn brighten(&mut self, s: &Settings, dt: f32, focus: Option<DisplayKey>) {
-        for (id, _) in streams(&self.streams) {
+        for (id, _) in streams(&self.screens) {
             let in_hand = self.held.contains(&Some(Thing::Display(id)));
             let target = match focus {
                 Some(f) if s.focus && f != id && !in_hand => DIMMED,
@@ -620,7 +619,8 @@ impl World {
         }
         // As `appear`: a monitor whose stream ended is not drawn, and a removed one
         // never again.
-        let streams = &self.streams;
-        self.brightness.retain(|id, _| streams.contains_key(id));
+        let screens = &self.screens;
+        self.brightness
+            .retain(|id, _| stream(screens, *id).is_some());
     }
 }

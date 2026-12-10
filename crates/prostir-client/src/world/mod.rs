@@ -119,20 +119,22 @@ struct Listed {
     paused: Option<ErrorCode>,
 }
 
-/// A display that is here now: listed by its PC in this session. Removing a monitor
-/// removes its `Screen`, and nothing of it is left. Its place is not here: a place is
-/// the desk's, kept while the monitor is away so it comes back to it (see
-/// `World::placements`).
+/// A display that is here now: listed by its PC in this session, or streaming, or both
+/// (a stream may come before the list says what it is). Removing a monitor removes its
+/// `Screen`, and nothing of it is left. Its place is not here: a place is the desk's,
+/// kept while the monitor is away so it comes back to it (see `World::placements`).
 #[derive(Debug, Clone, Copy, Default)]
 struct Screen {
-    /// As the PC's list says.
+    /// As the PC's list says (none: not listed, its stream came first or stays on).
     listed: Option<Listed>,
+    /// Its stream shows, this many pixels.
+    stream: Option<PixelSize>,
 }
 
 impl Screen {
-    /// Not listed: not here any more.
+    /// Neither listed nor streaming: not here any more.
     fn gone(&self) -> bool {
-        self.listed.is_none()
+        self.listed.is_none() && self.stream.is_none()
     }
 }
 
@@ -142,15 +144,15 @@ fn listed(screens: &BTreeMap<DisplayKey, Screen>, id: DisplayKey) -> Option<List
 }
 
 /// The size of display `id`'s stream, while it shows.
-fn stream(streams: &BTreeMap<DisplayKey, PixelSize>, id: DisplayKey) -> Option<PixelSize> {
-    streams.get(&id).copied()
+fn stream(screens: &BTreeMap<DisplayKey, Screen>, id: DisplayKey) -> Option<PixelSize> {
+    screens.get(&id)?.stream
 }
 
 /// Every stream that shows, with its size, by key.
 fn streams(
-    streams: &BTreeMap<DisplayKey, PixelSize>,
+    screens: &BTreeMap<DisplayKey, Screen>,
 ) -> impl Iterator<Item = (DisplayKey, PixelSize)> + '_ {
-    streams.iter().map(|(id, size)| (*id, *size))
+    screens.iter().filter_map(|(id, s)| Some((*id, s.stream?)))
 }
 
 /// Two monitors that may not stay as they are, but one of which could not be moved when
@@ -305,8 +307,6 @@ pub struct World {
     cinema: bool,
     /// The displays here now (see [`Screen`]).
     screens: BTreeMap<DisplayKey, Screen>,
-    /// Every stream shown, and its size in pixels.
-    streams: BTreeMap<DisplayKey, PixelSize>,
     /// The runtime draws curved layers.
     curve_supported: bool,
     /// The monitors left to right (each PC's order first, by PC, those no order has
@@ -530,7 +530,6 @@ impl World {
             last: None,
             cinema: s.cinema,
             screens: BTreeMap::new(),
-            streams: BTreeMap::new(),
             curve_supported,
             lineup: Vec::new(),
             sizes: Vec::new(),
@@ -722,7 +721,7 @@ impl World {
 
     /// The height of display `id` where it goes.
     pub fn height_of(&self, id: DisplayKey) -> f32 {
-        match (self.placements.get(&id), stream(&self.streams, id)) {
+        match (self.placements.get(&id), stream(&self.screens, id)) {
             (Some(p), Some((w, h))) => p.width * (h as f32 / w as f32),
             _ => 0.0,
         }
@@ -730,7 +729,7 @@ impl World {
 
     /// The height of display `id` drawn at `p`.
     fn height_at(&self, id: DisplayKey, p: &Placement) -> Option<f32> {
-        let (w, h) = stream(&self.streams, id)?;
+        let (w, h) = stream(&self.screens, id)?;
         Some(p.width * (h as f32 / w as f32))
     }
 

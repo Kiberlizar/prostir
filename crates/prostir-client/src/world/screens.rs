@@ -103,7 +103,7 @@ impl World {
                     (None, Some((_, from, to))) => layout::kept_to(at, from, to),
                     (None, None) => at,
                 };
-                let (w, h) = stream(&self.streams, id)
+                let (w, h) = stream(&self.screens, id)
                     .or_else(|| listed(&self.screens, id).map(|l| l.size))
                     .unwrap_or((16, 9));
                 (id, p, p.width * h as f32 / w.max(1) as f32)
@@ -491,7 +491,7 @@ impl World {
     /// A new window panel: in front of the user, a little closer than the monitors and
     /// below eye level, beside panels already there. Flat, at the monitors' sharpness.
     pub(super) fn place_window_panel(&mut self, id: DisplayKey, (head, forward): (Vec3, Vec3)) {
-        let Some((width_px, _)) = stream(&self.streams, id) else {
+        let Some((width_px, _)) = stream(&self.screens, id) else {
             return;
         };
         const DISTANCE: f32 = 0.8;
@@ -558,7 +558,7 @@ impl World {
         if saved.center.is_some() {
             self.tilt = saved.tilt;
         }
-        for (id, size) in streams(&self.streams) {
+        for (id, size) in streams(&self.screens) {
             if !window(&self.screens, id) {
                 if let (Some(p), Some(&was)) =
                     (self.placements.get_mut(&id), self.placed_for.get(&id))
@@ -602,7 +602,7 @@ impl World {
             .filter(|(id, _)| !self.is_window(**id))
             .filter_map(|(id, p)| {
                 let (w, _) =
-                    stream(&self.streams, *id).or_else(|| self.placed_for.get(id).copied())?;
+                    stream(&self.screens, *id).or_else(|| self.placed_for.get(id).copied())?;
                 let per_pixel = p.width / w.max(1) as f32;
                 Some((per_pixel, clarity::shown(p, w, eye, None, ppd)))
             })
@@ -990,7 +990,7 @@ impl World {
     pub fn stands_at(&self, p: &Placement, at: Vec2, size: Vec2, except: DisplayKey) -> bool {
         let turn = p.rotation.inverse();
         let (lo, hi) = (at - size / 2.0, at + size / 2.0);
-        streams(&self.streams)
+        streams(&self.screens)
             .filter(|(id, _)| *id != except)
             .any(|(id, (w, h))| {
                 let Some(q) = self.shown.get(&id) else {

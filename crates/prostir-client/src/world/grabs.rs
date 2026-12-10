@@ -746,7 +746,7 @@ impl World {
 
     /// The height of display `id`'s picture over its width (none: not known yet).
     fn aspect_of(&self, id: DisplayKey) -> f32 {
-        stream(&self.streams, id)
+        stream(&self.screens, id)
             .or_else(|| self.placed_for.get(&id).copied())
             .map_or(9.0 / 16.0, |(w, h)| h as f32 / w.max(1) as f32)
     }
@@ -1002,8 +1002,9 @@ impl World {
         let away = self
             .screens
             .iter()
+            .filter(|(_, sc)| sc.stream.is_none())
             .filter_map(|(k, sc)| Some((k, sc.listed?)))
-            .filter(move |(k, l)| !self.streams(**k) && shown(k, l))
+            .filter(move |(k, l)| shown(k, l))
             .map(|(k, l)| {
                 let (w, h) = self.placed_for.get(k).copied().unwrap_or(l.size);
                 (*k, w, h)

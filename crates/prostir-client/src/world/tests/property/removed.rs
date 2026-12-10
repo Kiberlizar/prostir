@@ -108,7 +108,6 @@ impl Trial {
         let thing = Some(Thing::Display(gone));
         let found = [
             ("screens", w.screens.contains_key(&gone)),
-            ("streams", w.streams.contains_key(&gone)),
             ("placements", w.placements.contains_key(&gone)),
             ("shown", w.shown.contains_key(&gone)),
             ("appear", w.appear.contains_key(&gone)),
