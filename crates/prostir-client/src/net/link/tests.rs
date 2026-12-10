@@ -524,6 +524,72 @@ fn pairing_ends_when_its_time_passed() {
     }
 }
 
+/// Pairing that succeeds once its time ran out (the connection being closed meanwhile)
+/// does not go on to a session: it ends as a pairing that took too long. The PC is
+/// trusted all the same, so the next dial opens its session.
+///
+/// The connection's closer only marks it closed here, and the PC answers once it was:
+/// the time runs out before the pairing ends, whatever the machine is doing.
+#[test]
+fn pairing_that_succeeds_after_its_time_ran_out_opens_no_session() {
+    let Rig {
+        mut conn,
+        mut wire,
+        pc: mut link,
+        shared,
+        shut,
+        ..
+    } = Rig::new("paired-late");
+    let own = shared.identity.public;
+    let script = std::thread::spawn(move || {
+        let mut packets = ClientMsg::assembler();
+        let mut recv = |link: &mut Link| ClientMsg::recv(&mut *link.receiver, &mut packets);
+        assert!(matches!(
+            recv(&mut link).unwrap(),
+            ClientMsg::PairBegin { .. }
+        ));
+        let ClientMsg::PairMsg { msg: theirs } = recv(&mut link).unwrap() else {
+            panic!("no pairing message");
+        };
+        let until = Instant::now() + Duration::from_secs(10);
+        while !shut.load(Ordering::SeqCst) {
+            assert!(Instant::now() < until, "the pairing's time did not run out");
+            std::thread::sleep(Duration::from_millis(5));
+        }
+        let say = |link: &mut Link, msg: HostMsg| {
+            let msg = msg.encode().unwrap();
+            packet::send_whole(&mut *link.sender, lane::CONTROL, Class::Reliable, msg, 1200)
+                .unwrap();
+        };
+        let (pairing, mine) = Pairing::start(CODE);
+        say(&mut link, HostMsg::PairMsg { msg: mine });
+        let secret = pairing.finish(&theirs).unwrap();
+        assert!(matches!(
+            recv(&mut link).unwrap(),
+            ClientMsg::PairConfirm { .. }
+        ));
+        let headset = PeerInfo {
+            key: own,
+            binding: Vec::new(),
+            via: Via::Network,
+        };
+        let tag = confirmation(&secret, "pc", &headset, &PC_KEY);
+        say(
+            &mut link,
+            HostMsg::PairResult {
+                tag: Some(tag),
+                reason: 0,
+            },
+        );
+        link
+    });
+    let paired = pair_within(&mut conn, &mut wire, Duration::from_millis(100));
+    assert_eq!(paired.map_err(|e| e.kind()), Err(io::ErrorKind::TimedOut));
+    assert!(conn.ended.paired, "counted as paired");
+    assert!(shared.trusts(&PC_KEY), "the PC is trusted");
+    let _link = script.join().unwrap();
+}
+
 /// A PC that refuses because another headset pairs with it: its words are not shown
 /// and no offer asks the user again; the core hears that pairing waits, and the
 /// search rests as after any refusal. Any other reason, a new one too, is shown and

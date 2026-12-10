@@ -15,7 +15,7 @@ use std::io;
 use std::net::{Ipv4Addr, Shutdown, SocketAddr, TcpStream};
 use std::ops::ControlFlow;
 use std::path::PathBuf;
-use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::atomic::{AtomicU8, Ordering};
 use std::sync::{Arc, mpsc};
 use std::time::{Duration, Instant};
 
@@ -223,6 +223,7 @@ fn connection(d: Dial, stream: TcpStream) {
     let deadline = Deadline::start(
         closer.clone(),
         d.setup_within,
+        "net-setup",
         "the PC did not welcome this headset in time: closing the connection",
     );
     let current = Arc::new(Current::new(closer));
@@ -308,40 +309,60 @@ fn before_trust(
     Ok(Some((wire, language)))
 }
 
-/// Closes the connection unless dropped within `within` of its start (see
+/// Closes the connection unless dropped or stopped within `within` of its start (see
 /// [`SETUP_WITHIN`] and [`PAIR_WITHIN`]).
 struct Deadline {
     /// Dropped: the deadline is off.
     _off: mpsc::Sender<()>,
-    passed: Arc<AtomicBool>,
+    /// [`Deadline::RUNNING`], then [`Deadline::OFF`] or [`Deadline::PASSED`], whichever
+    /// comes first: stopping it and its passing cannot both win.
+    state: Arc<AtomicU8>,
 }
 
 impl Deadline {
-    /// The deadline from now, `late` logged should it pass.
-    fn start(closer: Closer, within: Duration, late: &'static str) -> Self {
+    const RUNNING: u8 = 0;
+    const OFF: u8 = 1;
+    const PASSED: u8 = 2;
+
+    /// The deadline from now, watched by a thread named `thread`, `late` logged should
+    /// it pass.
+    fn start(closer: Closer, within: Duration, thread: &str, late: &'static str) -> Self {
         let (off, wait) = mpsc::channel::<()>();
-        let passed = Arc::new(AtomicBool::new(false));
-        let mark = Arc::clone(&passed);
+        let state = Arc::new(AtomicU8::new(Self::RUNNING));
+        let mark = Arc::clone(&state);
         let watch = move || {
-            if wait.recv_timeout(within) == Err(mpsc::RecvTimeoutError::Timeout) {
+            let passed = wait.recv_timeout(within) == Err(mpsc::RecvTimeoutError::Timeout)
+                && mark
+                    .compare_exchange(
+                        Self::RUNNING,
+                        Self::PASSED,
+                        Ordering::SeqCst,
+                        Ordering::SeqCst,
+                    )
+                    .is_ok();
+            if passed {
                 warn!("{late}");
-                mark.store(true, Ordering::SeqCst);
                 closer.close();
             }
         };
         // Without a thread of its own, each read's timeout is all there is.
-        if let Err(e) = std::thread::Builder::new()
-            .name("net-setup".into())
-            .spawn(watch)
-        {
-            warn!("no deadline for the connection's setup: {e}");
+        if let Err(e) = std::thread::Builder::new().name(thread.into()).spawn(watch) {
+            warn!("no deadline for {thread}: {e}");
         }
-        Self { _off: off, passed }
+        Self { _off: off, state }
     }
 
     /// Whether it passed and closed the connection.
     fn passed(&self) -> bool {
-        self.passed.load(Ordering::SeqCst)
+        self.state.load(Ordering::SeqCst) == Self::PASSED
+    }
+
+    /// Turns it off: `false` when it passed first (the connection is closed, or being
+    /// closed).
+    fn stop(self) -> bool {
+        self.state
+            .compare_exchange(Self::RUNNING, Self::OFF, Ordering::SeqCst, Ordering::SeqCst)
+            .is_ok()
     }
 }
 
@@ -682,13 +703,21 @@ fn pair(conn: &mut Conn, wire: &mut Wire) -> io::Result<bool> {
 
 /// [`pair`], all within `within`.
 fn pair_within(conn: &mut Conn, wire: &mut Wire, within: Duration) -> io::Result<bool> {
+    // One pairing's count: a pairing again on this connection (a PC that forgot this
+    // headset, see `session`) starts with none.
+    wire.skipped = 0;
     let deadline = Deadline::start(
         conn.current.closer.clone(),
         within,
-        "pairing took too long: closing the connection",
+        "net-pairing",
+        "the pairing did not end in time: closing the connection",
     );
-    match codes(conn, wire) {
-        Err(_) if deadline.passed() => Err(io::Error::new(
+    let paired = codes(conn, wire);
+    let in_time = deadline.stop();
+    // Paired just as the time ran out: the connection is closed (or being closed), so
+    // no session goes on with it; the PC is trusted, and the next dial opens one.
+    match paired {
+        Ok(true) | Err(_) if !in_time => Err(io::Error::new(
             io::ErrorKind::TimedOut,
             format!("pairing took longer than {within:?}"),
         )),
