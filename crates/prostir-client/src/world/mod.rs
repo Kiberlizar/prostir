@@ -150,7 +150,8 @@ impl Screen {
 }
 
 /// Display `id`'s `Screen`, made now if it is not here yet: drawn where it goes, if it
-/// has a place (one that comes back stands there at once, as it was drawn when it left).
+/// has a place. A monitor that comes back stands at its place at once, also where that
+/// place changed while it was away.
 fn here<'a>(
     screens: &'a mut BTreeMap<DisplayKey, Screen>,
     placements: &BTreeMap<DisplayKey, Placement>,
