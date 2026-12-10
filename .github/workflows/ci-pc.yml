@@ -1,7 +1,8 @@
 name: CI PC
 
 # The PC part (the program and its settings window) and the shared protocol, when
-# either changed.
+# either changed. Also when a file `prostir-proto`'s test of frozen bytes reads
+# changed (`src/tests/frozen.rs`): the samples of every crate and PROTOCOL.md.
 on:
   push:
     branches: [main, "dev/**"]
@@ -20,6 +21,8 @@ on:
       - "Cargo.lock"
       - ".github/workflows/ci-pc.yml"
       - ".github/actions/**"
+      - "crates/*/tests/samples/**"
+      - "PROTOCOL.md"
   pull_request:
     paths:
       - "crates/prostir/**"
@@ -36,6 +39,8 @@ on:
       - "Cargo.lock"
       - ".github/workflows/ci-pc.yml"
       - ".github/actions/**"
+      - "crates/*/tests/samples/**"
+      - "PROTOCOL.md"
   workflow_dispatch:
 
 permissions:

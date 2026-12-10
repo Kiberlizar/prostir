@@ -665,6 +665,18 @@ fn media_by_hand_matches_the_declared_fields() {
     );
 }
 
+/// A keyframe of three bytes (`a_frames_flags_skip_unknown_bits`).
+#[rustfmt::skip]
+const KEYFRAME: [u8; 29] = [
+    25, 24, 0, 0, 0, // tag, length
+    1, 0, 0, 0,      // id
+    2, 0, 0, 0,      // generation
+    3, 0, 0, 0,      // seq
+    1,               // flags: a keyframe
+    4, 0, 0, 0, 0, 0, 0, 0, // pts_us
+    0, 0, 1,         // data
+];
+
 /// A frame's byte after its number is a byte of flags: bit 0 makes it a keyframe, the
 /// others a reader skips. A keyframe's bytes are those it had as a boolean.
 #[test]
@@ -677,22 +689,12 @@ fn a_frames_flags_skip_unknown_bits() {
         pts_us: 4,
         data: vec![0, 0, 1],
     };
-    #[rustfmt::skip]
-    let key_bytes = [
-        25, 24, 0, 0, 0, // tag, length
-        1, 0, 0, 0,      // id
-        2, 0, 0, 0,      // generation
-        3, 0, 0, 0,      // seq
-        1,               // flags: a keyframe
-        4, 0, 0, 0, 0, 0, 0, 0, // pts_us
-        0, 0, 1,         // data
-    ];
-    assert_eq!(host_bytes(&frame(true)), key_bytes);
-    let mut other = key_bytes;
+    assert_eq!(host_bytes(&frame(true)), KEYFRAME);
+    let mut other = KEYFRAME;
     other[17] = 0;
     assert_eq!(host_bytes(&frame(false)), other);
     for (flags, keyframe) in [(0b11, true), (0b10, false), (0xff, true), (0xfe, false)] {
-        let mut bytes = key_bytes;
+        let mut bytes = KEYFRAME;
         bytes[17] = flags;
         assert_eq!(read_host(&bytes).unwrap(), frame(keyframe), "{flags:#b}");
     }
@@ -747,6 +749,29 @@ fn sound_pieces_are_of_whole_samples_within_100_ms() {
     assert!(ClientMsg::decode(tag::UP, &payload).is_err());
 }
 
+// The messages of `the_version_handshake_is_frozen`, in the bytes of protocol 1.
+#[rustfmt::skip]
+const HELLO_1: [u8; 18] = [
+    101, 13, 0, 0, 0,
+    1, 0, 0, 0,
+    1, 0, 0, 0,
+    b'0', b'.', b'1', b'.', b'1',
+];
+/// A request to pair as protocol 1 wrote it (whether it shows the code, then its name).
+#[rustfmt::skip]
+const PAIR_BEGIN_1: [u8; 16] = [
+    109, 11, 0, 0, 0, 1,
+    b'M', b'e', b't', b'a', b' ', b'Q', b'u', b'e', b's', b't',
+];
+const WELCOME: [u8; 11] = [1, 6, 0, 0, 0, 2, 0, 0, 0, b'u', b'k'];
+#[rustfmt::skip]
+const INCOMPATIBLE: [u8; 14] = [
+    17, 9, 0, 0, 0,
+    2, 0, 0, 0,
+    b'0', b'.', b'2', b'.', b'0',
+];
+const ERROR: [u8; 11] = [6, 6, 0, 0, 0, b'U', b'p', b'd', b'a', b't', b'e'];
+
 /// The version handshake keeps the bytes of protocol 1 forever, so every version can
 /// tell the user which side to update.
 #[test]
@@ -765,24 +790,14 @@ fn the_version_handshake_is_frozen() {
         min: 1,
         app: "0.1.1".into(),
     };
-    #[rustfmt::skip]
-    let hello_bytes = [
-        101, 13, 0, 0, 0,
-        1, 0, 0, 0,
-        1, 0, 0, 0,
-        b'0', b'.', b'1', b'.', b'1',
-    ];
-    assert_eq!(client_bytes(&hello), hello_bytes);
-    assert_eq!(read_client(&hello_bytes).unwrap(), hello);
+    assert_eq!(client_bytes(&hello), HELLO_1);
+    assert_eq!(read_client(&HELLO_1).unwrap(), hello);
     assert_eq!(
-        ClientMsg::read_first(&mut hello_bytes.as_slice()).unwrap(),
+        ClientMsg::read_first(&mut HELLO_1.as_slice()).unwrap(),
         Some(hello)
     );
-    // What a headset from before protocol 2 may send first: a request to pair, as
-    // protocol 1 wrote it (whether it shows the code, then its name).
-    let mut old_pairing = vec![109, 11, 0, 0, 0, 1];
-    old_pairing.extend_from_slice(b"Meta Quest");
-    let mut r = old_pairing.as_slice();
+    // What a headset from before protocol 2 may send first: a request to pair.
+    let mut r = PAIR_BEGIN_1.as_slice();
     assert_eq!(ClientMsg::read_first(&mut r).unwrap(), None);
     assert!(r.is_empty(), "skipped whole");
 
@@ -790,29 +805,21 @@ fn the_version_handshake_is_frozen() {
         version: 2,
         language: "uk".into(),
     };
-    let welcome_bytes = [1, 6, 0, 0, 0, 2, 0, 0, 0, b'u', b'k'];
-    assert_eq!(host_bytes(&welcome), welcome_bytes);
-    assert_eq!(read_host(&welcome_bytes).unwrap(), welcome);
+    assert_eq!(host_bytes(&welcome), WELCOME);
+    assert_eq!(read_host(&WELCOME).unwrap(), welcome);
 
     let incompatible = HostMsg::Incompatible {
         protocol: 2,
         app: "0.2.0".into(),
     };
-    #[rustfmt::skip]
-    let incompatible_bytes = [
-        17, 9, 0, 0, 0,
-        2, 0, 0, 0,
-        b'0', b'.', b'2', b'.', b'0',
-    ];
-    assert_eq!(host_bytes(&incompatible), incompatible_bytes);
-    assert_eq!(read_host(&incompatible_bytes).unwrap(), incompatible);
+    assert_eq!(host_bytes(&incompatible), INCOMPATIBLE);
+    assert_eq!(read_host(&INCOMPATIBLE).unwrap(), incompatible);
 
     let error = HostMsg::Error {
         text: "Update".into(),
     };
-    let error_bytes = [6, 6, 0, 0, 0, b'U', b'p', b'd', b'a', b't', b'e'];
-    assert_eq!(host_bytes(&error), error_bytes);
-    assert_eq!(read_host(&error_bytes).unwrap(), error);
+    assert_eq!(host_bytes(&error), ERROR);
+    assert_eq!(read_host(&ERROR).unwrap(), error);
 }
 
 /// The fields a reader knows are read strictly; only what follows the last of them is
@@ -2959,5 +2966,6 @@ fn a_curve_rounded_to_millimetres_is_taken() {
     assert!(short > 0, "no width rounded short: the case is not tested");
 }
 
+mod frozen;
 mod seeds;
 mod total;

@@ -248,9 +248,26 @@ pub fn tags_match(a: &[u8], b: &[u8]) -> bool {
 }
 
 #[cfg(test)]
-mod tests {
+pub(crate) mod tests {
     use super::*;
     use crate::link::Via;
+
+    /// The number of a key of 32 zero bytes (`a_keys_number`).
+    pub(crate) const KEY_ID: &str = "66687aadf862bd77";
+    /// A confirmation tag from fixed inputs (`a_confirmation_is_the_same_in_every_build`).
+    pub(crate) const CONFIRMATION: &str =
+        "d693b35a1f421e0c1843dc615b8c6be03bbbf7260a6c3b6f3cc072f1de238c2e";
+
+    // The pairing of `a_pairing_is_the_same_in_every_build`, as PROTOCOL.md shows it.
+    pub(crate) const PC_MSG: &str =
+        "53af2dac35655f40f511bc2ac6b4261f8dc9e60ddd4cf3d8aa5e4d4c259b1d0ace";
+    pub(crate) const HEADSET_MSG: &str =
+        "531e2cd860ff8408050b8a35dceb14ac1abd0b94f0fe1392126ea4f827f2b473b5";
+    pub(crate) const KEY: &str = "5e5facc988da3b07f4c0a982babde224cdbef25f5a1f6051d87f5ec1c30e7592";
+    pub(crate) const HEADSET_TAG: &str =
+        "5cad7c5cc68bb70c78155b70512a8caf7a7213c701d72a1da48fe718393cafd5";
+    pub(crate) const PC_TAG: &str =
+        "f0ecbfec058ffa304fb7c76c7b36e2b3b08dcae836e47b6d8a0c25204be3bc55";
 
     fn identity(_tag: &str) -> Identity {
         let id = Identity::generate().unwrap();
@@ -273,7 +290,7 @@ mod tests {
     /// A key's number is the start of its SHA-256, the same every time.
     #[test]
     fn a_keys_number() {
-        assert_eq!(to_hex(&key_id(&[0; 32])), "66687aadf862bd77");
+        assert_eq!(to_hex(&key_id(&[0; 32])), KEY_ID);
         assert_eq!(key_id(&[7; 32]), key_id(&[7; 32]));
         assert_ne!(key_id(&[7; 32]), key_id(&[8; 32]));
     }
@@ -461,10 +478,7 @@ mod tests {
             ..low.clone()
         };
         let tag = confirmation(b"shared key", "headset", &high, &[1; 32]);
-        assert_eq!(
-            to_hex(&tag),
-            "d693b35a1f421e0c1843dc615b8c6be03bbbf7260a6c3b6f3cc072f1de238c2e"
-        );
+        assert_eq!(to_hex(&tag), CONFIRMATION);
         assert_eq!(tag, confirmation(b"shared key", "headset", &low, &[2; 32]));
     }
 
@@ -514,13 +528,6 @@ mod tests {
     /// has the same values. None of them may change without a new protocol revision.
     #[test]
     fn a_pairing_is_the_same_in_every_build() {
-        const PC_MSG: &str = "53af2dac35655f40f511bc2ac6b4261f8dc9e60ddd4cf3d8aa5e4d4c259b1d0ace";
-        const HEADSET_MSG: &str =
-            "531e2cd860ff8408050b8a35dceb14ac1abd0b94f0fe1392126ea4f827f2b473b5";
-        const KEY: &str = "5e5facc988da3b07f4c0a982babde224cdbef25f5a1f6051d87f5ec1c30e7592";
-        const HEADSET_TAG: &str =
-            "5cad7c5cc68bb70c78155b70512a8caf7a7213c701d72a1da48fe718393cafd5";
-        const PC_TAG: &str = "f0ecbfec058ffa304fb7c76c7b36e2b3b08dcae836e47b6d8a0c25204be3bc55";
         let pc_seed: [u8; 64] = std::array::from_fn(|i| i as u8);
         let headset_seed: [u8; 64] = std::array::from_fn(|i| 0x40 + i as u8);
         // The code as the PC reads it from a dialog, and as the headset shows it.

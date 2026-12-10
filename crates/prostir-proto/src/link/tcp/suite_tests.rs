@@ -164,6 +164,14 @@ fn the_handshake_has_the_sizes_the_protocol_says() {
     assert_eq!(SUITE, 1);
 }
 
+// What `a_pinned_handshake_is_the_same_in_every_build` sees: the SHA-256 of the three
+// handshake messages, the handshake hash and the first record.
+pub(crate) const PINNED_MESSAGES_SHA256: &str =
+    "6797f12f9a6b7400710e679a3a1bf2deaa1aeaf3dfa55baad102f95021845dea";
+pub(crate) const PINNED_HANDSHAKE_HASH: &str =
+    "f955f687edcacc0146c5d243cfbdc42c5e2b17970cb09fa09f5001d25bcc7e4a";
+pub(crate) const PINNED_FIRST_RECORD: &str = "0017950a866c6b9b6329924485872a2ed51d2ea5b157b24dca";
+
 /// With every draw pinned, the handshake and the first record are the same bytes in
 /// every build: once the protocol is frozen, any change of the suite (its name, the
 /// prologue, the order of the KEM's parts, the frames) breaks this.
@@ -177,19 +185,15 @@ fn a_pinned_handshake_is_the_same_in_every_build() {
     }
     assert_eq!(
         to_hex(&handshake.finalize()),
-        "6797f12f9a6b7400710e679a3a1bf2deaa1aeaf3dfa55baad102f95021845dea",
+        PINNED_MESSAGES_SHA256,
         "the three handshake messages"
     );
     assert_eq!(
         to_hex(&binding),
-        "f955f687edcacc0146c5d243cfbdc42c5e2b17970cb09fa09f5001d25bcc7e4a",
+        PINNED_HANDSHAKE_HASH,
         "the handshake hash"
     );
-    assert_eq!(
-        to_hex(&up[2]),
-        "0017950a866c6b9b6329924485872a2ed51d2ea5b157b24dca",
-        "the first record"
-    );
+    assert_eq!(to_hex(&up[2]), PINNED_FIRST_RECORD, "the first record");
 }
 
 /// The keys of the connection depend on the KEM's secret: the same X25519 keys on both
