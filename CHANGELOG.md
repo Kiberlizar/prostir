@@ -671,6 +671,9 @@
   is not yours. A headset told that another headset is pairing tries again by itself.
 - After a pairing attempt that did not start, the PC no longer drops the headset's
   next message when it is not the pairing message of that attempt.
+- The headset gives up a pairing that takes more than 10 minutes in all, and one in
+  which the PC sends more than a few messages it does not know, so a PC it pairs with
+  can no longer hold it in pairing by sending something every few minutes.
 
 ## 0.1.3 (2026-11-20)
 

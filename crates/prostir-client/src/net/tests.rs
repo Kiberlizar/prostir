@@ -1204,6 +1204,106 @@ fn a_pc_that_refuses_to_pair_is_not_asked_again() {
     }
 }
 
+/// A PC that takes the connection and the versions, then answers a request to pair
+/// only with messages of a tag this build does not know, one every few milliseconds
+/// for as long as the connection lasts: its address and key, and how many it sent.
+fn chattering_pc(dir: &Path) -> (SocketAddr, [u8; 32], JoinHandle<usize>) {
+    use prostir_proto::handshake;
+    use prostir_proto::link::Class;
+    use prostir_proto::packet::{self, Encoded, lane};
+    let identity = prostir_files::identity(&dir.join("pc-identity")).unwrap();
+    let key = identity.public;
+    let listener = TcpListener::bind((Ipv4Addr::LOCALHOST, 0)).unwrap();
+    let addr = listener.local_addr().unwrap();
+    let pc = std::thread::spawn(move || {
+        let (stream, _) = listener.accept().unwrap();
+        stream
+            .set_read_timeout(Some(Duration::from_secs(10)))
+            .unwrap();
+        let Accepted::Link(mut link) =
+            NoiseTcp::accept(stream, &identity, Arc::new(Plain)).unwrap()
+        else {
+            panic!("the classic suite");
+        };
+        handshake::read_first(&mut *link.receiver).unwrap();
+        handshake::send_from_pc(
+            &mut *link.sender,
+            &HostMsg::Welcome {
+                version: prostir_proto::PROTOCOL_VERSION,
+                language: "en".into(),
+            },
+        )
+        .unwrap();
+        let mut packets = ClientMsg::assembler();
+        let begun = ClientMsg::recv(&mut *link.receiver, &mut packets).unwrap();
+        assert!(matches!(begun, ClientMsg::PairBegin { .. }), "{begun:?}");
+        // A tag no message has (yet): a newer PC's, which the headset skips.
+        let mut sent = 0;
+        while sent < 5000 {
+            let unknown = Encoded::new(250, &[], vec![1, 2, 3]).unwrap();
+            let msg = packet::send_whole(
+                &mut *link.sender,
+                lane::CONTROL,
+                Class::Reliable,
+                unknown,
+                1200,
+            );
+            if msg.is_err() {
+                break;
+            }
+            sent += 1;
+            std::thread::sleep(Duration::from_millis(2));
+        }
+        sent
+    });
+    (addr, key, pc)
+}
+
+/// While pairing, a PC that keeps sending messages the headset does not know (each
+/// skipped, as a newer PC's) does not hold the headset: after a few the connection
+/// ends, whichever side shows the code.
+#[test]
+fn a_pc_that_keeps_sending_unknown_messages_does_not_hold_pairing() {
+    for pc_shows_code in [false, true] {
+        let dir = temp_dir(&format!("chattering-{pc_shows_code}"));
+        let headset_dir = dir.join("headset");
+        std::fs::create_dir_all(&headset_dir).unwrap();
+        let (addr, key, pc) = chattering_pc(&dir);
+        let (tx, rx) = mpsc::channel();
+        let mut net = Net::start(
+            Config {
+                discovery_port: None,
+                broadcast: false,
+                ..Config::in_dir(&headset_dir, None, "Test headset")
+            },
+            tx,
+            Arc::new(FakeSource(Arc::default())),
+            HeadsetState::default(),
+        )
+        .unwrap();
+        net.send(NetCmd::Dial {
+            step: StepId(1),
+            to: Dest::Addr(addr),
+            pair: Some(key),
+            pc_shows_code,
+            takes: Takes::Any,
+        });
+        let seen = until_ended(&rx, 1);
+        let ended = seen.iter().find_map(|e| match e {
+            NetEvent::Ended { ended, .. } => Some(ended),
+            _ => None,
+        });
+        assert!(
+            ended.is_some_and(|e| !e.paired && !e.opened),
+            "shows: {pc_shows_code}"
+        );
+        assert!(net.stop(Duration::from_secs(2)));
+        let sent = pc.join().unwrap();
+        assert!(sent < 5000, "the headset read them all: {pc_shows_code}");
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+}
+
 /// A PC the headset does not trust is offered (before anything is sent); one that no
 /// longer trusts the headset too, when it says so, as a PC that forgot it.
 #[test]

@@ -15,7 +15,7 @@ use std::io;
 use std::net::{Ipv4Addr, Shutdown, SocketAddr, TcpStream};
 use std::ops::ControlFlow;
 use std::path::PathBuf;
-use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::atomic::{AtomicU8, Ordering};
 use std::sync::{Arc, mpsc};
 use std::time::{Duration, Instant};
 
@@ -42,6 +42,15 @@ use crate::ui::OfferWhy;
 const LOOK_EVERY: Duration = Duration::from_millis(500);
 /// How long the user has to read and type a pairing code.
 const CODE_WITHIN: Duration = Duration::from_secs(300);
+/// One pairing in all, from the headset's first `PairBegin` to the PC's `PairResult`,
+/// whatever the PC sends meanwhile: then the connection is closed. Each read alone
+/// waits up to [`CODE_WITHIN`] and starts again with every byte, so without it a PC
+/// that sends something now and then could hold the headset in pairing for ever. As
+/// long as the user's "Pair" holds for dialing and typing the code
+/// ([`crate::session::APPROVAL`]): twice the time the PC gives a person to read and
+/// type one code (its `PAIRING_TIME`, 300 s), so a code typed late, or a wrong code
+/// and a second try, still fit.
+const PAIR_WITHIN: Duration = Duration::from_secs(600);
 /// How often the session logs what it received.
 const REPORT_EVERY: Duration = Duration::from_secs(10);
 /// Nothing at all from the PC for this long (it pings every second): the session is
@@ -59,6 +68,10 @@ const REFUSAL_ENDS_WITHIN: Duration = Duration::from_secs(2);
 /// The most texts (and messages of a newer PC) a refusal to pair takes before its
 /// `PairResult`: the PC sends one.
 const REFUSAL_MESSAGES: usize = 4;
+/// The most messages of a newer PC (of a tag this build does not know, skipped) that
+/// one pairing takes, as many for each code as a refusal does: past it the connection
+/// ends, so a PC cannot keep the headset reading them.
+const PAIR_SKIPS: usize = REFUSAL_MESSAGES * PAIR_ATTEMPTS as usize;
 /// The most starts and ends of streams kept from before the PC's snapshot (see
 /// [`Early`]): two for each lane a stream can have.
 const EARLY_STARTS: usize = 64;
@@ -182,6 +195,8 @@ struct Wire {
     packets: Assembler,
     /// Messages read while waiting for the user, not handled yet.
     pending: VecDeque<HostMsg>,
+    /// Messages of a newer PC skipped while pairing (see [`PAIR_SKIPS`]).
+    skipped: usize,
     feedback: Feedback,
     peer: PeerInfo,
 }
@@ -205,7 +220,12 @@ fn connection(d: Dial, stream: TcpStream) {
         }),
         Err(_) => return d.shared.tell(NetEvent::Missed { step: d.step }),
     };
-    let deadline = Deadline::start(closer.clone(), d.setup_within);
+    let deadline = Deadline::start(
+        closer.clone(),
+        d.setup_within,
+        "net-setup",
+        "the PC did not welcome this headset in time: closing the connection",
+    );
     let current = Arc::new(Current::new(closer));
     d.shared.note(Inbox::Opened {
         step: d.step,
@@ -289,39 +309,60 @@ fn before_trust(
     Ok(Some((wire, language)))
 }
 
-/// Closes the connection unless dropped within `within` of its start (see
-/// [`SETUP_WITHIN`]).
+/// Closes the connection unless dropped or stopped within `within` of its start (see
+/// [`SETUP_WITHIN`] and [`PAIR_WITHIN`]).
 struct Deadline {
     /// Dropped: the deadline is off.
     _off: mpsc::Sender<()>,
-    passed: Arc<AtomicBool>,
+    /// [`Deadline::RUNNING`], then [`Deadline::OFF`] or [`Deadline::PASSED`], whichever
+    /// comes first: stopping it and its passing cannot both win.
+    state: Arc<AtomicU8>,
 }
 
 impl Deadline {
-    fn start(closer: Closer, within: Duration) -> Self {
+    const RUNNING: u8 = 0;
+    const OFF: u8 = 1;
+    const PASSED: u8 = 2;
+
+    /// The deadline from now, watched by a thread named `thread`, `late` logged should
+    /// it pass.
+    fn start(closer: Closer, within: Duration, thread: &str, late: &'static str) -> Self {
         let (off, wait) = mpsc::channel::<()>();
-        let passed = Arc::new(AtomicBool::new(false));
-        let mark = Arc::clone(&passed);
+        let state = Arc::new(AtomicU8::new(Self::RUNNING));
+        let mark = Arc::clone(&state);
         let watch = move || {
-            if wait.recv_timeout(within) == Err(mpsc::RecvTimeoutError::Timeout) {
-                warn!("the PC did not welcome this headset in time: closing the connection");
-                mark.store(true, Ordering::SeqCst);
+            let passed = wait.recv_timeout(within) == Err(mpsc::RecvTimeoutError::Timeout)
+                && mark
+                    .compare_exchange(
+                        Self::RUNNING,
+                        Self::PASSED,
+                        Ordering::SeqCst,
+                        Ordering::SeqCst,
+                    )
+                    .is_ok();
+            if passed {
+                warn!("{late}");
                 closer.close();
             }
         };
         // Without a thread of its own, each read's timeout is all there is.
-        if let Err(e) = std::thread::Builder::new()
-            .name("net-setup".into())
-            .spawn(watch)
-        {
-            warn!("no deadline for the connection's setup: {e}");
+        if let Err(e) = std::thread::Builder::new().name(thread.into()).spawn(watch) {
+            warn!("no deadline for {thread}: {e}");
         }
-        Self { _off: off, passed }
+        Self { _off: off, state }
     }
 
     /// Whether it passed and closed the connection.
     fn passed(&self) -> bool {
-        self.passed.load(Ordering::SeqCst)
+        self.state.load(Ordering::SeqCst) == Self::PASSED
+    }
+
+    /// Turns it off: `false` when it passed first (the connection is closed, or being
+    /// closed).
+    fn stop(self) -> bool {
+        self.state
+            .compare_exchange(Self::RUNNING, Self::OFF, Ordering::SeqCst, Ordering::SeqCst)
+            .is_ok()
     }
 }
 
@@ -405,6 +446,7 @@ fn until_welcome(
         receiver,
         packets: HostMsg::assembler(),
         pending: VecDeque::new(),
+        skipped: 0,
         feedback,
         peer,
     };
@@ -427,6 +469,37 @@ fn pair_if_approved(conn: &mut Conn, wire: &mut Wire, why: OfferWhy) -> io::Resu
         conn.addr
     );
     Ok(false)
+}
+
+/// Counts a message of a newer PC skipped while pairing: an error past
+/// [`PAIR_SKIPS`].
+fn skip(wire: &mut Wire) -> io::Result<()> {
+    wire.skipped += 1;
+    if wire.skipped > PAIR_SKIPS {
+        warn!("more than {PAIR_SKIPS} messages of a newer PC while pairing: the connection ends");
+        return Err(io::Error::new(
+            io::ErrorKind::InvalidData,
+            format!("more than {PAIR_SKIPS} unknown messages from the PC while pairing"),
+        ));
+    }
+    Ok(())
+}
+
+/// The next message from the PC while pairing: as [`read`], each message of a newer
+/// PC counted (see [`skip`]).
+fn read_pairing(wire: &mut Wire) -> io::Result<HostMsg> {
+    if let Some(msg) = wire.pending.pop_front() {
+        return Ok(msg);
+    }
+    loop {
+        let record = wire.receiver.recv()?;
+        if let Some(m) = wire.packets.push(record).map_err(io::Error::from)? {
+            match HostMsg::from_message(m)? {
+                Some(msg) => return Ok(msg),
+                None => skip(wire)?,
+            }
+        }
+    }
 }
 
 /// The next message from the PC before the session.
@@ -466,8 +539,8 @@ fn alive(wire: &mut Wire) -> bool {
                     }
                     pairs
                 }
-                // A message of a newer PC, skipped.
-                Ok(None) => true,
+                // A message of a newer PC, skipped: a few only.
+                Ok(None) => skip(wire).is_ok(),
                 Err(_) => false,
             },
             Ok(None) => true,
@@ -622,8 +695,38 @@ fn pairing_name(addr: SocketAddr) -> String {
     addr.ip().to_string()
 }
 
-/// Pairs with the PC: up to [`PAIR_ATTEMPTS`] codes, then asks the user again.
+/// Pairs with the PC: up to [`PAIR_ATTEMPTS`] codes, then asks the user again; all
+/// within [`PAIR_WITHIN`], or the connection is closed.
 fn pair(conn: &mut Conn, wire: &mut Wire) -> io::Result<bool> {
+    pair_within(conn, wire, PAIR_WITHIN)
+}
+
+/// [`pair`], all within `within`.
+fn pair_within(conn: &mut Conn, wire: &mut Wire, within: Duration) -> io::Result<bool> {
+    // One pairing's count: a pairing again on this connection (a PC that forgot this
+    // headset, see `session`) starts with none.
+    wire.skipped = 0;
+    let deadline = Deadline::start(
+        conn.current.closer.clone(),
+        within,
+        "net-pairing",
+        "the pairing did not end in time: closing the connection",
+    );
+    let paired = codes(conn, wire);
+    let in_time = deadline.stop();
+    // Paired just as the time ran out: the connection is closed (or being closed), so
+    // no session goes on with it; the PC is trusted, and the next dial opens one.
+    match paired {
+        Ok(true) | Err(_) if !in_time => Err(io::Error::new(
+            io::ErrorKind::TimedOut,
+            format!("pairing took longer than {within:?}"),
+        )),
+        paired => paired,
+    }
+}
+
+/// The codes of [`pair`], one after another.
+fn codes(conn: &mut Conn, wire: &mut Wire) -> io::Result<bool> {
     let shared = Arc::clone(&conn.d.shared);
     let (step, addr, key) = (conn.d.step, conn.addr, wire.peer.key);
     // The user needs time to read and type the code.
@@ -664,7 +767,7 @@ fn pair(conn: &mut Conn, wire: &mut Wire) -> io::Result<bool> {
         };
         let (pairing, msg) = Pairing::start(&code);
         wire.feedback.send(ClientMsg::PairMsg { msg })?;
-        let theirs = match read(wire)? {
+        let theirs = match read_pairing(wire)? {
             HostMsg::PairMsg { msg } => msg,
             // The PC gave up this attempt (its dialog was cancelled, it has none), and
             // said why first.
@@ -679,7 +782,7 @@ fn pair(conn: &mut Conn, wire: &mut Wire) -> io::Result<bool> {
         wire.feedback.send(ClientMsg::PairConfirm {
             tag: confirmation(&secret, "headset", &wire.peer, own),
         })?;
-        match read(wire)? {
+        match read_pairing(wire)? {
             HostMsg::PairResult { tag: Some(tag), .. }
                 if tags_match(&tag, &confirmation(&secret, "pc", &wire.peer, own)) =>
             {
