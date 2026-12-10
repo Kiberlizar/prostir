@@ -405,30 +405,7 @@ fn line_up_rows<K: Copy + Ord>(
         .collect();
     let screen = screen.map(|m| (m.id, (frame.unplace(m.placement), m.px)));
     let pose = |k: K| Pose::of(&local[&k].0, local[&k].1);
-    let everyone: Vec<Pose> = ids.iter().map(|&k| pose(k)).collect();
-    let all_up = median_direction(&everyone.iter().map(|p| p.up).collect::<Vec<_>>());
-    // The axis of the whole: where rows of three or more fit their own, the median of
-    // those (they stand square to them once lined up, so it is the same the second
-    // time); else fitted to all monitors. Monitors all in one column (right edges
-    // parallel) say nothing about it by their edges: then their median up, which three
-    // or more keep from a crooked one.
-    let own_axes: Vec<Vec3> = rows
-        .iter()
-        .filter(|r| r.len() >= 3)
-        .filter_map(|r| {
-            let poses: Vec<Pose> = r.iter().map(|&k| pose(k)).collect();
-            if is_flat(&poses) {
-                return None;
-            }
-            let up = median_direction(&poses.iter().map(|p| p.up).collect::<Vec<_>>());
-            fit_axis(&poses, up)
-        })
-        .collect();
-    let all_axis = if own_axes.is_empty() {
-        fit_axis(&everyone, all_up).or_else(|| (everyone.len() >= 3).then_some(all_up))
-    } else {
-        Some(median_direction(&own_axes))
-    };
+    let all_axis = axis_of_whole(&rows, &ids, &pose);
 
     let mut out: BTreeMap<K, Placement> = BTreeMap::new();
     let mut axes: Vec<Vec3> = Vec::new();
@@ -673,6 +650,35 @@ fn line_up_rows<K: Copy + Ord>(
         inner.extend(rows[r].iter().copied());
     }
     out.into_iter().map(|(k, p)| (k, frame.place(p))).collect()
+}
+
+/// The axis of the whole: where rows of three or more fit their own, the median of
+/// those (they stand square to them once lined up, so it is the same the second time);
+/// else fitted to all monitors `ids`. Monitors all in one column (right edges parallel)
+/// say nothing about it by their edges: then their median up, which three or more keep
+/// from a crooked one. `None` when nothing says. A row of one or two takes it rather
+/// than an axis of its own, and the rows are kept apart along it, so it is decided
+/// before any row.
+fn axis_of_whole<K: Copy>(rows: &[Vec<K>], ids: &[K], pose: &impl Fn(K) -> Pose) -> Option<Vec3> {
+    let everyone: Vec<Pose> = ids.iter().map(|&k| pose(k)).collect();
+    let all_up = median_direction(&everyone.iter().map(|p| p.up).collect::<Vec<_>>());
+    let own_axes: Vec<Vec3> = rows
+        .iter()
+        .filter(|r| r.len() >= 3)
+        .filter_map(|r| {
+            let poses: Vec<Pose> = r.iter().map(|&k| pose(k)).collect();
+            if is_flat(&poses) {
+                return None;
+            }
+            let up = median_direction(&poses.iter().map(|p| p.up).collect::<Vec<_>>());
+            fit_axis(&poses, up)
+        })
+        .collect();
+    if own_axes.is_empty() {
+        fit_axis(&everyone, all_up).or_else(|| (everyone.len() >= 3).then_some(all_up))
+    } else {
+        Some(median_direction(&own_axes))
+    }
 }
 
 /// The rows as seen of the monitors `ids`, in their order, those left empty dropped. The
