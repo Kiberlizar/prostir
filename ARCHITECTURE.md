@@ -244,9 +244,15 @@ each stream's sender (its own small lock, taken by its encoder), each session's
 or its headset's presence change, which its reader reads). They hold delivery state
 only. Which streams and sessions exist, who wears a headset, where it looks, and every
 policy (priorities, keyframe pacing, too-big decisions, the pointer) belong to the
-control loop. The code is not there yet (issue #369): the router still keeps the
-routes, every stream's and session's delivery state and the pointer together under one
-lock (`Router::inner`), which every encoder and the control loop take. The routes are
+control loop. The code is most of the way there (issue #369): each stream's state
+(its size, its tally, its copy of the routes) is in its sender (`router::StreamTx`,
+and `SoundTx` for the sound), each under its own lock, which its encoder takes for a
+frame; what a headset has of each stream and of the sound (`outbox::delivery`) is in
+its session's `Outbox`, so a frame is numbered and queued for a headset under that
+outbox's lock alone. Two encoders take no lock in common but the outbox of a session
+both send to, one frame at a time. The router's own lock (`Router::inner`) keeps the
+list of the streams, the routes it hands them and the pointer; no frame takes it. The
+routes are
 the control loop's already: it builds the table (`router::Routes`: each session's
 outbox, what its headset decodes, whether it is worn, which displays it was told
 about) from its sessions in one place (`sessions::routes`) after the events, and hands
@@ -272,19 +278,18 @@ headset waits so (`Router::fresh_waits`). So is the report of what the streams s
 (`stats.rs`): the router counts and hands the counts over (`Router::take_counts`); the
 loop logs them, says when an encoder falls behind, and moves one that keeps falling
 behind to the faster preset (`Router::slow_down`). Still in the router, for the next
-steps of #369: each stream's and session's delivery state under the one lock, and the
-pointer. What it found goes to its owner at once, though: an encoder's failure to the
-desktop's worker (see "One event channel"). Locks are taken in one order, written
-down in `locks.rs`: the router's routes and delivery state (`Router::inner`), then the
-router's small locks (the screenshot waiting for a keyframe, where its events go), then
-one session's `Outbox`, then one session's input route (its reader holds it while it
+steps of #369: the pointer. What it found goes to its owner at once, though: an
+encoder's failure to the desktop's worker (see "One event channel"). Locks are taken
+in one order, written down in `locks.rs`: the router's list of the streams, routes and
+pointer (`Router::inner`), then one stream's sender (never two at once), then one
+session's `Outbox`, then one session's input route (its reader holds it while it
 hands an event to the input thread's channel), then one session's quota (taken by its
 reader and by whoever drops one of its events), then one session's newest gaze and
 battery (`session::Latest`); never two of one level, never upwards. GStreamer's locks
 and an encoder's own come above them all (the appsink's callback holds its stream lock
-while it hands the router a frame), so whoever holds one of these never calls into
-GStreamer: the router asks an encoder for a keyframe only after letting go of
-`Router::inner`. An encoder's pause and gate come below them all. Each is a
+while it hands its stream's sender a frame), so whoever holds one of these never calls
+into GStreamer: the router asks an encoder for a keyframe only after letting go of the
+stream's lock. An encoder's pause and gate come below them all. Each is a
 `locks::Ordered` mutex: in a debug build (the unit tests, `cargo e2e`) taking one out of
 order is said at once, naming both levels and the thread, and ends the program (an
 abort, since a panic on an encoder's thread would be caught and look like an encoder

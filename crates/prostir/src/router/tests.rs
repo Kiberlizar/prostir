@@ -1392,3 +1392,90 @@ fn an_encoder_started_over_is_not_slowed_for_the_one_before() {
     assert!(router.slowed(s));
     assert!(!made(&router, s).sharpens);
 }
+
+/// A frame as an encoder hands it to its stream's sender.
+fn frame_of(keyframe: bool) -> EncoderEvent {
+    EncoderEvent::Frame {
+        pts_us: 0,
+        keyframe,
+        data: vec![0],
+        timing: None,
+    }
+}
+
+/// Two encoders never wait for each other: while one stream's lock is held (here by
+/// the test, as its encoder would hold it in the middle of a frame), the other stream's
+/// frames still reach a headset both go to. Were the two to share a lock, the frame
+/// would wait for it and never come while it is held.
+#[test]
+fn two_encoders_never_wait_for_each_other() {
+    let router = Router::new();
+    let (a, b) = (id(5), id(6));
+    let outbox = attach(&router, 41, headset());
+    router.list(41, &BTreeSet::from([a, b]));
+    router.add_stream(a, Codec::H264, "a".into());
+    let b_tx = router.add_stream(b, Codec::H264, "b".into());
+    size(&router, a);
+    size(&router, b);
+    let a_tx = router.sender(a).expect("stream a");
+    let held = a_tx.slot.lock();
+    let (done, delivered) = std::sync::mpsc::channel();
+    std::thread::scope(|scope| {
+        scope.spawn(|| {
+            // As b's encoder does: its sender, no lock of the router's.
+            router.stream_event(&b_tx, frame_of(true));
+            let _ = done.send(());
+        });
+        let came = delivered.recv_timeout(Duration::from_secs(10));
+        // Let go before the thread is waited for, whatever came.
+        drop(held);
+        assert!(came.is_ok(), "b's frame waited for a's lock");
+    });
+    let msgs = sent(&outbox);
+    assert!(
+        msgs.iter()
+            .any(|m| matches!(m, HostMsg::StreamStart { id, .. } if *id == b.wire())),
+        "{msgs:?}"
+    );
+    assert_eq!(frames(&msgs).len(), 1);
+    // And a still delivers once its lock is let go.
+    frame(&router, a, true);
+    assert_eq!(frames(&sent(&outbox)).len(), 1);
+}
+
+/// An encoder replaced by another, or whose stream ended, sends nothing more: a frame
+/// it still had on its way (its thread was in the middle of one) is dropped, and
+/// starts nothing again for a headset.
+#[test]
+fn a_retired_encoder_sends_nothing() {
+    let router = Router::new();
+    let s = id(7);
+    let outbox = attach(&router, 41, headset());
+    router.list(41, &BTreeSet::from([s]));
+    let old = router.add_stream(s, Codec::H264, "test".into());
+    keyframe(&router, s);
+    assert_eq!(frames(&sent(&outbox)).len(), 1);
+    // Another encoder of the stream: the old one's late frame goes nowhere.
+    let new = router.add_stream(s, Codec::H264, "test".into());
+    assert!(!router.stream_event(&old, frame_of(true)));
+    assert!(sent(&outbox).is_empty(), "the old encoder's frame went out");
+    router.stream_event(
+        &new,
+        EncoderEvent::Size {
+            width: 64,
+            height: 32,
+            kbps: 30_000,
+            sharpens: true,
+        },
+    );
+    router.stream_event(&new, frame_of(true));
+    assert_eq!(frames(&sent(&outbox)).len(), 1);
+    // The stream ends: a late frame of its encoder does not start it again.
+    router.remove_stream(s);
+    assert!(matches!(sent(&outbox)[..], [HostMsg::StreamEnd { .. }]));
+    assert!(!router.stream_event(&new, frame_of(true)));
+    assert!(
+        sent(&outbox).is_empty(),
+        "a stream that ended started again"
+    );
+}
