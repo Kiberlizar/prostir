@@ -9,6 +9,7 @@ use prostir_proto::request::Outcome;
 use prostir_proto::state::ErrorCode;
 
 use super::*;
+use crate::connecting::Ended;
 use crate::lang;
 
 fn addr(last: u8) -> SocketAddr {
