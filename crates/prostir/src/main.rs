@@ -29,6 +29,8 @@ mod i18n;
 mod input;
 mod journal;
 mod keyframes;
+#[cfg(test)]
+mod latency_bench;
 mod layout;
 mod listen;
 mod local;
