@@ -216,8 +216,7 @@ its own but its ticket, which ends its attempt as it goes; the loop answers with
 of a setup has its timeout, and one `deadlines` thread closes every setup that runs
 over its time (a peer trickling a byte now and then), asleep until the earliest. At
 most 16 connections are set up at once (`MAX_SETUPS` in `listen.rs`), and at most 3
-from one address (`MAX_SETUPS_PER_ADDRESS`; an IPv4 address mapped into IPv6 counts as
-itself); more are closed at once. The first cap keeps a peer from making the PC start
+from one IPv4 address (`MAX_SETUPS_PER_ADDRESS`); more are closed at once. The first cap keeps a peer from making the PC start
 threads without end, the second keeps one device on the LAN from holding every place
 and keeping the other headsets out. Three is a headset's connection, one more while the
 one it left waits out its time, and room for a second headset behind the same address

@@ -4,6 +4,7 @@
 //! holding anyone else up.
 
 use std::collections::BTreeMap;
+use std::net::Ipv4Addr;
 use std::time::{Duration, Instant};
 
 use prostir_testkit::{ConnectError, FakeHeadset, View};
@@ -238,11 +239,11 @@ fn a_linger_too_long_to_reckon_keeps_the_monitors() {
     assert_eq!(pc.count_log("panicked"), 0);
 }
 
-/// Three strangers asking to pair at once: one gets the dialog, the others are told
+/// Eight strangers asking to pair at once: one gets the dialog, the others are told
 /// another headset is pairing, so the wrong codes counted before each attempt hold
 /// for all of them. After three wrong codes pairing pauses, as with one at a time.
-/// Three, as these all come from 127.0.0.1, and the PC sets up at most three
-/// connections from one address at once (`MAX_SETUPS_PER_ADDRESS`).
+/// They come from three addresses, as the PC sets up at most three connections from
+/// one address at once.
 #[test]
 fn strangers_pairing_at_once_get_one_dialog_and_the_pause() {
     let dir = TestDir::new("pairing-crowd");
@@ -255,10 +256,10 @@ fn strangers_pairing_at_once_get_one_dialog_and_the_pause() {
             ..Options::default()
         },
     );
-    let wrong = || -> Result<FakeHeadset, ConnectError> {
+    let wrong = |from: Ipv4Addr| -> Result<FakeHeadset, ConnectError> {
         // A key of its own each time: strangers, not one headset trying again.
         let mut keys = dir.keys_of(&format!("stranger-{}", rand_name()));
-        FakeHeadset::connect(pc.addr, &mut keys, Some(&mut || "111111".into()))
+        FakeHeadset::connect_from(from, pc.addr, &mut keys, Some(&mut || "111111".into()))
     };
     let said = |r: Result<FakeHeadset, ConnectError>| match r {
         Err(ConnectError::PairingFailed(why)) => why,
@@ -266,7 +267,9 @@ fn strangers_pairing_at_once_get_one_dialog_and_the_pause() {
         Ok(_) => panic!("a wrong code paired"),
     };
     let crowd: Vec<String> = std::thread::scope(|s| {
-        let tries: Vec<_> = (0..3).map(|_| s.spawn(|| said(wrong()))).collect();
+        let tries: Vec<_> = (0..8u8)
+            .map(|n| s.spawn(move || said(wrong(Ipv4Addr::new(127, 0, 0, 2 + n / 3)))))
+            .collect();
         tries.into_iter().map(|t| t.join().unwrap()).collect()
     });
     assert_eq!(pc.lines("types the code in").len(), 1, "{crowd:?}");
@@ -274,7 +277,7 @@ fn strangers_pairing_at_once_get_one_dialog_and_the_pause() {
         .iter()
         .filter(|why| why.contains("Another headset is pairing"))
         .count();
-    assert_eq!(busy, 2, "{crowd:?}");
+    assert_eq!(busy, 7, "{crowd:?}");
     assert_eq!(
         crowd
             .iter()
@@ -285,15 +288,57 @@ fn strangers_pairing_at_once_get_one_dialog_and_the_pause() {
     );
     // Two more wrong codes are free (three in all), the fourth starts the pause.
     for _ in 0..3 {
-        assert!(said(wrong()).contains("did not match"));
+        assert!(said(wrong(Ipv4Addr::LOCALHOST)).contains("did not match"));
     }
-    let paused = said(wrong());
+    let paused = said(wrong(Ipv4Addr::LOCALHOST));
     assert!(paused.contains("Too many wrong codes"), "{paused}");
     assert_eq!(
         pc.lines("types the code in").len(),
         4,
         "no dialog while paused"
     );
+}
+
+/// A fourth connection set up at once from one address is closed at once, while
+/// another address still gets in.
+#[test]
+fn one_address_cannot_take_every_setup_place() {
+    use std::io::{ErrorKind, Read};
+    let dir = TestDir::new("setups-per-address");
+    dir.save_monitors(TWO_MONITORS);
+    let mut keys = dir.pair();
+    let pc = Pc::start(&dir, &Options::default());
+    let crowded = Ipv4Addr::new(127, 0, 0, 2);
+    // Three that say nothing hold their places for the setup's 10 s.
+    let silent: Vec<_> = (0..3)
+        .map(|_| prostir_testkit::connect_from(crowded, pc.addr).unwrap())
+        .collect();
+    // Closed long before the 10 s a place would hold it.
+    let mut fourth = prostir_testkit::connect_from(crowded, pc.addr).unwrap();
+    fourth
+        .set_read_timeout(Some(Duration::from_secs(8)))
+        .unwrap();
+    match fourth.read(&mut [0; 16]) {
+        Ok(0) => {}
+        Err(e) if !matches!(e.kind(), ErrorKind::WouldBlock | ErrorKind::TimedOut) => {}
+        other => panic!("the fourth is not closed: {other:?}"),
+    }
+    let asked = Instant::now();
+    while pc
+        .lines("3 connections from 127.0.0.2 are being set up")
+        .is_empty()
+    {
+        assert!(asked.elapsed() < SOON, "the PC never said why");
+        std::thread::sleep(Duration::from_millis(20));
+    }
+    // Another address gets in meanwhile, and the session opens.
+    let headset = FakeHeadset::connect_from(Ipv4Addr::new(127, 0, 0, 3), pc.addr, &mut keys, None);
+    assert!(
+        headset.is_ok(),
+        "{:?}",
+        headset.err().map(|e| e.to_string())
+    );
+    drop(silent);
 }
 
 /// A name no other call of this test run gives.

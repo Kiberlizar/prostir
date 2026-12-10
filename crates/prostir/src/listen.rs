@@ -70,8 +70,8 @@ impl Setups {
 /// One connection being set up; its place is free again when it is dropped.
 struct Setup {
     setups: Arc<Setups>,
-    /// The address it counts for, an IPv4 one as itself even when it came mapped
-    /// into IPv6 (`::ffff:192.168.1.20`).
+    /// The address it counts for. The PC listens on IPv4 only; an IPv4 address mapped
+    /// into IPv6 (`::ffff:192.168.1.20`) would still count as itself.
     from: IpAddr,
 }
 
@@ -357,7 +357,8 @@ mod tests {
         assert!(setups.counts().by_address.is_empty(), "nothing kept");
     }
 
-    /// An IPv4 address seen through an IPv6 socket is the same address.
+    /// An IPv4 address seen through an IPv6 socket would be the same address (the PC
+    /// listens on IPv4 only, so this is a guard).
     #[test]
     fn a_mapped_address_counts_as_its_ipv4_one() {
         let setups = Arc::new(Setups::default());

@@ -523,7 +523,7 @@ Host (implementation-defined values from `crates/prostir/src/pairing.rs` and
 
 | Limit | Value |
 |---|---|
-| Connections being set up (from the TCP connection to `Open`, pairing included) | At most 16 at once, and at most 3 from one IP address (an IPv4 address mapped into IPv6 counts as the IPv4 one). A connection over either limit is closed at once, before the handshake |
+| Connections being set up (from the TCP connection to `Open`, pairing included) | At most 16 at once, and at most 3 from one IPv4 address. A connection over either limit is closed at once, before the handshake |
 | Noise handshake, `Hello` and `Open` | Must be done within 10 s in total, from the TCP connection on; each read waits at most 5 s; each write at most 5 s |
 | While pairing | The deadline and the read timeout become 300 s, and go back to 10 s and 5 s after the attempt |
 | `PairBegin` per connection | At most 3; a 4th closes the connection |
@@ -531,11 +531,14 @@ Host (implementation-defined values from `crates/prostir/src/pairing.rs` and
 | During a wait | `PairBegin` is answered with `Error` ("Too many wrong codes. Try again in N min.") and `PairResult` without a tag, and the connection is closed |
 
 The limit per address keeps one device from holding every place, but not a peer with
-many addresses: one on the LAN that answers for six or more addresses can still take
-all 16 places, holding each for up to 10 s and opening them again as they close, and
-so keep other headsets, the owner's too, from connecting or pairing meanwhile. That is
-a denial of service and no more: it gets no further than any stranger, and the host's
-threads and memory stay bounded by the same 16 places.
+many addresses, and six addresses on a LAN are cheap: IPv4 addresses there are not
+authenticated, so one device can add address aliases, or answer ARP for addresses no
+one uses. It can then still take all 16 places, holding each for up to 10 s and
+opening them again as they close, and so keep other headsets, the owner's too, from
+connecting or pairing meanwhile. That is a denial of service and no more: it gets no
+further than any stranger, and the host's threads and memory stay bounded by the same
+16 places. The host listens on IPv4 only; should it ever listen on IPv6, a limit per
+address would mean nothing there, as one device has a whole /64 of addresses.
 
 Every attempt that does not succeed counts as a failed one, once: a wrong code, a
 cancelled dialog, a headset that hangs up while the host asks for the code, and an
