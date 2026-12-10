@@ -6,6 +6,7 @@
 const SOURCES: &[(&str, &str)] = &[
     ("app.rs", include_str!("../src/app.rs")),
     ("app/style.rs", include_str!("../src/app/style.rs")),
+    ("app/chrome.rs", include_str!("../src/app/chrome.rs")),
     ("pages/mod.rs", include_str!("../src/pages/mod.rs")),
     (
         "pages/overview.rs",
