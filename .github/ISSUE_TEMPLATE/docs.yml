@@ -17,3 +17,7 @@ body:
       description: What the page says now and what it should say. If you know the better wording, write it here.
     validations:
       required: true
+  - type: markdown
+    attributes:
+      value: |
+        To work on an issue yourself, comment `/take 3d` on it once it is open, with roughly how many days you expect to need. `/drop` gives it back. More in [Taking an issue](https://github.com/prostir-app/prostir/blob/HEAD/CONTRIBUTING.md#taking-an-issue).

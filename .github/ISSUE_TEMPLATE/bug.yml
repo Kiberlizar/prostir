@@ -75,3 +75,7 @@ body:
       label: Headset log
       description: "`adb logcat -d -s prostir` after reproducing the problem."
       render: text
+  - type: markdown
+    attributes:
+      value: |
+        To work on an issue yourself, comment `/take 3d` on it once it is open, with roughly how many days you expect to need. `/drop` gives it back. More in [Taking an issue](https://github.com/prostir-app/prostir/blob/HEAD/CONTRIBUTING.md#taking-an-issue).

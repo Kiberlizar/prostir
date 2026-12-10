@@ -549,14 +549,26 @@ test('a maintainer may take without a plan', async () => {
   assert.doesNotMatch(comments(repo.writes)[0], /planned/);
 });
 
-test('the daily pass checks in once a few days after the planned time', async () => {
-  const plan = { ...bot('<!-- prostir-claims: estimate for ann: 7 days, 1w -->\n@ann, this issue is yours now.', 12) };
-  const issues = [{ number: 1, assignees: ['ann'], comments: [plan, person('ann', 3)] }];
-  const repo = fakeRepo({ issues, claims: { '1:ann': iso(12) } });
-  await handlers.daily(repo.ctx, NOW);
-  assert.equal(comments(repo.writes).length, 1);
-  assert.match(comments(repo.writes)[0], /you planned about 1 week for this issue/);
-  assert.deepEqual(repo.issue(1).assignees, ['ann']);
+test('the /take reply names the plan and the day the issue becomes free', async () => {
+  const now = Date.parse('2026-12-10T09:00:00Z');
+  const repo = fakeRepo({ issues: [{ number: 4 }] });
+  await handlers.onComment(repo.ctx, commentEvent(4, 'ann', '/take 1d'), now);
+  assert.equal(
+    comments(repo.writes)[0].split('\n')[1],
+    '@ann, this issue is yours now, planned for about 1 day (until 2026-12-11). If there is no ' +
+      'word from you by 2026-12-14, it becomes free for others. A comment here keeps it 3 more ' +
+      'days, and `/take` with a new time sets a new plan; an open pull request that says ' +
+      '"Fixes #4", even a draft, keeps it while it is open. To give it back, comment /drop.',
+  );
+  await handlers.onComment(repo.ctx, commentEvent(4, 'ann', '/take 1w'), now);
+  assert.match(comments(repo.writes)[1], /now planned for about 1 week \(until 2026-12-17\)\. If there is no word from you by 2026-12-20/);
+});
+
+test('a maintainer\'s reply names no day, as their claims never expire', async () => {
+  const repo = fakeRepo({ issues: [{ number: 1 }], maintainers: ['max'] });
+  await handlers.onComment(repo.ctx, commentEvent(1, 'max', '/take 2w'));
+  assert.doesNotMatch(comments(repo.writes)[0], /no word from you/);
+  assert.match(comments(repo.writes)[0], /planned for about 2 weeks/);
 });
 
 test('a plan from an earlier claim does not count', async () => {
@@ -564,7 +576,10 @@ test('a plan from an earlier claim does not count', async () => {
   const issues = [{ number: 1, assignees: ['ann'], comments: [old, person('ann', 1)] }];
   const repo = fakeRepo({ issues, claims: { '1:ann': iso(5) } });
   await handlers.daily(repo.ctx, NOW);
-  assert.deepEqual(repo.writes, []);
+  // Without a plan of its own the claim is due from its assignment, and the reminder
+  // names no plan.
+  assert.equal(comments(repo.writes).length, 1);
+  assert.match(comments(repo.writes)[0], /this issue is assigned to you, and no open pull request/);
 });
 
 test('the daily pass clears the plan of an issue nobody holds', async () => {
@@ -612,45 +627,132 @@ function person(author, daysAgo) {
   return { author, isBot: false, body: 'Working on it.', createdAt: iso(daysAgo), at: iso(daysAgo) };
 }
 
-test('the daily pass reminds, releases and keeps', async () => {
+// The bot's reply to "/take" with a plan, posted `daysAgo`.
+function planned(login, days, daysAgo) {
+  return bot(`<!-- prostir-claims: estimate for ${login}: ${days} days, ${days}d -->\n@${login}, this issue is yours now.`, daysAgo);
+}
+
+const kind = (body) => (body.includes('How is it going?') ? 'reminder' : body.includes('free again') ? 'released' : body);
+const summary = (writes) => writes.map((w) => (w[0] === 'comment' ? [w[0], w[1], kind(w[2])] : w));
+
+test('the daily pass reminds on the plan date, releases 3 days after, and keeps', async () => {
   const issues = [
-    { number: 1, assignees: ['ann'] }, // claimed 10 days ago: reminder
-    { number: 2, assignees: ['bob'], comments: [bot(reminderMarker('bob'), 4)] }, // released
-    { number: 3, assignees: ['cid'] }, // idle for long, but an open pull request: kept
-    { number: 4, assignees: ['max'] }, // maintainer: never expires
-    { number: 5, assignees: ['dan'], comments: [bot(reminderMarker('dan'), 8), person('dan', 2)] }, // active again
-    { number: 6, labels: ['priority: high'] },
+    // Planned for 1 day from yesterday: due today.
+    { number: 1, assignees: ['ann'], comments: [planned('ann', 1, 1)] },
+    // Due 5 days ago, reminded then, no word since: released.
+    { number: 2, assignees: ['bob'], comments: [planned('bob', 1, 6), bot(reminderMarker('bob'), 5)] },
+    // Long past its plan, but an open pull request: kept.
+    { number: 3, assignees: ['cid'], comments: [planned('cid', 1, 60)] },
+    // Write access: never expires.
+    { number: 4, assignees: ['max'], comments: [planned('max', 1, 60)] },
+    // Reminded, then a comment 2 days ago: 3 more days from it.
+    { number: 5, assignees: ['dan'], comments: [planned('dan', 2, 8), bot(reminderMarker('dan'), 6), person('dan', 2)] },
+    // Before its plan date: kept.
+    { number: 6, assignees: ['eve'], comments: [planned('eve', 10, 1)] },
+    { number: 7, labels: ['priority: high'] },
   ];
-  const claims = { '1:ann': iso(10), '2:bob': iso(14), '3:cid': iso(60), '5:dan': iso(20) };
+  const claims = { '1:ann': iso(1), '2:bob': iso(6), '3:cid': iso(60), '5:dan': iso(8), '6:eve': iso(1) };
   const pulls = [{ number: 30, body: 'Fixes #3', author: 'cid', updatedAt: iso(50) }];
   const repo = fakeRepo({ issues, claims, pulls, maintainers: ['max'] });
   await handlers.daily(repo.ctx, NOW);
-  assert.deepEqual(
-    repo.writes.map((w) => (w[0] === 'comment' ? [w[0], w[1], w[2].includes('no activity from you') ? 'reminder' : 'released'] : w)),
-    [
-      ['comment', 1, 'reminder'],
-      ['unassign', 2, 'bob'],
-      ['comment', 2, 'released'],
-    ],
-  );
-  assert.ok(comments(repo.writes)[0].startsWith(reminderMarker('ann')));
+  assert.deepEqual(summary(repo.writes), [
+    ['comment', 1, 'reminder'],
+    ['unassign', 2, 'bob'],
+    ['comment', 2, 'released'],
+  ]);
+  const reminder = comments(repo.writes)[0];
+  assert.ok(reminder.startsWith(reminderMarker('ann')));
+  assert.match(reminder, /about 1 day until 2026-12-10, is up/);
+  assert.match(reminder, /no word from you by 2026-12-13/);
   assert.deepEqual(repo.board.writes, [
     [1, 'In progress'],
     [2, 'Backlog'],
     [3, 'In review'],
     [4, 'In progress'],
     [5, 'In progress'],
-    [6, 'Next'],
+    [6, 'In progress'],
+    [7, 'Next'],
+  ]);
+});
+
+test('a comment gives 3 more days from that comment', async () => {
+  const base = [planned('ann', 1, 9), bot(reminderMarker('ann'), 8)];
+  const issues = [
+    { number: 1, assignees: ['ann'], comments: [...base, person('ann', 2)] },
+    { number: 2, assignees: ['ann'], comments: [...base, person('ann', 3)] },
+  ];
+  const repo = fakeRepo({ issues, claims: { '1:ann': iso(9), '2:ann': iso(9) } });
+  await handlers.daily(repo.ctx, NOW);
+  assert.deepEqual(summary(repo.writes), [
+    ['unassign', 2, 'ann'],
+    ['comment', 2, 'released'],
+  ]);
+  await handlers.daily(repo.ctx, NOW + DAY_MS);
+  assert.deepEqual(summary(repo.writes).slice(2), [
+    ['unassign', 1, 'ann'],
+    ['comment', 1, 'released'],
+  ]);
+});
+
+test('/take with a new time moves the plan, and its date gets a new reminder', async () => {
+  // Reminded for a 1-day plan, then "/take 3d" two days ago: due tomorrow.
+  const issues = [
+    { number: 1, assignees: ['ann'], comments: [planned('ann', 1, 8), bot(reminderMarker('ann'), 7), person('ann', 2), planned('ann', 3, 2)] },
+  ];
+  const repo = fakeRepo({ issues, claims: { '1:ann': iso(8) } });
+  await handlers.daily(repo.ctx, NOW);
+  assert.deepEqual(repo.writes, []);
+  await handlers.daily(repo.ctx, NOW + DAY_MS);
+  assert.deepEqual(summary(repo.writes), [['comment', 1, 'reminder']]);
+  assert.match(comments(repo.writes)[0], /about 3 days until 2026-12-11, is up/);
+});
+
+test('a claim by a pull request closed without a merge: reminder at once, release 3 days later', async () => {
+  // Claimed by the pull request 20 days ago, with no plan; the pull request is closed now.
+  const issues = [
+    { number: 1, assignees: ['ann'] },
+    { number: 2, assignees: ['bob'], comments: [bot(reminderMarker('bob'), 2)] },
+    { number: 3, assignees: ['cid'], comments: [bot(reminderMarker('cid'), 3)] },
+  ];
+  const claims = { '1:ann': iso(20), '2:bob': iso(20), '3:cid': iso(20) };
+  const repo = fakeRepo({ issues, claims });
+  await handlers.daily(repo.ctx, NOW);
+  assert.deepEqual(summary(repo.writes), [
+    ['comment', 1, 'reminder'],
+    ['unassign', 3, 'cid'],
+    ['comment', 3, 'released'],
+  ]);
+  assert.match(comments(repo.writes)[0], /@ann, this issue is assigned to you, and no open pull request says it fixes it\./);
+  assert.match(comments(repo.writes)[0], /no word from you by 2026-12-13/);
+});
+
+test('a claim taken under the old rules gets a reminder first, never a release by surprise', async () => {
+  // Plan date weeks ago, idle, with a reminder and a check-in of the old kind.
+  const oldReminder = bot('<!-- prostir-claims: reminder for ann -->\n@ann, no activity for 10 days.', 6);
+  const oldCheckin = bot('<!-- prostir-claims: check-in for ann -->\n@ann, how is it going?', 20);
+  const issues = [{ number: 1, assignees: ['ann'], comments: [planned('ann', 3, 40), oldCheckin, oldReminder] }];
+  const repo = fakeRepo({ issues, claims: { '1:ann': iso(40) } });
+  await handlers.daily(repo.ctx, NOW);
+  assert.deepEqual(summary(repo.writes), [['comment', 1, 'reminder']]);
+  assert.match(comments(repo.writes)[0], /no word from you by 2026-12-13/);
+  // The fake keeps no comments of the bot on issues: add the reminder it posted.
+  repo.issue(1).comments.push(bot(reminderMarker('ann'), 0));
+  await handlers.daily(repo.ctx, NOW + 2 * DAY_MS);
+  assert.equal(repo.writes.length, 1);
+  await handlers.daily(repo.ctx, NOW + 3 * DAY_MS);
+  assert.deepEqual(summary(repo.writes).slice(1), [
+    ['unassign', 1, 'ann'],
+    ['comment', 1, 'released'],
   ]);
 });
 
 test('a reminder is not repeated, and a forged marker does not count', async () => {
   const forged = { ...bot(reminderMarker('ann'), 5), author: 'eve', isBot: false };
   const issues = [
-    { number: 1, assignees: ['ann'], comments: [bot(reminderMarker('ann'), 1)] },
-    { number: 2, assignees: ['ann'], comments: [forged] },
+    { number: 1, assignees: ['ann'], comments: [planned('ann', 1, 3), bot(reminderMarker('ann'), 1)] },
+    { number: 2, assignees: ['ann'], comments: [planned('ann', 1, 9), forged] },
   ];
-  const repo = fakeRepo({ issues, claims: { '1:ann': iso(11), '2:ann': iso(15) } });
+  const repo = fakeRepo({ issues, claims: { '1:ann': iso(3), '2:ann': iso(9) } });
   await handlers.daily(repo.ctx, NOW);
   assert.deepEqual(
     repo.writes.map((w) => w.slice(0, 2)),
@@ -658,11 +760,28 @@ test('a reminder is not repeated, and a forged marker does not count', async () 
   );
 });
 
-test('the label long claim keeps a quiet claim', async () => {
-  const repo = fakeRepo({ issues: [{ number: 1, assignees: ['ann'], labels: ['long claim'] }], claims: { '1:ann': iso(40) } });
+test('the label long claim keeps a claim long past its plan', async () => {
+  const issues = [{ number: 1, assignees: ['ann'], labels: ['long claim'], comments: [planned('ann', 7, 40)] }];
+  const repo = fakeRepo({ issues, claims: { '1:ann': iso(40) } });
   await handlers.daily(repo.ctx, NOW);
   assert.deepEqual(repo.writes, []);
   assert.deepEqual(repo.board.writes, [[1, 'In progress']]);
+});
+
+test('an open pull request, a draft too, keeps a claim long past its plan', async () => {
+  const issues = [{ number: 1, assignees: ['ann'], comments: [planned('ann', 1, 40), bot(reminderMarker('ann'), 30)] }];
+  const pulls = [{ number: 30, body: 'Fixes #1', author: 'ann', draft: true, updatedAt: iso(30) }];
+  const repo = fakeRepo({ issues, claims: { '1:ann': iso(40) }, pulls });
+  await handlers.daily(repo.ctx, NOW);
+  assert.deepEqual(repo.writes, []);
+  assert.deepEqual(repo.board.writes, [[1, 'In review']]);
+});
+
+test('claims of people with write access never expire', async () => {
+  const issues = [{ number: 1, assignees: ['max'], comments: [planned('max', 1, 40)] }, { number: 2, assignees: ['max'] }];
+  const repo = fakeRepo({ issues, claims: { '1:max': iso(40), '2:max': iso(40) }, maintainers: ['max'] });
+  await handlers.daily(repo.ctx, NOW);
+  assert.deepEqual(repo.writes, []);
 });
 
 test('the daily pass closes issues of merged pull requests that are still open', async () => {

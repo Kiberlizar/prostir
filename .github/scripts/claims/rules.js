@@ -1,7 +1,7 @@
 // The rules of the claims bot, with no GitHub calls in them: what a comment asks for,
 // which issues a pull request says it fixes, which board column an issue belongs in,
-// whether a claim may be taken or dropped, and when an idle claim gets a reminder or is
-// released. Time is passed in, so the tests can say what "now" is.
+// whether a claim may be taken or dropped, and when a claim past its plan gets a reminder
+// or is released. Time is passed in, so the tests can say what "now" is.
 
 'use strict';
 
@@ -38,15 +38,14 @@ const MAX_ESTIMATE_DAYS = 42;
 const MAX_DEPENDENCIES = 20;
 
 const DAY_MS = 24 * 60 * 60 * 1000;
-const REMIND_AFTER_DAYS = 10;
-const RELEASE_AFTER_DAYS = 14;
-// The schedule runs once a day, a few minutes earlier or later each time, so the
-// normal four days between the reminder and the release can come out a little short.
-// Three days is the least notice anyone gets, also when the bot first meets a claim
-// that has been idle for weeks.
+// A claim lasts until its plan's date. On that day the daily pass reminds the person
+// once; without word from them it is released this many days later. Any comment from
+// them on the issue keeps it this many days from that comment.
+const GRACE_DAYS = 3;
+// The least notice between the reminder and a release, also when the bot meets a claim
+// whose plan's date is long past. Days are counted as calendar days (UTC), so a
+// schedule that runs a few minutes earlier or later does not shorten them.
 const MIN_NOTICE_DAYS = 3;
-// A friendly check-in when the planned time has passed by this much.
-const CHECKIN_AFTER_DAYS = 3;
 
 // The lines of a Markdown text that a person wrote as their own words: HTML comments,
 // fenced code blocks and quoted lines (a reply that quotes "/take" or "Fixes #3") are
@@ -273,43 +272,61 @@ function latest(values) {
   return ms.length ? Math.max(...ms) : null;
 }
 
-// What the daily pass does with one assignee who is not a maintainer: "keep",
-// "remind" or "release". An open pull request of theirs for the issue, a draft too,
-// keeps the claim however quiet it is (so its last update never needs comparing);
-// otherwise activity is the latest of the claim and their comments on the issue. A
-// reminder counts only when it came after the last activity, and a claim is released
-// only after a reminder, so nobody loses an issue without notice. A maintainer's label
-// `long claim` keeps the claim for work that is known to take longer. When the planned
-// time (`estimateUntil`) has passed by a few days, a friendly check-in comes once
-// ("checkin"); the plan alone never releases a claim.
+// The calendar day (UTC) of a time in milliseconds, as a whole number, and back as
+// "2026-12-24".
+function utcDay(ms) {
+  return Math.floor(ms / DAY_MS);
+}
+
+function dayString(day) {
+  return new Date(day * DAY_MS).toISOString().slice(0, 10);
+}
+
+// The day a claim planned until `untilMs` becomes free when there is no word from its
+// holder: GRACE_DAYS after the plan's date, as "2026-12-27".
+function releaseDate(untilMs) {
+  return dayString(utcDay(untilMs) + GRACE_DAYS);
+}
+
+// What the daily pass does with one assignee who is not a maintainer: "keep", "remind"
+// or "release". The label `long claim` and an open pull request of theirs for the issue,
+// a draft too, keep the claim with no dates read. Otherwise the claim is due on its
+// plan's date (`planUntil`); a claim without a plan (one made by a pull request that was
+// then closed without a merge, or an assignment by hand) is due from its assignment
+// (`claimedAt`), which the open pull request no longer covers. From the day it is due,
+// the pass reminds once; a reminder counts only when it was posted on or after that day
+// and during this claim, so a new plan gets a new reminder. The release comes
+// MIN_NOTICE_DAYS after the reminder at the earliest, and GRACE_DAYS after the person's
+// latest comment on the issue at the earliest. `releaseDay` is the earliest day of the
+// release, as utcDay.
 function decideExpiry({
   now,
-  claimedAt,
-  commentTimes,
-  hasOpenPr,
-  lastReminderAt,
   labels = [],
-  estimateUntil = null,
-  lastCheckinAt = null,
+  hasOpenPr,
+  claimedAt = null,
+  planUntil = null,
+  commentTimes = [],
+  lastReminderAt = null,
 }) {
   if (hasLabel(labels, LABELS.LONG_CLAIM)) return { action: 'keep', reason: 'long-claim' };
   if (hasOpenPr) return { action: 'keep', reason: 'open-pr' };
-  const activity = latest([claimedAt, ...(commentTimes || [])]);
-  if (activity === null) return { action: 'keep', reason: 'unknown' };
-  const nowMs = toMs(now);
-  const idleDays = (nowMs - activity) / DAY_MS;
+  const plan = toMs(planUntil);
+  const claimed = toMs(claimedAt);
+  const due = plan !== null ? plan : claimed;
+  if (due === null) return { action: 'keep', reason: 'unknown' };
+  const today = utcDay(toMs(now));
+  const dueDay = utcDay(due);
+  if (today < dueDay) return { action: 'keep', reason: 'planned', dueDay };
+  const life = latest(commentTimes || []);
+  const lifeEnd = life === null ? -Infinity : utcDay(life) + GRACE_DAYS;
   const reminder = toMs(lastReminderAt);
-  const reminded = reminder !== null && reminder > activity;
-  if (idleDays >= RELEASE_AFTER_DAYS && reminded && (nowMs - reminder) / DAY_MS >= MIN_NOTICE_DAYS) {
-    return { action: 'release', idleDays };
+  const reminded = reminder !== null && utcDay(reminder) >= dueDay && (claimed === null || reminder >= claimed);
+  if (!reminded) {
+    return { action: 'remind', dueDay, releaseDay: Math.max(today + MIN_NOTICE_DAYS, lifeEnd) };
   }
-  if (idleDays >= REMIND_AFTER_DAYS && !reminded) return { action: 'remind', idleDays };
-  const until = toMs(estimateUntil);
-  const checkin = toMs(lastCheckinAt);
-  if (until !== null && nowMs >= until + CHECKIN_AFTER_DAYS * DAY_MS && !(checkin !== null && checkin > until)) {
-    return { action: 'checkin', idleDays };
-  }
-  return { action: 'keep', reason: 'active', idleDays };
+  const releaseDay = Math.max(utcDay(reminder) + MIN_NOTICE_DAYS, lifeEnd);
+  if (today >= releaseDay) return { action: 'release', dueDay };
+  return { action: 'keep', reason: 'reminded', dueDay, releaseDay };
 }
 
 module.exports = {
@@ -319,12 +336,10 @@ module.exports = {
   MAX_REFS_PER_PR,
   MAX_ESTIMATE_DAYS,
   MAX_DEPENDENCIES,
-  CHECKIN_AFTER_DAYS,
   parseEstimate,
   estimateLabel,
   estimateUntil,
-  REMIND_AFTER_DAYS,
-  RELEASE_AFTER_DAYS,
+  GRACE_DAYS,
   MIN_NOTICE_DAYS,
   DAY_MS,
   ownLines,
@@ -340,4 +355,7 @@ module.exports = {
   decideExpiry,
   sameLogin,
   toMs,
+  utcDay,
+  dayString,
+  releaseDate,
 };
