@@ -214,8 +214,17 @@ fn accept_within(
         app: headset_app,
     };
     let mut attempts = 0;
+    // A headset that shows the code may send its half of the exchange right after its
+    // request, before it hears the answer: after a request with no attempt made, the
+    // next message is skipped if it is that half, and handled as ever if not.
+    let mut stale_half = false;
     loop {
-        match conn.recv()? {
+        let msg = conn.recv()?;
+        if std::mem::take(&mut stale_half) && matches!(msg, ClientMsg::PairMsg { .. }) {
+            debug!("the headset's half of an attempt not made: skipped");
+            continue;
+        }
+        match msg {
             ClientMsg::Open { parts } if security.trust.now().trusts(&peer.key) => {
                 conn.link.receiver.set_idle_limit(None);
                 // Done in time, the session's connection is never closed for it; a
@@ -274,10 +283,7 @@ fn accept_within(
                             &mut conn,
                             t("pc-pairing-another-headset-is-pairing-with-this"),
                         )?;
-                        // Its half of the exchange came with the request.
-                        if headset_shows {
-                            let _ = conn.recv();
-                        }
+                        stale_half = headset_shows;
                         continue;
                     }
                     None => bail!("no answer from the control loop to a turn to pair"),
@@ -320,11 +326,9 @@ fn accept_within(
                 };
                 conn.set_idle_limit(READ_TIME);
                 let _ = deadline.extend(setup);
-                // The headset sent its half of the exchange with its request: with no
-                // attempt made, it is read and dropped so the next request can follow.
-                if headset_shows && matches!(paired, Ok(None)) {
-                    let _ = conn.recv();
-                }
+                // With no attempt made, a half of the exchange the headset sent with its
+                // request is skipped.
+                stale_half = headset_shows && matches!(paired, Ok(None));
                 // Every attempt that did not succeed counted towards the slowdown (from
                 // its start), once: a cancelled dialog or a broken exchange too (the
                 // ticket dropped as this returns), so a peer cannot keep the PC showing

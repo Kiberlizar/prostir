@@ -813,6 +813,61 @@ fn two_pcs_pair_apart() {
     );
 }
 
+/// A headset that shows its code is told that another headset pairs: the PC skips
+/// its half of the exchange, should it come right after its request, and only that.
+/// A message the PC knows in its place is handled as ever: the headset that sends
+/// `Open` there hears that it has to pair, and its half sent later is no stale one.
+#[test]
+fn after_a_refusal_only_a_stale_half_is_skipped() {
+    let pc = TestPc::new("stale-half");
+    let (reply, answer) = std::sync::mpsc::sync_channel(1);
+    let other = Ask {
+        headset_shows: true,
+        name: "other headset".into(),
+        typed_to: None,
+    };
+    pc.desk.lock().unwrap().ask(other, reply, Instant::now());
+    let Ok(Turn::Go(_other)) = answer.try_recv() else {
+        panic!("the other headset's turn")
+    };
+    let refused = |h: &mut Headset| {
+        let HostMsg::Error { .. } = h.recv().unwrap() else {
+            panic!("expected the PC's words")
+        };
+        assert!(matches!(h.recv().unwrap(), HostMsg::PairResult { tag: None, .. }));
+    };
+    let begin = ClientMsg::PairBegin {
+        headset_shows: true,
+        name: "test headset".into(),
+    };
+    let (closed, said) = connect(&pc, move |h| {
+        hello_unknown(h);
+        // Its half right after the request: skipped.
+        h.send(begin.clone());
+        h.send(ClientMsg::PairMsg {
+            msg: Pairing::start("123456").1,
+        });
+        refused(h);
+        h.send(ClientMsg::Open { parts: Vec::new() });
+        let first = h.recv().map_err(|e| e.kind());
+        // No half after the request: the next message counts.
+        h.send(begin);
+        refused(h);
+        h.send(ClientMsg::Open { parts: Vec::new() });
+        let second = h.recv().map_err(|e| e.kind());
+        // A half that is not the stale one ends the connection, as before.
+        h.send(ClientMsg::PairMsg {
+            msg: Pairing::start("123456").1,
+        });
+        (first, second, h.recv().map_err(|e| e.kind()))
+    });
+    assert_eq!(said.0, Ok(HostMsg::PairingRequired), "after a stale half");
+    assert_eq!(said.1, Ok(HostMsg::PairingRequired), "without one");
+    assert!(said.2.is_err(), "{:?}", said.2);
+    let err = closed.unwrap_err().to_string();
+    assert!(err.contains("unexpected message"), "{err}");
+}
+
 /// Wrong codes slow pairing down for the PC, not for a connection: the headset that
 /// dials again after them, and its next attempts, wait out the pause.
 #[test]

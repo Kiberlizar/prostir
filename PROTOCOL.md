@@ -571,12 +571,14 @@ client                                   host
 ```
 
 The two `PairMsg` messages are independent, so a side MAY send its own before it read
-the other's: the current client sends its own as soon as it has the code. A client
-that shows the code MUST send its `PairMsg` right after its `PairBegin` (see
-[Limits and timeouts](#limits-and-timeouts) for why). The host MUST read the client's
-`PairMsg` and then `PairConfirm`, and MUST end the connection on any other message it
-knows in their place (one with a tag it does not know is skipped, as everywhere, see
-[Packets](#packets)).
+the other's: the current client sends its own as soon as it has the code, so a client
+that shows the code sends it right after its `PairBegin`. The host MUST read the
+client's `PairMsg` and then `PairConfirm`, and MUST end the connection on any other
+message it knows in their place (one with a tag it does not know is skipped, as
+everywhere, see [Packets](#packets)). When the host answers a `PairBegin` with a
+`PairResult` and no `PairMsg` of its own (it makes no attempt, see below), it MUST skip
+one `PairMsg` that comes next, the client's half sent before it heard the answer, and
+MUST handle any other next message as it would without that `PairBegin`.
 
 On success both sides MUST add the other's static key to their trust store. The
 connection stays open, and the client continues with `Open`.
@@ -622,12 +624,10 @@ address would mean nothing there, as one device has a whole /64 of addresses.
 A host MUST count every attempt that does not succeed as a failed one, once: a wrong
 code, a cancelled dialog, a headset that hangs up while the host asks for the code,
 and an exchange that breaks off. It MAY leave out an attempt that showed nothing; the
-current host does not count one when it has no dialog program. When the headset shows
-the code and the host makes no attempt (another headset pairs, or the host has no
-code), the current host reads the next message and drops it unread, whatever it is,
-waiting for it up to its read timeout: it is the headset's `PairMsg`, sent right after
-`PairBegin`, so the next `PairBegin` can follow on the same connection (#659 makes it
-drop only that `PairMsg`).
+current host does not count one when it has no dialog program. When the host makes no
+attempt (another headset pairs, or the host has no code), the next `PairBegin` can
+follow on the same connection: a `PairMsg` the client sent before it heard that is
+skipped (see the message sequence above).
 
 Client (implementation-defined, `crates/prostir-client/src/net/link.rs`): read timeout
 10 s, 300 s while pairing; the whole setup up to the host's `Welcome` within 10 s
