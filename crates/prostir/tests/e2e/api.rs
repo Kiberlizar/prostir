@@ -769,7 +769,7 @@ const PLACE_WAIT: Duration = Duration::from_secs(4);
 
 /// A session whose headset placed its two monitors (640x360 and 480x272 side by side,
 /// tops level), the local API showing both on the desktop; with the
-/// arrangement sent.
+/// arrangement sent and taken by the PC.
 fn placed_session(
     name: &str,
 ) -> Option<(
@@ -791,6 +791,13 @@ fn placed_session(
             rows: vec![Row {
                 entries: entries.clone(),
             }],
+        })
+        .unwrap();
+    // Taken, not only sent: the PC's own layout already shows both on the desktop, and
+    // a monitor added before the PC took the arrangement has no headset to wait for.
+    headset
+        .wait(SOON, "the arrangement taken", |v| {
+            v.pc.displays.as_ref().is_some_and(|d| d.arranged >= 1)
         })
         .unwrap();
     let started = Instant::now();
