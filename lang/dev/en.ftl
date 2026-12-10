@@ -21,14 +21,14 @@ headset-dev-line-100 = 1.0
 headset-dev-metrics = Numbers by the monitor
 # $rate (Number): megabits a second
 headset-dev-mbit = { $rate } Mbit/s
-# $scale (String): headset pixels per monitor pixel, such as 0.98
+# $scale (String): headset pixels per monitor pixel, such as 0.98, always with a decimal point
 headset-dev-metrics-scale = { $scale } headset px per monitor px
-# $rate (String): megabits a second, such as 31.5
+# $rate (String): megabits a second, such as 31.5, always with a decimal point
 headset-dev-metrics-rate = { $rate } Mbit/s
 # $size (Number): kilobytes
 headset-dev-metrics-keyframe = keyframe { $size } KB
 
-## Settings: hands, a trial of step 8
+## Settings: hands, a trial of hand input (touching and pinching monitors)
 
 headset-section-dev-hands = Hands (trial)
 headset-dev-monitors = Monitors
@@ -45,7 +45,7 @@ headset-dev-move-sphere = Sphere, p = { $power }
 headset-dev-hand-look = Hands look
 headset-dev-hand-standard = Standard
 # $percent (Number): how opaque, in percent
-headset-dev-hand-percent = { $percent } %
+headset-dev-hand-percent = { $percent }%
 headset-dev-hand-tips = Fingertips
 headset-dev-models = Hands and controllers
 headset-dev-models-runtime = System models

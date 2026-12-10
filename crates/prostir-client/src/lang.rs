@@ -862,7 +862,14 @@ mod tests {
         .unwrap();
         let mut loader = Loader::new(Some(dir.clone()));
         let names: Vec<_> = loader.languages().into_iter().map(|k| k.name).collect();
-        assert_eq!(names, ["Deutsch", "English", "Українська"]);
+        let built_in: Vec<_> = Loader::new(None)
+            .languages()
+            .into_iter()
+            .map(|k| k.name)
+            .collect();
+        assert!(names.iter().any(|n| n == "Deutsch"), "{names:?}");
+        let others: Vec<_> = names.iter().filter(|n| *n != "Deutsch").cloned().collect();
+        assert_eq!(others, built_in, "the built-in languages stay");
         let de = loader.load(Lang::new("de").unwrap());
         assert_eq!(de.t("headset-menu"), "Menü");
         assert_eq!(de.t("headset-tab-settings"), "Settings");
@@ -925,12 +932,21 @@ mod tests {
         let mut loader = Loader::new(Some(dir.clone()));
         let codes =
             |known: &[Known]| -> Vec<String> { known.iter().map(|k| k.lang.to_string()).collect() };
-        assert_eq!(codes(&loader.languages()), ["en", "uk"]);
+        let built_in = codes(&Loader::new(None).languages());
+        assert!(built_in.contains(&"en".to_string()), "{built_in:?}");
+        assert_eq!(codes(&loader.languages()), built_in);
         assert_eq!(loader.languages_if_changed(), None, "nothing changed");
+        // Dutch has no file in the repository, so a broken one here is the only one.
         std::fs::write(dir.join("de.ftl"), "language-name = Deutsch\n").unwrap();
-        std::fs::write(dir.join("fr.ftl"), b"language-name = \xff\n").unwrap();
-        let known = loader.languages_if_changed().expect("a file was added");
-        assert_eq!(codes(&known), ["de", "en", "uk"], "French is not readable");
+        std::fs::write(dir.join("nl.ftl"), b"language-name = \xff\n").unwrap();
+        let known = codes(&loader.languages_if_changed().expect("a file was added"));
+        assert!(known.contains(&"de".to_string()), "{known:?}");
+        assert!(
+            !known.contains(&"nl".to_string()),
+            "Dutch is not readable: {known:?}"
+        );
+        let others: Vec<_> = known.iter().filter(|c| *c != "de").cloned().collect();
+        assert_eq!(others, built_in, "the built-in languages stay");
         assert_eq!(loader.languages_if_changed(), None);
         std::fs::remove_dir_all(&dir).unwrap();
     }
