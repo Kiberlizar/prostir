@@ -1283,6 +1283,7 @@ impl Trial {
             Step::Floor => self.floor(rng),
             Step::Remove => self.remove(rng),
             Step::Profile => self.profile(),
+            Step::CinemaSwitch => self.cinema_switch(),
         }
     }
 }
@@ -1322,6 +1323,8 @@ enum Step {
     Remove,
     /// A profile saved now switched to: its monitors made anew, the old ones removed.
     Profile,
+    /// Cinema on, or off when it is on: the steps after it until the next one in cinema.
+    CinemaSwitch,
 }
 
 /// `cases` random desks of two to four monitors (the same every run), each through six

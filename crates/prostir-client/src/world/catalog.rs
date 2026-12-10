@@ -597,6 +597,11 @@ impl World {
             self.curved_among = self.sizes.iter().map(|m| m.0).collect();
             self.apart_as_curved(s);
         }
+        if curve.is_none() && self.curved_for.is_none() {
+            // Flat, and put apart as flat: which displays there were is asked again only
+            // once curved, which differs from this anyway.
+            self.curved_among.clear();
+        }
         if self.pc_clear_due && still {
             self.pc_clear_due = false;
             self.clear_pc_group(s);

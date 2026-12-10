@@ -1519,6 +1519,10 @@ impl World {
         self.same_size[slot].clear();
         self.taken[slot] = None;
         (self.sized_at[slot], self.paused[slot], self.carrying[slot]) = (None, false, false);
+        if self.held.iter().all(Option::is_none) {
+            // The cuts first looked at in the hold are of the hold that ended.
+            self.unbent_first.clear();
+        }
     }
 
     /// Monitor `id`, let go by hand `slot` (taken at `taken`) with the group it carries,

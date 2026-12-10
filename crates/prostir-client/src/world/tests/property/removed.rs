@@ -6,6 +6,11 @@
 //! no longer has a monitor and its stream ended, no per-display state of the world
 //! holds it. What the world keeps of a display it no longer has would make a ghost of
 //! it: drawn, counted, sized or placed by.
+//!
+//! Not looked at: scratch made again before each use, which may hold a display gone
+//! until then: the magnet's memory (`stick`), what makes room for a resize
+//! (`layout::Apart`'s parts), each PC's `sent_layout`, `pending_layout`,
+//! `desktop_memo` and `arrange`, a profile switch's `ids`, and `before_dev`.
 
 use super::*;
 use crate::pending::ProfileSwitch;
@@ -88,6 +93,14 @@ impl Trial {
         Some(format!("profile: {old:?} made again as {made:?}"))
     }
 
+    /// Cinema on, or off when it is on: in cinema until the next such step, so a monitor
+    /// may be removed meanwhile.
+    pub(super) fn cinema_switch(&mut self) -> Option<String> {
+        let on = !self.sim.s.cinema;
+        cinema(&mut self.sim, on);
+        Some(format!("cinema {on}"))
+    }
+
     /// Where the world still holds display `gone`: the name of each piece of its state
     /// that does.
     fn holding(&self, gone: DisplayKey) -> Vec<&'static str> {
@@ -106,10 +119,24 @@ impl Trial {
             ("sizes", w.sizes.iter().any(|m| m.0 == gone)),
             ("draw_order", w.draw_order.iter().any(|d| d.1 == gone)),
             ("drawn", w.drawn.contains(&gone)),
-            // What made room for a resize still on stays with it until its next step,
-            // which leaves a display gone out (see `layout::Apart::sync`); what moves
-            // this frame comes partly from it.
+            // What makes room for a resize still on keeps a display gone until the next
+            // `look_round` or the end of the resize (a paused resize: until let go), and
+            // what moves this frame comes partly from it.
             ("moving", !w.in_resize() && w.moving.contains(&gone)),
+            (
+                "unbent_first",
+                !w.holding() && w.unbent_first.keys().any(|p| p.0 == gone || p.1 == gone),
+            ),
+            // Which displays the curve put apart last, made again as soon as the
+            // arrangement is still (see `World::settle`).
+            (
+                "curved_among",
+                !w.holding()
+                    && !w.in_resize()
+                    && !w.cinema
+                    && !w.switching()
+                    && w.curved_among.contains(&gone),
+            ),
             ("held", w.held.contains(&thing)),
             ("groups", w.groups.iter().any(|g| g.contains(&gone))),
             ("same_size", w.same_size.iter().any(|g| g.contains(&gone))),
@@ -194,8 +221,28 @@ fn a_removed_monitor_leaves_nothing_behind() {
         .and_then(|c| c.parse().ok())
         .unwrap_or(300);
     let steps = [
-        Remove, Remove, Profile, Profile, Add, AddTwice, Drop, DropOne, Carry, CarryOne, CarryAll,
-        Resize, Swap, Refit, LineUp, PcShown, Toggle, Cinema, Curve, Wall, Overhead,
+        Remove,
+        Remove,
+        Profile,
+        Profile,
+        Add,
+        AddTwice,
+        Drop,
+        DropOne,
+        Carry,
+        CarryOne,
+        CarryAll,
+        Resize,
+        Swap,
+        Refit,
+        LineUp,
+        PcShown,
+        Toggle,
+        Cinema,
+        CinemaSwitch,
+        Curve,
+        Wall,
+        Overhead,
     ];
     let mut rng = Lcg(54);
     let mut failures = Vec::new();
@@ -298,4 +345,47 @@ fn a_removed_monitor_leaves_no_brightness_size_allowance_or_hold() {
     assert_eq!(w.held, [Some(Thing::Display(other)), None], "held");
     assert!(w.taken[1].is_none(), "taken");
     assert_eq!(w.resizing, None, "resizing");
+}
+
+/// A monitor removed in cinema, which stays on: the desk kept aside forgets how deep it
+/// was allowed to be seen into the PC's own displays a hand put over it, or
+/// `layout.txt` would keep that for a monitor there is not (the world's own allowance
+/// is copied to the desk only outside cinema).
+#[test]
+fn a_monitor_removed_in_cinema_leaves_no_allowance_in_the_desk() {
+    let (mut sim, _) = with_three_pc_displays();
+    for n in [101, 102, 103] {
+        let mut p = sim.place(k(n));
+        p.position += Vec3::new(0.0, 0.12, 0.25);
+        sim.world.placements.insert(k(n), p);
+    }
+    put_by_hand(&mut sim);
+    sim.settled();
+    let gone = sim
+        .world
+        .desk
+        .pc_allowed()
+        .1
+        .iter()
+        .map(|a| a.1)
+        .find(|m| m.id.0 <= 3)
+        .expect("kept in the desk");
+    cinema(&mut sim, true);
+    sim.settled();
+
+    sim.world.stream_ended(gone);
+    let mut displays: Vec<Display> = three().into_iter().filter(|d| k(d.id.0) != gone).collect();
+    displays.extend(
+        pc_displays()
+            .iter()
+            .map(|&(n, size, desk)| pc_display(n, size, desk)),
+    );
+    sim.list(displays);
+    sim.settled();
+    assert!(sim.world.cinema(), "still in cinema");
+    let allowed = sim.world.desk.pc_allowed().1;
+    assert!(
+        !allowed.iter().any(|a| a.0 == gone || a.1 == gone),
+        "{allowed:?}"
+    );
 }

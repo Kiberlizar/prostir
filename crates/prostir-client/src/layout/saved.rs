@@ -260,9 +260,10 @@ impl Desk {
         std::mem::replace(&mut self.cinema, screen) != screen
     }
 
-    /// Forgets the places of the displays `gone`, and the cinema's pick if it is one of
-    /// them, and takes them out of their rows; true when it had one of them, and
-    /// `layout.txt` is to be written.
+    /// Forgets the places of the displays `gone`, the cinema's pick if it is one of
+    /// them, and how deep they were allowed to be seen into the PC's own displays, and
+    /// takes them out of their rows; true when it had one of them, and `layout.txt` is to
+    /// be written.
     pub fn forget(&mut self, gone: &[DisplayKey]) -> bool {
         let saved = &mut self.saved;
         let before = saved.placements.len();
@@ -282,7 +283,10 @@ impl Desk {
             rows.retain(|r| !r.is_empty());
         }
         self.rows.retain(|_, r| !r.is_empty());
-        saved.placements.len() != before || picked || in_rows
+        let allowed = self.pc_allowed.len();
+        self.pc_allowed
+            .retain(|a| !gone.contains(&a.0) && !gone.contains(&a.1));
+        saved.placements.len() != before || picked || in_rows || self.pc_allowed.len() != allowed
     }
 
     /// The rows PC `pc`'s desktop was last laid out by (empty: none kept).
