@@ -142,7 +142,7 @@ fn accept_within(
     });
     // The person at the PC stops an attempt to pair so.
     let stop = closer.clone();
-    let from = stream.peer_addr()?.ip();
+    let from = stream.peer_addr()?.ip().to_canonical();
     let deadline = deadlines.watch(closer, setup);
     let mut link = match NoiseTcp::accept(
         stream,
