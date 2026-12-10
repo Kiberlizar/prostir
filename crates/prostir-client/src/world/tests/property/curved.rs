@@ -422,7 +422,7 @@ fn a_group_on_the_largest_desk_takes_little_work() {
     let from = sim.world.hold(thing, &sim.s).expect("taken");
     sim.world.resize_start(k(1)).expect("resized");
     let slot = sim.world.slot_of(k(1)).expect("held");
-    sim.world.groups[slot] = (2..=MAX_DISPLAYS as u32 / 2).map(k).collect();
+    sim.world.grabs[slot].group = (2..=MAX_DISPLAYS as u32 / 2).map(k).collect();
     let (head, mut most, mut unbent) = (sim.head.0, 0, 0);
     for i in 1..=20 {
         let (was, elsewhere) = (sim.world.apart.work(), sim.world.apart.elsewhere());

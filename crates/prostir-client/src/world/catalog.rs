@@ -345,7 +345,10 @@ impl World {
         // What a hand held of them is let go, with what it carried and how it took it;
         // what goes along with the other hand's is without them.
         let gone = &self.gone;
-        for along in self.groups.iter_mut().chain(&mut self.same_size) {
+        for grab in &mut self.grabs {
+            grab.group.retain(|f| !gone.contains(f));
+        }
+        for along in &mut self.same_size {
             along.retain(|f| !gone.contains(f));
         }
         for slot in 0..self.grabs.len() {

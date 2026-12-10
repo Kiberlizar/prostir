@@ -191,14 +191,20 @@ fn streams(
 struct HandGrab {
     /// What the hand holds.
     held: Option<Thing>,
+    /// What goes along with the monitor it holds: the rest of the group glued to it,
+    /// when it is the group's anchor (see [`World::hold`]); none otherwise. Kept from
+    /// hold to hold and only cleared, so taking a group allocates nothing once it is
+    /// large enough.
+    group: Vec<DisplayKey>,
 }
 
 impl HandGrab {
     /// The hand let go: it holds nothing, and keeps nothing of what it held.
     fn clear(&mut self) {
         // Every field named, so one added later cannot be left out of the reset.
-        let Self { held } = self;
+        let Self { held, group } = self;
         *held = None;
+        group.clear();
     }
 }
 
@@ -422,9 +428,6 @@ pub struct World {
 
     /// What each hand holds, and what it does with it.
     grabs: [HandGrab; 2],
-    /// What goes along with the monitor each hand holds: the rest of the group glued
-    /// to it, when it is the group's anchor (see [`World::hold`]); none otherwise.
-    groups: [Vec<DisplayKey>; 2],
     /// Where the monitor each hand holds stood when taken, and whether it was resized
     /// since (with both hands, or a controller's stick): the magnet gives it its
     /// neighbour's size only when the hand moved it and did not resize it.
@@ -601,7 +604,6 @@ impl World {
             keyboard_tracked: false,
             wrist: None,
             grabs: Default::default(),
-            groups: [Vec::new(), Vec::new()],
             taken: [None, None],
             sized_at: [None, None],
             unbent_first: FirstCuts::new(),

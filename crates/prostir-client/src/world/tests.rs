@@ -1338,7 +1338,7 @@ fn the_other_hand_pulls_one_out_of_the_group() {
         sim.s.drag = drag;
         sim.s.magnet = magnet;
         sim.world.hold(Thing::Display(primary), &sim.s).unwrap();
-        assert!(sim.world.groups.iter().all(Vec::is_empty));
+        assert!(sim.world.grabs.iter().all(|g| g.group.is_empty()));
     }
 }
 
@@ -1421,7 +1421,13 @@ fn a_group_carried_goes_into_no_other_monitor() {
     sim.settled();
     let was = sim.places();
     sim.world.hold(Thing::Display(anchor), &sim.s).unwrap();
-    let carried: Vec<DisplayKey> = sim.world.groups.iter().flatten().copied().collect();
+    let carried: Vec<DisplayKey> = sim
+        .world
+        .grabs
+        .iter()
+        .flat_map(|g| &g.group)
+        .copied()
+        .collect();
     assert!(carried.contains(&under) && !carried.contains(&out));
     let mut p = was[&anchor];
     for _ in 0..20 {
@@ -2940,9 +2946,9 @@ fn a_row_carries_all_the_pcs_displays_or_none() {
         sim.world.hold(thing, &sim.s).expect("taken");
         let group = sim
             .world
-            .groups
+            .grabs
             .iter()
-            .flatten()
+            .flat_map(|g| &g.group)
             .copied()
             .collect::<Vec<_>>();
         let taken = pcs.iter().filter(|n| group.contains(&k(**n))).count();
@@ -2995,7 +3001,12 @@ fn a_row_takes_the_pcs_displays_out_of_reach_or_away() {
             .find(|m| {
                 let thing = Thing::Display(k(*m));
                 sim.world.hold(thing, &sim.s).expect("taken");
-                let carries = sim.world.groups.iter().flatten().any(|f| *f == k(101));
+                let carries = sim
+                    .world
+                    .grabs
+                    .iter()
+                    .flat_map(|g| &g.group)
+                    .any(|f| *f == k(101));
                 sim.world.cancel_holds(&sim.s);
                 carries
             })
@@ -3045,7 +3056,7 @@ fn a_monitor_taken_out_of_a_row_leaves_the_rest_in_place() {
         let was = sim.places();
         let thing = Thing::Display(k(2));
         let from = sim.world.hold(thing, &sim.s).expect("taken");
-        assert!(sim.world.groups.iter().all(Vec::is_empty), "alone");
+        assert!(sim.world.grabs.iter().all(|g| g.group.is_empty()), "alone");
         // Up and away from the row.
         let mut away = from;
         away.position.y += 0.9;
@@ -3204,7 +3215,7 @@ fn a_row_let_go_into_another_cuts_into_nothing() {
             .find(|m| {
                 let thing = Thing::Display(k(*m));
                 sim.world.hold(thing, &sim.s).expect("taken");
-                let carries = sim.world.groups.iter().flatten().count() >= 2;
+                let carries = sim.world.grabs.iter().flat_map(|g| &g.group).count() >= 2;
                 sim.world.cancel_holds(&sim.s);
                 carries
             })
@@ -3237,7 +3248,12 @@ fn a_row_takes_the_pcs_displays_no_lower_than_the_bounds() {
         .find(|m| {
             let thing = Thing::Display(k(*m));
             sim.world.hold(thing, &sim.s).expect("taken");
-            let carries = sim.world.groups.iter().flatten().any(|f| *f == k(101));
+            let carries = sim
+                .world
+                .grabs
+                .iter()
+                .flat_map(|g| &g.group)
+                .any(|f| *f == k(101));
             sim.world.cancel_holds(&sim.s);
             carries
         })

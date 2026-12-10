@@ -133,7 +133,7 @@ impl Trial {
                     && w.curved_among.contains(&gone),
             ),
             ("held", w.grabs.iter().any(|g| g.held == thing)),
-            ("groups", w.groups.iter().any(|g| g.contains(&gone))),
+            ("groups", w.grabs.iter().any(|g| g.group.contains(&gone))),
             ("same_size", w.same_size.iter().any(|g| g.contains(&gone))),
             ("resizing", w.resizing == Some(gone)),
             (
