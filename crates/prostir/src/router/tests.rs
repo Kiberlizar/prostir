@@ -1,5 +1,9 @@
+use prostir_proto::MAX_SOUND_PIECE;
+
 use super::*;
+use crate::encoder::FrameTiming;
 use crate::keyframes::{HEADSET_KEYFRAMES, KEYFRAME_EVERY, Keyframes};
+use crate::stats::StreamStats;
 
 /// A headset that decodes H.264 and H.265 up to 8K.
 fn headset() -> state::HeadsetCaps {
