@@ -264,6 +264,7 @@ impl Brain {
         let fresh = displays.set_routes(routes(self.sessions.values()));
         let worn = self.sessions.values().any(Session::worn);
         displays.worn(worn, &fresh);
+        displays.main_places(self.sessions.values().any(Session::places_monitors));
         let usb = !self.sessions.is_empty() && self.sessions.values().all(Session::by_usb);
         displays.set_usb(usb);
         let mic = roles

@@ -54,8 +54,10 @@ impl Displays {
         // A new monitor's scale is the main headset's choice until one is chosen.
         self.auto.insert(id);
         // A headset that places the monitors gives this one its place once it shows
-        // it; meanwhile the desktop has it at a stand-in place.
-        if self.headset_places {
+        // it; meanwhile the desktop has it at a stand-in place. The main headset does
+        // so before its first arrangement too: that comes only once every monitor
+        // streams and the arrangement held still.
+        if self.headset_places || self.main_places {
             self.placing.add(id, Instant::now());
         }
         Ok(())
@@ -72,10 +74,18 @@ impl Displays {
         self.placing.due(now)
     }
 
+    /// Whether the main headset places a monitor added from now on itself, before it
+    /// sent an arrangement too (see `Session::places_monitors`). A monitor that waits
+    /// already keeps waiting, for [`placing::PLACE_WAIT`] at most.
+    pub fn main_places(&mut self, places: bool) {
+        self.main_places = places;
+    }
+
     /// No headset is connected any more: no monitor waits for its place, and the next
     /// main headset places the monitors once it sends an arrangement.
     pub fn no_headset(&mut self) {
         self.headset_places = false;
+        self.main_places = false;
         self.placing.clear();
     }
 
