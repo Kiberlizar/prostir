@@ -19,6 +19,7 @@
 
 mod auto;
 mod catalog;
+mod dev;
 mod furniture;
 mod grabs;
 mod motion;
