@@ -171,7 +171,7 @@ impl Rig {
                     }],
                     ..HeadsetCaps::default()
                 };
-                let _ = router.attach(session, Arc::clone(&outbox), caps, true);
+                router.attach(session, Arc::clone(&outbox), caps, true);
                 let _ = router.publish(session, &BTreeSet::from([id]));
                 Session {
                     outbox,

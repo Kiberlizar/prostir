@@ -52,7 +52,7 @@ impl Displays {
         let fit: Vec<ScreenId> = self
             .too_big
             .iter()
-            .filter(|(_, (size, _))| self.router.fits(codec, *size))
+            .filter(|(_, (size, _))| self.fits.fits(codec, *size))
             .map(|(id, _)| *id)
             .collect();
         for id in fit {
@@ -103,7 +103,7 @@ impl Displays {
                     copies: e.copies,
                     note: e.note.clone(),
                     slowed: self.router.slowed(s.id),
-                    stats: self.router.stream_stats(s.id),
+                    stats: self.reports.measured(s.id),
                 })
             })
             .collect()
@@ -129,21 +129,46 @@ impl Displays {
         Some(state::clip(&line, 120))
     }
 
-    /// Stops stream `id`, which the router found larger than every headset decodes
-    /// (`Event::TooBig`, see [`Router::attach`]), if it still is: a monitor or a
-    /// display of the PC stands `Failed` with `BAD_SIZE` and why, and is tried again
-    /// with the next headset or codec; a window panel closes, its window back where it
-    /// was, and the headsets hear why. One that some headset decodes goes on for it,
-    /// failed only for the others (see `displays_part`).
-    pub fn too_big(&mut self, id: ScreenId) {
-        // Another headset that decodes it may have come since, or the stream started
-        // over in another size or codec.
-        if !self.router.still_too_big(id) {
-            return;
+    /// The headset of `session`, which decodes what `caps` says, came (attached to the
+    /// router just before): the streams larger than every headset with a session
+    /// decodes now stand failed, before the headset hears of them.
+    pub fn fits_attach(&mut self, session: SessionId, caps: &state::HeadsetCaps) {
+        self.fits.attach(session, caps.clone());
+        self.too_big_now();
+    }
+
+    /// The session of `session` ended: a stream only its headset decoded is now larger
+    /// than every headset left decodes, and stands failed.
+    pub fn fits_detach(&mut self, session: SessionId) {
+        self.fits.detach(session);
+        self.too_big_now();
+    }
+
+    /// Stops every stream larger than every headset with a session decodes now (see
+    /// [`Displays::too_big`]).
+    fn too_big_now(&mut self) {
+        let streams = self.router.stream_formats();
+        for id in self.fits.too_big_of(&streams) {
+            self.too_big(id);
         }
+    }
+
+    /// Stops stream `id` if it is larger than every headset with a session decodes
+    /// (looked at as its encoder says its size, `Event::StreamSized`, and as headsets
+    /// come and go, see `crate::too_big`): a monitor or a display of the PC stands
+    /// `Failed` with `BAD_SIZE` and why, and is tried again with the next headset or
+    /// codec; a window panel closes, its window back where it was, and the headsets
+    /// hear why. One that some headset decodes goes on for it, failed only for the
+    /// others (see `displays_part`).
+    pub fn too_big(&mut self, id: ScreenId) {
+        // Its size as the stream goes now: it may have started over since, in another
+        // size or codec, or have no size yet.
         let Some(((w, h), codec)) = self.router.stream_format(id) else {
             return;
         };
+        if !self.fits.too_big_for_all(codec, (w, h)) {
+            return;
+        }
         let Some(s) = self.screens.get(&id) else {
             return;
         };

@@ -76,18 +76,9 @@ fn keyframe(router: &Router, id: ScreenId) {
 
 /// A session's outbox, attached to `router` as session `session` and worn.
 fn attach(router: &Router, session: SessionId, caps: state::HeadsetCaps) -> Arc<Outbox> {
-    attach_too_big(router, session, caps).0
-}
-
-/// The same, and the streams the router found too big for every headset with it.
-fn attach_too_big(
-    router: &Router,
-    session: SessionId,
-    caps: state::HeadsetCaps,
-) -> (Arc<Outbox>, Vec<ScreenId>) {
     let outbox = Arc::new(Outbox::default());
-    let too_big = router.attach(session, outbox.clone(), caps, true);
-    (outbox, too_big)
+    router.attach(session, outbox.clone(), caps, true);
+    outbox
 }
 
 /// A router that tells its events: where they come.
@@ -98,12 +89,12 @@ fn telling() -> (Router, std::sync::mpsc::Receiver<crate::events::Event>) {
     (router, events)
 }
 
-/// The streams `events` said are too big for every headset, since the last look.
-fn told_too_big(events: &std::sync::mpsc::Receiver<crate::events::Event>) -> Vec<ScreenId> {
+/// The streams whose encoder `events` said said its size, since the last look.
+fn told_sized(events: &std::sync::mpsc::Receiver<crate::events::Event>) -> Vec<ScreenId> {
     events
         .try_iter()
         .filter_map(|e| match e {
-            crate::events::Event::TooBig(id) => Some(id),
+            crate::events::Event::StreamSized(id) => Some(id),
             _ => None,
         })
         .collect()
@@ -289,9 +280,9 @@ fn a_shown_frame_is_timed_from_when_it_was_sent() {
 }
 
 /// A stream larger than the headset decodes in its codec never starts: no
-/// `StreamStart`, no frames, and the control loop hears of it at once, from the
-/// encoder's thread as it says its size (not at the next housekeeping), to mark it
-/// failed; a headset that comes finds it too big at once too.
+/// `StreamStart`, no frames. The control loop hears at once, from the encoder's thread
+/// as it says its size (not at the next housekeeping), that the size was said, and
+/// reads it to decide whether the display stands failed (see `crate::too_big`).
 #[test]
 fn a_stream_too_big_for_the_headset_never_starts() {
     let (router, events) = telling();
@@ -299,26 +290,21 @@ fn a_stream_too_big_for_the_headset_never_starts() {
     let s = id(5);
     router.publish(1, &BTreeSet::from([s]));
     router.add_stream(s, Codec::H264, "test".into());
+    assert!(router.stream_formats().is_empty(), "no size yet");
     keyframe(&router, s);
-    assert_eq!(told_too_big(&events), [s], "told as its size was said");
+    assert_eq!(told_sized(&events), [s], "told as its size was said");
+    assert_eq!(router.stream_formats(), [(s, (64, 32), Codec::H264)]);
     assert!(sent(&outbox).is_empty(), "nothing of it goes");
-    assert!(router.still_too_big(s));
-    // Nothing is too big for nobody.
-    router.detach(1);
-    assert!(told_too_big(&events).is_empty());
-    assert!(!router.still_too_big(s), "nobody to be too big for");
-    let (outbox, too_big) = attach_too_big(&router, 2, small());
-    assert_eq!(too_big, [s]);
-    // A stream started over is not too big until its encoder says its size.
+    // A stream started over has no size until its encoder says it.
     router.add_stream(s, Codec::H264, "test".into());
-    assert!(!router.still_too_big(s));
+    assert!(router.stream_formats().is_empty());
     // The same stream fits another headset.
-    router.detach(2);
+    router.detach(1);
     let outbox_3 = attach(&router, 3, headset());
     router.publish(3, &BTreeSet::from([s]));
     keyframe(&router, s);
     assert!(matches!(sent(&outbox_3)[0], HostMsg::StreamStart { .. }));
-    assert!(told_too_big(&events).is_empty());
+    assert_eq!(told_sized(&events), [s]);
     assert!(sent(&outbox).is_empty());
 }
 
@@ -396,13 +382,21 @@ fn a_stream_too_big_for_one_headset_goes_to_the_other() {
     keyframe(&router, s);
     assert_eq!(frames(&sent(&big)).len(), 1);
     assert!(sent(&little).is_empty(), "nothing of it to the small one");
-    assert!(told_too_big(&events).is_empty(), "not failed for all");
-    assert!(!router.still_too_big(s));
-    assert!(router.fits(Codec::H264, (64, 32)));
+    // What the control loop decides of it, as `Displays` does with the router's facts.
+    assert_eq!(told_sized(&events), [s]);
+    let mut fits = crate::too_big::Fits::default();
+    fits.attach(1, headset());
+    fits.attach(2, small());
+    let streams = router.stream_formats();
+    assert!(fits.too_big_of(&streams).is_empty(), "not failed for all");
     router.detach(1);
-    assert_eq!(told_too_big(&events), [s], "told as the other left");
-    assert!(router.still_too_big(s));
-    assert!(!router.fits(Codec::H264, (64, 32)));
+    fits.detach(1);
+    let streams = router.stream_formats();
+    assert_eq!(
+        fits.too_big_of(&streams),
+        [s],
+        "failed for all as the other left"
+    );
 }
 
 /// A headset taken off gets neither frames nor sound while the other does; put on
@@ -486,8 +480,9 @@ fn a_headset_behind_asks_no_keyframe_for_the_others() {
 }
 
 /// A stream sending frames to a headset is live; a headset that waits for a fresh
-/// picture of a stream that sent nothing since is starved after a while, once,
-/// and no longer once a keyframe went to it.
+/// picture of a stream that sent nothing since is told as waiting from when it began
+/// (the control loop starves the stream after a while, once: `crate::starved`), and no
+/// longer once a keyframe went to it.
 #[test]
 fn a_still_stream_starves_a_headset_that_waits_for_its_picture() {
     let router = Router::new();
@@ -496,38 +491,34 @@ fn a_still_stream_starves_a_headset_that_waits_for_its_picture() {
     keyframe(&router, s);
     frame(&router, s, false);
     assert!(!router.live(s), "it goes to nobody");
+    assert!(router.fresh_waits().is_empty(), "nobody waits");
     let before = Instant::now();
     let a = attach(&router, 1, headset());
     router.publish(1, &BTreeSet::from([s]));
     let after = Instant::now();
-    // The control loop wakes when it is due: 60 s after the headset began to wait.
-    let due = router.starved_due(Duration::from_secs(60)).unwrap();
+    let waits = router.fresh_waits();
     assert!(
-        due >= before + Duration::from_secs(60) && due <= after + Duration::from_secs(60),
-        "{due:?}"
+        matches!(waits[..], [(w, since)] if w == s && since >= before && since <= after),
+        "{waits:?}"
     );
-    assert!(
-        router.starved(Duration::from_secs(60)).is_empty(),
-        "not yet"
-    );
-    assert_eq!(router.starved(Duration::ZERO), [s]);
-    assert!(
-        router.starved_due(Duration::from_secs(60)).unwrap() > due,
-        "waits again from now"
-    );
-    assert!(
-        router.starved(Duration::from_secs(60)).is_empty(),
-        "waits again"
-    );
+    // As the control loop decides: due 60 s after the headset began to wait.
+    let mut starved = crate::starved::Starved::default();
+    let wait = Duration::from_secs(60);
+    let due = starved.due(&waits, wait).unwrap();
+    assert!(due >= before + wait && due <= after + wait, "{due:?}");
+    assert!(starved.take(&waits, after, wait).is_empty(), "not yet");
+    assert_eq!(starved.take(&waits, due, wait), [s]);
+    assert_eq!(starved.due(&router.fresh_waits(), wait), Some(due + wait));
     // A keyframe went to it: nothing to wait for, and it is live for it.
     keyframe(&router, s);
     assert_eq!(frames(&sent(&a)).len(), 1);
-    assert!(router.starved(Duration::ZERO).is_empty());
-    assert_eq!(
-        router.starved_due(Duration::ZERO),
-        None,
-        "nothing to wake for"
-    );
+    assert!(router.fresh_waits().is_empty(), "nothing to wake for");
+    // Taken off and put on again, it waits anew.
+    router.set_worn(1, false);
+    assert!(router.fresh_waits().is_empty(), "not a headset taken off");
+    router.set_worn(1, true);
+    assert_eq!(router.fresh_waits().len(), 1);
+    keyframe(&router, s);
     frame(&router, s, false);
     assert!(router.live(s));
     router.set_worn(1, false);
@@ -1178,53 +1169,4 @@ fn a_panel_keeps_the_pointer_and_a_scaled_picture_scales_it() {
         })
         .collect();
     assert_eq!(sizes, [(1, 1)]);
-}
-
-/// A stream whose encoder is behind in the windows of one report for about 10 s, with
-/// the slower preset, is to go to the faster one; a window that keeps up starts the
-/// count again, and a stream already on the faster preset is left alone.
-#[test]
-fn a_stream_behind_for_ten_seconds_goes_to_the_faster_preset() {
-    let router = Router::new();
-    let s = id(5);
-    router.add_stream(s, Codec::H265, "test".into());
-    router.set_tuning(s, 30_000, true, false);
-    let window = |dropped| StreamStats {
-        window_ms: 10_000,
-        frames: 560,
-        gate: Some(GateStats {
-            level: Level::Full,
-            rate_mhz: 60_000,
-            fps_mhz: 60_000,
-            held: 0,
-            unchanged: 0,
-            dropped,
-        }),
-        ..StreamStats::default()
-    };
-    let note = |stats: &StreamStats| {
-        let mut inner = router.inner.lock();
-        inner.streams.get_mut(&s).unwrap().note_window(stats)
-    };
-    assert!(!note(&window(2)), "a few frames");
-    assert!(note(&window(40)), "40 of 600 dropped over 10 s");
-    // A shorter window of dropping is not yet 10 s, and one that keeps up resets it.
-    let short = StreamStats {
-        window_ms: 4_000,
-        ..window(40)
-    };
-    assert!(!note(&window(2)));
-    assert!(!note(&short) && !note(&short), "8 s");
-    assert!(note(&short), "12 s");
-    assert!(!note(&StreamStats::default()), "no frames: nothing counted");
-    // Not with the faster preset (nothing to fall back from), nor once fell back.
-    router.set_tuning(s, 30_000, false, false);
-    assert!(!note(&window(40)));
-    router.set_tuning(s, 30_000, true, true);
-    assert!(router.slowed(s));
-    assert!(!note(&window(40)));
-    // The person chose again: the encoder tunes anew.
-    router.set_tuning(s, 30_000, true, false);
-    assert!(!router.slowed(s));
-    assert!(note(&window(40)));
 }

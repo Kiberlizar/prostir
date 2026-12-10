@@ -28,6 +28,7 @@ use crate::platform::{
 use crate::priority::Priority;
 use crate::router::Router;
 use crate::screen::{Screen, ScreenId, ScreenKind, ScreenState};
+use crate::starved::STARVED;
 use crate::store::{LEGACY_LAPTOP, Physical, PhysicalKey, SavedScreens, Settings};
 use crate::worker::sound::{Sound, SoundDone, SoundWanted};
 use crate::worker::{self, Desk, Done, Job, JobId, Layout, Primary, Wanted, WantedScreen, What};
@@ -38,6 +39,7 @@ mod keyframes;
 mod parts;
 mod physical;
 mod placing;
+mod reports;
 mod sound;
 
 pub use sound::{MicTap, MicWriter};
@@ -111,10 +113,6 @@ const STILL: Duration = Duration::from_secs(3);
 /// Mbit/s, from 34 to 53 dB (PSNR of the text), 3 s sooner than before.
 const STILL_EARLY: Duration = Duration::from_millis(650);
 
-/// A headset that waited this long for a fresh picture of a stream that sent nothing
-/// meanwhile gets it from the stream starting over.
-const STARVED: Duration = Duration::from_secs(3);
-
 /// What the desktop's worker found when it connected.
 struct Facts {
     caps: DesktopCaps,
@@ -185,6 +183,13 @@ pub struct Displays {
     /// Displays larger than the headset decodes (see [`Displays::too_big`]): the
     /// size and codec they did not fit in, until a headset or codec they fit.
     too_big: BTreeMap<ScreenId, ((u32, u32), Codec)>,
+    /// What the headset of each session decodes (see `crate::too_big`).
+    fits: crate::too_big::Fits,
+    /// The streams started over for a headset that waited in vain for a fresh picture
+    /// (see [`Displays::restart_starved`]).
+    starved: crate::starved::Starved,
+    /// The report of what the streams sent (see `displays/reports.rs`).
+    reports: crate::stats::Reports,
     /// The settings as last applied from the store (see [`Displays::apply`]).
     settings: Settings,
     /// Where the PC's sound goes to the headset, while it does (the sound thread
@@ -362,6 +367,9 @@ impl Displays {
                 .copied()
                 .collect(),
             too_big: BTreeMap::new(),
+            fits: crate::too_big::Fits::default(),
+            starved: crate::starved::Starved::default(),
+            reports: crate::stats::Reports::default(),
             settings: settings.clone(),
             audio: None,
             mic: None,
@@ -790,7 +798,7 @@ impl Displays {
     /// has the worker look after the outputs (sizes, the primary output, window
     /// panels, the PC's own displays).
     pub fn tick(&mut self) {
-        self.router.report();
+        self.report(Instant::now());
         self.sync_audio();
         // A way in for a recording that broke is made anew (nothing is asked), on the
         // sound thread.
@@ -811,19 +819,22 @@ impl Displays {
     /// [`Displays::restart_starved`]): the control loop wakes then. None while the
     /// encoders pause.
     pub fn starved_due(&self) -> Option<Instant> {
-        self.streaming
-            .then(|| self.router.starved_due(STARVED))
-            .flatten()
+        if !self.streaming {
+            return None;
+        }
+        self.starved.due(&self.router.fresh_waits(), STARVED)
     }
 
     /// Starts over the streams a headset waited [`STARVED`] for a fresh picture of,
-    /// while they sent nothing (a still screen: the keyframe asked for never came).
-    /// Called each pass; the control loop wakes for it at [`Displays::starved_due`].
+    /// while they sent nothing (a still screen: the keyframe asked for never came);
+    /// each waits anew from now (see `crate::starved`). Called each pass; the control
+    /// loop wakes for it at [`Displays::starved_due`].
     pub fn restart_starved(&mut self) {
         if !self.streaming {
             return;
         }
-        let starved = self.router.starved(STARVED);
+        let waits = self.router.fresh_waits();
+        let starved = self.starved.take(&waits, Instant::now(), STARVED);
         if starved.is_empty() {
             return;
         }

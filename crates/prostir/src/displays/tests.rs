@@ -272,7 +272,7 @@ fn the_gaze_sets_the_frame_gates() {
     let (mut displays, _events, [(a, gate_a), (b, gate_b)]) = gated();
     displays.levels_attach(1, &gazing(), true);
     let outbox = Arc::new(crate::outbox::Outbox::default());
-    let _ = displays
+    displays
         .router
         .attach(1, Arc::clone(&outbox), gazing(), true);
     assert_eq!(

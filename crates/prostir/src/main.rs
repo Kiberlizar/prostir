@@ -47,8 +47,10 @@ mod router;
 mod screen;
 mod session;
 mod sessions;
+mod starved;
 mod stats;
 mod store;
+mod too_big;
 mod usage;
 mod wake;
 mod worker;
@@ -560,7 +562,7 @@ impl Brain {
                     d.keyframe_waits(session, id, since);
                 }
             }
-            Event::TooBig(id) => {
+            Event::StreamSized(id) => {
                 if let Some(d) = &mut self.displays {
                     d.too_big(id);
                 }
@@ -1625,7 +1627,7 @@ mod tests {
         std::thread::sleep(Duration::from_millis(2));
         // A headset of the router's own: the loop's session lists no displays (the
         // desktop has none), and each pass says so to the router for it.
-        let _ = router.attach(2, Arc::new(crate::outbox::Outbox::default()), caps, true);
+        router.attach(2, Arc::new(crate::outbox::Outbox::default()), caps, true);
         router.publish(2, &std::collections::BTreeSet::from([s]));
         let starved = the_loop.brain.displays.as_ref().unwrap().starved_due();
         assert!(starved.is_some());
@@ -1854,8 +1856,6 @@ mod tests {
             }],
             ..HeadsetCaps::default()
         };
-        let _ = router.attach(1, Arc::new(crate::outbox::Outbox::default()), caps, true);
-        let _ = router.publish(1, &BTreeSet::from([s]));
         router.add_stream(s, Codec::H264, "test".into());
         router.on_event(
             s,
@@ -1866,6 +1866,12 @@ mod tests {
                 sharpens: false,
             },
         );
+        // The size said is looked at by a pass, before the router's headset comes: a
+        // pass tells the router the displays of the loop's own session (none), which
+        // has the same number.
+        the_loop.settle();
+        router.attach(1, Arc::new(crate::outbox::Outbox::default()), caps, true);
+        let _ = router.publish(1, &BTreeSet::from([s]));
         let frame = |keyframe| {
             router.on_event(
                 s,
