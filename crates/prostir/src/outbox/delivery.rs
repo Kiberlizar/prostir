@@ -277,13 +277,21 @@ impl Outbox {
         }
         let (generation, seq) = (d.generation, d.seq);
         let bytes = if last { data.take() } else { data.clone() };
+        // Given whole to another already: never so, as the caller asks the last taker
+        // first (see `StreamSlot::fan_out`). Dropped as a late one would be, were it.
+        let Some(bytes) = bytes else {
+            d.need_keyframe = true;
+            let began = !std::mem::replace(&mut d.waits_told, true);
+            unlock(s);
+            return Delivered::Waits { began };
+        };
         let msg = HostMsg::Frame {
             id: f.id,
             generation,
             seq,
             pts_us: f.pts_us,
             keyframe: f.keyframe,
-            data: bytes.unwrap_or_default(),
+            data: bytes,
         };
         let queued = self.video_locked(&mut s, f.id, f.keyframe, msg);
         let Some(d) = s.deliveries.streams.get_mut(&f.id) else {
@@ -309,6 +317,23 @@ impl Outbox {
         };
         unlock(s);
         delivered
+    }
+
+    /// Whether frame `f` would be queued here now (see [`Outbox::deliver_frame`], to a
+    /// headset that is worn and listed it): nothing changes. One whose stream starts
+    /// anew with it (another encoder) is said to take it.
+    pub fn would_take(&self, f: &FrameOut<'_>) -> bool {
+        let s = self.lock();
+        let ds = &s.deliveries;
+        let takes = !ds.cut
+            && ds.streams.get(&f.id).is_none_or(|d| {
+                d.epoch != f.epoch
+                    || (!d.too_big
+                        && (d.announced || f.size.is_some())
+                        && (f.keyframe || !d.need_keyframe))
+            });
+        unlock(s);
+        takes
     }
 
     /// Stream `id` ends for this headset: told so if it has it (`StreamEnd` of the

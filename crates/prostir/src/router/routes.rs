@@ -79,7 +79,7 @@ impl Routes {
     }
 
     /// Every session's route, in the order of their numbers.
-    pub fn iter(&self) -> impl Iterator<Item = (SessionId, &Route)> {
+    pub fn iter(&self) -> impl DoubleEndedIterator<Item = (SessionId, &Route)> {
         self.sessions
             .iter()
             .map(|(session, route)| (*session, route))

@@ -1654,3 +1654,38 @@ fn new_tables_while_frames_go_lose_and_repeat_nothing() {
         "in order"
     );
 }
+
+/// A frame goes whole to the last headset that takes it, not to the last that may:
+/// with the later headset waiting for a keyframe, the one before gets the frame as it
+/// is, and no copy of it is made.
+#[test]
+fn the_last_headset_that_takes_a_frame_gets_it_whole() {
+    const BYTES: usize = 64 * 1024;
+    let router = Router::new();
+    let s = id(5);
+    let takes = attach(&router, 41, headset());
+    let waits = attach(&router, 42, headset());
+    for session in [41, 42] {
+        router.list(session, &BTreeSet::from([s]));
+    }
+    let tx = router.add_stream(s, Codec::H264, "test".into());
+    keyframe(&router, s);
+    let _ = (sent(&takes), sent(&waits));
+    // Session 42, last in the table, waits for a keyframe; 41 takes the next frame.
+    router.lose_frames(42, s);
+    let frame = EncoderEvent::Frame {
+        pts_us: 0,
+        keyframe: false,
+        data: vec![0; BYTES],
+        timing: None,
+    };
+    let before = crate::alloc_count::Tally::now();
+    router.stream_event(&tx, frame);
+    let made = crate::alloc_count::Tally::now().since(before);
+    assert!(
+        made.bytes < BYTES as u64,
+        "a copy of the frame was made: {made:?}"
+    );
+    assert_eq!(frames(&sent(&takes)).len(), 1);
+    assert!(frames(&sent(&waits)).is_empty());
+}

@@ -345,13 +345,27 @@ impl StreamSlot {
             worn: route.worn,
             listed: route.worn && route.published.contains(&id),
         };
-        // The last headset that takes the frame gets it as it is, the others a copy.
         let fits = |session| !self.too_big_for.contains(&session);
-        let mut takers = self
+        // The last headset that takes the frame gets it as it is, the others a copy.
+        // With more than one that may, each from the end is asked whether it would, up
+        // to the first that would. Meanwhile a headset can only stop taking it (its
+        // outbox drops a late frame, its session ends), never begin: the one asked
+        // gets the frame whole, or nobody does and the copies were all there was.
+        let mut may = self
             .routes
             .iter()
-            .filter(|(session, route)| taking(route).listed && fits(*session))
-            .count();
+            .filter(|(session, route)| taking(route).listed && fits(*session));
+        let last_taker = match (may.next(), may.next()) {
+            (None, _) => None,
+            (Some((session, _)), None) => Some(session),
+            (Some(_), Some(_)) => self
+                .routes
+                .iter()
+                .rev()
+                .filter(|(session, route)| taking(route).listed && fits(*session))
+                .find(|(_, route)| route.tx.would_take(&frame))
+                .map(|(session, _)| session),
+        };
         let mut data = Some(data);
         // Asked at once (a stream without its size yet); the headsets that wait for
         // one the control loop asks for.
@@ -364,12 +378,7 @@ impl StreamSlot {
                 continue;
             }
             let taking = taking(route);
-            let last = if taking.listed {
-                takers -= 1;
-                takers == 0
-            } else {
-                false
-            };
+            let last = last_taker == Some(session);
             if !route.worn {
                 self.marked_off.push(session);
             }
