@@ -568,26 +568,20 @@ impl Brain {
         let now = Instant::now();
         self.door.notice_up(true, now);
         let until = now + crate::door::NOTICE_TIME;
-        let events = self.events.clone();
-        let spawned = std::thread::Builder::new()
-            .name("notice".into())
-            .spawn(move || {
-                let mut pressed = false;
-                while let Some(left) = until.checked_duration_since(Instant::now()) {
-                    if !notice.wait(left) {
-                        break;
-                    }
-                    if let Some(said) = notice.check() {
-                        pressed = said == platform::Said::Button(0);
-                        break;
-                    }
+        let spawned = watch_notice(self.events.clone(), move || {
+            let mut pressed = false;
+            while let Some(left) = until.checked_duration_since(Instant::now()) {
+                if !notice.wait(left) {
+                    break;
                 }
-                drop(notice);
-                if pressed {
-                    events.send(crate::events::Event::Notice(true));
+                if let Some(said) = notice.check() {
+                    pressed = said == platform::Said::Button(0);
+                    break;
                 }
-                events.send(crate::events::Event::Notice(false));
-            });
+            }
+            drop(notice);
+            pressed
+        });
         if let Err(e) = spawned {
             warn!("no notice of the new headset: {e}");
             self.door.notice_up(false, now);
@@ -1458,6 +1452,38 @@ fn api_display(d: &wire::Display, output: String) -> api::Display {
     }
 }
 
+/// Tells the control loop that the notice of a new headset is gone once its thread
+/// ends, however it ends: also when it panics, or the notice would count as up until
+/// its time ran out (no other notice meanwhile, and the program would not leave). It
+/// writes nothing to the log: a panic is there already (the panic hook), and the notice
+/// leaves nothing behind that the person would miss.
+struct NoticeGone(crate::events::EventSink);
+
+impl Drop for NoticeGone {
+    fn drop(&mut self) {
+        // Once the control loop is gone (the program quits), this goes nowhere.
+        self.0.send(crate::events::Event::Notice(false));
+    }
+}
+
+/// The thread that waits for the notice of a new headset: `pressed` waits for its
+/// button, and says whether it was pressed (`Event::Notice(true)`). Then, however it
+/// ends, `Event::Notice(false)`.
+fn watch_notice(
+    events: crate::events::EventSink,
+    pressed: impl FnOnce() -> bool + Send + 'static,
+) -> std::io::Result<()> {
+    std::thread::Builder::new()
+        .name("notice".into())
+        .spawn(move || {
+            let gone = NoticeGone(events);
+            if pressed() {
+                gone.0.send(crate::events::Event::Notice(true));
+            }
+        })
+        .map(drop)
+}
+
 /// This program, to start again (the window, the service): as a wrapper (Nix) names
 /// it, else this very file, also after an update replaced it.
 use prostir_window::launch::this_program;
@@ -1590,6 +1616,53 @@ thread_local! {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    use std::sync::mpsc::{Receiver, RecvTimeoutError};
+
+    use crate::events::Event;
+
+    /// Whether the next event within 5 s is the notice's `Notice(pressed)`; panics on
+    /// any other event, or none.
+    fn notice_said(told: &Receiver<Event>) -> bool {
+        match told.recv_timeout(std::time::Duration::from_secs(5)) {
+            Ok(Event::Notice(pressed)) => pressed,
+            Ok(_) => panic!("another event"),
+            Err(e) => panic!("the control loop was not told: {e}"),
+        }
+    }
+
+    /// The thread is gone with its sink: nothing more comes.
+    fn nothing_more(told: &Receiver<Event>) {
+        assert_eq!(
+            told.recv_timeout(std::time::Duration::from_secs(5)).err(),
+            Some(RecvTimeoutError::Disconnected)
+        );
+    }
+
+    /// A notice whose thread panics still tells the control loop that it is gone.
+    #[test]
+    fn a_notice_that_panics_is_gone_for_the_control_loop() {
+        let (events, told) = crate::events::channel();
+        watch_notice(events, || panic!("a bug while waiting for the notice")).unwrap();
+        assert!(!notice_said(&told), "gone");
+        nothing_more(&told);
+    }
+
+    /// A notice that ends says once that it is gone, after its button when that was
+    /// pressed.
+    #[test]
+    fn a_notice_that_ends_says_so_once() {
+        let (events, told) = crate::events::channel();
+        watch_notice(events, || false).unwrap();
+        assert!(!notice_said(&told), "gone");
+        nothing_more(&told);
+
+        let (events, told) = crate::events::channel();
+        watch_notice(events, || true).unwrap();
+        assert!(notice_said(&told), "pressed");
+        assert!(!notice_said(&told), "gone");
+        nothing_more(&told);
+    }
 
     /// The log says what a request asks and with what, never a pairing code.
     #[test]

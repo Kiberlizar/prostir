@@ -2,6 +2,12 @@
 //! headset pairing (with a dialog that waits for the person at the PC) or trickling
 //! its bytes holds only its own thread, never the PC. A connection set up and trusted
 //! goes to the control loop as [`Event::Accepted`].
+//!
+//! However the listening thread ends, [`EndListen`] tells the control loop
+//! ([`Event::ListenEnded`]). One that ended on its own (a panic) is not started again:
+//! a thread that panicked may meet the same fault with the next connection, and the
+//! next, and the control loop says once in the log that no connection is accepted
+//! until Prostir starts again. A session already open goes on.
 
 use std::collections::HashMap;
 use std::net::{IpAddr, SocketAddr, TcpListener, TcpStream};
@@ -120,6 +126,9 @@ pub struct Listening {
     events: EventSink,
     /// Wakes the thread to stop it, which then ends.
     stop: Option<(Waker, std::thread::JoinHandle<()>)>,
+    /// The thread ended on its own (it panicked): [`Listening::resume`] does not start
+    /// it again.
+    broke: bool,
 }
 
 impl Listening {
@@ -135,19 +144,23 @@ impl Listening {
     pub fn stop(&mut self) {
         if let Some((mut stop, thread)) = self.stop.take() {
             stop.wake();
-            let _ = thread.join();
+            // An error is the thread's panic: the control loop heard of it already
+            // ([`Event::ListenEnded`]).
+            if thread.join().is_err() {
+                self.broke = true;
+            }
         }
     }
 
-    /// Accepts connections again (one came as the program was about to leave).
+    /// Accepts connections again (one came as the program was about to leave), unless
+    /// the thread ended on its own before (see the module).
     pub fn resume(&mut self) -> Result<()> {
-        if self.stop.is_none() {
+        if self.stop.is_none() && !self.broke {
             self.stop = Some(start(
                 self.listener.try_clone()?,
                 Arc::clone(&self.setups),
-                self.security.clone(),
-                Arc::clone(&self.deadlines),
                 self.events.clone(),
+                setting_up(&self.security, &self.deadlines, &self.events),
             )?);
         }
         Ok(())
@@ -180,9 +193,8 @@ pub fn spawn(
     let stop = start(
         listener.try_clone()?,
         Arc::clone(&setups),
-        security.clone(),
-        Arc::clone(&deadlines),
         events.clone(),
+        setting_up(&security, &deadlines, &events),
     )?;
     Ok(Listening {
         listener,
@@ -191,21 +203,64 @@ pub fn spawn(
         deadlines,
         events,
         stop: Some(stop),
+        broke: false,
     })
 }
 
-/// The listening thread, and what wakes it to stop.
+/// What the listening thread does with each connection that got its place: sets it up
+/// on a thread of its own.
+fn setting_up(
+    security: &Arc<pairing::Security>,
+    deadlines: &Arc<pairing::Deadlines>,
+    events: &EventSink,
+) -> impl FnMut(TcpStream, SocketAddr, Setup) + Send + 'static {
+    let (security, deadlines, events) =
+        (Arc::clone(security), Arc::clone(deadlines), events.clone());
+    move |stream, from, setup| {
+        set_up(
+            stream,
+            from,
+            setup,
+            Arc::clone(&security),
+            Arc::clone(&deadlines),
+            events.clone(),
+        );
+    }
+}
+
+/// Tells the control loop that the listening thread ended, however it ends: also when
+/// it panics, or the PC would accept no connection and nobody would know. It writes
+/// nothing to the log: a panic is there already (the panic hook), and the control loop
+/// says what it means.
+struct EndListen {
+    events: EventSink,
+    /// It was woken to stop ([`Listening::stop`]); not when the thread unwinds.
+    asked: bool,
+}
+
+impl Drop for EndListen {
+    fn drop(&mut self) {
+        // Once the control loop is gone (the program quits), this goes nowhere.
+        self.events.send(Event::ListenEnded { asked: self.asked });
+    }
+}
+
+/// The listening thread, and what wakes it to stop: each connection that gets its
+/// place in `setups` goes to `carry`, with the place.
 fn start(
     listener: TcpListener,
     setups: Arc<Setups>,
-    security: Arc<pairing::Security>,
-    deadlines: Arc<pairing::Deadlines>,
     events: EventSink,
+    mut carry: impl FnMut(TcpStream, SocketAddr, Setup) + Send + 'static,
 ) -> Result<(Waker, std::thread::JoinHandle<()>)> {
     let (stop, stopped) = sockets::waker()?;
     let thread = std::thread::Builder::new()
         .name("listen".into())
         .spawn(move || {
+            let mut end = EndListen {
+                events,
+                asked: false,
+            };
             // When the log last said connections were closed for want of a place, of
             // any place and of one for their address.
             let mut said_full: Option<Instant> = None;
@@ -214,7 +269,10 @@ fn start(
                 // Asleep in the kernel until a connection or the word to stop comes.
                 match sockets::connection_or_wake(&listener, &stopped) {
                     Ok(true) => {}
-                    Ok(false) => return,
+                    Ok(false) => {
+                        end.asked = true;
+                        return;
+                    }
                     Err(e) => {
                         warn!("waiting for connections failed: {e}");
                         std::thread::sleep(Duration::from_millis(500));
@@ -257,14 +315,7 @@ fn start(
                         continue;
                     }
                 };
-                set_up(
-                    stream,
-                    from,
-                    setup,
-                    security.clone(),
-                    Arc::clone(&deadlines),
-                    events.clone(),
-                );
+                carry(stream, from, setup);
             }
         })?;
     Ok((stop, thread))
@@ -436,6 +487,92 @@ mod tests {
         wait_for(0, Duration::from_secs(15));
         assert!(setups.counts().by_address.is_empty(), "nothing kept");
         drop(silent);
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    /// A listening thread on a port of its own that hands each connection to `carry`:
+    /// its address, what stops it, its thread, and what its owner hears.
+    fn listening(
+        carry: impl FnMut(TcpStream, SocketAddr, Setup) + Send + 'static,
+    ) -> (
+        SocketAddr,
+        Waker,
+        std::thread::JoinHandle<()>,
+        std::sync::mpsc::Receiver<Event>,
+    ) {
+        let listener = TcpListener::bind("127.0.0.1:0").unwrap();
+        let addr = listener.local_addr().unwrap();
+        let (events, told) = crate::events::channel();
+        let (stop, thread) = start(listener, Arc::new(Setups::default()), events, carry).unwrap();
+        (addr, stop, thread, told)
+    }
+
+    /// What the owner of a listening thread hears within 5 s: whether it was asked to
+    /// end. Panics on any other event, or none.
+    fn ended(told: &std::sync::mpsc::Receiver<Event>) -> bool {
+        match told.recv_timeout(Duration::from_secs(5)) {
+            Ok(Event::ListenEnded { asked }) => asked,
+            Ok(_) => panic!("another event"),
+            Err(e) => panic!("the owner was not told: {e}"),
+        }
+    }
+
+    /// The thread is gone with its sink: nothing more comes.
+    fn nothing_more(told: &std::sync::mpsc::Receiver<Event>) {
+        assert_eq!(
+            told.recv_timeout(Duration::from_secs(5)).err(),
+            Some(std::sync::mpsc::RecvTimeoutError::Disconnected)
+        );
+    }
+
+    /// A listening thread that panics (here with a connection) tells its owner that it
+    /// ended, not as asked, once.
+    #[test]
+    fn a_listener_that_panics_tells_its_owner() {
+        let (addr, _stop, thread, told) = listening(|_, _, _| panic!("a bug with a connection"));
+        let _peer = TcpStream::connect(addr).unwrap();
+        assert!(!ended(&told), "it panicked");
+        assert!(thread.join().is_err());
+        nothing_more(&told);
+    }
+
+    /// A listening thread stopped tells its owner once that it ended, as asked.
+    #[test]
+    fn a_listener_stopped_says_so_once() {
+        let (_, mut stop, thread, told) = listening(|_, _, _| {});
+        stop.wake();
+        thread.join().unwrap();
+        assert!(ended(&told), "it was stopped");
+        nothing_more(&told);
+    }
+
+    /// A listening thread that panicked is not started again when the program, about
+    /// to leave, stops and resumes it: it could panic again with each connection.
+    #[test]
+    fn a_listener_that_panicked_is_not_started_again() {
+        let dir = std::env::temp_dir().join(format!("prostir-listen-broke-{}", std::process::id()));
+        let view = crate::store::TrustView::of(&crate::store::Peers::default(), [5; 32]);
+        let security = Arc::new(pairing::Security {
+            identity: Arc::new(prostir_files::identity(&dir.join("key")).unwrap()),
+            trust: Arc::new(crate::store::Trust::new(view)),
+        });
+        let (events, _told) = crate::events::channel();
+        let deadlines = Arc::new(pairing::Deadlines::start(events.clone()).unwrap());
+        let (addr, stop, thread, told) = listening(|_, _, _| panic!("a bug with a connection"));
+        let mut listening = Listening {
+            listener: TcpListener::bind("127.0.0.1:0").unwrap(),
+            setups: Arc::new(Setups::default()),
+            security,
+            deadlines,
+            events,
+            stop: Some((stop, thread)),
+            broke: false,
+        };
+        let _peer = TcpStream::connect(addr).unwrap();
+        assert!(!ended(&told), "it panicked");
+        listening.stop();
+        listening.resume().unwrap();
+        assert!(listening.stop.is_none(), "started again");
         let _ = std::fs::remove_dir_all(&dir);
     }
 }

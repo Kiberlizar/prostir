@@ -275,7 +275,14 @@ impl Brain {
                 // it stops counting as busy, so a look at the events after it misses
                 // nothing.
                 let busy = self.listening.busy();
-                let event = events.try_recv();
+                // The listening thread's own word that it stopped, as asked just now,
+                // keeps nothing.
+                let event = loop {
+                    match events.try_recv() {
+                        Ok(Event::ListenEnded { asked: true }) => {}
+                        other => break other,
+                    }
+                };
                 if event.is_err() && !busy {
                     info!("nothing needs Prostir now: leaving until a headset comes");
                     break;
@@ -574,6 +581,15 @@ impl Brain {
                 if !asked {
                     error!(
                         "the timer of connection setups stopped: Prostir refuses every new \
+                         connection, trusted headsets too, until it is started again"
+                    );
+                }
+            }
+            // Not started again (see `listen`): it may panic again with each connection.
+            Event::ListenEnded { asked } => {
+                if !asked {
+                    error!(
+                        "the thread accepting connections stopped: Prostir accepts no new \
                          connection, trusted headsets too, until it is started again"
                     );
                 }
