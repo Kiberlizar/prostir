@@ -78,6 +78,47 @@ Outside `crates/`:
   website), `tests/env-matrix/` (real compositors in containers, see its README).
 - `.github/workflows/`: CI. The checks below are copied from there.
 
+## Taking an issue
+
+To work on an issue, comment `/take` on it, on a line of its own, with roughly how long
+you expect to need: `/take 3d`, `/take 2w`, `/take 10 days` or `/take 1 week` (a number
+alone means days; at most 6 weeks). A bot assigns it to you, puts the plan on the board
+("2w (until 2026-12-24)") and replies. `/take` with a new time later replaces the plan.
+If it cannot assign, it says why: someone else holds the issue, it still needs a
+decision (label `needs decision`), or it is split into sub-issues (the reply lists some
+to take instead). `/drop` gives the issue back; a maintainer can also drop it for you.
+An issue that waits for others (GitHub's "blocked by", or "Depends on: #N" and
+"After #N" under "## Dependencies" in its text) can be taken once they are closed, and
+until then stays out of Next; the reply names the open ones and which of them are free.
+
+- Without write access to the repository you hold at most 2 open issues at a time, taken
+  with `/take` or by a pull request. Claims of people with write access never expire.
+- A claim lasts while there is activity: any comment from you on the issue resets the
+  count, and an open pull request that says `Fixes #N`, a draft too, keeps the issue yours
+  for as long as it is open. After 10 days without activity the bot reminds you; the
+  issue is released at 14 days at the earliest and at least 3 days after the reminder.
+  If you need more time, say so in a comment; for work known to take longer, a
+  maintainer adds the label `long claim`, which keeps the claim until it is removed.
+  The plan itself never releases a claim: a few days after its date the bot only asks
+  how it is going.
+- People with write access may leave out the time and plan for longer.
+- For a small fix you do not need to take the issue first: open a pull request that says
+  `Fixes #N`. If the issue is free, that claims it under the same rules as `/take`, with
+  no time needed (a pull request claims at most its first 5 issues); when it is merged,
+  the bot closes the issue.
+
+The [project board](https://github.com/orgs/prostir-app/projects/1) shows where each
+issue stands, and the bot keeps it up to date. It holds issues only: a pull request
+shows on its issue's card as linked.
+
+| Column | What it means |
+|---|---|
+| Backlog | Open, but not wanted soon, or not ready (it needs a decision, or its sub-issues or the issues it waits for are still open). |
+| Next | Ready and wanted soon: a good place to start. An issue is here because it has the label `priority: high` or `priority: urgent`. |
+| In progress | Someone is assigned. |
+| In review | An open pull request by the person who holds the issue says it fixes it. |
+| Done | Closed. |
+
 ## Sending a change
 
 1. **Open an issue first for anything beyond a typo or an obvious one-line fix.** Use

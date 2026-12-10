@@ -1,0 +1,103 @@
+name: Claims
+
+# Lets people and their agents claim an issue with "/take" and give it back with
+# "/drop" (a comment on a line of its own), counts a pull request that says "Fixes #N"
+# as a claim, closes the issue when that pull request is merged, releases claims that
+# have gone quiet, and keeps the organisation's project board in step with all of it.
+# The logic is in .github/scripts/claims; its tests run in scripts.yml. CONTRIBUTING.md,
+# "Taking an issue", is the description for people.
+on:
+  issue_comment:
+    types: [created]
+  # A label, an assignee, closing or reopening can move an issue to another column.
+  issues:
+    types: [opened, reopened, closed, assigned, unassigned, labeled, unlabeled]
+  # pull_request_target runs this workflow as it is on the base branch, with a token that
+  # can write, also for pull requests from forks. That is safe only because nothing
+  # from the pull request is checked out or run: its body is read as text, nothing more.
+  pull_request_target:
+    types: [opened, edited, reopened, closed]
+  schedule:
+    - cron: "41 5 * * *"
+  workflow_dispatch:
+    inputs:
+      dry_run:
+        description: Only log what the daily pass would change
+        type: boolean
+        default: true
+
+permissions: {}
+
+jobs:
+  # One comment, issue or pull request event. Comments without a command, comments on
+  # pull requests and comments by bots end here, before a runner starts.
+  event:
+    if: >-
+      github.event_name == 'issues' ||
+      github.event_name == 'pull_request_target' ||
+      (github.event_name == 'issue_comment' &&
+       !github.event.issue.pull_request &&
+       github.event.comment.user.type != 'Bot' &&
+       (contains(github.event.comment.body, '/take') || contains(github.event.comment.body, '/drop')))
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    permissions:
+      contents: read
+      issues: write
+      # Only for the one note on a pull request about issues it did not claim.
+      pull-requests: write
+    # GitHub keeps only the newest waiting run of a concurrency group and cancels the
+    # one waiting before it. So each command has a group of its own (keyed by the
+    # comment), and a merged pull request's run, which closes its issues, does not share
+    # a group with the edits of the same pull request. Two claims at the same moment
+    # are settled in the script: the one assigned later steps back. Other events of an
+    # issue share a group; each recomputes the column from scratch, so only the newest
+    # matters, and the daily pass corrects anything left over.
+    concurrency:
+      group: claims-${{ github.event_name == 'issue_comment' && format('command-{0}', github.event.comment.id) || github.event_name == 'pull_request_target' && format('pr-{0}-{1}', github.event.pull_request.number, github.event.action == 'closed' && 'closed' || 'open') || format('issue-{0}', github.event.issue.number) }}
+      cancel-in-progress: false
+    steps:
+      # The base branch's own scripts (for pull_request_target the default checkout is
+      # the base branch too, never the pull request's head).
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
+        with:
+          persist-credentials: false
+          sparse-checkout: .github/scripts/claims
+      - uses: actions/github-script@ed597411d8f924073f98dfc5c65a23a2325f34cd # v8.0.0
+        env:
+          # Projects read and write on the organisation; without it the board is skipped.
+          PROJECT_TOKEN: ${{ secrets.PROJECT_TOKEN }}
+        with:
+          script: |
+            const run = require('./.github/scripts/claims/main.js');
+            await run({ github, context, core });
+
+  # Once a day: issues of merged pull requests still open, reminders and releases of
+  # quiet claims, then the whole board. By hand with dry_run it only logs what it would
+  # do. The board's writes are spaced a second apart, so the first pass over a few
+  # hundred issues takes a while.
+  daily:
+    if: github.event_name == 'schedule' || github.event_name == 'workflow_dispatch'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 60
+    permissions:
+      contents: read
+      issues: write
+      pull-requests: read
+    concurrency:
+      group: claims-daily
+      cancel-in-progress: false
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
+        with:
+          persist-credentials: false
+          sparse-checkout: .github/scripts/claims
+      - uses: actions/github-script@ed597411d8f924073f98dfc5c65a23a2325f34cd # v8.0.0
+        env:
+          PROJECT_TOKEN: ${{ secrets.PROJECT_TOKEN }}
+          # Empty on a scheduled run, which therefore changes things.
+          DRY_RUN: ${{ inputs.dry_run }}
+        with:
+          script: |
+            const run = require('./.github/scripts/claims/main.js');
+            await run({ github, context, core });

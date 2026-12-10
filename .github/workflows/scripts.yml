@@ -1,0 +1,39 @@
+name: Scripts
+
+# The tests of the scripts that workflows run (.github/scripts), when they changed.
+on:
+  push:
+    branches: [main, "dev/**"]
+    paths:
+      - ".github/scripts/**"
+      - ".github/workflows/scripts.yml"
+  pull_request:
+    paths:
+      - ".github/scripts/**"
+      - ".github/workflows/scripts.yml"
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+# A newer push to the same branch or pull request cancels the run in progress.
+concurrency:
+  group: ${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  test:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
+        with:
+          persist-credentials: false
+      # The Node that actions/github-script v8 runs the scripts with.
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+        with:
+          node-version: 24
+      # A pattern, not the folder: given a folder, node --test tries to run it as a
+      # module. Quoted, so that node expands it and not the shell.
+      - name: Tests
+        run: node --test ".github/scripts/**/*.test.js"
