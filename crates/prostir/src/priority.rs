@@ -1,7 +1,8 @@
 //! Which streams get every frame and which fewer, from where the headsets look (their
 //! `Gaze`), the PC's active monitor (with the mouse or the focused window) and "Focus"
-//! in the headsets: a state machine with the time given, which the router asks for
-//! each stream's level and sets the stream's frame gate to (see `encoder/gate.rs`).
+//! in the headsets: a state machine with the time given, which the control loop keeps
+//! (`Displays`). It hands the router every stream's level at once ([`Levels`]), and
+//! the router sets the stream's frame gate to it (see `encoder/gate.rs`).
 //!
 //! - A stream looked at, or the PC's active monitor, gets every frame; so does
 //!   every stream while nothing is known of the gaze (a headset that does not say
@@ -50,15 +51,20 @@ struct Look {
 }
 
 impl Look {
-    /// What this headset needs of stream `id` at `now`, and why.
-    fn needs(&self, id: ScreenId, now: Instant) -> (Level, Why) {
+    /// What this headset needs of stream `id` (none: of a display it neither looks at
+    /// nor left) at `now`, and why.
+    fn needs(&self, id: Option<ScreenId>, now: Instant) -> (Level, Why) {
         if !self.tells || self.gaze == Gaze::Unknown {
             return (Level::Full, Why::Unknown);
         }
-        if self.gaze == Gaze::At(id) {
+        if id.is_some_and(|id| self.gaze == Gaze::At(id)) {
             return (Level::Full, Why::Looked);
         }
-        if self.left.iter().any(|(i, until)| *i == id && *until > now) {
+        if self
+            .left
+            .iter()
+            .any(|(i, until)| Some(*i) == id && *until > now)
+        {
             return (Level::Full, Why::JustLeft);
         }
         if self.focus {
@@ -96,6 +102,33 @@ impl Why {
     }
 }
 
+/// Every display's level at one moment, as the control loop last handed it to the
+/// router (see [`Priority::levels`]).
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Levels {
+    /// The displays with a level of their own.
+    named: BTreeMap<ScreenId, (Level, Why)>,
+    /// Every other display's.
+    others: (Level, Why),
+}
+
+impl Default for Levels {
+    /// Nothing known yet: every frame.
+    fn default() -> Self {
+        Self {
+            named: BTreeMap::new(),
+            others: (Level::Full, Why::Unknown),
+        }
+    }
+}
+
+impl Levels {
+    /// The level of stream `id`, and why.
+    pub fn of(&self, id: ScreenId) -> (Level, Why) {
+        self.named.get(&id).copied().unwrap_or(self.others)
+    }
+}
+
 /// The headsets' gaze and the active monitor, for the levels of the streams.
 #[derive(Debug, Default)]
 pub struct Priority {
@@ -125,9 +158,12 @@ impl Priority {
         self.headsets.remove(&session);
     }
 
-    /// It is on the head or not; taken off, where it looked is forgotten.
+    /// It is on the head or not; taken off, where it looked is forgotten. Said again
+    /// as it was, nothing changes.
     pub fn set_worn(&mut self, session: SessionId, worn: bool) {
-        if let Some(h) = self.headsets.get_mut(&session) {
+        if let Some(h) = self.headsets.get_mut(&session)
+            && h.worn != worn
+        {
             h.worn = worn;
             if !worn {
                 h.gaze = Gaze::Unknown;
@@ -169,7 +205,13 @@ impl Priority {
     /// The level of stream `id` at `now`, and why: the most any headset on the head
     /// needs of it, every frame without one.
     pub fn level(&self, id: ScreenId, now: Instant) -> (Level, Why) {
-        if self.active == Some(id) {
+        self.level_of(Some(id), now)
+    }
+
+    /// The same, of display `id`, or (none) of a display that is neither the active
+    /// one nor looked at now or a moment ago.
+    fn level_of(&self, id: Option<ScreenId>, now: Instant) -> (Level, Why) {
+        if id.is_some() && self.active == id {
             return (Level::Full, Why::Active);
         }
         self.headsets
@@ -178,6 +220,30 @@ impl Priority {
             .map(|h| h.needs(id, now))
             .max_by_key(|(level, _)| *level)
             .unwrap_or((Level::Full, Why::Unknown))
+    }
+
+    /// The level of every display at `now`, for the router: the displays the levels
+    /// name (the active one, those looked at now or a moment ago) each with its own,
+    /// every other display with the one they all share. A display the router starts
+    /// a stream of later so gets its level without asking the control loop.
+    pub fn levels(&self, now: Instant) -> Levels {
+        let named = self
+            .headsets
+            .values()
+            .flat_map(|h| {
+                let at = match h.gaze {
+                    Gaze::At(id) => Some(id),
+                    Gaze::Unknown | Gaze::Away => None,
+                };
+                at.into_iter().chain(h.left.iter().map(|(id, _)| *id))
+            })
+            .chain(self.active)
+            .map(|id| (id, self.level(id, now)))
+            .collect();
+        Levels {
+            named,
+            others: self.level_of(None, now),
+        }
     }
 
     /// When a level may next go down by itself (a display the gaze left stops counting
@@ -341,6 +407,35 @@ mod tests {
         p.gaze(1, Some(id(0)), t0);
         assert_eq!(levels(&p, t0), [Level::Full; 3]);
         assert_eq!(p.level(id(1), t0).1, Why::Unknown);
+    }
+
+    /// What the router gets ([`Priority::levels`]) says of every display what
+    /// [`Priority::level`] says, those named and those not alike, at each step.
+    #[test]
+    fn the_levels_handed_over_agree_with_each_level() {
+        let mut p = one();
+        p.attach(2, true, true);
+        let t0 = Instant::now();
+        let every = |p: &Priority, now: Instant| {
+            let levels = p.levels(now);
+            for n in 0..6 {
+                assert_eq!(levels.of(id(n)), p.level(id(n), now), "display {n}");
+            }
+        };
+        every(&p, t0);
+        p.gaze(1, Some(id(0)), t0);
+        p.gaze(2, None, t0);
+        every(&p, t0);
+        p.gaze(1, Some(id(1)), t0 + MS);
+        p.set_active(Some(id(4)));
+        every(&p, t0 + MS);
+        every(&p, t0 + MS + HOLD);
+        p.set_focus(1, true);
+        p.set_focus(2, true);
+        every(&p, t0 + MS + HOLD);
+        p.set_worn(2, false);
+        every(&p, t0 + MS + HOLD);
+        assert_eq!(Levels::default().of(id(3)), (Level::Full, Why::Unknown));
     }
 
     /// A display that is no stream (gone, or not started yet) is looked at as any

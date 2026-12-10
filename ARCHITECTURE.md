@@ -59,7 +59,7 @@ local API.
    and in which memory the frames live (`Memory::System`, `DmaBuf`, `D3D11`).
 2. **The gate.** Before the encoder each frame asks the stream's `encoder::gate::Gate`
    whether it may pass (`Gate::turn`). The control loop sets the level from where the
-   headsets look (`router/priority.rs`: the monitor looked at gets every frame, the
+   headsets look (`priority.rs`: the monitor looked at gets every frame, the
    others half, or 5 a second in Focus). The gate is atomics only: a frame takes no
    lock and no memory.
 3. **The encoder.** One GStreamer pipeline per output, its encoder chosen by
@@ -187,7 +187,7 @@ where before it waited for the next session.
 threads, files or clock: `brain.rs` (`Phase::Idle`, `Live`, `Lingering`, clocks, who may
 open a session), `door.rs`, `pairing::desk` (the queue, the code, the window's channel)
 and `pairing::limiter`, `find::Responder`,
-`wake.rs`, `router/priority.rs`, `input::held`. They take the time as a parameter and
+`wake.rs`, `priority.rs`, `input::held`. They take the time as a parameter and
 are tested with made-up times. The control loop itself is a state machine with the same
 shape as the headset's `Model`: events and the time in, effects out, built in unit tests
 without threads.
@@ -240,29 +240,31 @@ or its headset's presence change, which its reader reads). They hold delivery st
 only. Which streams and sessions exist, who wears a headset, where it looks, and every
 policy (priorities, keyframe pacing, too-big decisions, the pointer) belong to the
 control loop. The code is not there yet (issue #369): the router still keeps the
-routes, every stream's and session's delivery state, who wears a headset, where it
-looks, Focus, the pointer and the keyframe pacing together under one lock
-(`Router::inner`), which every encoder and the control loop take. Whether the pointer
-goes apart from the pictures is the control loop's already: it decides it as headsets
-come and go and as the desktop connects (`Displays::cursor_follow`), and hands the
-router the result. What it found goes to its owner at once, though: an encoder's
-failure to the desktop's worker, a stream too big for every headset to the control loop
-(see "One event channel"). Locks are taken in one order, written down in `locks.rs`:
-the router's routes and delivery state (`Router::inner`), then the router's small locks
-(the screenshot waiting for a keyframe, where its events go), then one session's
-`Outbox`, then one session's input route (its reader holds it while it hands an event
-to the input thread's channel), then one session's quota (taken by its reader and by
-whoever drops one of its events), then one session's newest gaze and battery
-(`session::Latest`); never two of one level, never upwards. GStreamer's locks and an
-encoder's own come above them all (the appsink's callback holds its stream lock while
-it hands the router a frame), so whoever holds one of these never calls into GStreamer:
-the router asks an encoder for a keyframe only after letting go of `Router::inner`. An
-encoder's pause and gate come below them all. Each is a `locks::Ordered` mutex: in a
-debug build (the unit tests, `cargo e2e`) taking one out of order is said at once,
-naming both levels and the thread, and ends the program (an abort, since a panic on an
-encoder's thread would be caught and look like an encoder that broke); `cargo e2e`
-fails any test whose PC app said so. A release build checks nothing and pays nothing.
-They recover from poisoning.
+routes, every stream's and session's delivery state, who wears a headset, the pointer
+and the keyframe pacing together under one lock (`Router::inner`), which every encoder
+and the control loop take. Whether the pointer goes apart from the pictures is the
+control loop's already: it decides it as headsets come and go and as the desktop
+connects (`Displays::cursor_follow`), and hands the router the result. So are the
+priority levels: the control loop keeps where the headsets look, their Focus and the
+active monitor (`priority.rs`, in `Displays`), and hands the router every stream's
+level (`Displays::levels_follow`), which it sets each encoder's gate to. What it found
+goes to its owner at once, though: an encoder's failure to the desktop's worker, a
+stream too big for every headset to the control loop (see "One event channel"). Locks
+are taken in one order, written down in `locks.rs`: the router's routes and delivery
+state (`Router::inner`), then the router's small locks (the screenshot waiting for a
+keyframe, where its events go), then one session's `Outbox`, then one session's input
+route (its reader holds it while it hands an event to the input thread's channel), then
+one session's quota (taken by its reader and by whoever drops one of its events), then
+one session's newest gaze and battery (`session::Latest`); never two of one level,
+never upwards. GStreamer's locks and an encoder's own come above them all (the
+appsink's callback holds its stream lock while it hands the router a frame), so whoever
+holds one of these never calls into GStreamer: the router asks an encoder for a
+keyframe only after letting go of `Router::inner`. An encoder's pause and gate come
+below them all. Each is a `locks::Ordered` mutex: in a debug build (the unit tests,
+`cargo e2e`) taking one out of order is said at once, naming both levels and the
+thread, and ends the program (an abort, since a panic on an encoder's thread would be
+caught and look like an encoder that broke); `cargo e2e` fails any test whose PC app
+said so. A release build checks nothing and pays nothing. They recover from poisoning.
 
 **How platform code plugs in.** The core reaches the OS only through
 `crate::platform`. Per desktop: the traits of `platform/contract.rs` (`Desktop`,
@@ -592,7 +594,7 @@ run time.
 ## 10. Testing methodology
 
 - **Unit tests of pure rules** next to the code, with the time and every input passed
-  in: `brain`, `door`, `pairing`, `pacing`, `router/priority`, `input/held`, `session`,
+  in: `brain`, `door`, `pairing`, `pacing`, `priority`, `input/held`, `session`,
   `pending`, `video`, `presence`, `autoscale`, the `World`, the headset's session core
   (`net::link::LinkCore`).
 - **Property tests with fixed seeds.** No property-testing crate: the generators are

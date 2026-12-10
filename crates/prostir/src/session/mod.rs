@@ -334,6 +334,8 @@ impl Session {
         // decided before it is attached, so a headset that does not draw the pointer
         // is never told where it is.
         displays.cursor_follow(&headsets);
+        // Until it says where it looks, every stream gets every frame.
+        displays.levels_attach(id, publisher.caps(), worn);
         let too_big = displays
             .router
             .attach(id, outbox.clone(), publisher.caps().clone(), worn);
@@ -658,7 +660,11 @@ impl Session {
     /// Ends the session. With `goodbye` the headset is told why and gets a moment to
     /// read it (the [`Closing`] returned); without, the connection closes now. The
     /// other sessions go on: only this one's headset leaves the router.
-    pub fn finish(mut self, goodbye: Option<PcGoodbye>, displays: &Displays) -> Option<Closing> {
+    pub fn finish(
+        mut self,
+        goodbye: Option<PcGoodbye>,
+        displays: &mut Displays,
+    ) -> Option<Closing> {
         self.end();
         // Its input stops from the reader's next event, before what it holds is let
         // go; its reader stops waiting for the control loop.
@@ -666,6 +672,7 @@ impl Session {
         self.quota.close();
         self.input_quota.close();
         displays.router.detach(self.id);
+        displays.levels_detach(self.id);
         displays.input(crate::input::Ev::Release { from: self.id });
         let closing = Closing {
             id: self.id,
@@ -951,7 +958,7 @@ mod tests {
     #[test]
     fn the_input_route_follows_the_session() {
         let (events, _rx) = crate::events::channel();
-        let displays = Displays::idle(&events);
+        let mut displays = Displays::idle(&events);
         let mut s = Session::idle(1, with(perms::INPUT));
         s.set_places(&one_display());
         let route = Arc::clone(&s.route);
@@ -972,14 +979,14 @@ mod tests {
         );
 
         s.publisher.headset.presence = Some(Presence { worn: false });
-        s.headset_changed(&displays);
+        s.headset_changed(&mut displays);
         assert_eq!(
             route.carry(1, &to(1), now, None),
             Carried::Dropped,
             "taken off"
         );
         s.publisher.headset.presence = Some(Presence { worn: true });
-        s.headset_changed(&displays);
+        s.headset_changed(&mut displays);
         assert_eq!(
             route.carry(1, &to(1), now, None),
             Carried::Sent,
@@ -988,7 +995,7 @@ mod tests {
 
         let quota = Arc::clone(&s.quota);
         let input_quota = Arc::clone(&s.input_quota);
-        assert!(s.finish(None, &displays).is_none());
+        assert!(s.finish(None, &mut displays).is_none());
         assert_eq!(route.carry(1, &to(1), now, None), Carried::Dropped, "ended");
         assert!(quota.take().is_none(), "its reader waits for nothing");
         assert!(matches!(

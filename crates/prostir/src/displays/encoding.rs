@@ -1,8 +1,9 @@
 //! How the screens encode: the codec for the headsets there are, whether the pictures
-//! carry the mouse pointer, displays too big for a headset, and encoders that failed or
-//! did not open.
+//! carry the mouse pointer, how many frames each stream gets, displays too big for a
+//! headset, and encoders that failed or did not open.
 
 use super::*;
+use crate::events::SessionId;
 
 /// Nothing streamed for this long (every screen failed, and none came back while
 /// each was tried again): the sessions end (see [`Displays::healthy`]). Long enough
@@ -272,6 +273,67 @@ impl Displays {
             }
         );
         self.router.set_cursor_apart(apart);
+    }
+
+    /// How many frames each stream gets is decided anew at the time now
+    /// ([`Priority::levels`]), and the router sets every encoder's gate to it. Called
+    /// on every change below, and by [`Displays::levels_in_time`].
+    pub fn levels_follow(&mut self) {
+        let now = Instant::now();
+        let levels = self.priority.levels(now);
+        self.router.set_levels(levels);
+        self.levels_next = self.priority.due(now);
+    }
+
+    /// On a pass of the control loop: a stream the gaze left gets fewer frames
+    /// [`crate::priority::HOLD`] later (see [`Displays::levels_due`]). Only then are
+    /// the levels decided anew; nothing else changes them between the calls above.
+    pub fn levels_in_time(&mut self) {
+        if self.levels_next.is_some_and(|at| at <= Instant::now()) {
+            self.levels_follow();
+        }
+    }
+
+    /// When a stream next gets fewer frames by itself: the control loop wakes then.
+    pub fn levels_due(&self) -> Option<Instant> {
+        self.priority.due(Instant::now())
+    }
+
+    /// The headset of `session`, which can do what `caps` says, came, on the head
+    /// (`worn`) or not: until it says where it looks, every stream gets every frame.
+    pub fn levels_attach(&mut self, session: SessionId, caps: &state::HeadsetCaps, worn: bool) {
+        let tells = caps.has(state::caps::headset::GAZE);
+        self.priority.attach(session, worn, tells);
+        self.levels_follow();
+    }
+
+    /// The session of `session` ended: its headset counts for nothing.
+    pub fn levels_detach(&mut self, session: SessionId) {
+        self.priority.detach(session);
+        self.levels_follow();
+    }
+
+    /// The headset of `session` is on the head, or not (it counts for nothing, and
+    /// where it looked is forgotten), and "Focus" is on in it, or not.
+    pub fn levels_headset(&mut self, session: SessionId, worn: bool, focus: bool) {
+        self.priority.set_worn(session, worn);
+        self.priority.set_focus(session, focus);
+        self.levels_follow();
+    }
+
+    /// The headset of `session` looks at display `at` (none: at none of this PC's):
+    /// a stream looked at gets every frame at once, one the gaze left keeps them for
+    /// [`crate::priority::HOLD`].
+    pub fn levels_gaze(&mut self, session: SessionId, at: Option<ScreenId>) {
+        self.priority.gaze(session, at, Instant::now());
+        self.levels_follow();
+    }
+
+    /// The PC's active monitor is display `at` (none: none of them): that one gets
+    /// every frame.
+    pub fn levels_active(&mut self, at: Option<ScreenId>) {
+        self.priority.set_active(at);
+        self.levels_follow();
     }
 
     /// The codec the streams go in when `codec` is chosen and the headsets with a

@@ -8,7 +8,7 @@ impl Session {
     /// to it only while worn; the control loop pauses the desktop once no headset is),
     /// its battery, and the watchers its preferences ask for (notifications only for a
     /// headset with the right to private things).
-    pub(super) fn headset_changed(&mut self, displays: &Displays) {
+    pub(super) fn headset_changed(&mut self, displays: &mut Displays) {
         let access = self.publisher.access;
         let headset = &self.publisher.headset;
         let worn = worn(headset);
@@ -44,9 +44,10 @@ impl Session {
             notify_battery(b.percent);
         }
         let prefs = self.publisher.prefs();
-        // Where every headset on the head has "Focus", the monitors nobody looks at
-        // get 5 frames a second.
-        displays.router.set_focus_mode(self.id, prefs.focus_mode);
+        // A headset off the head counts for nothing in how many frames each monitor
+        // gets; where every headset on the head has "Focus", the monitors nobody looks
+        // at get 5 frames a second.
+        displays.levels_headset(self.id, worn, prefs.focus_mode);
         self.notifications = if prefs.notifications && access.may(perms::PRIVATE) {
             self.notifications.take().or_else(|| {
                 let outbox = self.outbox.clone();
@@ -162,7 +163,7 @@ impl Session {
             | ClientMsg::Touch { .. } => {}
             // Said when the monitor looked at changes, at most four times a second: the
             // monitor looked at gets every frame, the others fewer (see
-            // `router/priority.rs`).
+            // `priority.rs`).
             ClientMsg::Gaze { display, u, v } => {
                 match display {
                     Some(id) => {
@@ -170,9 +171,7 @@ impl Session {
                     }
                     None => debug!("gaze: the headset looks at none of the displays"),
                 }
-                displays
-                    .router
-                    .gaze(self.id, display.map(ScreenId::from_wire));
+                displays.levels_gaze(self.id, display.map(ScreenId::from_wire));
             }
             // Off the head and asleep: the session ends without the grace.
             ClientMsg::Asleep if !self.worn() => {

@@ -2,12 +2,12 @@
 //! The monitor looked at gets every frame, the others half of their monitor's rate, or
 //! 5 a second in "Focus".
 //!
-//! The router sets the level ([`Gate::set_level`], from `router/priority.rs`); the
-//! capture asks the gate for each frame ([`Gate::turn`]) and keeps the newest one that
-//! has to wait, sending it once its turn comes. So a monitor slowed down still shows
-//! its last change, only later; and the first frame after a still while goes at once.
-//! The gate asks for no keyframe and touches nothing of the encoder: the encoder only
-//! sees fewer frames, the same on every encoder.
+//! The router sets the level the control loop decided ([`Gate::set_level`], see
+//! `priority.rs`); the capture asks the gate for each frame ([`Gate::turn`]) and keeps
+//! the newest one that has to wait, sending it once its turn comes. So a monitor slowed
+//! down still shows its last change, only later; and the first frame after a still
+//! while goes at once. The gate asks for no keyframe and touches nothing of the
+//! encoder: the encoder only sees fewer frames, the same on every encoder.
 //!
 //! Frames that must not wait pass at once: one after a keyframe was asked, after the
 //! picture was asked again (the keyframe of a still screen, the one that sharpens it),
