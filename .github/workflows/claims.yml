@@ -40,8 +40,10 @@ on:
         type: boolean
         default: false
     secrets:
+      # Not required: when it is empty (a run by Dependabot gets no secrets, for example)
+      # board.js skips only the board. Required, GitHub would refuse the whole call.
       PROJECT_TOKEN:
-        required: true
+        required: false
 
 permissions: {}
 
