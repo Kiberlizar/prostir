@@ -347,9 +347,7 @@ impl World {
         let gone = &self.gone;
         for grab in &mut self.grabs {
             grab.group.retain(|f| !gone.contains(f));
-        }
-        for along in &mut self.same_size {
-            along.retain(|f| !gone.contains(f));
+            grab.same_size.retain(|f| !gone.contains(f));
         }
         for slot in 0..self.grabs.len() {
             let gone = |d: DisplayKey| self.gone.contains(&d);

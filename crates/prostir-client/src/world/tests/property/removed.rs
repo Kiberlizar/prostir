@@ -134,7 +134,10 @@ impl Trial {
             ),
             ("held", w.grabs.iter().any(|g| g.held == thing)),
             ("groups", w.grabs.iter().any(|g| g.group.contains(&gone))),
-            ("same_size", w.same_size.iter().any(|g| g.contains(&gone))),
+            (
+                "same_size",
+                w.grabs.iter().any(|g| g.same_size.contains(&gone)),
+            ),
             ("resizing", w.resizing == Some(gone)),
             (
                 "owed",
@@ -305,9 +308,12 @@ fn a_removed_monitor_leaves_no_brightness_size_allowance_or_hold() {
     sim.world
         .hold(Thing::Display(other), &sim.s)
         .expect("taken");
-    assert!(sim.world.same_size[0].contains(&gone), "glued to it");
+    assert!(sim.world.grabs[0].same_size.contains(&gone), "glued to it");
     sim.world.let_go(Thing::Display(other), &sim.s, sim.now);
-    assert!(sim.world.same_size.iter().all(Vec::is_empty), "let go");
+    assert!(
+        sim.world.grabs.iter().all(|g| g.same_size.is_empty()),
+        "let go"
+    );
     // Taken again and held, and the monitor itself in the other hand, resized.
     sim.world
         .hold(Thing::Display(other), &sim.s)
@@ -342,7 +348,10 @@ fn a_removed_monitor_leaves_no_brightness_size_allowance_or_hold() {
         !w.pc_base.iter().any(|a| a.0 == gone || a.1 == gone),
         "pc_base"
     );
-    assert!(!w.same_size.iter().any(|s| s.contains(&gone)), "same_size");
+    assert!(
+        !w.grabs.iter().any(|g| g.same_size.contains(&gone)),
+        "same_size"
+    );
     assert_eq!(
         w.grabs.each_ref().map(|g| g.held),
         [Some(Thing::Display(other)), None],

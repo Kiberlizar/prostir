@@ -212,6 +212,10 @@ struct HandGrab {
     /// Carried on so after a resize: the resize waits, the others' homes kept, until
     /// the hand resizes it again or lets go (see [`World::in_resize`]).
     paused: bool,
+    /// The monitors whose size the magnet never gives the one it holds: those glued to
+    /// it when it was taken, and the PC's own displays. Kept and only cleared, as
+    /// `group` is.
+    same_size: Vec<DisplayKey>,
 }
 
 impl HandGrab {
@@ -226,6 +230,7 @@ impl HandGrab {
             carrying,
             carried_for,
             paused,
+            same_size,
         } = self;
         *held = None;
         group.clear();
@@ -234,6 +239,7 @@ impl HandGrab {
         *carrying = false;
         *carried_for = 0.0;
         *paused = false;
+        same_size.clear();
     }
 }
 
@@ -463,9 +469,6 @@ pub struct World {
     /// scaled. Lent to `unbent` for each look (it reads the rest of the world), and
     /// cleared when a hold begins and when the hands drop everything.
     unbent_first: FirstCuts,
-    /// The monitors whose size the magnet never gives the one each hand holds: those
-    /// glued to it when it was taken, and the PC's own displays.
-    same_size: [Vec<DisplayKey>; 2],
     /// The monitor resized with both hands.
     resizing: Option<DisplayKey>,
     /// The room the others make for a monitor resized in a hand (with both, or by a
@@ -619,7 +622,6 @@ impl World {
             wrist: None,
             grabs: Default::default(),
             unbent_first: FirstCuts::new(),
-            same_size: [Vec::new(), Vec::new()],
             resizing: None,
             apart: layout::Apart::default(),
             full: None,

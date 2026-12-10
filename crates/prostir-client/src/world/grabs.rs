@@ -296,9 +296,6 @@ impl World {
             grab.clear();
         }
         self.unbent_first.clear();
-        for same in &mut self.same_size {
-            same.clear();
-        }
     }
 
     /// The hand (0 or 1) that holds monitor `id`.
@@ -456,7 +453,7 @@ impl World {
     fn take_group(&mut self, s: &Settings, id: DisplayKey, slot: usize) {
         let mut group = std::mem::take(&mut self.grabs[slot].group);
         group.clear();
-        let mut same = std::mem::take(&mut self.same_size[slot]);
+        let mut same = std::mem::take(&mut self.grabs[slot].same_size);
         same.clear();
         if s.magnet
             && s.drag != Drag::All
@@ -511,7 +508,7 @@ impl World {
                 .map(|(k, _)| *k),
         );
         self.grabs[slot].group = group;
-        self.same_size[slot] = same;
+        self.grabs[slot].same_size = same;
     }
 
     /// Whether the magnet may give monitor `id`, held by hand `slot`, its neighbour's
@@ -585,10 +582,10 @@ impl World {
         };
         let (group, same) = (
             std::mem::take(&mut self.grabs[i].group),
-            std::mem::take(&mut self.same_size[i]),
+            std::mem::take(&mut self.grabs[i].same_size),
         );
         let stick = self.stick_among(s, id, &group, resize.then_some(&same[..]));
-        (self.grabs[i].group, self.same_size[i]) = (group, same);
+        (self.grabs[i].group, self.grabs[i].same_size) = (group, same);
         stick
     }
 
@@ -1511,7 +1508,6 @@ impl World {
     /// how it resized and carried it on go with it.
     pub(super) fn free_hand(&mut self, slot: usize) {
         self.grabs[slot].clear();
-        self.same_size[slot].clear();
         if !self.holding() {
             // The cuts first looked at in the hold are of the hold that ended.
             self.unbent_first.clear();
