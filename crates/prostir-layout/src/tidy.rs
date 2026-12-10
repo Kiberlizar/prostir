@@ -414,23 +414,7 @@ fn line_up_rows<K: Copy + Ord>(
     for row in &rows {
         let poses: Vec<Pose> = row.iter().map(|&k| pose(k)).collect();
         let flat = is_flat(&poses);
-        let row_up = median_direction(&poses.iter().map(|p| p.up).collect::<Vec<_>>());
-        let own = if flat { None } else { fit_axis(&poses, row_up) };
-        // Three or more fit their own axis; fewer take the axis of the whole unless one
-        // of them leans more than OWN_TILT off it (a pair's own axis turns with either
-        // monitor's lean, magnified, so it is no measure of a deliberate tilt).
-        let whole = all_axis.filter(|b| poses.iter().all(|p| p.lean(*b).abs() < OWN_TILT));
-        let mut axis = match (own, whole) {
-            (Some(a), _) if poses.len() >= 3 => a,
-            (_, Some(b)) => b,
-            (Some(a), None) => a,
-            (None, None) => all_axis.filter(|_| flat).unwrap_or(row_up),
-        };
-        if flat {
-            // In the plane of the wall.
-            let face = median_direction(&poses.iter().map(|p| p.face).collect::<Vec<_>>());
-            axis = (axis - face * axis.dot(face)).normalize_or(row_up);
-        }
+        let axis = row_axis(&poses, flat, all_axis);
         axes.push(axis);
         let turn = row_frame(axis);
         let in_row: Vec<(K, Placement, PixelSize)> = row
@@ -650,6 +634,30 @@ fn line_up_rows<K: Copy + Ord>(
         inner.extend(rows[r].iter().copied());
     }
     out.into_iter().map(|(k, p)| (k, frame.place(p))).collect()
+}
+
+/// The axis a row of `poses` is lined up on: three or more fit their own axis; fewer
+/// take the axis of the whole unless one of them leans more than [`OWN_TILT`] off it (a
+/// pair's own axis turns with either monitor's lean, magnified, so it is no measure of
+/// a deliberate tilt); a `flat` row (a wall) takes it in its own plane. How a row stands
+/// as a whole is the user's choice, so its axis comes from its own monitors wherever
+/// they say enough, and from the whole only where they do not.
+fn row_axis(poses: &[Pose], flat: bool, all_axis: Option<Vec3>) -> Vec3 {
+    let row_up = median_direction(&poses.iter().map(|p| p.up).collect::<Vec<_>>());
+    let own = if flat { None } else { fit_axis(poses, row_up) };
+    let whole = all_axis.filter(|b| poses.iter().all(|p| p.lean(*b).abs() < OWN_TILT));
+    let mut axis = match (own, whole) {
+        (Some(a), _) if poses.len() >= 3 => a,
+        (_, Some(b)) => b,
+        (Some(a), None) => a,
+        (None, None) => all_axis.filter(|_| flat).unwrap_or(row_up),
+    };
+    if flat {
+        // In the plane of the wall.
+        let face = median_direction(&poses.iter().map(|p| p.face).collect::<Vec<_>>());
+        axis = (axis - face * axis.dot(face)).normalize_or(row_up);
+    }
+    axis
 }
 
 /// The axis of the whole: where rows of three or more fit their own, the median of
