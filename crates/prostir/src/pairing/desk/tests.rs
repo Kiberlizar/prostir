@@ -163,11 +163,17 @@ fn the_person_at_the_pc_stops_an_attempt() {
     desk.limiter.failures = FREE_FAILURES;
     let closed = Arc::new(AtomicBool::new(false));
     let mark = Arc::clone(&closed);
+    // Its code typed in the settings window, where a connection can wait for it.
+    #[cfg(unix)]
     let (typed_to, typed) = window_channel();
+    #[cfg(unix)]
+    let typed_to = Some(typed_to);
+    #[cfg(not(unix))]
+    let typed_to = None;
     let stranger = Ask {
         headset_shows: true,
         name: "Stranger".into(),
-        typed_to: Some(typed_to),
+        typed_to,
         stop: Closer::new(move || mark.store(true, Ordering::SeqCst)),
         ..asking_from(9, [192, 168, 1, 50])
     };
@@ -175,11 +181,13 @@ fn the_person_at_the_pc_stops_an_attempt() {
     held.hold();
     let waiting = ask(&mut desk, asking_from(1, [192, 168, 1, 20]), now);
     assert_eq!(desk.pairing_now().as_deref(), Some("Stranger"));
+    #[cfg(unix)]
     assert_eq!(desk.code_for().as_deref(), Some("Stranger"));
     assert!(desk.stop_attempt());
     assert!(closed.load(Ordering::SeqCst), "its connection is closed");
     assert_eq!(desk.code_for(), None);
     assert!(!desk.type_code("123456".into()), "no code goes to it");
+    #[cfg(unix)]
     assert_eq!(typed.try_recv(), Err(TryRecvError::Disconnected));
     // Its thread finds the connection closed and lets go of the ticket: the headset
     // that waited gets its turn, with no pause.
