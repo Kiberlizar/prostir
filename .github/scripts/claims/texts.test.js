@@ -63,7 +63,7 @@ test('the reminder says a short comment is enough', () => {
 
 test('the pull request note carries its marker and a reason per issue', () => {
   assert.ok(samples.pr_not_claimed.startsWith(PR_NOTE_MARKER));
-  assert.match(samples.pr_not_claimed, /^- #3: you already hold 2 open issues/m);
+  assert.match(samples.pr_not_claimed, /^- #3: you already hold 2 open issues in this repository/m);
   assert.match(samples.pr_not_claimed, /^- #4: another pull request/m);
 });
 

@@ -190,6 +190,29 @@ test('the daily reconcile adds, sets, finishes closed issues and removes this re
   ]);
 });
 
+// Another repository of the organisation, which the board's own auto-add does not
+// watch: its open issues that are missing are added, its pull requests removed, and
+// prostir's items are left alone.
+test('the daily reconcile of another repository touches only that repository\'s items', async () => {
+  const SITE = 'prostir-app/site';
+  const { fetchImpl, mutations } = fakeFetch({
+    projectItems: [
+      issueItem('p1', 1, 'o-backlog'),
+      issueItem('p7', 7, 'o-progress', { state: 'CLOSED' }),
+      { id: 'pr-p', content: { __typename: 'PullRequest', number: 40, repository: { nameWithOwner: REPO } } },
+      issueItem('s5', 5, 'o-progress', { state: 'CLOSED', repo: SITE }),
+      { id: 'pr-s', content: { __typename: 'PullRequest', number: 6, repository: { nameWithOwner: SITE } } },
+    ],
+  });
+  await board({ fetchImpl }).reconcile([{ issue: { number: 2, node_id: 'I_site_2' }, status: 'Backlog', estimate: null }], SITE);
+  assert.deepEqual(mutations, [
+    ['delete', 'pr-s'],
+    ['add', 'I_site_2'],
+    ['set', 'item-I_site_2', 'o-backlog'],
+    ['set', 's5', 'o-done'],
+  ]);
+});
+
 test('a dry run writes nothing', async () => {
   const { fetchImpl, mutations } = fakeFetch({ projectItems: PROJECT_ITEMS });
   await board({ fetchImpl, dryRun: true }).reconcile([{ issue: issue(3), status: 'Next' }], REPO);
