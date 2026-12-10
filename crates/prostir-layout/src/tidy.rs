@@ -448,42 +448,14 @@ fn line_up_rows<K: Copy + Ord>(
             .iter()
             .map(|&k| height(k, &out[&k]))
             .fold(0.0f32, f32::max);
-        let ok = |shift: f32| stacking.apart(&rows[r], &inner, &out, dir * shift, true);
-        // The least move, outwards or back (a row lined up over the next one from the
-        // other side goes back), up to four times its height: a row that cannot be kept
-        // apart nearer stays where lining it up put it, rather than far from everything.
-        let least = |way: f32| -> Option<f32> {
-            let step = tallest / 8.0;
-            let mut hi = step;
-            while !ok(way * hi) && hi < 4.0 * tallest {
-                hi += step;
-            }
-            if !ok(way * hi) {
-                return None;
-            }
-            let mut lo = hi - step;
-            while hi - lo > HALVED {
-                let mid = (lo + hi) / 2.0;
-                if ok(way * mid) {
-                    hi = mid;
-                } else {
-                    lo = mid;
-                }
-            }
-            Some(hi + CLEAR)
-        };
-        let pushed: f32 = if ok(0.0) {
-            0.0
-        } else {
-            match (least(1.0), least(-1.0)) {
-                (Some(out), Some(back)) if back < out => -back,
-                (Some(out), _) => out,
-                (None, Some(back)) => -back,
-                (None, None) => 0.0,
-            }
-        };
-        // A row glued to the rows before it stays glued (see the module's description).
         let over = sign > 0.0;
+        let outward = Outward {
+            row: &rows[r],
+            dir,
+            tallest,
+        };
+        let pushed = stacking.least_move_apart(&outward, &inner, &out);
+        // A row glued to the rows before it stays glued (see the module's description).
         let stood = |k: K| local[&k].0;
         let lined = |k: K| out[&k];
         glued(&rows[r], &inner, &local, (turn, over, kept[r]), &mut pairs);
@@ -1036,7 +1008,61 @@ struct Stacking<'a, K> {
     curve: Option<f32>,
 }
 
+/// A row being kept apart from the rows before it (nearer the main one): its monitors,
+/// the way outwards along the axis of the whole, and the height of its tallest monitor,
+/// which sets how far it is looked for.
+struct Outward<'r, K> {
+    row: &'r [K],
+    dir: Vec3,
+    tallest: f32,
+}
+
 impl<K: Copy + Ord> Stacking<'_, K> {
+    /// How far the row moves outwards (negative: back) to keep apart from `inner`: the
+    /// least move either way, up to four times its height, and [`CLEAR`] more; 0 when
+    /// it is apart already or cannot be kept apart that near. A row lined up over the
+    /// next one from the other side goes back, and one that cannot be kept apart nearer
+    /// stays where lining it up put it, rather than far from everything.
+    fn least_move_apart(
+        &self,
+        outward: &Outward<'_, K>,
+        inner: &[K],
+        out: &BTreeMap<K, Placement>,
+    ) -> f32 {
+        let Outward { row, dir, tallest } = *outward;
+        let ok = |shift: f32| self.apart(row, inner, out, dir * shift, true);
+        let least = |way: f32| -> Option<f32> {
+            let step = tallest / 8.0;
+            let mut hi = step;
+            while !ok(way * hi) && hi < 4.0 * tallest {
+                hi += step;
+            }
+            if !ok(way * hi) {
+                return None;
+            }
+            let mut lo = hi - step;
+            while hi - lo > HALVED {
+                let mid = (lo + hi) / 2.0;
+                if ok(way * mid) {
+                    hi = mid;
+                } else {
+                    lo = mid;
+                }
+            }
+            Some(hi + CLEAR)
+        };
+        if ok(0.0) {
+            0.0
+        } else {
+            match (least(1.0), least(-1.0)) {
+                (Some(out), Some(back)) if back < out => -back,
+                (Some(out), _) => out,
+                (None, Some(back)) => -back,
+                (None, None) => 0.0,
+            }
+        }
+    }
+
     /// Whether `row` moved by `shift` keeps apart from the monitors `inner`: none covers
     /// one of them as seen, and, seen in the frame of the whole with the laptop screen
     /// where it stands and the rows as first seen as what was, `row` is a row of its
