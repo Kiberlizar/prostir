@@ -28,8 +28,8 @@ version handshake is the same, so the two can tell the user which side to update
 what the current apps do; it is marked **implementation-defined** where another
 implementation may reasonably differ. A value marked so is the current apps' choice:
 another implementation MAY choose another one, but MUST keep the rule the value belongs
-to (a limit stays a limit). Sections 1 to 4 state their rules with the key words above;
-in sections 5 to 8, plain words still describe what the current apps do.
+to (a limit stays a limit). Every rule is stated with the key words above; sentences
+without them explain, or describe what the current apps do.
 
 Words used below:
 
@@ -1571,7 +1571,9 @@ desktop. Each enum lies in one area, so its values stay dense from 0.
 Payload notation: fields in order, `name:type`, with the types of
 [Encoding](#encoding); the types below are defined in [Types](#types). Frozen messages
 are marked as such (their bytes never change). "Part" marks a part of the state (see
-[State](#state)). Lanes are those of the current apps.
+[State](#state)). Lanes are those of the current apps. The tables restate rules given
+elsewhere; where a row says a message goes "only to" a peer with a feature, the sender
+MUST NOT send it to a peer that did not name that feature.
 
 ### Host → headset
 
@@ -1651,8 +1653,8 @@ are marked as such (their bytes never change). "Part" marks a part of the state 
 
 | Type | Bytes | Notes |
 |---|---|---|
-| `DisplayId` | `u32` | A display of the PC. The host gives numbers out from a counter that never goes back (kept in its `screens.txt`), so a number is never another display's, in this run or a later one. |
-| `Gen` (`generation`) | `u32` | One counter for every stream of a run of the host app, from 1, a new one at every `StreamStart`. |
+| `DisplayId` | `u32` | A display of the PC. A host MUST NOT give a display a number another display had, in this run or a later one; the current host counts from a counter that never goes back, kept in its `screens.txt`. |
+| `Gen` (`generation`) | `u32` | A host MUST give every `StreamStart` a new one within a run of its app; the current host counts one counter for every stream, from 1. |
 | `ErrorCode` | `u16` | See [Error codes](#error-codes). |
 | `Mode` | `w:u32, h:u32, scale:u16` | Pixels, and the scale in percent (100: one pixel of the picture is one of the desktop; 150: "larger text"). |
 | `DeskRect` | `x:i32, y:i32, w:u32, h:u32` | Where a display is on the PC's desktop, in logical pixels. |
@@ -1683,15 +1685,16 @@ are marked as such (their bytes never change). "Part" marks a part of the state 
 `Displays` lists every display there is: first in the order of the rows the headset
 arranged (top to bottom, left to right), then those the rows leave out (window panels,
 displays of the PC that are hidden or absent). It is the one source of which displays
-exist. Within a session, a display leaves the headset only when it leaves this list;
-a reconnect or a `Snapshot` never removes a place (numbers are not reused, so an old
-place is in nobody's way), and a display of the PC that is not connected stays as
-`Absent`. The host keeps the 8 of those seen most recently (implementation-defined); an
-older one leaves the list for good. `Displays` never holds more than 32: should there be
-more, absent displays of the PC are left out first.
+exist. Within a session, a headset MUST take a display away only when it leaves this
+list. A headset SHOULD keep a display's place across a reconnect or a `Snapshot` that
+does not list it (numbers are not reused, so an old place is in nobody's way). A
+display of the PC that is not connected stays as `Absent`; the current host keeps the
+8 of those seen most recently (implementation-defined), and an older one leaves the
+list for good. `Displays` MUST NOT hold more than 32: should there be more, a host
+SHOULD leave out absent displays of the PC first.
 
-A display of the PC keeps its number by its EDID (make and model as the desktop says
-them), else by its connector: another screen in the same connector gets a new number
+The current host (implementation-defined) keeps the number of a display of the PC by
+its EDID (make and model as the desktop says them), else by its connector: another screen in the same connector gets a new number
 and a new place. One known by its connector that says its EDID later keeps its number,
 and is known by the EDID from then on. Its `name` is what people call it: its maker and
 model as it says them (`DELL U2720Q`, from step 7.9; the model alone when it starts
@@ -1720,12 +1723,12 @@ headset shows the laptop's own panel (`builtin`) by its own words for it.
 `SetDisplays` sets the monitors of a profile, left to right: monitors of a size that
 is there already are kept with their windows; `shown_physical` are the displays of the
 PC to show, the others are hidden. `SetScale` is from 0.2.0 step 7.10: a host before it
-answers it `UNSUPPORTED`, as any kind it does not know; a headset offers it only to a
-host that names capability 21 (monitors with a scale). `AutoScale` and `SetScaleAuto`
-are from 0.2.0 too, sent only to a host that names capability 22; an older host
-answers them `UNSUPPORTED`.
+answers it `UNSUPPORTED`, as any kind it does not know; a headset MUST NOT send it to a
+host that does not name capability 21 (monitors with a scale). `AutoScale` and
+`SetScaleAuto` are from 0.2.0 too, and a headset MUST NOT send them to a host that does
+not name capability 22; an older host answers them `UNSUPPORTED`.
 
-A display of the host seen for the first time is shown in the headset, while the
+In the current headset (implementation-defined), a display of the host seen for the first time is shown in the headset, while the
 person wants the host's displays there, fewer than the host's `physical_max`
 without "No limits" are shown, and a headset connected then decodes one more stream:
 at first every display of the host shows, standing to the others as on its desktop
@@ -1734,13 +1737,13 @@ and the person hides those not needed.
 
 ### Scale in place and Auto
 
-A host that names feature 22 changes a virtual monitor's scale in place: its output,
-its stream (no new generation) and its windows stay, and the desktop lays the outputs
-out again for the new size in the same step. It keeps for each virtual monitor whether
-it is in "Auto" (`ScaleAuto`): a monitor made from then on is, until a scale is chosen
-by hand (`SetScale`, the PC's window or the desktop's own display settings); monitors
-kept from a version before are not. The headset turns Auto on or off with
-`SetScaleAuto`.
+A host that names feature 22 MUST change a virtual monitor's scale in place: its
+output, its stream (no new generation) and its windows stay, and the desktop lays the
+outputs out again for the new size in the same step. It MUST keep for each virtual
+monitor whether it is in "Auto", and say so in `ScaleAuto`. In the current host, a
+monitor made from then on is in Auto until a scale is chosen by hand (`SetScale`, the
+PC's window or the desktop's own display settings); monitors kept from a version
+before are not. The headset turns Auto on or off with `SetScaleAuto`.
 
 For a monitor in Auto, the main headset chooses (implementation-defined; the current
 headset): `k`, headset pixels per logical pixel of the desktop, is the headset pixels a
@@ -1763,11 +1766,11 @@ added at a scale chosen by hand it takes out of Auto (`SetScaleAuto`) once made.
 profile keeps which of its monitors were in Auto: switched to, the headset turns Auto on
 for those and gives the others the profile's scale.
 
-The host gives a scale its desktop does not take for that size as the nearest it takes
-among `Limits.scales`, the larger of two as near (Hyprland takes only scales that make
-whole logical pixels: 2560x1440 at 150 % is not one). A scale the desktop refuses
-leaves the monitor at the one it has, which `Displays` shows, and the layout goes on
-without it.
+A host SHOULD give a scale its desktop does not take for that size as the nearest it
+takes among `Limits.scales`, the larger of two as near, as the current host does
+(Hyprland takes only scales that make whole logical pixels: 2560x1440 at 150 % is not
+one). A scale the desktop refuses leaves the monitor at the one it has, which
+`Displays` MUST show, and the layout goes on without it.
 
 ### Commands
 
@@ -1789,17 +1792,17 @@ without it.
 | 60 | `Curve` | `curve:u8` | The curve of the monitors: `0` flat, `1` gentle, `2` strong (`BAD_ARGUMENT` for another; `UNSUPPORTED` from a headset that shows no curved monitors). Only to a headset with feature 80. |
 | 61 | `Radius` | `radius:u32` | The distance of the whole arrangement, mm, within the `Scene`'s `near` and `far` (else, and for 0, `BAD_ARGUMENT`; `BUSY` while a monitor is in a hand or cinema mode is on): everything grows or shrinks about the eye and looks the same; the headset keeps every monitor within its limits, cutting the change short where it must, and answers `Done` once its `Scene` shows what came of it. Only to a headset with feature 80. |
 
-A headset with feature 80 sends its `Scene` before the reply to any command that changed
-the arrangement (`Recenter` does not change it: it moves the arrangement's frame, not
-the monitors in it).
+A headset with feature 80 MUST send its `Scene` before the reply to any command that
+changed the arrangement (`Recenter` does not change it: it moves the arrangement's
+frame, not the monitors in it).
 
-No command sets the headset's microphone switch: it is the user's, changed only in the
-headset.
+A headset MUST NOT let any command set its microphone switch: it is the user's, changed
+only in the headset (`the_pc_cannot_turn_the_microphone_on`).
 
 ### Error codes
 
-A code a reader does not know reads as `OTHER`, so a new code needs no new protocol
-version. The headset shows its own text for a code it knows, in its language, with the
+A reader MUST read a code it does not know as `OTHER`, so a new code needs no new
+protocol version. The current headset shows its own text for a code it knows, in its language, with the
 `detail` (technical, in the PC's language) under it; for `OTHER`, only the detail.
 
 | Code | Name | Meaning |
@@ -1833,107 +1836,115 @@ a window panel, or a display of the PC itself while it is shown. A stream is nam
 its display's id and a **generation**: the host counts generations from 1 over a run
 of its app, a new one at every `StreamStart`. A frame, its acknowledgement and a
 request for a keyframe carry the generation, so nothing of an earlier start of a
-stream is taken for the new one. The host ignores `RequestKeyframe` and `FrameShown`
-of a generation that is not the current one; the headset ignores `Frame` and
-`StreamEnd` of a generation it did not see start.
+stream is taken for the new one. The host MUST ignore `RequestKeyframe` and
+`FrameShown` of a generation that is not the current one; the headset MUST ignore
+`Frame` and `StreamEnd` of a generation it did not see start.
 
-The host sends `StreamStart` before the first `Frame` of a stream on this connection,
-and again (a new generation) when the encoded size or the codec changes, and for every
-stream at the start of each session. A client that gets `StreamStart` for a display it
-streams already replaces that stream (new decoder, new size). `StreamStart`,
-`StreamEnd` and the frames of a stream go in a lane of their own, which the host picks
-from the free lanes `2` to `31`, so they never overtake a frame of the old
-configuration on its way. Video frames still waiting on the host are discarded when
-`StreamStart` or `StreamEnd` is queued, so no frame of the old configuration follows.
+The host MUST send `StreamStart` before the first `Frame` of a stream on this
+connection, and again (a new generation) when the encoded size or the codec changes,
+and for every stream at the start of each session. A client that gets `StreamStart`
+for a display it streams already MUST replace that stream (new decoder, new size). The
+host MUST send `StreamStart`, `StreamEnd` and the frames of a stream in one lane, so
+they never overtake a frame of the old configuration on its way, and SHOULD give each
+stream a lane of its own (the current host picks a free one from `2` to `31`). It MUST
+NOT send a frame of a generation after that generation's `StreamEnd` or a later
+`StreamStart` of the display: the current host discards the frames still waiting when
+it queues either.
 
-The first `Frame` of a generation is a keyframe, and `seq` counts its frames from 0. A
-keyframe that a newer one replaced on the host is not sent (see
+The first `Frame` the host sends of a generation MUST be a keyframe, and `seq` counts
+its frames from 0. A keyframe that a newer one replaced on the host is not sent (see
 [When frames are late](#when-frames-are-late)), so the first frame to arrive may have a
-higher `seq`; numbers only go up.
+higher `seq`; numbers MUST only go up within a generation.
 
 **Lanes are not ordered with each other** (see [Layers](#layers)). `Displays` goes in
 the control lane, a stream in its own, so a `StreamStart` may come before the
-`Displays` that lists its display. A client takes it: it may set up the decoder and
-show nothing until `Displays` lists it. The current host holds a `StreamStart` back
-(and drops the frames before it) until the `Displays` it sent this session lists the
-display, so over TCP the list comes first (implementation-defined); a client does not
-rely on it.
+`Displays` that lists its display. A client MUST accept it: it MAY set up the decoder
+and show nothing until `Displays` lists it. The current host holds a `StreamStart`
+back (and drops the frames before it) until the `Displays` it sent this session lists
+the display, so over TCP the list comes first (implementation-defined); a client MUST
+NOT rely on it.
 
-**No stream larger than the headset decodes.** The host never sends a `StreamStart`
+**No stream larger than the headset decodes.** The host MUST NOT send a `StreamStart`
 larger than the headset's decoder for its codec (`HeadsetCaps.decoders`; H.264, which
-every headset decodes, at any size when the headset names no decoder for it). A
-display whose picture would be larger (a display of the PC, a monitor kept from a
-session in H.265 when the PC now encodes H.264) stands in `Displays` as
+every headset decodes, at any size when the headset names no decoder for it). In the
+current host, a display whose picture would be larger (a display of the PC, a monitor
+kept from a session in H.265 when the PC now encodes H.264) stands in `Displays` as
 `Failed{BAD_SIZE}` with its size in the detail, sends nothing, and is tried again with
 the next headset or codec; a window panel that large is closed, with a
 `Problem{BAD_SIZE}`. With several headsets this is each headset's own: a display
 another headset decodes keeps streaming to that one and stands `Failed{BAD_SIZE}`
-only in the `Displays` of the headset that does not; the host encodes in a codec every
-headset with a session decodes (H.264 when one does not decode the one chosen). A client that still gets a stream it cannot decode (from an older
-host) shows nothing of that display and goes on with the others.
+only in the `Displays` of the headset that does not; the host MUST encode in a codec
+every headset with a session decodes (H.264 when one does not decode the one chosen).
+A client that still gets a stream it cannot decode (from an older host) SHOULD show
+nothing of that display and go on with the others.
 
-At most `Limits.streams_max` streams go at once (30 at most: a lane each; never more
-than the headset's `HeadsetCaps.streams_max`): a request that would make more displays
-stream (a monitor, a window panel, a display of the PC shown) fails `LIMIT`. Displays
-that stream beyond what a headset takes (more made by another headset, or kept from
-one that takes more) stand `Failed{LIMIT}` in that headset's `Displays`, in the order
-of the list, with no `StreamStart` for it; they stream to it once fewer are ahead of
-them. A display
+A host MUST NOT stream more than `Limits.streams_max` displays to a headset at once
+(30 at most: a lane each), nor more than the headset's `HeadsetCaps.streams_max`, and
+MUST fail a request that would make more displays stream (a monitor, a window panel, a
+display of the PC shown) with `LIMIT`. Displays that stream beyond what a headset takes
+(more made by another headset, or kept from one that takes more) MUST NOT stream to
+it; they stand `Failed{LIMIT}` in that headset's `Displays`, in the order of the list,
+with no `StreamStart` for it, and stream to it once fewer are ahead of them. A display
 whose stream cannot start (its output or encoder fails) stands in `Displays` as
 `Failed`, without a `StreamStart`, keeps its place and is tried again; a display
 removed leaves `Displays`, and its `StreamEnd` and the `Displays` without it may come
-in either order. A client ends a stream only on its `StreamEnd` (or the session's
+in either order. A client MUST end a stream only on its `StreamEnd` (or the session's
 end), never because a `Displays` left its display out: that list may be older than a
 `StreamStart` of the same display that came back.
 
 ### Frames
 
-- `data` is exactly one access unit as an **Annex B** byte stream (start codes, no
-  length prefixes).
-- Keyframes carry the parameter sets in-band: SPS and PPS for H.264, VPS, SPS and PPS
-  for H.265, in front of the IDR picture.
+- `data` MUST be exactly one access unit as an **Annex B** byte stream (start codes,
+  no length prefixes).
+- Keyframes MUST carry the parameter sets in-band: SPS and PPS for H.264, VPS, SPS and
+  PPS for H.265, in front of the IDR picture.
 - `flags` (the byte after `seq`): bit 0 set for frames that can be decoded on their
-  own, keyframes. A reader skips the other bits; a writer of this version sets none
-  of them (so a frame's bytes are those of the `keyframe:bool` the field was before).
-  A bit that changes how a frame is decoded goes only to a headset that names the
-  capability for it.
-- No B-frames: decode order is display order.
-- Rows go top first, except to a headset that names capability 21: its compositor shows
+  own, keyframes. A reader MUST ignore the other bits; a writer of this version MUST
+  set none of them (so a frame's bytes are those of the `keyframe:bool` the field was
+  before). A bit that changes how a frame is decoded MUST go only to a headset that
+  names the capability for it.
+- A host MUST NOT send B-frames: decode order is display order.
+- Rows MUST go top first, except to a headset that names capability 21: its compositor shows
   a stream's rows bottom first (an Android surface without a way to turn a layer
   over, which the current headset finds out from the compositor, not from its model), so
   the host sends the picture upside down, the bottom row first, and it shows the right
   way up there. The picture is a decoded one like any other: the headset does nothing
   else to it, and where the user points at it is the same. One picture goes to every
-  headset with a session, so the host turns it over only when all of them name 9; when
-  that changes (a headset that does not name it joins or leaves), the encoders start
-  again and the streams begin with a new `StreamStart`. The host turns the picture over
+  headset with a session, so the host MUST turn it over only when all of them name 21;
+  when that changes (a headset that does not name it joins or leaves), the current host
+  starts the encoders again and the streams begin with a new `StreamStart`. The host turns the picture over
   in its colour conversion (implementation-defined): where an encoder's converter
   cannot do it (a VA-API card whose converter does not keep the direction), that
   encoder is not used for such a headset and the host takes the next way to encode.
 - `pts_us` is the presentation timestamp in microseconds from the host's capture clock
-  (0 if the encoder gave none). Its starting point is implementation-defined; use it to
-  order frames and for latency figures, not as wall-clock time.
+  (0 if the encoder gave none). Its starting point is implementation-defined; a reader
+  MAY use it to order frames and for latency figures, and MUST NOT take it as
+  wall-clock time.
 - Keyframes come mostly on request (at session start, after loss, after
   `RequestKeyframe`); otherwise the encoders put at most 600 frames between two
   keyframes (implementation-defined).
 
 ### Feedback from the headset
 
-- **`FrameShown{id, generation, seq}`**: the current client sends it for a decoded
-  frame at most every 100 ms per stream. The host treats every earlier frame of that
-  generation as done too, and uses the acknowledgements only for its latency figures
-  in the log. They are not flow control: a host must not wait for them.
-- **`RequestKeyframe{id, generation}`**: the client sends it when it has had to drop
-  frames (its queue for that decoder, 32 frames in the current client, was full) or
-  its decoder is waiting for a keyframe; it then drops non-key frames of that stream
-  until a keyframe arrives. The current client asks at most every 300 ms per stream,
-  and the host takes at most one request every 300 ms per display, from all sessions
-  together. The host asks its encoder for a keyframe.
+- **`FrameShown{id, generation, seq}`**: a headset MAY send it for a frame it handed to
+  the compositor; the current client sends it for a decoded frame at most every 100 ms
+  per stream. The host treats every earlier frame of that generation as done too, and
+  the current host uses the acknowledgements only for its latency figures in the log.
+  They are not flow control: a host MUST NOT wait for them.
+- **`RequestKeyframe{id, generation}`**: a client SHOULD send it when it has had to
+  drop frames (its queue for that decoder, 32 frames in the current client, was full)
+  or its decoder is waiting for a keyframe, and then drop non-key frames of that
+  stream until a keyframe arrives. A host MAY take only some requests: the current
+  host takes at most one every 300 ms per display, from all sessions together, so a
+  client SHOULD ask again while frames come and no keyframe (the current client asks
+  at most every 300 ms per stream). For a request it takes, the host asks its encoder
+  for a keyframe.
 
 ### When frames are late
 
-The host picks every packet it sends (implementation-defined, `crates/prostir/src/outbox.rs`),
-in strict priority:
+A host SHOULD keep late video from holding up control messages and sound. How is
+implementation-defined: the current host (`crates/prostir/src/outbox.rs`) picks every
+packet it sends in strict priority:
 
 1. control messages (everything except `Audio`, `Frame`, `StreamStart`, `StreamEnd`
    and `CursorAt`), in order, in lane `0`; never dropped, but over 4 MiB of them
@@ -1972,41 +1983,43 @@ never under 20 Mbit/s): a link slower than the video is for the bitrate to adapt
 not for pacing to starve. Nothing is paced over USB. It keeps little unsent data in the
 kernel (`TCP_NOTSENT_LOWAT` 32 KiB) for the same reason.
 
-These values are implementation-defined; the rule a client can rely on is that
-**after a gap in a stream, the next frame it gets for that stream on this connection
-is a keyframe**.
+These values are implementation-defined; the rule a host MUST keep, and a client can
+rely on, is that **after a gap in a stream, the next frame it gets for that stream on
+this connection is a keyframe**.
 
 ### The mouse pointer
 
 A host that can tell the mouse pointer apart from the pictures (its desktop says how
 it looks and where it is) names feature 43. The picture of a display is one for every
-headset, so the host leaves the pointer out of it only while **every** headset with a
-session names feature 41; otherwise the pointer is drawn into the pictures as in every
-older build, and no `CursorShape` or `CursorAt` goes to anyone. A headset without 41
-coming in the middle of a session brings the pointer back into the pictures: the
-others get `CursorAt` with `display` none and `shape` 0 first. Desktops that choose
-this when a stream is made start their streams over (a new generation) to switch.
+headset, so the host MUST leave the pointer out of it only while **every** headset
+with a session names feature 41; otherwise the pointer is drawn into the pictures as in
+every older build, and the host MUST NOT send `CursorShape` or `CursorAt` to anyone. A
+headset without 41 coming in the middle of a session brings the pointer back into the
+pictures: the host MUST send the others `CursorAt` with `display` none and `shape` 0
+first. With desktops that choose this when a stream is made, the current host starts
+the streams over (a new generation) to switch.
 
 While the pointer is apart, the host sends:
 
-- `CursorShape` for a look the headset does not have: before the first `CursorAt`
-  naming it, and again once the headset may have let it go. The headset keeps the 64
-  looks that came last for each host (the one that came first goes, whatever was
-  used); the host counts the same, so the headset can trust that a look named in
-  `CursorAt` came. A look named but not known is drawn as nothing. The same picture
-  keeps its number for the session (current host: a hash of it), so an animated
+- `CursorShape` for a look the headset does not have: the host MUST send it before the
+  first `CursorAt` naming it, and again once the headset may have let it go. A headset
+  MUST keep the 64 looks that came last for each host (the one that came first goes,
+  whatever was used; `CURSOR_SHAPES`), and the host MUST count the same, so the
+  headset can trust that a look named in `CursorAt` came. A headset MUST draw a look
+  named but not known as nothing, not take it as an error. The same picture SHOULD
+  keep its number for the session (current host: a hash of it), so an animated
   pointer sends its pictures once, then only numbers.
-- `CursorAt` when the pointer moves, changes its look, hides or shows (at most as
-  often as the display's frames, 60 to 120 times a second): `u`, `v` across the
+- `CursorAt` when the pointer moves, changes its look, hides or shows (the host SHOULD
+  NOT send it more often than the display's frames, 60 to 120 times a second): `u`, `v` across the
   display's picture as streamed, the point of the look's `hot_x`, `hot_y` there.
   `display` none when it is on no display streamed to this headset (a display of
   the PC not shown, another output, a window panel: a panel's frames keep the
   pointer); `shape` 0 when the PC hides it (a video full screen, a game, touch).
-  Right after `Snapshot` (or once the pointer goes apart) the host sends the look and
-  place it has now. A headset not worn is sent nothing of the pointer, and the place
-  it has now once it is worn again.
-- A look in the pixels of the picture as streamed: over a picture the host scales
-  down to stream, a look scaled down with it (a look of its own, with its own
+  Right after `Snapshot` (or once the pointer goes apart) the host MUST send the look
+  and place it has now. A host SHOULD send nothing of the pointer to a headset not
+  worn, and MUST send it the place it has now once it is worn again.
+- A look MUST be in the pixels of the picture as streamed: over a picture the host
+  scales down to stream, a look scaled down with it (a look of its own, with its own
   number).
 
 Which desktops tell the pointer apart is the host's (implementation-defined; the
@@ -2016,29 +2029,31 @@ pointer sessions do not yet give clear pictures of it, so the host does not name
 feature 43 there).
 
 The headset draws the look over the display at that point, the size it has in the
-picture (`w` pixels of the picture's width), and hides it with the display. It can
+picture (`w` pixels of the picture's width), and hides it with the display. It MAY
 draw the pointer where its own `MouseTo` sent it until `CursorAt` catches up
 (implementation-defined; the current client: 200 ms after its last `MouseTo`).
 
 ### Input from the headset
 
 A host that can make input on its desktop names feature 40 (`MouseTo` moves the mouse)
-and, to a headset with the input right, feature 42: then the headset may send mouse
+and, to a headset with the input right, feature 42: then the headset MAY send mouse
 buttons (`MouseButton`), the wheel (`MouseScroll`) and fingers on a display (`Touch`),
-in the same lane as `MouseTo` and in the order they happen. Points are pixels of the
-display's picture as in `MouseTo` and `CursorAt`. `MouseTo` needs the input right
-too: a host names feature 40 to every headset, so one without the right may send it,
-and the host takes that as asking for the right (see [Rights](#rights)). A headset
+and MUST send them in the same lane as `MouseTo` and in the order they happen. Points
+are pixels of the display's picture as in `MouseTo` and `CursorAt`. `MouseTo` needs the
+input right too: a host names feature 40 to every headset, so one without the right
+MAY send it; the host MUST drop it, and the current host takes it as asking for the
+right (see [Rights](#rights)). A headset
 whose `Access` lacks the input right says so to its user where a press on a monitor of
 that host goes nowhere, and where it is given (implementation-defined).
 
-- **Buttons.** `MouseButton` moves the mouse to its point, then presses or lets go.
-  A press of a button already down, or a release of one not down, changes nothing.
+- **Buttons.** A host MUST take `MouseButton` as moving the mouse to its point, then
+  pressing or letting go. A press of a button already down, or a release of one not
+  down, MUST change nothing.
 - **The wheel** turns where the mouse is, in 1/120 of a notch, so a smooth scroll
   sends parts of one. A desktop without finer steps takes whole notches and keeps
   what is left for the next (implementation-defined).
-- **Fingers.** `Down`, any number of `Move`, then `Up` or `Cancel`, each finger by its
-  `slot`; a slot is free again after `Up` or `Cancel`. Where the desktop has touch,
+- **Fingers.** A headset MUST send each finger as `Down`, any number of `Move`, then
+  `Up` or `Cancel`, by its `slot`; a slot is free again after `Up` or `Cancel`. Where the desktop has touch,
   the host makes touches of them, and the programs on the PC tap, scroll and hold by
   themselves; as on a touch screen, the pointer then hides (`CursorAt` with `shape`
   0) from a finger down until the mouse moves again. Where it has none, the host
@@ -2046,13 +2061,14 @@ that host goes nowhere, and where it is given (implementation-defined).
   a tap is a left click, moving at once scrolls with the finger and goes on a little
   after it lifts, holding still for 0.6 s a right click, holding and then moving
   drags with the left button). Other fingers wait for gestures of their own (later).
-- **Nothing stays pressed.** The host lets go of everything a headset holds (buttons,
-  fingers) when its session ends, when it says it is not worn, and when it says
-  nothing at all for 2 s while it holds something: a headset holding a button or a
-  finger still sends where it is (`MouseTo` or `Touch` `Move`) at least once a
-  second.
-- **Not worn, nothing pressed:** input from a headset that says it is not worn is
-  dropped.
+- **Nothing stays pressed.** A host MUST let go of everything a headset holds
+  (buttons, fingers) when its session ends and when it says it is not worn, and SHOULD
+  when it says nothing at all for a while it holds something, but MUST NOT for less
+  than 2 s (the current host: 2 s, `input::held::QUIET`). A headset holding a button
+  or a finger MUST still send where it is (`MouseTo` or `Touch` `Move`) at least once
+  a second (the current client: every 500 ms, `HELD_EVERY`).
+- **Not worn, nothing pressed:** a host MUST drop input from a headset that says it is
+  not worn.
 - **The desktop asks first** where it does (implementation-defined; the current host
   on KDE Plasma, through the RemoteDesktop portal; on Hyprland it uses the desktop's virtual pointer and
   keyboard, and where there is none `/dev/uinput`, if it may be written, neither of
@@ -2067,29 +2083,31 @@ that host goes nowhere, and where it is given (implementation-defined).
 ### Sound
 
 PC sound (`Audio`, lane 1) is 48 kHz (`AUDIO_RATE`), 2 channels (`AUDIO_CHANNELS`),
-interleaved signed 16-bit little-endian: each message is a whole number of sample
-frames, from 4 to 19200 bytes (100 ms), to be played in order. A slice of another
-length ends the session, as a message that does not parse. Slices are 10 ms in the
-current host (1920 bytes); a longer piece of the PC's sound goes in several. It flows
-while the headset is worn and `Sound.to_headset` is on, and while there is sound:
-after 200 ms of slices that are all zero (the PC plays nothing) the current host sends
+interleaved signed 16-bit little-endian: each message MUST be a whole number of sample
+frames, from 4 to 19200 bytes (100 ms), to be played in order. A reader MUST end the
+session on a slice of another length, as on a message that does not parse
+(`check_audio`). Slices are 10 ms in the current host (1920 bytes); a longer piece of
+the PC's sound goes in several. A host MUST NOT send sound while `Sound.to_headset` is
+off, and SHOULD NOT while the headset is not worn or the PC plays nothing: after 200 ms
+of slices that are all zero the current host sends
 no more until a slice is not silent, and that one goes at once, after two slices of
 silence (20 ms) that fill the player's empty buffer, so the sound does not start with
 a click.
 
 Each slice says where it is:
 
-- `seq`: its number, from 0 in the session, one more for each slice the host made for
-  this headset, also one its own queue dropped. A gap in `seq` is sound lost on the way.
-  It wraps round modulo 2^32 (after 4294967295 comes 0): a reader compares two numbers
-  by their difference modulo 2^32, a number less than 2^31 on being ahead.
+- `seq`: its number, from 0 in the session; the host MUST count one more for each
+  slice it made for this headset, also one its own queue dropped. A gap in `seq` is
+  sound lost on the way. It wraps round modulo 2^32 (after 4294967295 comes 0): a
+  reader MUST compare two numbers by their difference modulo 2^32, a number less than
+  2^31 on being ahead.
 - `at`: the number of its first sample (one for both channels) at 48 kHz, from 0 in
-  the session. It goes on while the host sends nothing (the silence above): `seq` in a
+  the session. It MUST go on while the host sends nothing (the silence above): `seq` in a
   row with a jump in `at` is silence to play, not a fault. The slices that prime the
   player (two, or as many as were held back if fewer) carry the `at` of the silence
   they stand for, right before the sound.
-- An `at` that goes back, or a `seq` again, does not end the session: the receiver
-  takes it as a new start of its buffer and logs it.
+- A receiver MUST NOT end the session for an `at` that goes back, or a `seq` again;
+  it SHOULD take it as a new start of its buffer (the current client logs it).
 
 The current client counts lost slices, silence and slices out of step for its log, and
 its player plays them as before (the buffer that follows `at` comes later). Clients
@@ -2100,42 +2118,46 @@ device plays nothing meanwhile.
 
 What goes from the headset to the PC as a stream (the microphone; other kinds later,
 each with a capability) is an **up stream**: `UpStart{up, kind, format}`, then
-`Up{up, seq, at, data}` pieces, then `UpEnd{up}`, all in lane 1 so that none overtakes
-another. `up` is the
-headset's number for the stream: the current client gives each recording a new one
-(counting up, round after 255), and the host takes a new `UpStart` of a kind as the
-one stream of that kind, so the `UpEnd` of a recording before it ends nothing. The
-microphone is `Pcm16` at 48000 Hz with 1 channel (`MIC_CHANNELS`) or 2, interleaved
-signed 16-bit little-endian, 10 ms in a piece in the current client. A piece is 2 to
-19200 bytes of whole samples (another length ends the session); the host also takes
-only whole frames of the stream's channels (a piece that is not drops the stream, and
-is logged). The current host feeds its end of the microphone in mono: 2 channels
-become their mean; another format is not taken (the stream is dropped and logged).
+`Up{up, seq, at, data}` pieces, then `UpEnd{up}`. A headset MUST send them all in one
+lane (lane 1 in the current client) so that none overtakes another. `up` is the
+headset's number for the stream: a headset SHOULD give each recording a new one (the
+current client counts up, round after 255), and the host MUST take a new `UpStart` of
+a kind as the one stream of that kind, so the `UpEnd` of a recording before it ends
+nothing. The microphone MUST be `Pcm16` at 48000 Hz with 1 channel (`MIC_CHANNELS`) or
+2, interleaved signed 16-bit little-endian, 10 ms in a piece in the current client. A
+piece MUST be 2 to 19200 bytes of whole samples, and a reader MUST end the session on
+another length (`check_up`); a headset MUST also send only whole frames of the stream's
+channels (the current host drops a stream whose piece is not, and logs it). A reader
+MUST end the session on an `UpStart` of another rate or another number of channels
+(`UpFormat::check`). The current host feeds its end of the microphone in mono: 2
+channels become their mean.
 
-- `seq`: the piece's number, from 0 after its `UpStart`, one more for each piece the
-  headset made, also one its queue dropped. A gap is pieces lost on the way. It wraps
-  round modulo 2^32, as `Audio.seq` does.
+- `seq`: the piece's number, from 0 after its `UpStart`; the headset MUST count one
+  more for each piece it made, also one its queue dropped. A gap is pieces lost on the
+  way. It wraps round modulo 2^32, and is compared as `Audio.seq` is.
 - `at`: the number of the piece's first frame at the stream's rate, from 0 after its
-  `UpStart`, going on while nothing is sent (the current client, while it opens its
-  microphone again after the system's sound changed).
+  `UpStart`; it MUST go on while nothing is sent (the current client, while it opens
+  its microphone again after the system's sound changed).
 - The current host counts the pieces lost and the time missing between pieces, and
   logs them when the stream ends; it puts nothing in their place, since its end of the
-  microphone is a live sink where that time has passed already. An `at` back in time,
-  or a `seq` again, is counted on from, logged.
+  microphone is a live sink where that time has passed already. A host MUST NOT end
+  the session for an `at` back in time, or a `seq` again; the current host counts on
+  from it and logs it.
 
-- The headset tells its switch and whether the system lets it record in `UpState`
-  (a part, in `Open` and on every change). The host makes its end of the microphone
+- The headset MUST tell its switch and whether the system lets it record in
+  `UpState` (a part, in `Open` and on every change). The current host makes its end of the microphone
   (a virtual input programs record from; its state in `Sound.mic`) while the switch of
   a headset with the microphone right is on, and shows in its tray when the system does
-  not let the headset record. Of several headsets one only is that microphone: the
-  main headset if it has the right, else the first connected with the right. The
-  others are told `Sound.mic` off and never `UpWanted{Mic, on: true}`, and what they
-  stream does not reach the PC.
-- While a program on the PC records from it, the host says `UpWanted{Mic, on: true}`;
-  the headset then streams its microphone while its own switch is on, and ends the
-  stream with `UpEnd` once `UpWanted` is off or the switch goes off. The switch is the
-  user's, in the headset: no message of the host changes it.
-- `UpStart` needs the microphone right; the host drops a stream without it.
+  not let the headset record. Of several headsets, at most one MUST be that
+  microphone; the current host takes the main headset if it has the right, else the
+  first connected with the right. The others MUST be told `Sound.mic` off and never
+  `UpWanted{Mic, on: true}`, and what they stream MUST NOT reach the PC.
+- While a program on the PC records from it, the host says `UpWanted{Mic, on: true}`.
+  A headset MUST stream its microphone only while `UpWanted` is on and its own switch
+  is on, and MUST end the stream with `UpEnd` once `UpWanted` is off or the switch
+  goes off. The switch is the user's, in the headset: a headset MUST NOT let a
+  message of the host change it (see [Commands](#commands)).
+- `UpStart` needs the microphone right; the host MUST drop a stream without it.
 
 The current client sends control messages first, then up streams and `FrameShown` in
 lane 1; while the network is stuck it drops `Up` pieces and `FrameShown` beyond about
@@ -2174,14 +2196,14 @@ there (the compositor's own part, about one display period, is not in it).
 
 `Arrange` tells the host how the displays stand around the user, so the PC desktop can
 be arranged the same way and the mouse crosses from display to display where the eyes
-expect it. Only the main headset's `Arrange` moves the desktop.
+expect it. A host MUST let only the main headset's `Arrange` move the desktop.
 
 **Who computes what.** `Arrange` is what the user wants; the desktop the host lays out
 is the result, and only the host computes it (it alone knows the outputs' sizes on the
 desktop, their scales, its own displays and what the desktop refused). Where each
 display ended up is `desk` in `Displays`, and `Displays.arranged` says which `Arrange`
 that answers. The protocol never relies on both sides running the same algorithm, nor
-on the same floating-point results on two machines: a host may lay the desktop out
+on the same floating-point results on two machines: a host MAY lay the desktop out
 otherwise than the headset planned, by a pixel or entirely, and nothing breaks.
 
 ### Encoding
@@ -2193,15 +2215,16 @@ Placed:  id:DisplayId, center:opt<i32>, middle:opt<i32>
 ```
 
 Rows go from top to bottom, entries in a row from left to right. An empty list means no
-rows. An `Arrange` holds at most 32 displays in all its rows together and lists each
-once; a reader rejects any other as invalid, and the connection ends.
+rows. An `Arrange` MUST hold at most 32 displays in all its rows together and list
+each once; a reader MUST end the connection on any other (`check_rows`).
 
-- `seq`: the number of this `Arrange` in the session: 1 for the first, one more for
-  each after it, and 1 again after 4294967295 (0 is never sent: it means none). The
-  host does nothing with it but send the newest it received back (`arranged`, see
-  [The answer](#the-answer)); to it the number is opaque.
+- `seq`: the number of this `Arrange` in the session: the headset MUST send 1 for the
+  first, one more for each after it, and 1 again after 4294967295, and MUST NOT send 0
+  (it means none). The host MUST do nothing with it but send the newest it received
+  back (`arranged`, see [The answer](#the-answer)); to it the number is opaque.
 - `id`: a virtual monitor, or a display of the PC itself if the headset placed it.
-  Window panels are not part of the layout.
+  Window panels are not part of the layout: a headset SHOULD NOT list them, and the
+  host drops ids of anything else (below).
 - `center`: across, where the user wants the centre of the display's place on the PC
   desktop (see Units); none: not known.
 - `middle`: the same **downwards**; none: not known.
@@ -2209,9 +2232,9 @@ once; a reader rejects any other as invalid, and the connection ends.
 ### Units
 
 `center` and `middle` are in pixels of the displays' own streams. Only differences
-between values matter; the origin is arbitrary. What the host relies on is that the
-values are rectangles' centres in one pixel space, comparable between displays and to
-the displays' own pixel sizes.
+between values matter; the origin is arbitrary. A headset MUST give them as
+rectangles' centres in one pixel space, comparable between displays and to the
+displays' own pixel sizes: that is all the host relies on.
 
 The current client plans the PC desktop itself, from how it shows the displays (the
 code the host lays its desktop out with too, `crates/prostir-layout/src/desk/`), and
@@ -2236,21 +2259,22 @@ This method is implementation-defined.
 
 ### The answer
 
-The host answers every `Arrange` of a session, the main headset's and a guest's, in
-that session's `Displays`: `arranged` is the `seq` of the newest `Arrange` whose
+The host MUST answer every `Arrange` of a session, the main headset's and a guest's,
+in that session's `Displays`: `arranged` is the `seq` of the newest `Arrange` whose
 answer it is, and the `desk` of every display in that `Displays` is where the desktop
 put it after that `Arrange` was taken. The desktop may have been laid out anew with
 it, or left as it was (a guest's `Arrange`, one that changed nothing or was within a
-hand's tremor, one the desktop refused; the host says `Problem` on the first of a run
-of refusals only). The host may answer several `Arrange`s at once with the newest of
-them; `arranged` never names one that is not answered. `0`: none answered yet in this
-session (the `Snapshot`'s).
+hand's tremor, one the desktop refused; the current host says `Problem` on the first
+of a run of refusals only). The host MAY answer several `Arrange`s at once with the
+newest of them; `arranged` MUST NOT name one that is not answered. `0`: none answered
+yet in this session (the `Snapshot`'s).
 
 The answer is where the desktop stands then, not for good: later `Displays` with the
-same `arranged` keep following the desktop. Outputs the desktop did not list yet are
-placed once it lists them, a layout it refused is tried again, ever less often down
-to once every 30 s, and may then go through, a display of the PC plugged in or out moves
-things; each comes as a new `Displays`, `desk` as the desktop has it.
+same `arranged` MUST keep following the desktop. Outputs the desktop did not list yet
+are placed once it lists them, a layout it refused is tried again (the current host:
+ever less often down to once every 30 s), and may then go through, a display of the PC
+plugged in or out moves things; each comes as a new `Displays`, `desk` as the desktop
+has it.
 
 The current client shows the host's `desk`s on its map of the desktop once
 `arranged` is the `seq` of the last `Arrange` it sent and the arrangement is still the
@@ -2291,17 +2315,21 @@ and `crates/prostir-layout/src/desk/`.)
    Nothing overlaps, every output can be reached by the mouse, and the top-left corner
    of everything is at `0,0`. Where each display ended up is in `Displays` (`desk`).
 
-`SetDisplays` replaces the layout with one row in the order of its `modes`, with no
-positions, until the next `Arrange`.
+In the current host, `SetDisplays` replaces the layout with one row in the order of its
+`modes`, with no positions, until the next `Arrange`.
 
 ### The arrangement from the PC
 
-A headset with feature 80 tells each PC how the monitors stand around the user, in the
-part `Scene`, and takes the PC's editor's commands to change it. The headset decides:
-the PC only shows what `Scene` says and asks, and the headset puts a monitor the PC
-asks for by the same rules as one a hand moves (its limits, never inside another,
-sticking to a neighbour), then says where it ended up. The PC repeats none of those
-rules; it takes only the ends of its sliders from `Scene`.
+A headset with feature 80 MUST tell each PC how the monitors stand around the user, in
+the part `Scene`, and MUST take the PC's editor's commands to change it as below. The
+current headset does not name feature 80 yet: it sends no `Scene` and answers `Place`,
+`Curve` and `Radius` `UNSUPPORTED`. The fake headset of `prostir-testkit`
+(`crates/prostir-testkit/src/headset.rs`) names it and follows these rules for the
+host's tests. The headset decides: the PC MUST NOT move a monitor itself, it only shows
+what `Scene` says and asks, and the headset SHOULD put a monitor the PC asks for by the
+same rules as one a hand moves (its limits, never inside another, sticking to a
+neighbour), then says where it ended up. The PC repeats none of those rules; it takes
+only the ends of its sliders from `Scene`.
 
 ```
 Scene:     seq:u32, ask:u32, mode:u8, curve:u8, flags:u8, radius:u32, tilt:i32,
@@ -2315,22 +2343,24 @@ OtherSpot: pc:u8, spot:sized Spot
 ```
 
 `Spot` and `ScenePc` are always `sized` (see [Encoding](#encoding)): a later version
-may add fields at their end (a monitor's roll, say), which an older reader skips.
+MAY add fields at their end (a monitor's roll, say), which an older reader skips.
 
 Angles are in hundredths of a degree, lengths in millimetres. Everything is in the
 frame of the arrangement: the eye and "straight ahead" the arrangement keeps, which
 "Recenter" and following the head move with the monitors in it, so neither changes
 where a monitor is in a `Scene`.
 
-- `seq`: the number of this `Scene` in the session: `0` in `Open`, one more for each
-  one after it. `ask`: the PC's command this change answers, 0 for a change of the
-  headset's own (as in `Volume`).
+- `seq`: the number of this `Scene` in the session: the headset MUST send `0` in
+  `Open`, and one more for each one after it. `ask`: the PC's command this change
+  answers, which the headset MUST send, and 0 for a change of the headset's own (as
+  in `Volume`).
 - `mode`: `0` around the user, `1` a wall, `2` lying down (the numbers of `Preset`).
-  `curve`: `0` flat, `1` gentle, `2` strong (those of `Curve`). Both soft: a value the
-  PC does not know it shows as another and does not offer.
+  `curve`: `0` flat, `1` gentle, `2` strong (those of `Curve`). Both soft: a PC MUST
+  NOT take a value it does not know as an error; it shows it as another and does not
+  offer it.
 - `flags`: bit 0 following the head, 1 cinema mode, 2 locked, 3 a hand moves a monitor
   now (more `Scene`s are coming), 4 the headset shows curved monitors (`Curve` does
-  something). Bits a reader does not know it skips.
+  something). A reader MUST ignore the bits it does not know.
 - `radius`: the distance of the arrangement (its circle, or to the wall). `tilt`: how
   far the frame is tilted up from level about its across axis (lying down); every
   angle of a `Spot` is in the tilted frame, and only drawing the room needs `tilt`.
@@ -2341,9 +2371,9 @@ where a monitor is in a `Scene`.
   in a hand now, bit 1 not shown (no picture, or it did not fit).
 - `pcs` and `others`: the other PCs with a session to the same headset, by the
   headset's number for each (not 0, the same while the headset app runs) and their
-  names, and their monitors. Any PC may move another PC's monitors too: it is the same
-  person. A headset with more monitors of other PCs than `others` holds leaves out the
-  hidden ones first (bit 1), then the farthest.
+  names, and their monitors. Any PC MAY move another PC's monitors too: it is the same
+  person. A headset with more monitors of other PCs than `others` holds SHOULD leave
+  out the hidden ones first (bit 1), then the farthest.
 
 **Where a monitor is.** Axes of the frame: x to the right, y up, z towards the back
 (straight ahead is -z), as in OpenXR. A monitor is a flat rectangle `width` by `height`
@@ -2357,13 +2387,13 @@ where a monitor is in a `Scene`.
   `(-sin h sin e, cos e, cos h sin e)`, its face's normal (out of the face)
   `(-sin h cos e, -sin e, cos h cos e)`. So `turn` above 0 takes its right edge further
   from the eye, `lean` above 0 its top edge; one facing the eye has both 0, one on a
-  wall straight ahead has `turn = yaw` and `lean = pitch`. The sender wraps `turn`
-  and `lean` into ±180°;
+  wall straight ahead has `turn = yaw` and `lean = pitch`. The sender MUST wrap
+  `turn` and `lean` into ±180°;
 - its corners are the centre plus or minus `width / 2` along its right axis and
   `height / 2` along its up axis;
 - with `bend` above 0 (at least `width / 2`; 1 mm less is taken, as the radius and the
-  width are rounded to millimetres apart, and a reader takes the radius as at least
-  `width / 2`; the current headset draws it at least `width / sqrt(3)`, so the arc
+  width are rounded to millimetres apart, and a reader MUST take the radius as at
+  least `width / 2`; the current headset draws it at least `width / sqrt(3)`, so the arc
   spans at most 120°), its picture lies on a cylinder of that
   radius whose axis is along its up axis: the arc through its two upright edges, behind
   the rectangle, its middle `bend - sqrt(bend^2 - (width / 2)^2)` behind the centre
@@ -2372,11 +2402,13 @@ where a monitor is in a `Scene`.
 The current code checks these with a monitor's corners worked out from its `Spot`
 alone (`a_spot_gives_its_corners`).
 
-**When.** In `Open`; after every change once it has settled (a hand let go, a profile
-in place, a preset laid out); while a hand moves a monitor at most 5 times a second
-with bit 3; and for a command of the PC before its reply.
+**When.** A headset with feature 80 MUST send `Scene` in `Open` and for a command of
+the PC before its reply, and SHOULD send it after every change once it has settled (a
+hand let go, a profile in place, a preset laid out) and, with bit 3, while a hand
+moves a monitor, at most 5 times a second.
 
-**Checked on arrival** (see [State](#state)): each monitor once (of this PC by its
+**Checked on arrival** (see [State](#state); a host MUST end the connection on a
+`Scene` that breaks these, `Scene::check`): each monitor once (of this PC by its
 number, of another by the PC and the number), each other PC named once and not 0, every
 monitor of `others` of a PC in `pcs`; `distance`, `width`, `height` and `radius` above
 0; `yaw` within ±180°, `pitch` and `tilt` within ±90°, `turn` and `lean` within ±180°;
@@ -2402,7 +2434,8 @@ a2 83 00 00 00
 **`Place`.** The PC's editor puts monitor `id` of its own (`pc` 0) or of another PC
 (`pc` as its `Scene` numbers it): its centre at `at` (`Angles`, as a `Spot`'s `yaw`
 and `pitch`), its `distance` (with no `width`, it keeps the size it looks; it grows
-with the distance), its `width` (the distance kept). The headset:
+with the distance), its `width` (the distance kept). A headset with feature 80 MUST
+answer it as follows, in this order (how it puts the monitor, in step 4, is its own):
 
 1. answers `UNKNOWN_DISPLAY` for a monitor it does not have; `BAD_ARGUMENT` for a value
    out of range (`at` beyond ±180° across or ±90° up or down, the ranges of a `Spot`; a
@@ -2420,21 +2453,22 @@ with the distance), its `width` (the distance kept). The headset:
    is in the `Scene`.
 
 `preview`: the person still drags it; show it there for now without saving it or
-moving the desktop. A PC sets it only for a headset that names a capability for it
-(none yet); every other headset answers such a `Place` `UNSUPPORTED` and moves nothing.
-A later field of `Place` that changes where a monitor goes (a roll, say) comes the
-same way, with a capability, so an older headset never drops it silently.
+moving the desktop. A PC MUST set it only for a headset that names a capability for it
+(none yet), and every other headset MUST answer such a `Place` `UNSUPPORTED` and move
+nothing; the current host never sets it. A later field of `Place` that changes where a
+monitor goes (a roll, say) MUST come the same way, with a capability, so an older
+headset never drops it silently.
 
-**`Radius`.** Within `near` and `far` of the `Scene` (else, and for 0,
-`BAD_ARGUMENT`); `BUSY` while a monitor is in a hand or cinema mode is on. Everything
-grows or shrinks about the eye, so it looks the same; the headset cuts the change short
-where a monitor would leave its limits, and the `Scene` before the `Done` shows what
-came of it.
+**`Radius`.** A headset with feature 80 MUST answer `BAD_ARGUMENT` for a radius outside
+`near` and `far` of the `Scene`, and for 0, and `BUSY` while a monitor is in a hand or
+cinema mode is on. Everything grows or shrinks about the eye, so it looks the same; the
+headset SHOULD cut the change short where a monitor would leave its limits, and the
+`Scene` before the `Done` MUST show what came of it.
 
 `Curve`, `Radius`, `Preset`, `LineUp`, `ResetArrangement`, `Cinema`, `Follow` and
 `Lock` change the whole arrangement and do not depend on where a monitor was: `seen`
-is not theirs. Two PCs on one headset are answered one after the other, so the second
-sees what the first one did.
+is not theirs. A headset MUST answer the commands of two PCs one after the other, so
+the second sees what the first one did.
 
 ## 8. What a headset decides for itself
 
@@ -2442,6 +2476,8 @@ Nothing here is on the wire as a rule: it is what the current headset does with 
 the host sends, written down for someone who writes another client. Everything in this
 section is implementation-defined, and the host relies on none of it except what
 [Capabilities](#capabilities) and [Streams](#6-streams-sound-and-microphone) say.
+Nothing in this section is a requirement: another client MAY decide each of these
+otherwise, within the rules of the sections before.
 
 **What it says it can do** (`HeadsetCaps`). Nothing comes from a headset's name: the
 features and sizes are read from what the system and the compositor offer, and `model`
