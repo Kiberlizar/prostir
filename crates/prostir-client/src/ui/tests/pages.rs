@@ -354,6 +354,7 @@ fn the_error_line_is_on_every_page() {
         code: None,
         typed: String::new(),
         failed: false,
+        busy: false,
     });
     let mut offer = welcome.clone();
     offer.pair_offer = Some(("PC".into(), OfferWhy::New));

@@ -952,6 +952,7 @@ headset-key-done = Готово
 
 headset-pairing-with = Сполучення з { $pc }
 headset-pairing-failed = Код не підійшов. Спробуйте ще раз
+headset-pairing-busy = Інший шолом саме сполучається з цим ПК. Спроба повториться за мить.
 headset-pairing-type-on-pc = Введіть цей код у віконці Prostir на ПК:
 headset-pairing-once = Це потрібно лише один раз для кожного ПК.
 headset-pairing-other-way-type-here = Навпаки: код на ПК, ввести тут

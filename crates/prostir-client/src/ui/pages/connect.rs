@@ -40,6 +40,11 @@ impl Panel {
             &l.f("headset-pairing-with", &[("pc", (&p.host).into())]),
         ));
         y += 40.0;
+        // Another headset pairs with the PC: this one dials again by itself.
+        if p.busy {
+            items.push(text(lx, y, 20.0, false, TEXT, l.t("headset-pairing-busy")));
+            return y + 34.0;
+        }
         if p.failed {
             items.push(text(
                 lx,

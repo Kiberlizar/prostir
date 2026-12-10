@@ -965,6 +965,7 @@ headset-key-done = Done
 # $pc (String): the PC's name
 headset-pairing-with = Pairing with { $pc }
 headset-pairing-failed = The code did not match. Try again
+headset-pairing-busy = Another headset is pairing with this PC. Trying again in a moment.
 headset-pairing-type-on-pc = Type this code into the Prostir window on the PC:
 headset-pairing-once = This is needed only once per PC.
 headset-pairing-other-way-type-here = The other way: code on the PC, type it here

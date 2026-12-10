@@ -182,9 +182,16 @@ pub(super) fn overflow_states_in(languages: Vec<Texts>) -> Vec<(String, UiState)
         states.push((format!("{lc}/offline-found"), offline.clone()));
         offline.ip_input = Some("192.168.100.200".into());
         states.push((format!("{lc}/offline-keypad"), offline));
-        for (name, code, typed, failed) in [
-            ("shows", Some("482 913".to_owned()), String::new(), false),
-            ("typed-failed", None, "4829".to_owned(), true),
+        for (name, code, typed, failed, busy) in [
+            (
+                "shows",
+                Some("482 913".to_owned()),
+                String::new(),
+                false,
+                false,
+            ),
+            ("typed-failed", None, "4829".to_owned(), true, false),
+            ("busy", None, String::new(), false, true),
         ] {
             let mut pairing = sample_state();
             pairing.texts = lang.clone();
@@ -193,6 +200,7 @@ pub(super) fn overflow_states_in(languages: Vec<Texts>) -> Vec<(String, UiState)
                 code,
                 typed,
                 failed,
+                busy,
             });
             states.push((format!("{lc}/pairing-{name}"), pairing));
         }

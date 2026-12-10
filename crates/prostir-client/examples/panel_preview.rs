@@ -153,6 +153,7 @@ fn questmon_pairing(mode: &str) -> PairingView {
             "4829".into()
         },
         failed: mode == "failed",
+        busy: mode == "busy",
     }
 }
 

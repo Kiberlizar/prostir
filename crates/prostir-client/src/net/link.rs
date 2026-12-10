@@ -27,7 +27,7 @@ use prostir_proto::packet::Assembler;
 use prostir_proto::secure::{self, Pairing, confirmation, tags_match};
 use prostir_proto::state::{self, DisplayId, Gen, HeadsetCaps, PcState};
 use prostir_proto::stats::{Gaps, Period, SoundGaps};
-use prostir_proto::{ClientMsg, HostMsg, PcGoodbye};
+use prostir_proto::{ClientMsg, HostMsg, PairRefusal, PcGoodbye};
 
 use super::discovery::{self, read_addr, try_connect};
 use super::{Current, Disconnect, Feedback, Inbox, Media, NetEvent, Shared};
@@ -541,15 +541,20 @@ fn short_text(text: &str) -> String {
 }
 
 /// The PC gave up the attempt (no dialog for the code, the code not typed there,
-/// another headset pairing): what it said is shown, the search pauses as after a
+/// pairing closed there): what it said is shown, the search pauses as after a
 /// refusal, and the user is asked again (not a wrong code, and no new request on
-/// its own, which the PC would only refuse again).
+/// its own, which the PC would only refuse again). Another headset pairing is the
+/// one refusal that ends by itself: the PC's words are not shown, and the pairing
+/// screen waits (see `Session::pairing_busy`) while the search rests and dials the
+/// PC again.
 fn pc_refused(conn: &mut Conn, wire: &mut Wire, pc_shows: bool) -> io::Result<bool> {
     // What it said, up to its answer (a moment for it: the PC sends both together):
     // a few texts at most, and messages of a newer PC among them, then the
     // connection ends, so a PC cannot keep the menu showing its texts.
     wire.receiver.set_idle_limit(Some(REFUSAL_ENDS_WITHIN));
     let mut skipped = 0;
+    let mut said = Vec::new();
+    let mut reason = PairRefusal::Other;
     loop {
         let msg = match wire.pending.pop_front() {
             Some(msg) => Some(Some(msg)),
@@ -565,7 +570,10 @@ fn pc_refused(conn: &mut Conn, wire: &mut Wire, pc_shows: bool) -> io::Result<bo
         };
         match msg {
             None => {}
-            Some(Some(HostMsg::PairResult { .. })) => break,
+            Some(Some(HostMsg::PairResult { reason: code, .. })) => {
+                reason = PairRefusal::from_code(code);
+                break;
+            }
             Some(msg @ (Some(HostMsg::Error { .. }) | None)) => {
                 skipped += 1;
                 if skipped > REFUSAL_MESSAGES {
@@ -577,7 +585,7 @@ fn pc_refused(conn: &mut Conn, wire: &mut Wire, pc_shows: bool) -> io::Result<bo
                     ));
                 }
                 if let Some(HostMsg::Error { text }) = msg {
-                    conn.d.shared.tell(NetEvent::HostError(short_text(&text)));
+                    said.push(short_text(&text));
                 }
             }
             Some(Some(other)) => {
@@ -585,8 +593,21 @@ fn pc_refused(conn: &mut Conn, wire: &mut Wire, pc_shows: bool) -> io::Result<bo
             }
         }
     }
-    info!("pairing with {}: the PC did not take part", conn.addr);
     conn.ended.refused = Some(Instant::now());
+    if reason == PairRefusal::Busy {
+        info!(
+            "pairing with {}: another headset pairs with the PC, trying again later",
+            conn.addr
+        );
+        conn.d
+            .shared
+            .tell(NetEvent::PairingBusy { step: conn.d.step });
+        return Ok(false);
+    }
+    info!("pairing with {}: the PC did not take part", conn.addr);
+    for text in said {
+        conn.d.shared.tell(NetEvent::HostError(text));
+    }
     conn.d.shared.tell(NetEvent::PairOffer {
         key: wire.peer.key,
         addr: conn.addr,
@@ -659,7 +680,7 @@ fn pair(conn: &mut Conn, wire: &mut Wire) -> io::Result<bool> {
             tag: confirmation(&secret, "headset", &wire.peer, own),
         })?;
         match read(wire)? {
-            HostMsg::PairResult { tag: Some(tag) }
+            HostMsg::PairResult { tag: Some(tag), .. }
                 if tags_match(&tag, &confirmation(&secret, "pc", &wire.peer, own)) =>
             {
                 info!("paired with {addr} ({})", secure::fingerprint(&key));

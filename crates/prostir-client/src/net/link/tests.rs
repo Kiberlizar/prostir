@@ -308,7 +308,13 @@ fn a_pairing_that_ends_after_a_forget_of_its_pc_is_not_kept() {
                 via: Via::Network,
             };
             let tag = confirmation(&secret, "pc", &headset, &PC_KEY);
-            say(&mut link, HostMsg::PairResult { tag: Some(tag) });
+            say(
+                &mut link,
+                HostMsg::PairResult {
+                    tag: Some(tag),
+                    reason: 0,
+                },
+            );
             link
         });
         let pairing = std::thread::spawn(move || {
@@ -397,7 +403,13 @@ fn a_code_typed_as_soon_as_asked_is_the_one_taken() {
             via: Via::Network,
         };
         let tag = confirmation(&secret, "pc", &headset, &PC_KEY);
-        say(&mut link, HostMsg::PairResult { tag: Some(tag) });
+        say(
+            &mut link,
+            HostMsg::PairResult {
+                tag: Some(tag),
+                reason: 0,
+            },
+        );
         link
     });
     let mut typed = current.state.lock().unwrap();
@@ -451,7 +463,10 @@ fn waiting_for_the_code_keeps_only_pairing_messages() {
     assert_eq!(rig.wire.pending.len(), 1, "one SPAKE2 message only");
     let mut rig = Rig::new("wait-code-refused");
     rig.pc_says(HostMsg::PairMsg { msg: [5; 33] });
-    rig.pc_says(HostMsg::PairResult { tag: None });
+    rig.pc_says(HostMsg::PairResult {
+        tag: None,
+        reason: 0,
+    });
     assert!(matches!(
         wait_code(&rig.conn, &mut rig.wire),
         Typed::PcGaveUp
@@ -471,9 +486,43 @@ fn a_refusal_takes_a_few_texts_at_most() {
         for _ in 0..texts {
             rig.pc_says(HostMsg::Error { text: "No".into() });
         }
-        rig.pc_says(HostMsg::PairResult { tag: None });
+        rig.pc_says(HostMsg::PairResult {
+            tag: None,
+            reason: 0,
+        });
         let said = pc_refused(&mut rig.conn, &mut rig.wire, true);
         assert_eq!(said.is_ok(), refused, "{texts} texts: {said:?}");
+    }
+}
+
+/// A PC that refuses because another headset pairs with it: its words are not shown
+/// and no offer asks the user again; the core hears that pairing waits, and the
+/// search rests as after any refusal. Any other reason, a new one too, is shown and
+/// asks again.
+#[test]
+fn another_headset_pairing_is_waited_out() {
+    for (reason, waits) in [(1, true), (0, false), (2, false), (9, false)] {
+        let mut rig = Rig::new(&format!("refusal-reason-{reason}"));
+        rig.pc_says(HostMsg::Error {
+            text: "Another headset".into(),
+        });
+        rig.pc_says(HostMsg::PairResult { tag: None, reason });
+        assert_eq!(
+            pc_refused(&mut rig.conn, &mut rig.wire, true).ok(),
+            Some(false)
+        );
+        assert!(rig.conn.ended.refused.is_some(), "reason {reason}");
+        let told: Vec<_> = rig.events.try_iter().collect();
+        let busy = told
+            .iter()
+            .any(|e| matches!(e, NetEvent::PairingBusy { step: StepId(1) }));
+        let shown = told.iter().any(|e| matches!(e, NetEvent::HostError(_)));
+        let offered = told.iter().any(|e| matches!(e, NetEvent::PairOffer { .. }));
+        assert_eq!(
+            (busy, shown, offered),
+            (waits, !waits, !waits),
+            "reason {reason}"
+        );
     }
 }
 

@@ -64,6 +64,7 @@ page/uk/offline-found pixels=d66c737930564166 items=0a73b632f2cfd0c6
 page/uk/offline-keypad pixels=6b4ab53b06b295e4 items=8b537ef54c30d919
 page/uk/pairing-shows pixels=e71fa2b4ef17a287 items=003a8e37b5744401
 page/uk/pairing-typed-failed pixels=06af0bc179cbe0e6 items=48f5c7c08dede5ed
+page/uk/pairing-busy pixels=65307886b6903f9e items=85ac72d0e8ef1488
 page/en/Quick pixels=b54861d9604c07a8 items=bf8d9d0e6f19b60f
 page/en/Quick/asking pixels=4dc675cd72bc3f01 items=744e9555f093db0d
 page/en/Quick/five-paired pixels=4dc675cd72bc3f01 items=744e9555f093db0d
@@ -128,6 +129,7 @@ page/en/offline-found pixels=ed9932e380e3cfa2 items=ae67fca51bd95e96
 page/en/offline-keypad pixels=4ca0a974e38ecdd3 items=e15e066b34d8b94a
 page/en/pairing-shows pixels=9e0d902b0f0905db items=562734d2732cd48e
 page/en/pairing-typed-failed pixels=11b0c85efeaca0d5 items=2b8e0944232cc701
+page/en/pairing-busy pixels=9487ae39b406ce22 items=8bd9bf1fceba36f6
 page/qps/Quick pixels=1242d08f1a59e15d items=5b05f712f937eb1c
 page/qps/Quick/asking pixels=4b74a8596fd3fef8 items=367652be1e2be8fd
 page/qps/Quick/five-paired pixels=4b74a8596fd3fef8 items=367652be1e2be8fd
@@ -192,6 +194,7 @@ page/qps/offline-found pixels=ca57d9f1cf133488 items=c29b70d641e8c0bb
 page/qps/offline-keypad pixels=33fed64c2730c172 items=0b84b213eceb1060
 page/qps/pairing-shows pixels=71e53e7d0c4fb5d9 items=8c887684a51fdbcf
 page/qps/pairing-typed-failed pixels=eba6cf190d51abcb items=c9700bfc93016228
+page/qps/pairing-busy pixels=d87ad7a7fc003627 items=c1905793b1de265b
 page/uk/Quick/error-0 items=17f3e44d343e5bb5
 page/uk/Quick/error-1 items=16c76cf558d0cc33
 page/uk/Quick/error-2 items=70c09e1a50787145
@@ -296,6 +299,10 @@ page/uk/pairing-typed-failed/error-0 items=1a2e13b6250903d4
 page/uk/pairing-typed-failed/error-1 items=8e1673200aff51ff
 page/uk/pairing-typed-failed/error-2 items=f9e826f14e5cef93
 page/uk/pairing-typed-failed/error-3 items=ee88e0a1cc6fe8bb
+page/uk/pairing-busy/error-0 items=f635df03668104a0
+page/uk/pairing-busy/error-1 items=1a9892d170fcf44a
+page/uk/pairing-busy/error-2 items=f0cc0b74cf1ba6c2
+page/uk/pairing-busy/error-3 items=c6a62f15dcfd3760
 page/en/Quick/error-0 items=8d36aea4feafb8b7
 page/en/Quick/error-1 items=df64c8bdea1311ff
 page/en/Quick/error-2 items=b007eb650f6a5539
@@ -400,6 +407,10 @@ page/en/pairing-typed-failed/error-0 items=c24968241419622f
 page/en/pairing-typed-failed/error-1 items=fa7fa7d54ce28031
 page/en/pairing-typed-failed/error-2 items=d8900228ddf42472
 page/en/pairing-typed-failed/error-3 items=a7279ed975cf2898
+page/en/pairing-busy/error-0 items=c690598ba7b6803e
+page/en/pairing-busy/error-1 items=b6647f4d2f6ffbfb
+page/en/pairing-busy/error-2 items=8a10b18409983a16
+page/en/pairing-busy/error-3 items=846975f3917f0a6b
 page/qps/Quick/error-0 items=95b7ecea3a60e354
 page/qps/Quick/error-1 items=3aeac082b608bff2
 page/qps/Quick/error-2 items=543b2b09c7d2b427
@@ -504,6 +515,10 @@ page/qps/pairing-typed-failed/error-0 items=07df38d1e9e4f8c4
 page/qps/pairing-typed-failed/error-1 items=75a13f8e2195abdb
 page/qps/pairing-typed-failed/error-2 items=da54f3b83deead06
 page/qps/pairing-typed-failed/error-3 items=aa68471f1cb0f2e3
+page/qps/pairing-busy/error-0 items=7499f735fa12ecd2
+page/qps/pairing-busy/error-1 items=d68f77664877b499
+page/qps/pairing-busy/error-2 items=0f272858cee3e38a
+page/qps/pairing-busy/error-3 items=3da3be10af67e4c8
 page/uk/Settings(Look)/no-room pixels=8dffd36e5c3065ed items=ecc80d79a955b8b5
 page/uk/Settings(Look)/no-panorama pixels=3d8b948e3b3b3265 items=946d0d2118858473
 page/uk/Settings(Look)/own-photo-there pixels=d0338df06c4cfeb8 items=4d4c542caff2aef5
@@ -2054,6 +2069,7 @@ pointing/uk/offline-found pointed=0c990463aa63c89b hits=6143f4597f79984b
 pointing/uk/offline-keypad pointed=c93d5257b10860ea hits=a4b1698be88ea058
 pointing/uk/pairing-shows pointed=dccab25393e2a919 hits=357bba30f8ddd4a0
 pointing/uk/pairing-typed-failed pointed=bbfbd005d302699a hits=67a810b171898938
+pointing/uk/pairing-busy pointed=0290ab4dd0bcf7df hits=48a2f9fe3da10a47
 pointing/en/Quick pointed=34e50616d81dc5a2 hits=b6d210a349b7e707
 pointing/en/Quick/asking hits=fc13639781ce58eb
 pointing/en/Quick/five-paired hits=fc13639781ce58eb
@@ -2118,6 +2134,7 @@ pointing/en/offline-found pointed=03e0eb012f443f6c hits=6143f4597f79984b
 pointing/en/offline-keypad pointed=e055ae4dcb8e6d11 hits=a4b1698be88ea058
 pointing/en/pairing-shows pointed=5ad6a8e29bc476bc hits=357bba30f8ddd4a0
 pointing/en/pairing-typed-failed pointed=3073e83cbcf85aff hits=67a810b171898938
+pointing/en/pairing-busy pointed=34d05eea657125d7 hits=48a2f9fe3da10a47
 pointing/uk/Settings(Look)/no-room hits=1e561900d9d8b567
 pointing/uk/Settings(Look)/no-panorama hits=458e2f3685e552e1
 pointing/uk/Settings(Look)/own-photo-there hits=685e1685502f2397

@@ -119,6 +119,8 @@ pub struct PairingView {
     pub typed: String,
     /// The last attempt's codes did not match.
     pub failed: bool,
+    /// Another headset pairs with the PC now: this one dials it again by itself.
+    pub busy: bool,
 }
 
 /// Why the headset asks whether to pair with a PC.
