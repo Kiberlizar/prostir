@@ -17,6 +17,7 @@ Before starting a large issue, read the design for its topic. If the design and 
 | [transport-and-crypto.md](transport-and-crypto.md) | transport, lanes and delivery classes, encryption, pairing, paired headsets on the PC |
 | [linux-desktops.md](linux-desktops.md) | KDE, GNOME, Sway, Hyprland, Wayfire, labwc, niri |
 | [windows.md](windows.md) | Windows: monitor driver, Media Foundation, installer, signing |
+| [windows-driver.md](windows-driver.md) | Windows: the virtual monitor driver (IddCx), its control interface, EDID, failures |
 | [macos.md](macos.md) | macOS |
 | [multi-pc.md](multi-pc.md) | several PCs on one headset, shared mouse and keyboard, clipboard |
 | [cinema.md](cinema.md) | cinema: hall, screen light |
