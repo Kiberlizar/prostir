@@ -187,16 +187,26 @@ fn plans_and_line_ups_stay_as_written_down() {
         return;
     }
     let written = include_str!("data/same_output.txt");
+    // Every line that differs, so one run shows the whole of a change.
     let (mut a, mut b) = (written.lines(), now.lines());
-    let mut line = 0;
+    let (mut line, mut differ) = (0, String::new());
     loop {
         line += 1;
         match (a.next(), b.next()) {
             (None, None) => break,
-            (was, is) => assert_eq!(
-                was, is,
-                "line {line} of data/same_output.txt (first: as written, second: now)"
-            ),
+            (was, is) if was != is => {
+                let _ = writeln!(
+                    differ,
+                    "line {line}:\n  as written: {}\n  now:        {}",
+                    was.unwrap_or("(none)"),
+                    is.unwrap_or("(none)")
+                );
+            }
+            _ => {}
         }
     }
+    assert!(
+        differ.is_empty(),
+        "data/same_output.txt differs from what the code gives now:\n{differ}"
+    );
 }
