@@ -35,9 +35,9 @@ const KEYFRAME_EVERY: u64 = 60;
 /// The encoder's way to hand the router what it makes, for stream `id`: the same path
 /// an encoder's thread takes in the program.
 fn encoder(router: &Arc<Router>, id: ScreenId) -> impl Fn(EncoderEvent) -> bool + Send + 'static {
-    router.add_stream(id, Codec::H264, format!("bench-{}", id.wire().0));
+    let stream = router.add_stream(id, Codec::H264, format!("bench-{}", id.wire().0));
     let router = Arc::clone(router);
-    move |event| router.on_event(id, event)
+    move |event| router.stream_event(&stream, event)
 }
 
 /// A network that takes every record at once.
