@@ -100,7 +100,7 @@ impl Default for Limits {
 /// The angle a flat monitor `width` wide takes with both edges on a cylinder of
 /// `radius` around the eye. The same operations as the headset's `angular_width` where
 /// that one does not clamp. A monitor wider than the cylinder's diameter is taken where
-/// [`on_cylinder`] stands it (see [`standing_radius`]).
+/// [`on_cylinder`] stands it (see `standing_radius`).
 pub fn angular_width(width: f32, radius: f32) -> f32 {
     chord_angle(width, standing_radius(width, radius))
 }
@@ -555,7 +555,7 @@ fn row_level(preset: Preset) -> f32 {
 /// An upright monitor on the cylinder of `radius` around the eye, its edges on the
 /// cylinder, centred at azimuth `yaw` (0 straight ahead, positive right) and height
 /// `y`. The headset's `on_cylinder` with the radius as a parameter. A monitor wider
-/// than the cylinder's diameter stands on a wider one (see [`standing_radius`]).
+/// than the cylinder's diameter stands on a wider one (see `standing_radius`).
 pub fn on_cylinder(yaw: f32, y: f32, width: f32, radius: f32) -> Placement {
     let radius = standing_radius(width, radius);
     let half = m::asin(width / 2.0 / radius);
