@@ -210,6 +210,32 @@ impl World {
         self.relist();
     }
 
+    /// PC `pc` was forgotten: the places of its displays go (from the arrangement, and
+    /// from the desk arrangement kept aside in cinema), so does the cinema's pick of
+    /// one. Paired again later, its displays are laid out afresh.
+    pub fn forget_pc(&mut self, pc: PcId) {
+        let of_pc = |k: &DisplayKey| k.pc == pc;
+        self.placements.retain(|k, _| !of_pc(k));
+        self.placed_for.retain(|k, _| !of_pc(k));
+        self.pcs.remove(&pc);
+        if self.last == Some(pc) {
+            self.last = None;
+        }
+        let gone: Vec<DisplayKey> = self
+            .desk
+            .arrangement()
+            .placements
+            .keys()
+            .copied()
+            .chain(self.desk.cinema())
+            .chain(self.desk.rows(pc).iter().flatten().copied())
+            .filter(of_pc)
+            .collect();
+        if self.desk.forget(&gone) {
+            self.saves.mark(File::Desk);
+        }
+    }
+
     /// The PC listed its displays anew: the one source of which there are. Within a
     /// session, a display that left the list is gone, and its place goes with it (a
     /// display of the PC itself keeps its place: it comes back where it was), from the
@@ -620,16 +646,6 @@ impl World {
         }
         if !self.carried() && !self.switching() {
             self.send_layout(now);
-        }
-    }
-
-    /// The floor is this high in the room (none: not known): neither a hand nor the
-    /// PC's own displays put clear of the monitors take a monitor into it.
-    pub fn set_floor(&mut self, floor: Option<f32>) {
-        if floor != self.floor {
-            info!("floor: {floor:?}");
-            self.floor = floor;
-            self.pc_clear_due = true;
         }
     }
 
