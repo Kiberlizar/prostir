@@ -294,7 +294,8 @@ fn accept_within(
                     // At once, with no dialog and nothing counted: outside the pairing
                     // window a stranger cannot hold the attempt nor pause pairing.
                     Some(Turn::Closed) => {
-                        info!("pairing is closed: the headset is told so");
+                        // Not logged above debug: a stranger can ask without end.
+                        debug!("pairing is closed: the headset is told so");
                         refuse(
                             &mut conn,
                             t("pc-pairing-pairing-is-not-open-on"),
