@@ -156,7 +156,8 @@ impl Sim {
     }
 
     /// `ms` pass in frames of about 11 ms, each as the app's frame goes: the button
-    /// placed, the drawn places eased, the desktop settled, the drawing ordered.
+    /// placed, the drawn places eased, the desktop settled, the drawing ordered, the
+    /// brightness of focus mode eased.
     fn after(&mut self, ms: u64) {
         let frames = ms.div_ceil(11).max(1);
         let step = Duration::from_millis(ms) / frames as u32;
@@ -180,6 +181,7 @@ impl Sim {
             }
         }
         self.world.order_drawing(self.head.0, |_| false);
+        self.world.brighten(&self.s, dt, None);
     }
 
     /// Long enough for everything drawn to arrive where it goes.

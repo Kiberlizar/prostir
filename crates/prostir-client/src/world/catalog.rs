@@ -314,11 +314,9 @@ impl World {
         }
         for id in &self.gone {
             self.placements.remove(id);
-            for h in &mut self.held {
-                if *h == Some(Thing::Display(*id)) {
-                    *h = None;
-                }
-            }
+            self.placed_for.remove(id);
+            // What it was allowed to be seen into one of the PC's own displays.
+            self.pc_base.retain(|a| a.0 != *id && a.1 != *id);
         }
         let primary = displays.primary.map(key);
         if primary != view.primary {
@@ -345,6 +343,22 @@ impl World {
                     self.placements.remove(id);
                 }
             }
+        }
+        // What a hand held of them is let go, with what it carried and how it took it;
+        // what goes along with the other hand's is without them.
+        let gone = &self.gone;
+        for along in self.groups.iter_mut().chain(&mut self.same_size) {
+            along.retain(|f| !gone.contains(f));
+        }
+        for slot in 0..self.held.len() {
+            let gone = |d: DisplayKey| self.gone.contains(&d);
+            if self.held[slot].and_then(Thing::display).is_some_and(gone) {
+                self.held[slot] = None;
+                self.free_hand(slot);
+            }
+        }
+        if self.resizing.is_some_and(|r| self.gone.contains(&r)) {
+            self.resizing = None;
         }
         self.relist();
         if !self.gone.is_empty() {

@@ -291,7 +291,7 @@ impl World {
         self.sized_at = [None, None];
         (self.carrying, self.carried_for) = ([false; 2], [0.0; 2]);
         self.paused = [false, false];
-        for group in &mut self.groups {
+        for group in self.groups.iter_mut().chain(&mut self.same_size) {
             group.clear();
         }
     }
@@ -1500,11 +1500,18 @@ impl World {
             | Thing::Adding { .. } => {}
         }
         if let Some(i) = slot {
-            self.groups[i].clear();
-            self.taken[i] = None;
-            (self.sized_at[i], self.paused[i], self.carrying[i]) = (None, false, false);
+            self.free_hand(i);
         }
         stuck
+    }
+
+    /// Hand `slot` let go of what it held: what it carried along, where it took it, and
+    /// how it resized and carried it on go with it.
+    pub(super) fn free_hand(&mut self, slot: usize) {
+        self.groups[slot].clear();
+        self.same_size[slot].clear();
+        self.taken[slot] = None;
+        (self.sized_at[slot], self.paused[slot], self.carrying[slot]) = (None, false, false);
     }
 
     /// Monitor `id`, let go by hand `slot` (taken at `taken`) with the group it carries,

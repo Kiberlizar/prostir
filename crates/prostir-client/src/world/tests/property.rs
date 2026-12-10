@@ -20,6 +20,7 @@ use crate::world::auto::IfAdded;
 use prostir_layout::m;
 
 mod curved;
+mod removed;
 mod resize;
 
 use crate::test_rng::Rng as Lcg;
@@ -222,6 +223,8 @@ struct Trial {
     /// found so, with the pair.
     exact: bool,
     deepest: std::cell::Cell<(f32, (u32, u32))>,
+    /// The monitors the PC removed (see [`Trial::remove`]).
+    removed: Vec<u32>,
 }
 
 impl Trial {
@@ -268,6 +271,7 @@ impl Trial {
             off: Vec::new(),
             exact: false,
             deepest: std::cell::Cell::new((0.0, (0, 0))),
+            removed: Vec::new(),
         }
     }
 
@@ -1277,6 +1281,8 @@ impl Trial {
             Step::Cinema => self.cinema_and_back(rng),
             Step::Curve => self.curve(rng),
             Step::Floor => self.floor(rng),
+            Step::Remove => self.remove(rng),
+            Step::Profile => self.profile(),
         }
     }
 }
@@ -1312,6 +1318,10 @@ enum Step {
     Curve,
     /// The floor found somewhere, or not known.
     Floor,
+    /// A monitor removed by the PC.
+    Remove,
+    /// A profile saved now switched to: its monitors made anew, the old ones removed.
+    Profile,
 }
 
 /// `cases` random desks of two to four monitors (the same every run), each through six

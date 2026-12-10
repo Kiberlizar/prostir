@@ -618,5 +618,9 @@ impl World {
                 (*b - step).max(target)
             };
         }
+        // As `appear`: a monitor whose stream ended is not drawn, and a removed one
+        // never again.
+        let streams = &self.streams;
+        self.brightness.retain(|id, _| streams.contains_key(id));
     }
 }
