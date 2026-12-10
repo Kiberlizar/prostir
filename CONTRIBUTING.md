@@ -9,6 +9,10 @@ the headset's compositor. The [README](README.md) says what it does for users. T
 file is for people who change the code; [ARCHITECTURE.md](ARCHITECTURE.md) says how the
 code is built and how to add to it the right way.
 
+Everyone taking part follows the [Code of Conduct](CODE_OF_CONDUCT.md). Report a security
+problem privately, as [SECURITY.md](SECURITY.md) says, not in an issue. Questions go to
+[Discussions](https://github.com/prostir-app/prostir/discussions).
+
 ## The one rule: understand your change
 
 Whoever opens a pull request must understand what they changed. This matters more than
