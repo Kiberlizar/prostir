@@ -241,22 +241,22 @@ the routes (`Arc`, replaced whole by the control loop when sessions or streams
 change), each stream's sender (its own small lock, taken by its encoder), the
 pointer's sender (`cursor::CursorTx`, its own lock, taken by the desktop's pointer
 thread for each move), each session's `Outbox` (encoders, the pointer and readers
-queue, its writer takes), and each session's input route (an `Arc<InputRoute>` the control loop replaces when the displays, the
-session's rights or its headset's presence change, which its reader reads). They hold
-delivery state only. Which streams and sessions exist, who wears a headset, where it
-looks, and every policy (priorities, keyframe pacing, too-big decisions, the pointer)
-belong to the control loop. The code is most of the way there (issue #369): each
-stream's state (its size, its tally, its copy of the routes) is in its sender
-(`router::StreamTx`, and `SoundTx` for the sound), each under its own lock, which its
-encoder takes for a frame; what a headset has of each stream and of the sound
-(`outbox::delivery`) is in its session's `Outbox`, so a frame is numbered and queued
-for a headset under that outbox's lock alone. Two encoders take no lock in common but
-the outbox of a headset on the head that decodes both streams, one frame at a time (a
-headset off is marked once, then left alone, and one too small for a stream is never
-touched by it). The pointer is beside the router, not in it: `CursorTx` keeps the
-pointer as the desktop said it last (`Pointer`), what each headset was told of it
-(`Told`), whether it goes apart from the pictures, where each stream's picture is (its
-output, whether a window panel keeps the pointer, its size as streamed) and its own
+queue, its writer takes), and each session's input route (an `Arc<InputRoute>` the
+control loop replaces when the displays, the session's rights or its headset's presence
+change, which its reader reads). They hold delivery state only. Which streams and
+sessions exist, who wears a headset, where it looks, and every policy (priorities,
+keyframe pacing, too-big decisions, the pointer) belong to the control loop. The code is
+most of the way there (issue #369): each stream's state (its size, its tally, its copy
+of the routes) is in its sender (`router::StreamTx`, and `SoundTx` for the sound), each
+under its own lock, which its encoder takes for a frame; what a headset has of each
+stream and of the sound (`outbox::delivery`) is in its session's `Outbox`, so a frame is
+numbered and queued for a headset under that outbox's lock alone. Two encoders take no
+lock in common but the outbox of a headset on the head that decodes both streams, one
+frame at a time (a headset off is marked once, then left alone, and one too small for a
+stream is never touched by it). The pointer is beside the router, not in it: `CursorTx`
+keeps the pointer as the desktop said it last (`Pointer`), what each headset was told of
+it (`Told`), whether it goes apart from the pictures, where each stream's picture is
+(its output, whether a window panel keeps the pointer, its size as streamed) and its own
 copy of the routes. The desktop's pointer thread and the `input` thread (touches hide
 the pointer) hand it what they hear, so a move goes past the control loop and waits
 for no encoder; the desktop's worker says which output a stream is of and when to
@@ -264,20 +264,20 @@ forget the pointer (it goes apart or back, another desktop connects), the router
 hands it the routes and says which streams start and end, and an encoder says its new
 size there under its stream's lock. The router's own lock (`Router::inner`) keeps the
 list of the streams, the routes it hands them, the gates' levels and the count of
-encoders started; no encoder takes it. The routes are the control loop's already: it builds the
-table (`router::Routes`: each session's outbox, what its headset decodes, whether it
-is worn, which displays it was told about) from its sessions in one place
+encoders started; no encoder takes it. The routes are the control loop's already: it
+builds the table (`router::Routes`: each session's outbox, what its headset decodes,
+whether it is worn, which displays it was told about) from its sessions in one place
 (`sessions::routes`) after the events, and hands it to the router whole, a new `Arc`,
 only when it changed (`Displays::set_routes`, `Router::set_routes`). Whether the
 pointer goes apart from the pictures is the control loop's already: it decides it as
 headsets come and go and as the desktop connects (`Displays::cursor_follow`), and
-hands the pointer's sender the result. So are the priority levels: the control loop keeps where
-the headsets look, their Focus and the active monitor (`priority.rs`, in `Displays`),
-and hands the router every stream's level (`Displays::levels_follow`), which it sets
-each encoder's gate to. So is when an encoder is asked for a keyframe for the headsets
-(`keyframes.rs`, in `Displays`): a headset's request comes as its message, and the
-router says only when a headset began to wait for one (`Event::KeyframeWait`) and,
-when asked, the facts (who still waits, when the last keyframe and frame came:
+hands the pointer's sender the result. So are the priority levels: the control loop
+keeps where the headsets look, their Focus and the active monitor (`priority.rs`, in
+`Displays`), and hands the router every stream's level (`Displays::levels_follow`),
+which it sets each encoder's gate to. So is when an encoder is asked for a keyframe for
+the headsets (`keyframes.rs`, in `Displays`): a headset's request comes as its message,
+and the router says only when a headset began to wait for one (`Event::KeyframeWait`)
+and, when asked, the facts (who still waits, when the last keyframe and frame came:
 `Router::keyframe_facts`); the loop asks the encoder as it takes the event, or at its
 deadline once the pacing lets it. Only a stream's first frame with no size yet still
 asks at once on the encoder's thread. So are the displays too big for every headset
@@ -289,7 +289,7 @@ the router says, when asked, since when a headset waits so (`Router::fresh_waits
 is the report of what the streams sent (`stats.rs`): the router counts and hands the
 counts over (`Router::take_counts`); the loop logs them, says when an encoder falls
 behind, and moves one that keeps falling behind to the faster preset
-(`Router::slow_down`). What it found goes to its owner at once, though: an encoder's failure to the desktop's
+(`Router::slow_down`). An encoder's failure goes to its owner at once, the desktop's
 worker (see "One event channel"). Locks are taken in one order, written down in
 `locks.rs`: the router's list of the streams and routes (`Router::inner`), then one
 stream's sender (never two at once), then the pointer's sender (an encoder takes it

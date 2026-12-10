@@ -1762,7 +1762,8 @@ mod tests {
             the_loop.settle();
             assert!(!the_loop.brain.sessions.contains_key(&[session; 32]));
         };
-        // Whether the router and the desktop's worker have the pointer apart.
+        // Whether the pointer's sender (`CursorTx`) and the desktop's worker have the
+        // pointer apart.
         let apart = |the_loop: &Loop| {
             let displays = the_loop.brain.displays.as_ref().unwrap();
             let wanted = displays.desk().sent().unwrap().cursor_apart;
