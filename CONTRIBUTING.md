@@ -166,9 +166,10 @@ shows on its issue's card as linked.
    so in the issue.
 7. **A change a user would notice gets a line in [CHANGELOG.md](CHANGELOG.md)** under
    "0.2.0 (not released yet)", in the same plain style.
-8. **A change to the bytes on the wire** raises `PROTO_REVISION` (in
-   `crates/prostir-proto/src/lib.rs`) by 1, and updates [PROTOCOL.md](PROTOCOL.md) and the
-   changelog. A line added to a saved file's format (settings, layout, profiles,
+8. **A change to the bytes on the wire** updates [PROTOCOL.md](PROTOCOL.md) and the
+   changelog. If an older build cannot skip it, it also raises `PROTO_REVISION` (in
+   `crates/prostir-proto/src/lib.rs`) by 1; a new message or a late field that older
+   builds skip keeps the revision. A line added to a saved file's format (settings, layout, profiles,
    keyboard, screens) is added to the sample in that crate's `tests/samples/0.2.0/`.
    Needs an agreed design note first.
 9. **CI must be green, and a maintainer must review.** Which workflows run depends on

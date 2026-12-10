@@ -1,6 +1,6 @@
 # Protocol 2: rules, numbers, what is added before the freeze
 
-Status: protocol 2 is not released yet; development builds carry the revision `PROTO_REVISION`, and every change of bytes raises it by 1. The protocol is frozen before the first release. Everything that changes existing messages is done before the freeze; after the release, new things come only through capabilities (`caps`), and an incompatible change is a new `PROTOCOL_VERSION` with a refusal to old ones and a clear message about what to update. Wire description: `PROTOCOL.md` in the root.
+Status: protocol 2 is not released yet; development builds carry the revision `PROTO_REVISION`, and every change of bytes that an older development build cannot skip raises it by 1. The protocol is frozen before the first release. Everything that changes existing messages is done before the freeze; after the release, new things come only through capabilities (`caps`), and an incompatible change is a new `PROTOCOL_VERSION` with a refusal to old ones and a clear message about what to update. Wire description: `PROTOCOL.md` in the root.
 
 ## Decided
 

@@ -160,9 +160,11 @@ every job of every workflow has passed, not the first one.
     Do not push, open a pull request or comment on any issue (here or in another project)
     unless the person told you to. The one exception: `/take` and `/drop` on an issue of
     this repository that the person asked you to work on (see How to work 13).
-13. **Protocol bytes.** A change to the wire format raises `PROTO_REVISION` by 1
-    (`crates/prostir-proto/src/lib.rs`) and updates `PROTOCOL.md` and `CHANGELOG.md`. It
-    needs an agreed design first: stop and ask.
+13. **Protocol bytes.** A change to the wire format needs an agreed design first: stop and
+    ask. It updates `PROTOCOL.md` and `CHANGELOG.md`. If an older build cannot skip it (a
+    message it knows is read differently, or records are encrypted another way), it also
+    raises `PROTO_REVISION` by 1 (`crates/prostir-proto/src/lib.rs`). A new message or a
+    late field that older builds skip keeps the revision, so they still connect.
 14. **Do not change** the toolchain (`rust-toolchain.toml`), `Cargo.lock` apart from a
     dependency you were asked to change, `LICENSE`, `LICENSE-EXCEPTION.md`, the CI
     workflows, or add a dependency, without being asked. A new dependency has a permissive
