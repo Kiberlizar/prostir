@@ -365,8 +365,9 @@ pub struct World {
     /// Two of a piece scaled as one (see [`World::unbent`]) that cut into each other
     /// when first looked at in the hands' hold, how deep, and how wide the one held was
     /// then: no deeper while they hold it, frame after frame, than that as the piece is
-    /// scaled.
-    unbent_first: std::cell::RefCell<FirstCuts>,
+    /// scaled. Lent to `unbent` for each look (it reads the rest of the world), and
+    /// cleared when a hold begins and when the hands drop everything.
+    unbent_first: FirstCuts,
     carrying: [bool; 2],
     carried_for: [f32; 2],
     /// Carried on so after a resize: the resize waits, the others' homes kept, until
@@ -535,7 +536,7 @@ impl World {
             groups: [Vec::new(), Vec::new()],
             taken: [None, None],
             sized_at: [None, None],
-            unbent_first: std::cell::RefCell::default(),
+            unbent_first: FirstCuts::new(),
             carrying: [false, false],
             carried_for: [0.0, 0.0],
             paused: [false, false],
