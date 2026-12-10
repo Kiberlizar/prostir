@@ -110,7 +110,7 @@ fn an_idle_pc_sleeps() {
 
 /// A headset that lost its connection and came back before the PC noticed (its old
 /// session has 5 s of silence to go) takes over at once: the new session opens, with
-/// the same monitors, and the old one gives way without a goodbye.
+/// the same monitors, and the old one gives way (told so, though it cannot read it).
 #[test]
 fn a_headset_back_replaces_its_old_session_at_once() {
     let (_dir, mut pc, mut keys, headset) = session("replaced", &Options::default());
@@ -128,8 +128,8 @@ fn a_headset_back_replaces_its_old_session_at_once() {
     assert_eq!(pc.count_log("fake desktop: created"), 2, "none made anew");
     assert_eq!(
         pc.count_log("saying goodbye"),
-        0,
-        "no goodbye to the old one"
+        1,
+        "a goodbye to the old one, which does not hold the new one up"
     );
     // The new session goes on past the old one's silence.
     back.take_for(Duration::from_secs(6)).unwrap();

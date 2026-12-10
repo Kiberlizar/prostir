@@ -52,6 +52,23 @@ fn forgetting_the_headsets_ends_the_session() {
     assert!(matches!(again, Err(ConnectError::NotPaired)));
 }
 
+/// A headset that connects again while its earlier connection is still open takes its
+/// session over; the earlier connection hears why it ended (goodbye `3`) and closes.
+#[test]
+fn the_earlier_connection_of_a_headset_hears_it_was_replaced() {
+    let (_dir, mut pc, mut keys, mut first) = session("bye-replaced", &Options::default());
+    let mut second = connect(&pc, &mut keys);
+    first.wait_closed(SOON).unwrap();
+    assert_eq!(first.view().goodbye, Some(PcGoodbye::Replaced.code()));
+    pc.wait_log(SOON, "its earlier session gives way");
+    // The new session is the headset's one and goes on.
+    second
+        .wait(START, "every monitor showing", View::all_monitors_show)
+        .unwrap();
+    assert_eq!(second.view().goodbye, None);
+    assert!(!second.view().closed);
+}
+
 /// A headset that leaves on purpose says why, and the PC writes it down; the
 /// monitors stay for the next session.
 #[test]

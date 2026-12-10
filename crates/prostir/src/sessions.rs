@@ -72,9 +72,12 @@ impl Brain {
                 if let (Some(old), Some(displays)) =
                     (self.sessions.remove(&key), self.displays.as_mut())
                 {
-                    // It no longer reads (or soon will not): no goodbye. Its new
-                    // session takes its place, and its roles.
-                    old.finish(None, displays);
+                    // Told why, and given its moment to read it (the connection is
+                    // closed by then whatever it does, also when it has stopped
+                    // reading). Its new session takes its place, and its roles.
+                    if let Some(closing) = old.finish(Some(PcGoodbye::Replaced), displays) {
+                        self.closing.push(closing);
+                    }
                     displays.cursor_follow(self.sessions.values().map(Session::caps));
                     self.headset_left(&key, api::Reason::Other);
                 }

@@ -1459,10 +1459,9 @@ host pairing messages, `Welcome` and `Incompatible`.
 ### End of session
 
 A side that ends a session on purpose SHOULD send `Goodbye{reason}`. The current apps
-do, except in one case: when the same headset connects again, the current host closes
-its earlier session without a goodbye (`sessions.rs`), so it never sends code `3` today
-([#672](https://github.com/prostir-app/prostir/issues/672) fixes that). It MUST send it in the control lane, after the control messages it still
-had to send and instead of any more sound or video, and MUST send nothing after it.
+do, and the host says `3` to the earlier session of a headset that connects again. A
+goodbye MUST go in the control lane, after the control messages the side still had to
+send and instead of any more sound or video, and the side MUST send nothing after it.
 The other side SHOULD close the connection once it read it. The side that said goodbye
 SHOULD stop sending (a TCP half close) but still read and drop what arrives, until the
 other side closed the connection or for a short while (1 s in the current apps,
