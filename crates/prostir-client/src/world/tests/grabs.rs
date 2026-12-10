@@ -1,39 +1,11 @@
 //! Scenarios of what the hands do with the room: taking, carrying, resizing and letting
-//! go of monitors and the groups that go along with one. They follow `world/grabs.rs`
-//! and the files under it.
+//! go of monitors and the groups that go along with one. The three sections follow
+//! `world/grabs/hold.rs`, `resize.rs` and `release.rs`; a scenario that spans topics is
+//! in the one it mainly checks.
 
 use super::*;
 
-/// Scenario 4. The system menu over the app in the middle of a drag: the monitor is let
-/// go where it is, and the desk is written once.
-#[test]
-fn the_system_menu_lets_a_drag_go() {
-    let mut sim = Sim::at_desk();
-    sim.world.take_saves();
-    sim.world.hold_any(Thing::Display(k(1)), &sim.s);
-    for _ in 0..10 {
-        let mut p = sim.place(k(1));
-        p.position.y += 0.01;
-        sim.world.drag(&sim.s, Thing::Display(k(1)), p, sim.head.0);
-        sim.after(11);
-    }
-    assert!(
-        sim.world.take_saves().is_empty(),
-        "nothing kept while it moves"
-    );
-    let there = sim.place(k(1));
-    sim.world.cancel_holds(&sim.s);
-    assert!(!sim.world.holding() && !sim.world.holds(Thing::Display(k(1))));
-    let mut saves = sim.world.take_saves();
-    assert_eq!(
-        saves.take().collect::<Vec<_>>(),
-        [File::Desk],
-        "the desk, once"
-    );
-    assert!(near(&sim.place(k(1)), &there), "let go where it was");
-    sim.settled();
-    assert!(near(&sim.place(k(1)), &there), "and it stays");
-}
+// ---- Holding and carrying ----
 
 /// Scenario 17. A monitor moved by a hand is drawn at its new place in the same pass
 /// (no frame behind the hand), over the others; and one taken on its way goes on from
@@ -102,33 +74,6 @@ fn moving_all_from_the_way_nothing_jumps() {
             (now.position - was.position - Vec3::new(0.0, 0.1, 0.0)).length() < 1e-4,
             "{k} moved with it, and only that"
         );
-    }
-}
-
-/// Let go almost against a neighbour, a monitor sticks to it, edge to edge where it
-/// was (true: the hand feels it); with the magnet off it stays where it was let go.
-#[test]
-fn the_magnet_on_letting_go() {
-    for magnet in [true, false] {
-        let mut sim = Sim::at_desk();
-        sim.s.magnet = magnet;
-        let id = sim.world.monitors().last().unwrap().0;
-        let was = sim.place(id);
-        let mut p = was;
-        p.position += p.rotation * Vec3::new(0.04, 0.0, 0.0);
-        sim.world.hold_any(Thing::Display(id), &sim.s);
-        sim.world.drag(&sim.s, Thing::Display(id), p, sim.head.0);
-        let stuck = sim.world.let_go_of(Thing::Display(id), &sim.s, sim.now);
-        assert_eq!(stuck, magnet);
-        let now = sim.place(id);
-        if magnet {
-            assert!(
-                now.position.distance(was.position) < 1e-3,
-                "back against it"
-            );
-        } else {
-            assert!(near(&now, &p), "where it was let go");
-        }
     }
 }
 
@@ -252,112 +197,6 @@ fn the_other_hand_pulls_one_out_of_the_group() {
         sim.world.hold_any(Thing::Display(primary), &sim.s).unwrap();
         assert!(sim.world.grabs.iter().all(|g| g.group.is_empty()));
     }
-}
-
-/// Both hands let go, or the hands are no longer the app's (`cancel_holds`): neither
-/// keeps anything of its hold, not the group it carried, where it took its monitor, a
-/// resize or a carry on after it. One hand holds a row's anchor and carries the row,
-/// the other takes one of the row out, makes it wider and carries it on round the eye.
-#[test]
-fn hands_that_let_go_keep_nothing_of_the_hold() {
-    for cancel in [false, true] {
-        let mut sim = Sim::at_desk();
-        sim.s.drag = Drag::Row;
-        let eye = sim.head.0;
-        let all = group_of(&mut sim, k(1));
-        let anchor = sim.world.anchor_of(&all).unwrap();
-        let other = *all.iter().find(|id| **id != anchor).unwrap();
-        sim.world.hold_any(Thing::Display(anchor), &sim.s).unwrap();
-        let from = sim.world.hold_any(Thing::Display(other), &sim.s).unwrap();
-        let wider = Placement {
-            width: from.width * 1.2,
-            ..from
-        };
-        sim.world.drag(&sim.s, Thing::Display(other), wider, eye);
-        for i in 1..=10 {
-            let p = turned(&sim.place(other), eye, 0.02 * i as f32);
-            sim.world.drag(&sim.s, Thing::Display(other), p, eye);
-            sim.frame(0.011);
-        }
-        let g = &sim.world.grabs;
-        assert!(
-            !g[0].group.is_empty() && !g[0].same_size.is_empty(),
-            "the row"
-        );
-        assert!(g[1].taken.is_some_and(|t| t.1), "resized");
-        assert!(g[1].sized_at.is_some() || g[1].paused, "carried on");
-        // Carried on far enough for a few frames: counted, or long enough that the
-        // resize waits.
-        assert!(g[1].paused || g[1].carried_for > 0.0, "counted");
-        if cancel {
-            sim.world.cancel_holds(&sim.s);
-        } else {
-            sim.world.let_go_of(Thing::Display(other), &sim.s, sim.now);
-            sim.world.let_go_of(Thing::Display(anchor), &sim.s, sim.now);
-        }
-        for grab in &sim.world.grabs {
-            assert_eq!(*grab, HandGrab::default(), "cancel {cancel}");
-        }
-    }
-}
-
-/// The magnet gives a monitor its neighbour's size (step 8.5) only when the hand moved
-/// it there: taken and let go where it stands, or resized with both hands, it keeps
-/// its own, and a row never creeps to the size of one of it.
-#[test]
-fn the_magnet_resizes_only_a_monitor_moved_to_its_neighbour() {
-    let mut sim = Sim::at_desk();
-    let eye = sim.head.0;
-    let all = group_of(&mut sim, k(1));
-    let anchor = sim.world.anchor_of(&all).unwrap();
-    let id = *all.iter().find(|id| **id != anchor).unwrap();
-    let standard = sim.place(id).width;
-    // Resized with both hands, 8 % wider (its neighbours' size is within 15 %).
-    sim.world.hold_any(Thing::Display(id), &sim.s).unwrap();
-    sim.world.resize_start(id).unwrap();
-    sim.world.resize(&sim.s, standard * 1.08, eye);
-    sim.world.resize_end();
-    sim.world.let_go_of(Thing::Display(id), &sim.s, sim.now);
-    sim.settled();
-    let wider = sim.place(id).width;
-    assert!((wider - standard * 1.08).abs() < 1e-4, "kept: {wider}");
-    // Taken and let go where it stands, again and again: as it is.
-    for _ in 0..3 {
-        sim.world.hold_any(Thing::Display(id), &sim.s).unwrap();
-        sim.world.let_go_of(Thing::Display(id), &sim.s, sim.now);
-        sim.settled();
-        assert!((sim.place(id).width - wider).abs() < 1e-4, "in place");
-    }
-    for other in all.iter().filter(|o| **o != id) {
-        assert!(
-            (sim.place(*other).width - standard).abs() < 1e-4,
-            "the row as it was"
-        );
-    }
-    // Moved along the row it is glued to: its own size still.
-    let home = sim.place(id);
-    let mut p = home;
-    p.position.y += 0.03;
-    sim.world.hold_any(Thing::Display(id), &sim.s).unwrap();
-    sim.world.drag(&sim.s, Thing::Display(id), p, eye);
-    sim.world.let_go_of(Thing::Display(id), &sim.s, sim.now);
-    sim.settled();
-    assert!((sim.place(id).width - wider).abs() < 1e-4, "glued already");
-    // Taken away from the row, then back next to it: their size.
-    p.position.y += 1.2;
-    sim.world.hold_any(Thing::Display(id), &sim.s).unwrap();
-    sim.world.drag(&sim.s, Thing::Display(id), p, eye);
-    sim.world.let_go_of(Thing::Display(id), &sim.s, sim.now);
-    sim.settled();
-    sim.world.hold_any(Thing::Display(id), &sim.s).unwrap();
-    p.position.y = home.position.y + 0.02;
-    sim.world.drag(&sim.s, Thing::Display(id), p, eye);
-    assert!(sim.world.let_go_of(Thing::Display(id), &sim.s, sim.now));
-    assert!(
-        (sim.place(id).width - standard).abs() < 1e-3,
-        "their size: {}",
-        sim.place(id).width
-    );
 }
 
 /// A group carried never takes one of it into a monitor outside it: where one would
@@ -534,8 +373,6 @@ fn carried_in_front_of_another_it_stops_at_the_bound() {
     let d = sim.place(k(2)).position.distance(head);
     assert!((d - 0.35).abs() < 2e-3, "stopped at the bound: {d}");
 }
-
-// ---- How a hand moves monitors ----
 
 /// The usual three, the first of them the PC's main display (an end of the row).
 fn desk_with_the_first_as_primary() -> Sim {
@@ -799,6 +636,226 @@ fn one_monitor_leaves_the_pcs_displays_where_they_are() {
     none_cut(&sim, &sizes);
 }
 
+/// Review: the PC's own displays carried with the row go out of reach and as wide as
+/// they look, but not lower than a monitor may be nor nearer: carried far down, the
+/// row stops where one of them would.
+#[test]
+fn a_row_takes_the_pcs_displays_no_lower_than_the_bounds() {
+    let (mut sim, sizes) = with_three_pc_displays();
+    sim.s.drag = Drag::Row;
+    sim.s.magnet = true;
+    let (eye, was) = (sim.head.0, sim.places());
+    let m = (1..=3)
+        .find(|m| {
+            let thing = Thing::Display(k(*m));
+            sim.world.hold_any(thing, &sim.s).expect("taken");
+            let carries = sim
+                .world
+                .grabs
+                .iter()
+                .flat_map(|g| &g.group)
+                .any(|f| *f == k(101));
+            sim.world.cancel_holds(&sim.s);
+            carries
+        })
+        .expect("one carries them");
+    let thing = Thing::Display(k(m));
+    sim.world.hold_any(thing, &sim.s).expect("taken");
+    for step in 1..=30 {
+        let mut p = was[&k(m)];
+        p.position.y -= 0.05 * step as f32;
+        sim.world.drag(&sim.s, thing, p, eye);
+        for (n, size) in [
+            (101, (1920, 1080)),
+            (102, (2560, 1440)),
+            (103, (1920, 1080)),
+        ] {
+            let aspect = size.1 as f32 / size.0 as f32;
+            let bounds = layout::Bounds {
+                far_m: f32::INFINITY,
+                angle: std::f32::consts::PI,
+                ..sim.world.bounds.loosened_for(&was[&k(n)], aspect, eye)
+            };
+            let p = sim.place(k(n));
+            assert!(
+                layout::within(&p, aspect, eye, sim.world.floor, &bounds),
+                "step {step}: {n} at {p:?}"
+            );
+        }
+    }
+    sim.world.let_go_of(thing, &sim.s, sim.now);
+    sim.settled();
+    none_cut(&sim, &sizes);
+}
+
+// ---- Resizing ----
+
+/// The magnet gives a monitor its neighbour's size (step 8.5) only when the hand moved
+/// it there: taken and let go where it stands, or resized with both hands, it keeps
+/// its own, and a row never creeps to the size of one of it.
+#[test]
+fn the_magnet_resizes_only_a_monitor_moved_to_its_neighbour() {
+    let mut sim = Sim::at_desk();
+    let eye = sim.head.0;
+    let all = group_of(&mut sim, k(1));
+    let anchor = sim.world.anchor_of(&all).unwrap();
+    let id = *all.iter().find(|id| **id != anchor).unwrap();
+    let standard = sim.place(id).width;
+    // Resized with both hands, 8 % wider (its neighbours' size is within 15 %).
+    sim.world.hold_any(Thing::Display(id), &sim.s).unwrap();
+    sim.world.resize_start(id).unwrap();
+    sim.world.resize(&sim.s, standard * 1.08, eye);
+    sim.world.resize_end();
+    sim.world.let_go_of(Thing::Display(id), &sim.s, sim.now);
+    sim.settled();
+    let wider = sim.place(id).width;
+    assert!((wider - standard * 1.08).abs() < 1e-4, "kept: {wider}");
+    // Taken and let go where it stands, again and again: as it is.
+    for _ in 0..3 {
+        sim.world.hold_any(Thing::Display(id), &sim.s).unwrap();
+        sim.world.let_go_of(Thing::Display(id), &sim.s, sim.now);
+        sim.settled();
+        assert!((sim.place(id).width - wider).abs() < 1e-4, "in place");
+    }
+    for other in all.iter().filter(|o| **o != id) {
+        assert!(
+            (sim.place(*other).width - standard).abs() < 1e-4,
+            "the row as it was"
+        );
+    }
+    // Moved along the row it is glued to: its own size still.
+    let home = sim.place(id);
+    let mut p = home;
+    p.position.y += 0.03;
+    sim.world.hold_any(Thing::Display(id), &sim.s).unwrap();
+    sim.world.drag(&sim.s, Thing::Display(id), p, eye);
+    sim.world.let_go_of(Thing::Display(id), &sim.s, sim.now);
+    sim.settled();
+    assert!((sim.place(id).width - wider).abs() < 1e-4, "glued already");
+    // Taken away from the row, then back next to it: their size.
+    p.position.y += 1.2;
+    sim.world.hold_any(Thing::Display(id), &sim.s).unwrap();
+    sim.world.drag(&sim.s, Thing::Display(id), p, eye);
+    sim.world.let_go_of(Thing::Display(id), &sim.s, sim.now);
+    sim.settled();
+    sim.world.hold_any(Thing::Display(id), &sim.s).unwrap();
+    p.position.y = home.position.y + 0.02;
+    sim.world.drag(&sim.s, Thing::Display(id), p, eye);
+    assert!(sim.world.let_go_of(Thing::Display(id), &sim.s, sim.now));
+    assert!(
+        (sim.place(id).width - standard).abs() < 1e-3,
+        "their size: {}",
+        sim.place(id).width
+    );
+}
+
+// ---- Letting go ----
+
+/// Scenario 4. The system menu over the app in the middle of a drag: the monitor is let
+/// go where it is, and the desk is written once.
+#[test]
+fn the_system_menu_lets_a_drag_go() {
+    let mut sim = Sim::at_desk();
+    sim.world.take_saves();
+    sim.world.hold_any(Thing::Display(k(1)), &sim.s);
+    for _ in 0..10 {
+        let mut p = sim.place(k(1));
+        p.position.y += 0.01;
+        sim.world.drag(&sim.s, Thing::Display(k(1)), p, sim.head.0);
+        sim.after(11);
+    }
+    assert!(
+        sim.world.take_saves().is_empty(),
+        "nothing kept while it moves"
+    );
+    let there = sim.place(k(1));
+    sim.world.cancel_holds(&sim.s);
+    assert!(!sim.world.holding() && !sim.world.holds(Thing::Display(k(1))));
+    let mut saves = sim.world.take_saves();
+    assert_eq!(
+        saves.take().collect::<Vec<_>>(),
+        [File::Desk],
+        "the desk, once"
+    );
+    assert!(near(&sim.place(k(1)), &there), "let go where it was");
+    sim.settled();
+    assert!(near(&sim.place(k(1)), &there), "and it stays");
+}
+
+/// Let go almost against a neighbour, a monitor sticks to it, edge to edge where it
+/// was (true: the hand feels it); with the magnet off it stays where it was let go.
+#[test]
+fn the_magnet_on_letting_go() {
+    for magnet in [true, false] {
+        let mut sim = Sim::at_desk();
+        sim.s.magnet = magnet;
+        let id = sim.world.monitors().last().unwrap().0;
+        let was = sim.place(id);
+        let mut p = was;
+        p.position += p.rotation * Vec3::new(0.04, 0.0, 0.0);
+        sim.world.hold_any(Thing::Display(id), &sim.s);
+        sim.world.drag(&sim.s, Thing::Display(id), p, sim.head.0);
+        let stuck = sim.world.let_go_of(Thing::Display(id), &sim.s, sim.now);
+        assert_eq!(stuck, magnet);
+        let now = sim.place(id);
+        if magnet {
+            assert!(
+                now.position.distance(was.position) < 1e-3,
+                "back against it"
+            );
+        } else {
+            assert!(near(&now, &p), "where it was let go");
+        }
+    }
+}
+
+/// Both hands let go, or the hands are no longer the app's (`cancel_holds`): neither
+/// keeps anything of its hold, not the group it carried, where it took its monitor, a
+/// resize or a carry on after it. One hand holds a row's anchor and carries the row,
+/// the other takes one of the row out, makes it wider and carries it on round the eye.
+#[test]
+fn hands_that_let_go_keep_nothing_of_the_hold() {
+    for cancel in [false, true] {
+        let mut sim = Sim::at_desk();
+        sim.s.drag = Drag::Row;
+        let eye = sim.head.0;
+        let all = group_of(&mut sim, k(1));
+        let anchor = sim.world.anchor_of(&all).unwrap();
+        let other = *all.iter().find(|id| **id != anchor).unwrap();
+        sim.world.hold_any(Thing::Display(anchor), &sim.s).unwrap();
+        let from = sim.world.hold_any(Thing::Display(other), &sim.s).unwrap();
+        let wider = Placement {
+            width: from.width * 1.2,
+            ..from
+        };
+        sim.world.drag(&sim.s, Thing::Display(other), wider, eye);
+        for i in 1..=10 {
+            let p = turned(&sim.place(other), eye, 0.02 * i as f32);
+            sim.world.drag(&sim.s, Thing::Display(other), p, eye);
+            sim.frame(0.011);
+        }
+        let g = &sim.world.grabs;
+        assert!(
+            !g[0].group.is_empty() && !g[0].same_size.is_empty(),
+            "the row"
+        );
+        assert!(g[1].taken.is_some_and(|t| t.1), "resized");
+        assert!(g[1].sized_at.is_some() || g[1].paused, "carried on");
+        // Carried on far enough for a few frames: counted, or long enough that the
+        // resize waits.
+        assert!(g[1].paused || g[1].carried_for > 0.0, "counted");
+        if cancel {
+            sim.world.cancel_holds(&sim.s);
+        } else {
+            sim.world.let_go_of(Thing::Display(other), &sim.s, sim.now);
+            sim.world.let_go_of(Thing::Display(anchor), &sim.s, sim.now);
+        }
+        for grab in &sim.world.grabs {
+            assert_eq!(*grab, HandGrab::default(), "cancel {cancel}");
+        }
+    }
+}
+
 /// 2026-12-02, review: monitor 3 carried by hand round the eye into monitor 1, the
 /// magnet on, and let go: the two were left cut into each other (the magnet had
 /// nowhere for it). With "One monitor" or "Row", however far into it, it is pushed
@@ -910,56 +967,4 @@ fn a_row_let_go_into_another_cuts_into_nothing() {
         sim.settled();
         none_cut(&sim, &sizes);
     }
-}
-
-/// Review: the PC's own displays carried with the row go out of reach and as wide as
-/// they look, but not lower than a monitor may be nor nearer: carried far down, the
-/// row stops where one of them would.
-#[test]
-fn a_row_takes_the_pcs_displays_no_lower_than_the_bounds() {
-    let (mut sim, sizes) = with_three_pc_displays();
-    sim.s.drag = Drag::Row;
-    sim.s.magnet = true;
-    let (eye, was) = (sim.head.0, sim.places());
-    let m = (1..=3)
-        .find(|m| {
-            let thing = Thing::Display(k(*m));
-            sim.world.hold_any(thing, &sim.s).expect("taken");
-            let carries = sim
-                .world
-                .grabs
-                .iter()
-                .flat_map(|g| &g.group)
-                .any(|f| *f == k(101));
-            sim.world.cancel_holds(&sim.s);
-            carries
-        })
-        .expect("one carries them");
-    let thing = Thing::Display(k(m));
-    sim.world.hold_any(thing, &sim.s).expect("taken");
-    for step in 1..=30 {
-        let mut p = was[&k(m)];
-        p.position.y -= 0.05 * step as f32;
-        sim.world.drag(&sim.s, thing, p, eye);
-        for (n, size) in [
-            (101, (1920, 1080)),
-            (102, (2560, 1440)),
-            (103, (1920, 1080)),
-        ] {
-            let aspect = size.1 as f32 / size.0 as f32;
-            let bounds = layout::Bounds {
-                far_m: f32::INFINITY,
-                angle: std::f32::consts::PI,
-                ..sim.world.bounds.loosened_for(&was[&k(n)], aspect, eye)
-            };
-            let p = sim.place(k(n));
-            assert!(
-                layout::within(&p, aspect, eye, sim.world.floor, &bounds),
-                "step {step}: {n} at {p:?}"
-            );
-        }
-    }
-    sim.world.let_go_of(thing, &sim.s, sim.now);
-    sim.settled();
-    none_cut(&sim, &sizes);
 }
