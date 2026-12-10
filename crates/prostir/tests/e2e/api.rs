@@ -985,10 +985,10 @@ fn a_monitor_being_placed_shows_once_the_headset_left() {
     }
 }
 
-/// A session whose headset shows its arrangement to the PC (feature 80), as the
-/// headset app does, and has sent no arrangement yet, as before its arrangement held
-/// still: the PC laid its two monitors out itself, the local API shows both on the
-/// desktop. The monitors in the order of the rows.
+/// A session whose headset says what the headset app says it can do
+/// (`headset_caps` in `prostir-client/src/caps.rs`, no feature 80) and has sent no arrangement yet, as
+/// before its arrangement held still: the PC laid its two monitors out itself, the
+/// local API shows both on the desktop. The monitors in the order of the rows.
 fn arranging_session(
     name: &str,
 ) -> Option<(
@@ -1004,7 +1004,21 @@ fn arranging_session(
     let mut keys = dir.pair();
     let pc = Pc::start(&dir, &Options::default());
     let bus = pc.bus.as_ref()?.connect();
-    let state = FakeHeadset::state_with_scene(prostir_testkit::sample_scene());
+    use prostir_proto::state::caps::headset;
+    let mut state = FakeHeadset::state();
+    if let Some(caps) = state.caps.as_mut() {
+        caps.features = vec![
+            headset::PHYSICAL,
+            headset::WINDOWS,
+            headset::COMMANDS,
+            headset::MIC,
+            headset::GAZE,
+            headset::CURSOR,
+            // The app names these two only on some systems: `VOLUME` is kept, as this
+            // fake keeps a volume, `ROWS_UP` left out, as nothing here reads rows.
+            headset::VOLUME,
+        ];
+    }
     let mut headset = FakeHeadset::connect_saying(pc.addr, &mut keys, &state)
         .unwrap_or_else(|e| panic!("connecting: {e}"));
     headset
@@ -1087,9 +1101,8 @@ fn a_monitor_added_before_the_first_arrangement_shows_where_the_headset_puts_it(
     );
 }
 
-/// A headset that shows its arrangement to the PC but never sends one: a monitor added
-/// from the PC shows at the PC's place once the wait for the headset's ends, not before
-/// and not much later.
+/// A headset that never sends an arrangement: a monitor added from the PC shows at the
+/// PC's place once the wait for the headset's ends, not before and not much later.
 #[test]
 fn a_monitor_never_arranged_shows_at_the_pcs_place_after_the_wait() {
     let Some((_dir, _pc, mut headset, bus, _)) = arranging_session("api-adding-never") else {

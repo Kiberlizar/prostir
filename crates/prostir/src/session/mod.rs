@@ -441,7 +441,7 @@ impl Session {
     /// It places a monitor added from the PC itself once it shows it, also before its
     /// first `Arrange` (see `places_monitors`).
     pub fn places_monitors(&self) -> bool {
-        places_monitors(self.standing.main, self.worn(), self.publisher.caps())
+        places_monitors(self.standing.main, self.worn())
     }
 
     /// The headset is connected over USB.
@@ -938,16 +938,17 @@ pub fn desktop_not_responding() -> String {
     i18n::t("pc-session-the-desktop-does-not-respond").into()
 }
 
-/// Whether a headset (the main one if `main`, on the head if `worn`, able to do what
-/// `can` says) places a monitor added from the PC itself: the PC then waits for that
-/// place before it shows the monitor on the desktop. The current headset app shows its
-/// arrangement to the PC (feature 80) and sends an `Arrange` with every monitor's place
-/// once the arrangement held still, the first one only after every monitor streams. A
-/// guest's arrangement does not move the desktop; a headset off the head or without
-/// feature 80 (another app, a tool) may never send one, and is waited for only once it
-/// sent where the monitors stand (see `Displays::set_layout`).
-fn places_monitors(main: bool, worn: bool, can: &state::HeadsetCaps) -> bool {
-    main && worn && can.has(caps::headset::SCENE)
+/// Whether a headset (the main one if `main`, on the head if `worn`) is waited for to
+/// place a monitor added from the PC itself, before the PC shows it on the desktop. The
+/// headset app sends an `Arrange` with every monitor's place once the arrangement held
+/// still, the first one only after every monitor streams, so it is waited for before
+/// that too. No part of the headset's state promises an `Arrange`: a headset that never
+/// sends one costs a new monitor the wait (`placing::PLACE_WAIT`), then the PC's place
+/// counts. A guest's arrangement does not move the desktop, and a headset off the head
+/// does not arrange: neither makes the PC wait, unless the main headset of these
+/// sessions sent where the monitors stand (see `Displays::set_layout`).
+fn places_monitors(main: bool, worn: bool) -> bool {
+    main && worn
 }
 
 /// Whether the headset is on the head, as it last said (one that never said counts as
@@ -971,19 +972,13 @@ mod tests {
         }
     }
 
-    /// Only the main headset, on the head, that shows its arrangement to the PC places
-    /// a monitor added from the PC before its first arrangement.
+    /// Only the main headset, on the head, is waited for to place a monitor added from
+    /// the PC before its first arrangement.
     #[test]
     fn who_places_a_monitor_added_from_the_pc() {
-        let scene = state::HeadsetCaps {
-            features: vec![caps::headset::SCENE],
-            ..state::HeadsetCaps::default()
-        };
-        let plain = state::HeadsetCaps::default();
-        assert!(places_monitors(true, true, &scene));
-        assert!(!places_monitors(false, true, &scene), "a guest");
-        assert!(!places_monitors(true, false, &scene), "taken off");
-        assert!(!places_monitors(true, true, &plain), "without feature 80");
+        assert!(places_monitors(true, true));
+        assert!(!places_monitors(false, true), "a guest");
+        assert!(!places_monitors(true, false), "taken off");
     }
 
     /// The session's input route has its rights, whether its headset is worn and
