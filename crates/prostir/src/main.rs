@@ -361,6 +361,11 @@ impl Brain {
                 .as_ref()
                 .filter(|_| !self.sessions.is_empty())
                 .and_then(Displays::levels_due),
+            // A keyframe a headset waits for, asked for once its time is up.
+            self.displays
+                .as_ref()
+                .filter(|_| !self.sessions.is_empty())
+                .and_then(Displays::keyframes_due),
             self.door.due(),
             // A connection waiting for its turn to pair is told on time that another
             // headset pairs.
@@ -549,6 +554,11 @@ impl Brain {
                     d.fresh_picture(id);
                 }
             }
+            Event::KeyframeWait(session, id, since) => {
+                if let Some(d) = &mut self.displays {
+                    d.keyframe_waits(session, id, since);
+                }
+            }
             Event::TooBig(id) => {
                 if let Some(d) = &mut self.displays {
                     d.too_big(id);
@@ -719,6 +729,8 @@ impl Brain {
         displays.restart_starved();
         // A monitor the gaze left a moment ago gets fewer frames once its time is up.
         displays.levels_in_time();
+        // A keyframe a headset waits for, once it may be asked for.
+        displays.keyframes_in_time();
         displays.push();
         self.store.flush();
         let busy = started.elapsed();
@@ -1808,6 +1820,95 @@ mod tests {
         assert_eq!(gates(), (Rate::Full, Rate::Full));
         let due = the_loop.brain.displays.as_ref().unwrap().levels_due();
         let due = due.expect("the first comes down");
+        assert!(
+            the_loop.brain.next_deadline().is_some_and(|at| at <= due),
+            "the loop wakes by then"
+        );
+    }
+
+    /// A headset whose frames were dropped waits for a keyframe: the router only says
+    /// so (`Event::KeyframeWait`), and the control loop asks the encoder for one as it
+    /// takes that event, within one pass. A headset's own request comes as its message;
+    /// asked again within 300 ms, it waits, and the loop wakes for it.
+    #[test]
+    fn a_keyframe_after_a_loss_is_asked_for_within_one_pass() {
+        use std::collections::BTreeSet;
+
+        use prostir_proto::Codec;
+        use prostir_proto::state::{Decoder, DisplayId, Gen, HeadsetCaps};
+
+        use crate::encoder::EncoderEvent;
+        use crate::screen::ScreenId;
+
+        let mut the_loop = Loop::with_session("keyframe-after-loss", 0);
+        let router = Arc::clone(&the_loop.brain.displays.as_ref().unwrap().router);
+        // Its events go to the loop, as `Displays::create` has them.
+        router.send_events_to(the_loop.events.clone());
+        let s = ScreenId::from_wire(DisplayId(3));
+        let caps = HeadsetCaps {
+            decoders: vec![Decoder {
+                codec: 0,
+                max_w: 7680,
+                max_h: 4320,
+            }],
+            ..HeadsetCaps::default()
+        };
+        let _ = router.attach(1, Arc::new(crate::outbox::Outbox::default()), caps, true);
+        let _ = router.publish(1, &BTreeSet::from([s]));
+        router.add_stream(s, Codec::H264, "test".into());
+        router.on_event(
+            s,
+            EncoderEvent::Size {
+                width: 64,
+                height: 32,
+                kbps: 30_000,
+                sharpens: false,
+            },
+        );
+        let frame = |keyframe| {
+            router.on_event(
+                s,
+                EncoderEvent::Frame {
+                    pts_us: 0,
+                    keyframe,
+                    data: vec![0],
+                    timing: None,
+                },
+            )
+        };
+        frame(true);
+        the_loop.settle();
+        assert_eq!(router.keyframes_asked(s), 0, "nothing waits");
+
+        // Its queue dropped frames: the next frame cannot go to it.
+        router.lose_frames(1, s);
+        assert!(!frame(false), "the router itself asks for nothing");
+        assert_eq!(router.keyframes_asked(s), 0);
+        let (passes, _) = the_loop.settle();
+        assert_eq!(
+            router.keyframes_asked(s),
+            1,
+            "asked as the loop took the event"
+        );
+        assert_eq!(passes, 1);
+
+        // The headset asks twice: the first at once, the second once 300 ms passed.
+        let ask = ClientMsg::RequestKeyframe {
+            id: s.wire(),
+            generation: Gen(1),
+        };
+        the_loop.say(ask.clone());
+        the_loop.settle();
+        assert_eq!(router.keyframes_asked(s), 2, "at once");
+        the_loop.say(ask);
+        the_loop.settle();
+        assert_eq!(
+            router.keyframes_asked(s),
+            2,
+            "within 300 ms of the one before"
+        );
+        let due = the_loop.brain.displays.as_ref().unwrap().keyframes_due();
+        let due = due.expect("the second waits");
         assert!(
             the_loop.brain.next_deadline().is_some_and(|at| at <= due),
             "the loop wakes by then"

@@ -173,6 +173,11 @@ impl Session {
                 }
                 displays.levels_gaze(self.id, display.map(ScreenId::from_wire));
             }
+            // Its decoder lost its way: a keyframe, asked for as soon as the stream may
+            // (the reader dropped those of a generation it no longer streams).
+            ClientMsg::RequestKeyframe { id, .. } => {
+                displays.keyframe_asked(ScreenId::from_wire(id));
+            }
             // Off the head and asleep: the session ends without the grace.
             ClientMsg::Asleep if !self.worn() => {
                 info!("the headset went to sleep");

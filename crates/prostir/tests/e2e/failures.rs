@@ -268,7 +268,10 @@ fn a_keyframe_asked_twice_soon_comes_after_the_window() {
     const LATER: &str = "within 300 ms of the one before, asked for now";
     let moving = Options {
         fps: 30,
-        env: vec![("RUST_LOG".into(), "info,prostir::router=debug".into())],
+        env: vec![(
+            "RUST_LOG".into(),
+            "info,prostir::router=debug,prostir::keyframes=debug".into(),
+        )],
         ..Options::default()
     };
     let (_dir, mut pc, _keys, mut headset) = session("keyframe-twice", &moving);

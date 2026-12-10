@@ -97,8 +97,14 @@ pub enum Event {
     /// the headsets with the right to it.
     Input(crate::input::News),
     /// A keyframe was asked of stream `id` while its screen is still: its source is to
-    /// send a picture now (see `Router::keyframe_asked`).
+    /// send a picture now (see `Router::on_event`).
     StillPicture(crate::screen::ScreenId),
+    /// The headset of a session began to wait for a keyframe of stream `id` at the
+    /// time given (its queue dropped frames, it was put on again, the stream got a new
+    /// size), as the router found on an encoder's thread: said once until a frame goes
+    /// to it again. When to ask for the keyframe is the control loop's to decide (see
+    /// `crate::keyframes`).
+    KeyframeWait(SessionId, crate::screen::ScreenId, Instant),
     /// Stream `id` is larger than every headset with a session decodes, as the router
     /// found when its encoder said its size (on the encoder's thread) or the headsets
     /// changed: its display is to stand failed (see `Displays::too_big`).

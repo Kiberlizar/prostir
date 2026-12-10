@@ -257,20 +257,18 @@ pub(super) fn spawn_reader(
                         generation,
                         seq,
                     } => router.frame_shown(id, ScreenId::from_wire(display), generation, seq),
-                    // A keyframe waits for nobody: asked of the encoder from here.
+                    // A keyframe for frames long gone is dropped here; one for the
+                    // generation it streams now goes to the control loop with the
+                    // other messages (see below), which decides when to ask for it.
                     ClientMsg::RequestKeyframe {
                         id: display,
                         generation,
-                    } => {
-                        let display = ScreenId::from_wire(display);
-                        if router.is_current(id, display, generation) {
-                            router.keyframe_asked(display);
-                        } else {
-                            info!(
-                                "{display}: a keyframe asked for {generation:?}, not the generation it \
-                                 streams now: none made"
-                            );
-                        }
+                    } if !router.is_current(id, ScreenId::from_wire(display), generation) => {
+                        info!(
+                            "{}: a keyframe asked for {generation:?}, not the generation it \
+                             streams now: none made",
+                            ScreenId::from_wire(display)
+                        );
                     }
                     ClientMsg::Up { up, seq, at, data } => {
                         ups.piece(up, (seq, at), &data, &mic, &mut mono);
@@ -409,6 +407,17 @@ mod tests {
         ups: Arc<ups::Ups>,
         mic: Arc<crate::displays::MicTap>,
     ) -> Reading {
+        reader_routed(receiver, input, ups, mic, Arc::new(Router::new()))
+    }
+
+    /// The same, with the router as the caller has it.
+    fn reader_routed(
+        receiver: Box<dyn RecordReceiver>,
+        input: bool,
+        ups: Arc<ups::Ups>,
+        mic: Arc<crate::displays::MicTap>,
+        router: Arc<Router>,
+    ) -> Reading {
         let (events, rx) = crate::events::channel();
         let (to, watched) = crate::input::InputSender::watched();
         let route = Arc::new(Route::new(to));
@@ -419,7 +428,7 @@ mod tests {
         let outbox = Arc::new(outbox::Outbox::default());
         let shared = Shared {
             outbox: Arc::clone(&outbox),
-            router: Arc::new(Router::new()),
+            router,
             ups,
             mic,
             route: Arc::clone(&route),
@@ -697,6 +706,108 @@ mod tests {
                     assert_eq!(req.0, taken);
                     let behind = read.load(Ordering::SeqCst) - taken as usize;
                     assert!(behind <= IN_FLIGHT, "{behind} more read than the loop took");
+                    drop(place);
+                }
+                Ok(Event::SessionEnded(7, e)) => {
+                    assert_eq!(e.kind(), io::ErrorKind::UnexpectedEof);
+                    break;
+                }
+                Ok(_) => panic!("not one of the requests"),
+                Err(e) => panic!("after {taken}: {e}"),
+            }
+        }
+        assert_eq!(taken, MANY);
+    }
+
+    /// A headset that sends 10 000 requests for a keyframe the control loop does not
+    /// take yet: they go to the loop like the other requests, so the loop's queue
+    /// never holds more than the quota of them and the reader waits; one for a
+    /// generation the stream does not send now goes nowhere.
+    #[test]
+    fn a_flood_of_keyframe_requests_stays_within_the_quota() {
+        use prostir_proto::Codec;
+        use prostir_proto::state::{Decoder, Gen, HeadsetCaps};
+
+        use crate::encoder::EncoderEvent;
+
+        const MANY: usize = 10_000;
+        // Session 7 gets display 1's stream, in the generation its start says.
+        let router = Arc::new(Router::new());
+        let display = ScreenId::from_wire(DisplayId(1));
+        let decoder = Decoder {
+            codec: 0,
+            max_w: 7680,
+            max_h: 4320,
+        };
+        let caps = HeadsetCaps {
+            decoders: vec![decoder],
+            ..HeadsetCaps::default()
+        };
+        let gets = Arc::new(outbox::Outbox::default());
+        let _ = router.attach(7, Arc::clone(&gets), caps, true);
+        let _ = router.publish(7, &std::collections::BTreeSet::from([display]));
+        router.add_stream(display, Codec::H264, "test".into());
+        router.on_event(
+            display,
+            EncoderEvent::Size {
+                width: 64,
+                height: 32,
+                kbps: 30_000,
+                sharpens: false,
+            },
+        );
+        router.on_event(
+            display,
+            EncoderEvent::Frame {
+                pts_us: 0,
+                keyframe: true,
+                data: vec![0],
+                timing: None,
+            },
+        );
+        let generation = gets
+            .sent()
+            .iter()
+            .find_map(|m| match m {
+                HostMsg::StreamStart { generation, .. } => Some(*generation),
+                _ => None,
+            })
+            .expect("the stream started for it");
+        // Every other one is for a generation long gone.
+        let mut n = 0;
+        let (script, read) = Script::new(move || {
+            n += 1;
+            let old = Gen(generation.0.wrapping_sub(1));
+            (n <= 2 * MANY).then_some(ClientMsg::RequestKeyframe {
+                id: DisplayId(1),
+                generation: if n % 2 == 0 { generation } else { old },
+            })
+        });
+        let ups = Arc::new(ups::Ups::new(false, false));
+        let mic = Arc::new(crate::displays::MicTap::default());
+        let reading = reader_routed(Box::new(script), true, ups, mic, router);
+        // The quota's worth waits for the loop, and the reader holds one more (the
+        // requests for the old generation in between were dropped).
+        stays_at(&read, 2 * IN_FLIGHT + 2);
+        assert_eq!(reading.quota.taken(), IN_FLIGHT);
+
+        let mut taken = 0;
+        loop {
+            match reading.events.recv_timeout(WAIT) {
+                Ok(Event::Headset(
+                    7,
+                    _,
+                    ClientMsg::RequestKeyframe { generation: g, .. },
+                    place,
+                )) => {
+                    taken += 1;
+                    assert_eq!(g, generation);
+                    let behind = read.load(Ordering::SeqCst) - 2 * taken;
+                    assert!(
+                        behind <= 2 * IN_FLIGHT + 2,
+                        "{behind} more read than the loop took"
+                    );
+                    assert!(reading.quota.taken() <= IN_FLIGHT);
                     drop(place);
                 }
                 Ok(Event::SessionEnded(7, e)) => {

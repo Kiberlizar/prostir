@@ -146,7 +146,9 @@ headset of another version), each session's reader (`Event::Headset`,
 signals, the desktop's worker (`Event::Desk`), the router (`Event::TooBig`, a stream
 larger than every headset decodes, on an encoder's thread as it says its size or on the
 control loop's as a headset leaves; `Event::StillPicture`, a keyframe asked of a still
-screen, on an encoder's thread, a headset's reader or the control loop's housekeeping), the
+screen for a stream that has no size yet, on an encoder's thread; `Event::KeyframeWait`,
+a headset that began to wait for a keyframe, on an encoder's thread, said once until a
+frame goes to it again), the
 sound worker (`Event::SoundDevices`), the input thread (`Event::Input`), the sound
 watcher (`Event::Sound`). The channel has no bound, but each session's reader has a
 quota of its events waiting there (`events::Quota`, `IN_FLIGHT`): each event holds a
@@ -175,8 +177,8 @@ reader takes them); an `InputWish` does only when it asks the person, the first 
 or when a deadline falls due. A new
 kind of event runs it unless it is named there. Without a session the loop has no
 deadline and sleeps. What falls due with time is a deadline of the loop's own, on time
-(a still screen's keyframe, a monitor the gaze left, a stream a headset waits for a
-fresh picture of in vain: `Displays::starved_due`). Nothing else carries news to an
+(a still screen's keyframe, a keyframe a headset waits for, a monitor the gaze left, a
+stream a headset waits for a fresh picture of in vain: `Displays::starved_due`). Nothing else carries news to an
 owner: no shared mailbox is read on a timer. An encoder that breaks or does not open
 says so from its own thread straight into the desktop worker's inbox
 (`worker::Job::Encoder`, through `encoder_sink`, numbered so that news of an encoder no
@@ -242,14 +244,20 @@ or its headset's presence change, which its reader reads). They hold delivery st
 only. Which streams and sessions exist, who wears a headset, where it looks, and every
 policy (priorities, keyframe pacing, too-big decisions, the pointer) belong to the
 control loop. The code is not there yet (issue #369): the router still keeps the
-routes, every stream's and session's delivery state, who wears a headset, the pointer
-and the keyframe pacing together under one lock (`Router::inner`), which every encoder
-and the control loop take. Whether the pointer goes apart from the pictures is the
+routes, every stream's and session's delivery state, who wears a headset and the
+pointer together under one lock (`Router::inner`), which every encoder and the control
+loop take. Whether the pointer goes apart from the pictures is the
 control loop's already: it decides it as headsets come and go and as the desktop
 connects (`Displays::cursor_follow`), and hands the router the result. So are the
 priority levels: the control loop keeps where the headsets look, their Focus and the
 active monitor (`priority.rs`, in `Displays`), and hands the router every stream's
-level (`Displays::levels_follow`), which it sets each encoder's gate to. What it found
+level (`Displays::levels_follow`), which it sets each encoder's gate to. So is when an
+encoder is asked for a keyframe for the headsets (`keyframes.rs`, in `Displays`): a
+headset's request comes as its message, and the router says only when a headset began
+to wait for one (`Event::KeyframeWait`) and, when asked, the facts (who still waits,
+when the last keyframe and frame came: `Router::keyframe_facts`); the loop asks the
+encoder as it takes the event, or at its deadline once the pacing lets it. Only a
+stream's first frame with no size yet still asks at once on the encoder's thread. What it found
 goes to its owner at once, though: an encoder's failure to the desktop's worker, a
 stream too big for every headset to the control loop (see "One event channel"). Locks
 are taken in one order, written down in `locks.rs`: the router's routes and delivery
