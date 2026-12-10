@@ -280,12 +280,39 @@ test('a pull request does not claim an issue that needs a decision or has open p
   assert.match(comments(repo.writes)[0], /- #2: it is split/);
 });
 
-test('a pull request claims at most five issues', async () => {
+test('a pull request by someone without write access counts for its first five issues', async () => {
+  const issues = [1, 2, 3, 4, 5, 6].map((number) => ({ number }));
+  const repo = fakeRepo({ issues });
+  // The limit of 2 would stop it anyway; what matters is what is looked at and moved.
+  await handlers.onPullRequest(repo.ctx, prEvent('opened', { body: [6, 5, 4, 3, 2, 1].map((n) => `Fixes #${n}`).join('\n') }));
+  assert.deepEqual(
+    repo.board.writes.map((w) => w[0]),
+    [6, 5, 4, 3, 2],
+  );
+  assert.doesNotMatch(comments(repo.writes)[0], /#1:/);
+});
+
+test('a maintainer\'s pull request counts for every issue it names', async () => {
   const issues = [1, 2, 3, 4, 5, 6].map((number) => ({ number }));
   const repo = fakeRepo({ issues, maintainers: ['ann'] });
   await handlers.onPullRequest(repo.ctx, prEvent('opened', { body: [6, 5, 4, 3, 2, 1].map((n) => `Fixes #${n}`).join('\n') }));
-  assert.deepEqual(repo.issue(1).assignees, []);
-  assert.equal(repo.writes.filter((w) => w[0] === 'assign').length, 5);
+  assert.deepEqual(repo.issue(1).assignees, ['ann']);
+  assert.equal(repo.writes.filter((w) => w[0] === 'assign').length, 6);
+  assert.deepEqual(
+    repo.board.writes.map((w) => w[1]),
+    Array(6).fill('In review'),
+  );
+});
+
+test('the daily pass counts every issue of a maintainer\'s open pull request', async () => {
+  const body = [1, 2, 3, 4, 5, 6].map((n) => `Fixes #${n}`).join('\n');
+  const issues = [1, 2, 3, 4, 5, 6].map((number) => ({ number, assignees: ['max'] }));
+  const repo = fakeRepo({ issues, maintainers: ['max'], pulls: [{ number: 33, body, author: 'max', updatedAt: iso(0) }] });
+  await handlers.daily(repo.ctx, NOW);
+  assert.deepEqual(
+    repo.board.writes.map((w) => w[1]),
+    Array(6).fill('In review'),
+  );
 });
 
 test('an edit that does not change the issues does nothing', async () => {

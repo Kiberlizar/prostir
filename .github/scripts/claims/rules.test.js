@@ -44,6 +44,8 @@ test('closing references in a pull request body', () => {
 test('a pull request counts for its first five references only', () => {
   const body = [9, 3, 7, 1, 5, 2, 8].map((n) => `Fixes #${n}`).join('\n');
   assert.deepEqual(rules.prRefs(body, REPO), [9, 3, 7, 1, 5]);
+  // A maintainer's pull request counts for all of them.
+  assert.deepEqual(rules.prRefs(body, REPO, true), [9, 3, 7, 1, 5, 2, 8]);
   assert.equal(rules.MAX_REFS_PER_PR, 5);
 });
 

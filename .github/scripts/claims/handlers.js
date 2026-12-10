@@ -22,11 +22,18 @@ function labelNames(issue) {
   return (issue.labels || []).map((label) => (typeof label === 'string' ? label : label.name));
 }
 
+// The issues a pull request counts for, which depends on whether its author maintains
+// the repository.
+async function refsOf(api, body, author) {
+  const byMaintainer = Boolean(author) && (await api.isMaintainer(author));
+  return rules.prRefs(body, api.repoFullName, byMaintainer);
+}
+
 // Open pull requests by the issue numbers they count for: Map<number, pr[]>.
 async function referencesByIssue(api) {
   const byIssue = new Map();
   for (const pr of await api.listOpenPulls()) {
-    for (const number of rules.prRefs(pr.body, api.repoFullName)) {
+    for (const number of await refsOf(api, pr.body, pr.isBot ? '' : pr.author)) {
       if (!byIssue.has(number)) byIssue.set(number, []);
       byIssue.get(number).push(pr);
     }
@@ -235,7 +242,7 @@ async function onPullRequest(ctx, payload) {
   const { api, log } = ctx;
   const pr = payload.pull_request;
   const user = pr.user || {};
-  const refs = rules.prRefs(pr.body, api.repoFullName);
+  const refs = await refsOf(api, pr.body, user.type === 'Bot' ? '' : user.login);
   const event = { number: pr.number, open: pr.state === 'open', refs, author: user.login || '', isBot: user.type === 'Bot' };
 
   if (payload.action === 'closed') {
@@ -253,7 +260,7 @@ async function onPullRequest(ctx, payload) {
   let removed = [];
   if (payload.action === 'edited') {
     if (!payload.changes || !payload.changes.body) return;
-    const before = rules.prRefs(payload.changes.body.from, api.repoFullName);
+    const before = await refsOf(api, payload.changes.body.from, event.isBot ? '' : event.author);
     if (before.length === refs.length && before.every((n) => refs.includes(n))) {
       log.info('The edit did not change which issues the pull request fixes.');
       return;
@@ -290,7 +297,7 @@ async function daily(ctx, now) {
   const { api, board, log } = ctx;
 
   for (const pr of await api.listMergedPullsSince(now - MERGED_LOOKBACK_DAYS * rules.DAY_MS)) {
-    for (const number of rules.prRefs(pr.body, api.repoFullName)) {
+    for (const number of await refsOf(api, pr.body, pr.author)) {
       const issue = await api.getIssue(number);
       if (!issue || issue.pull_request || issue.state !== 'open') continue;
       // Reopened after the merge: someone wants it open.

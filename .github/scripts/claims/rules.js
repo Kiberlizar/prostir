@@ -24,8 +24,10 @@ const LABELS = Object.freeze({
 // that one eager newcomer cannot lock up the issues meant for newcomers.
 const CLAIM_LIMIT = 2;
 
-// A pull request claims at most this many issues; the rest of its references are read
-// as mentions. One pull request cannot lock up a whole list of issues.
+// A pull request by someone without write access claims at most this many issues; the
+// rest of its references are read as mentions, so one stranger's pull request cannot
+// lock up a whole list of issues. Maintainers' pull requests are not capped: a
+// step-by-step pull request may close many issues.
 const MAX_REFS_PER_PR = 5;
 
 const DAY_MS = 24 * 60 * 60 * 1000;
@@ -99,9 +101,11 @@ function parseRefs(body, repoFullName) {
   return [...numbers];
 }
 
-// The issues a pull request counts for: the first few it says it fixes.
-function prRefs(body, repoFullName) {
-  return parseRefs(body, repoFullName).slice(0, MAX_REFS_PER_PR);
+// The issues a pull request counts for: all it says it fixes when its author maintains
+// the repository, otherwise the first few.
+function prRefs(body, repoFullName, byMaintainer = false) {
+  const refs = parseRefs(body, repoFullName);
+  return byMaintainer ? refs : refs.slice(0, MAX_REFS_PER_PR);
 }
 
 // The open pull requests that put an issue In review: those whose author holds the

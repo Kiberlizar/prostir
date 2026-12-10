@@ -68,7 +68,7 @@ function makeApi({ github, owner, repo, log, dryRun }) {
       return openPulls;
     },
 
-    // Pull requests merged since the given time, as { number, body, mergedAt }. Closed
+    // Pull requests merged since the given time, as { number, body, author, mergedAt }. Closed
     // pull requests come newest first by update, so the listing stops at the first
     // page that reaches back past that time.
     async listMergedPullsSince(sinceMs) {
@@ -82,7 +82,12 @@ function makeApi({ github, owner, repo, log, dryRun }) {
       );
       return all
         .filter((pr) => pr.merged_at && Date.parse(pr.merged_at) >= sinceMs)
-        .map((pr) => ({ number: pr.number, body: pr.body || '', mergedAt: Date.parse(pr.merged_at) }));
+        .map((pr) => ({
+          number: pr.number,
+          body: pr.body || '',
+          author: pr.user ? pr.user.login : '',
+          mergedAt: Date.parse(pr.merged_at),
+        }));
     },
 
     // The open sub-issues of an issue, as { number, assignees }. The summary that comes
