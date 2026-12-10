@@ -6,6 +6,7 @@
 mod common;
 
 mod arrange;
+mod first_run;
 
 use common::{Setup, open, press, press_as, window};
 use eframe::egui::{self, Key, Role};
@@ -446,14 +447,6 @@ fn a_theme_font_that_is_not_a_font_does_not_stop_the_window() {
     std::fs::remove_dir_all(&dir).unwrap();
 }
 
-#[test]
-fn going_on_in_the_first_run_opens_pairing() {
-    let (mut h, handle) = window(Mock::no_headsets(), Setup::default());
-    assert_eq!(h.state().ui.page, Page::FirstRun);
-    press(&mut h, "Далі");
-    assert_eq!(handle.calls(), [Request::PairNewHeadset]);
-}
-
 /// A monitor just added stands nowhere until the headset placed it: a line under the
 /// map says so and can remove it; placed, it is on the map instead.
 #[test]
@@ -508,17 +501,6 @@ fn a_service_that_does_not_answer_is_asked_again() {
 }
 
 #[test]
-fn the_first_run_says_when_pairing_is_closed() {
-    let (mut h, handle) = window(Mock::no_headsets(), Setup::default());
-    h.state_mut().ui.fr_step = 1;
-    h.run_steps(3);
-    h.get_by_label("Сполучення закрито, тож новий шолом не знайде цей ПК.");
-    assert!(h.query_by_label("Пошук шолома в мережі").is_none());
-    press(&mut h, "Відкрити знову");
-    assert_eq!(handle.calls(), [Request::PairNewHeadset]);
-}
-
-#[test]
 fn a_new_theme_file_pins_nothing() {
     let dir = std::env::temp_dir().join(format!("prostir-window-new-{}", std::process::id()));
     let path = dir.join("window-theme.toml");
@@ -542,21 +524,6 @@ fn a_new_theme_file_pins_nothing() {
         prostir_window::theme::Theme::builtin(prostir_window::theme::PaletteName::Graphite);
     assert_eq!(h.state().theme().dark, graphite.dark);
     std::fs::remove_dir_all(&dir).unwrap();
-}
-
-#[test]
-fn tab_meets_back_before_next_as_seen() {
-    let (mut h, _) = window(Mock::no_headsets(), Setup::default());
-    h.state_mut().ui.fr_step = 1;
-    h.run_steps(3);
-    let back = h.get_by_label("Назад").rect();
-    let next = h.get_by_label("Далі").rect();
-    assert!(back.right() < next.left(), "Back is left of Next");
-    h.get_by_label("Назад").focus();
-    h.run_steps(1);
-    h.key_press(Key::Tab);
-    h.run_steps(1);
-    assert!(h.get_by_label("Далі").is_focused());
 }
 
 #[test]
