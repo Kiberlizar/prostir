@@ -253,6 +253,13 @@ pub(crate) mod tests {
             .unwrap()
     }
 
+    /// What `connect` builds, for a caller that serves an object on it first.
+    pub(crate) fn builder(bus: &Bus) -> zbus::blocking::connection::Builder<'static> {
+        zbus::blocking::connection::Builder::address(bus.address.as_str())
+            .unwrap()
+            .method_timeout(Duration::from_secs(5))
+    }
+
     struct Service {
         revision: u32,
     }
