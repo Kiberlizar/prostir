@@ -354,7 +354,7 @@ impl Brain {
             self.displays
                 .as_ref()
                 .filter(|_| !self.sessions.is_empty())
-                .and_then(|d| d.router.priority_due()),
+                .and_then(Displays::levels_due),
             self.door.due(),
             // A connection waiting for its turn to pair is told on time that another
             // headset pairs.
@@ -690,7 +690,8 @@ impl Brain {
         }
         displays.still_keyframes();
         displays.restart_starved();
-        displays.router.priorities();
+        // A monitor the gaze left a moment ago gets fewer frames once its time is up.
+        displays.levels_follow();
         displays.push();
         self.store.flush();
         let busy = started.elapsed();
@@ -715,7 +716,7 @@ impl Brain {
         if clocks.focus(now) {
             self.focus = displays.active_output();
             // The active monitor (the mouse or the focused window) gets every frame.
-            displays.router.set_active(self.focus);
+            displays.levels_active(self.focus);
             displays.look_at_focus();
             for s in self.sessions.values_mut() {
                 s.look_at_sound(displays);
@@ -1707,6 +1708,83 @@ mod tests {
         displays.cursor_follow([]);
         displays.push();
         assert!(apart(&the_loop));
+    }
+
+    /// How many frames each stream gets is the control loop's to say (`priority.rs`,
+    /// kept by `Displays`): where the headset looks reaches it as a message of its
+    /// session, the session ending reaches it as an event, and the router sets the
+    /// streams' frame gates to what it decided each time.
+    #[test]
+    fn the_loop_decides_the_priority_levels_and_the_router_gets_them() {
+        use prostir_proto::state::{DisplayId, HeadsetCaps, caps};
+
+        use crate::encoder::{Gate, Level as Rate};
+        use crate::screen::ScreenId;
+
+        let access = Access {
+            role: role::GUEST,
+            perms: 0,
+        };
+        let gazing = HeadsetCaps {
+            features: vec![caps::headset::GAZE],
+            ..HeadsetCaps::default()
+        };
+        let mut the_loop = Loop::new("priority-levels");
+        let displays = Displays::idle(&the_loop.events);
+        let router = Arc::clone(&displays.router);
+        the_loop.brain.displays = Some(displays);
+        let [(a, gate_a), (b, gate_b)] = [1, 2].map(|n| {
+            let s = ScreenId::from_wire(DisplayId(n));
+            router.add_stream(s, prostir_proto::Codec::H264, "test".into());
+            let gate = Arc::new(Gate::default());
+            router.set_gate(s, Arc::clone(&gate));
+            (s, gate)
+        });
+        let gates = || (gate_a.level(), gate_b.level());
+
+        // Sessions open with their headset counted as `Session::start` does (a
+        // session cannot open in a unit test): nothing is known of where it looks.
+        let open = |the_loop: &mut Loop, n: u8, key: [u8; 32]| {
+            let displays = the_loop.brain.displays.as_mut().unwrap();
+            displays.levels_attach(n.into(), &gazing, true);
+            let session = Session::idle_as(n.into(), access, gazing.clone());
+            the_loop.brain.sessions.insert(key, session);
+        };
+        let gaze = |at: ScreenId| ClientMsg::Gaze {
+            display: Some(at.wire()),
+            u: 0,
+            v: 0,
+        };
+        open(&mut the_loop, 1, HEADSET);
+        assert_eq!(gates(), (Rate::Full, Rate::Full), "nothing said yet");
+
+        // Session 1 looks at one display: the other gets half its frames.
+        the_loop.say(gaze(a));
+        the_loop.settle();
+        assert_eq!(gates(), (Rate::Full, Rate::Side));
+        assert_eq!(the_loop.brain.displays.as_ref().unwrap().levels_due(), None);
+
+        // Session 2 opens and says nothing of where it looks: every frame, until it
+        // ends through the loop and counts for nothing.
+        open(&mut the_loop, 2, [2; 32]);
+        assert_eq!(gates(), (Rate::Full, Rate::Full), "the second said nothing");
+        let eof = std::io::Error::from(std::io::ErrorKind::UnexpectedEof);
+        the_loop.events.send(Event::SessionEnded(2, eof));
+        the_loop.settle();
+        assert!(!the_loop.brain.sessions.contains_key(&[2; 32]));
+        assert_eq!(gates(), (Rate::Full, Rate::Side), "the second is gone");
+
+        // Session 1 looks at the other display: up at once, down later, and the loop
+        // wakes for that by itself.
+        the_loop.say(gaze(b));
+        the_loop.settle();
+        assert_eq!(gates(), (Rate::Full, Rate::Full));
+        let due = the_loop.brain.displays.as_ref().unwrap().levels_due();
+        let due = due.expect("the first comes down");
+        assert!(
+            the_loop.brain.next_deadline().is_some_and(|at| at <= due),
+            "the loop wakes by then"
+        );
     }
 
     fn pointer() -> ClientMsg {

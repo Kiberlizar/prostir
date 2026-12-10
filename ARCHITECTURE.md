@@ -240,12 +240,14 @@ or its headset's presence change, which its reader reads). They hold delivery st
 only. Which streams and sessions exist, who wears a headset, where it looks, and every
 policy (priorities, keyframe pacing, too-big decisions, the pointer) belong to the
 control loop. The code is not there yet (issue #369): the router still keeps the
-routes, every stream's and session's delivery state, who wears a headset, where it
-looks, Focus, the pointer and the keyframe pacing together under one lock
-(`Router::inner`), which every encoder and the control loop take. Whether the pointer
-goes apart from the pictures is the control loop's already: it decides it as headsets
-come and go and as the desktop connects (`Displays::cursor_follow`), and hands the
-router the result. What it found goes to its owner at once, though: an encoder's
+routes, every stream's and session's delivery state, who wears a headset, the pointer
+and the keyframe pacing together under one lock (`Router::inner`), which every encoder
+and the control loop take. Whether the pointer goes apart from the pictures is the
+control loop's already: it decides it as headsets come and go and as the desktop
+connects (`Displays::cursor_follow`), and hands the router the result. So are the
+priority levels: the control loop keeps where the headsets look, their Focus and the
+active monitor (`priority.rs`, in `Displays`), and hands the router every stream's
+level (`Displays::levels_follow`), which it sets each encoder's gate to. What it found goes to its owner at once, though: an encoder's
 failure to the desktop's worker, a stream too big for every headset to the control loop
 (see "One event channel"). Locks are taken in one order, written down in `locks.rs`:
 the router's routes and delivery state (`Router::inner`), then the router's small locks

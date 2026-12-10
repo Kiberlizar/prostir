@@ -229,3 +229,114 @@ fn auto_takes_the_nearest_scale_the_desktop_gives() {
     assert_eq!(nearest_scale(200, &offered, up_to_150), Some(150));
     assert_eq!(nearest_scale(150, &offered, |_| false), None);
 }
+
+/// A headset that says where it looks (`caps::headset::GAZE`).
+fn gazing() -> state::HeadsetCaps {
+    state::HeadsetCaps {
+        features: vec![state::caps::headset::GAZE],
+        ..state::HeadsetCaps::default()
+    }
+}
+
+/// Displays with no desktop (and the control loop's end of their events, kept while
+/// they are), whose router has two streams with a frame gate each.
+type Gated = (
+    Displays,
+    std::sync::mpsc::Receiver<crate::events::Event>,
+    [(ScreenId, Arc<crate::encoder::Gate>); 2],
+);
+
+fn gated() -> Gated {
+    let (events, rx) = crate::events::channel();
+    let displays = Displays::idle(&events);
+    let gates = [0, 1].map(|n| {
+        let s = ScreenId::from_wire(state::DisplayId(n));
+        displays
+            .router
+            .add_stream(s, Codec::H264, format!("Prostir-{n}"));
+        let gate = Arc::new(crate::encoder::Gate::default());
+        displays.router.set_gate(s, Arc::clone(&gate));
+        (s, gate)
+    });
+    (displays, rx, gates)
+}
+
+/// The stream looked at gets every frame, the other half; looking at the other one
+/// gives it every frame at once and keeps them for the first for 2 s. The control
+/// loop decides it and the router sets the gates; none of it opens a gate (a
+/// keyframe's frame would), asks for a keyframe or sends the headset anything.
+#[test]
+fn the_gaze_sets_the_frame_gates() {
+    use crate::encoder::{Gate, Level};
+
+    let (mut displays, _events, [(a, gate_a), (b, gate_b)]) = gated();
+    displays.levels_attach(1, &gazing(), true);
+    let outbox = Arc::new(crate::outbox::Outbox::default());
+    let _ = displays
+        .router
+        .attach(1, Arc::clone(&outbox), gazing(), true);
+    assert_eq!(
+        (gate_a.level(), gate_b.level()),
+        (Level::Full, Level::Full),
+        "nothing said of the gaze yet"
+    );
+    displays.levels_gaze(1, Some(a));
+    assert_eq!((gate_a.level(), gate_b.level()), (Level::Full, Level::Side));
+    assert_eq!(displays.levels_due(), None);
+    displays.levels_gaze(1, Some(b));
+    assert_eq!(
+        (gate_a.level(), gate_b.level()),
+        (Level::Full, Level::Full),
+        "up at once, down later"
+    );
+    let due = displays.levels_due().expect("the first comes down");
+    assert!(due > Instant::now() + Duration::from_millis(1900));
+    displays.levels_follow();
+    assert_eq!(gate_a.level(), Level::Full, "not yet");
+    assert!(!gate_a.is_open() && !gate_b.is_open());
+    assert!(outbox.sent().is_empty(), "nothing to the headset");
+    // A new encoder's gate starts at the stream's level, without the control loop.
+    let again = Arc::new(Gate::default());
+    again.set_level(Level::Side);
+    displays.levels_gaze(1, None);
+    displays.router.set_gate(a, Arc::clone(&again));
+    assert_eq!(again.level(), Level::Full, "the gaze left it a moment ago");
+}
+
+/// "Focus" in every headset: 5 frames a second for the streams nobody looks at; a
+/// headset without the gaze, or one taken off and put on again, sees everything; the
+/// active monitor gets every frame.
+#[test]
+fn focus_and_headsets_that_do_not_say_where_they_look() {
+    use crate::encoder::Level;
+
+    let (mut displays, _events, [(a, gate_a), (b, gate_b)]) = gated();
+    displays.levels_attach(1, &gazing(), true);
+    displays.levels_headset(1, true, true);
+    displays.levels_gaze(1, Some(a));
+    assert_eq!(
+        (gate_a.level(), gate_b.level()),
+        (Level::Full, Level::Glance)
+    );
+    assert_eq!(gate_b.fps_mhz(), 5_000);
+    displays.levels_attach(2, &state::HeadsetCaps::default(), true);
+    assert_eq!(gate_b.level(), Level::Full, "a headset without the gaze");
+    displays.levels_headset(2, false, false);
+    assert_eq!(
+        gate_b.level(),
+        Level::Glance,
+        "taken off, it counts for nothing"
+    );
+    displays.levels_detach(2);
+    displays.levels_headset(1, false, true);
+    displays.levels_headset(1, true, true);
+    assert_eq!(
+        gate_b.level(),
+        Level::Full,
+        "put on again: its gaze is not known"
+    );
+    displays.levels_gaze(1, Some(a));
+    assert_eq!(gate_b.level(), Level::Glance);
+    displays.levels_active(Some(b));
+    assert_eq!(gate_b.level(), Level::Full);
+}

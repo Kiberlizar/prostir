@@ -25,6 +25,7 @@ use crate::platform::sound::{MicAvailability, OutputDevice, Route, SoundStatus};
 use crate::platform::{
     DesktopCaps, MonitorSpec, OutputKey, PhysicalDisplay, Scales, Sides, WindowList,
 };
+use crate::priority::Priority;
 use crate::router::Router;
 use crate::screen::{Screen, ScreenId, ScreenKind, ScreenState};
 use crate::store::{LEGACY_LAPTOP, Physical, PhysicalKey, SavedScreens, Settings};
@@ -234,6 +235,9 @@ pub struct Displays {
     /// The pointer goes apart from the pictures, as last decided for the headsets with
     /// a session (see [`Displays::cursor_follow`]).
     cursor_apart: bool,
+    /// Where the headsets with a session look, their "Focus" and the active monitor:
+    /// how many frames each stream gets (see [`Displays::levels_follow`]).
+    priority: Priority,
     /// The sound thread (after `mic`: its share of the microphone goes last).
     sound: Sound,
     /// The input from the headsets (see `crate::input`): before the worker, so its
@@ -381,6 +385,7 @@ impl Displays {
             focus: None,
             facts: None,
             cursor_apart: false,
+            priority: Priority::default(),
             sound,
             input,
             input_places: Arc::default(),

@@ -13,8 +13,9 @@
 //! here too (see `cursor.rs`): each headset hears where it is across the picture of a
 //! display it was told about, in a look it has.
 //!
-//! Which streams get every frame, from where the headsets look, is kept here too
-//! (`priority.rs`): the router sets each encoder's frame gate to it.
+//! Which streams get every frame, from where the headsets look, the control loop
+//! decides (`priority.rs`) and hands over: the router sets each encoder's frame gate
+//! to it.
 
 use std::collections::{BTreeMap, BTreeSet};
 use std::sync::Arc;
@@ -32,7 +33,7 @@ use crate::events::SessionId;
 use crate::locks::{self, Ordered};
 use crate::outbox::Outbox;
 use crate::platform::{CursorEvent, OutputKey};
-use crate::priority::Priority;
+use crate::priority::Levels;
 use crate::screen::ScreenId;
 
 mod sent;
@@ -366,7 +367,7 @@ struct StreamSlot {
     /// picture after it is sharpened soon (see [`Router::still_keyframes`]).
     coarse: bool,
     /// The gate its frames go through, once its encoder runs: set to its level (see
-    /// [`Router::priorities`]).
+    /// [`Router::set_levels`]).
     gate: Option<Arc<Gate>>,
     /// Its encoder was said to fall behind its monitor's full rate.
     behind: bool,
@@ -549,18 +550,19 @@ struct RouterInner {
     /// decided (see `Displays::cursor_follow`): without it, nothing of the pointer goes
     /// to any headset.
     cursor_apart: bool,
-    /// Where the headsets look, for how many frames each stream gets.
-    priority: Priority,
+    /// How many frames each stream gets, as the control loop last said (see
+    /// `Displays::levels_follow`).
+    levels: Levels,
 }
 
 impl RouterInner {
-    /// Sets every stream's frame gate to its level now; said where it changed.
-    fn set_levels(&self, now: Instant) {
+    /// Sets every stream's frame gate to its level; said where it changed.
+    fn set_levels(&self) {
         for (id, s) in &self.streams {
             let Some(gate) = &s.gate else {
                 continue;
             };
-            let (level, why) = self.priority.level(*id, now);
+            let (level, why) = self.levels.of(*id);
             let Some(before) = gate.set_level(level) else {
                 continue;
             };
@@ -685,7 +687,7 @@ impl Router {
                     audio_at: 0,
                     pointer: Pointer::default(),
                     cursor_apart: false,
-                    priority: Priority::default(),
+                    levels: Levels::default(),
                 },
             ),
             snapshot: Ordered::new(locks::Level::RouterNote, None),
@@ -742,9 +744,6 @@ impl Router {
             };
             receiver.streams.insert(*id, delivery);
         }
-        let tells = receiver.headset.has(state::caps::headset::GAZE);
-        inner.priority.attach(session, worn, tells);
-        inner.set_levels(now);
         inner.receivers.insert(session, receiver);
         // Its snapshot is queued: the pointer as it is now comes right after it (the
         // control loop decided with this headset counted, before attaching it).
@@ -759,8 +758,6 @@ impl Router {
     pub fn detach(&self, session: SessionId) {
         let mut inner = self.inner.lock();
         inner.receivers.remove(&session);
-        inner.priority.detach(session);
-        inner.set_levels(Instant::now());
         self.tell_too_big(&inner);
     }
 
@@ -776,15 +773,10 @@ impl Router {
             return Vec::new();
         }
         r.worn = worn;
-        let now = Instant::now();
-        inner.priority.set_worn(session, worn);
-        inner.set_levels(now);
         if !worn {
             return Vec::new();
         }
-        let Some(r) = inner.receivers.get_mut(&session) else {
-            return Vec::new();
-        };
+        let now = Instant::now();
         let fresh = r
             .streams
             .iter_mut()
@@ -1330,46 +1322,17 @@ impl Router {
             slot.behind = false;
             slot.behind_ms = 0;
             slot.slowed = false;
-            inner.set_levels(Instant::now());
+            inner.set_levels();
         }
     }
 
-    /// The headset of `session` looks at display `at` (none: at none of this PC's):
-    /// a stream looked at gets every frame at once, one the gaze left keeps them for
-    /// 2 s (see `priority.rs`).
-    pub fn gaze(&self, session: SessionId, at: Option<ScreenId>) {
+    /// The control loop decided how many frames each stream gets (see
+    /// `Displays::levels_follow`): every encoder's gate is set to it, and each one
+    /// that starts later.
+    pub fn set_levels(&self, levels: Levels) {
         let mut inner = self.inner.lock();
-        let now = Instant::now();
-        inner.priority.gaze(session, at, now);
-        inner.set_levels(now);
-    }
-
-    /// "Focus" is on in the headset of `session`, or not: where every headset on the
-    /// head has it, the streams nobody looks at get 5 frames a second.
-    pub fn set_focus_mode(&self, session: SessionId, on: bool) {
-        let mut inner = self.inner.lock();
-        inner.priority.set_focus(session, on);
-        inner.set_levels(Instant::now());
-    }
-
-    /// The PC's active monitor is display `at` (none: none of them): that one
-    /// gets every frame.
-    pub fn set_active(&self, at: Option<ScreenId>) {
-        let mut inner = self.inner.lock();
-        inner.priority.set_active(at);
-        inner.set_levels(Instant::now());
-    }
-
-    /// Sets every stream's gate to its level now: a stream the gaze left 2 s ago
-    /// goes down (see [`Router::priority_due`]).
-    pub fn priorities(&self) {
-        self.inner.lock().set_levels(Instant::now());
-    }
-
-    /// When a stream's level next goes down by itself: the control loop wakes then
-    /// to call [`Router::priorities`].
-    pub fn priority_due(&self) -> Option<Instant> {
-        self.inner.lock().priority.due(Instant::now())
+        inner.levels = levels;
+        inner.set_levels();
     }
 
     /// Asks the encoder of stream `id` for a keyframe now, if it runs: from any thread,
