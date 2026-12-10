@@ -28,6 +28,7 @@ mod find;
 mod i18n;
 mod input;
 mod journal;
+mod keyframes;
 mod layout;
 mod listen;
 mod local;
