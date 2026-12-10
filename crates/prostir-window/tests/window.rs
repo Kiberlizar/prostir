@@ -262,6 +262,9 @@ fn the_look_is_chosen_and_kept_by_the_service() {
     open(&mut h, Page::Look);
     press(&mut h, "Світла");
     press(&mut h, "Нейтральна");
+    // More than four languages are a list that opens: open it, then pick.
+    h.get_by_role(Role::ComboBox).click();
+    h.run_steps(2);
     press(&mut h, "English");
     let window = handle.state().window;
     assert_eq!(window.theme, ThemeMode::Light);
