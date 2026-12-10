@@ -479,7 +479,13 @@ impl Trial {
         sim.s.magnet = true;
         sim.s.drag = drag;
         sim.world.hold(Thing::Display(k(m)), &sim.s)?;
-        let group: Vec<u32> = sim.world.groups.iter().flatten().map(|f| f.id.0).collect();
+        let group: Vec<u32> = sim
+            .world
+            .grabs
+            .iter()
+            .flat_map(|g| &g.group)
+            .map(|f| f.id.0)
+            .collect();
         if drag == Drag::One {
             assert!(group.is_empty(), "taken alone, with {group:?}");
         }
@@ -670,7 +676,13 @@ impl Trial {
         let from = sim.world.hold(Thing::Display(k(m)), &sim.s)?;
         // As taken (a monitor still easing goes on from where it is drawn).
         let held_at = sim.world.placements.clone();
-        let group: Vec<u32> = sim.world.groups.iter().flatten().map(|f| f.id.0).collect();
+        let group: Vec<u32> = sim
+            .world
+            .grabs
+            .iter()
+            .flat_map(|g| &g.group)
+            .map(|f| f.id.0)
+            .collect();
         if drag == Drag::One {
             assert!(group.is_empty(), "taken alone, with {group:?}");
         }
@@ -795,9 +807,9 @@ impl Trial {
         let group: Vec<u32> = self
             .sim
             .world
-            .groups
+            .grabs
             .iter()
-            .flatten()
+            .flat_map(|g| &g.group)
             .map(|f| f.id.0)
             .collect();
         if both {

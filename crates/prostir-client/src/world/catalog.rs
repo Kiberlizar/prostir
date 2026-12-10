@@ -345,13 +345,17 @@ impl World {
         // What a hand held of them is let go, with what it carried and how it took it;
         // what goes along with the other hand's is without them.
         let gone = &self.gone;
-        for along in self.groups.iter_mut().chain(&mut self.same_size) {
-            along.retain(|f| !gone.contains(f));
+        for grab in &mut self.grabs {
+            grab.group.retain(|f| !gone.contains(f));
+            grab.same_size.retain(|f| !gone.contains(f));
         }
-        for slot in 0..self.held.len() {
+        for slot in 0..self.grabs.len() {
             let gone = |d: DisplayKey| self.gone.contains(&d);
-            if self.held[slot].and_then(Thing::display).is_some_and(gone) {
-                self.held[slot] = None;
+            if self.grabs[slot]
+                .held
+                .and_then(Thing::display)
+                .is_some_and(gone)
+            {
                 self.free_hand(slot);
             }
         }
@@ -676,7 +680,10 @@ impl World {
 
     /// A monitor is in a hand, or resized with both.
     pub(super) fn carried(&self) -> bool {
-        self.held.iter().flatten().any(|t| t.display().is_some()) || self.resizing.is_some()
+        self.grabs
+            .iter()
+            .any(|g| g.held.is_some_and(|t| t.display().is_some()))
+            || self.resizing.is_some()
     }
 
     /// The rows the main PC's desktop is laid out by, by id: those last sent, or those

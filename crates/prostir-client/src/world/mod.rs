@@ -185,6 +185,64 @@ fn streams(
     screens.iter().filter_map(|(id, s)| Some((*id, s.stream?)))
 }
 
+/// What one hand does with what it holds, from when it takes it (see [`World::hold`])
+/// until it lets go (see [`World::let_go`]). A hand that lets go keeps nothing of it.
+#[derive(Debug, Default, PartialEq)]
+struct HandGrab {
+    /// What the hand holds.
+    held: Option<Thing>,
+    /// What goes along with the monitor it holds: the rest of the group glued to it,
+    /// when it is the group's anchor (see [`World::hold`]); none otherwise. Kept from
+    /// hold to hold and only cleared, so taking a group allocates nothing once it is
+    /// large enough.
+    group: Vec<DisplayKey>,
+    /// Where the monitor it holds stood when taken, and whether it was resized since
+    /// (with both hands, or a controller's stick): the magnet gives it its neighbour's
+    /// size only when the hand moved it and did not resize it.
+    taken: Option<(Placement, bool)>,
+    /// Where the hand put the monitor it holds in the last frame that resized it, and
+    /// where it stood then, while that resize goes on: carried on further than
+    /// [`CARRY_TURN`] from there with no other size asked for, it moves as any monitor
+    /// does (see [`World::carry_on`]); none then, and before it is resized.
+    sized_at: Option<(Vec3, Placement)>,
+    /// It is carried on that far from there now.
+    carrying: bool,
+    /// For how long it has been carried on so, in seconds counted by the frames.
+    carried_for: f32,
+    /// Carried on so after a resize: the resize waits, the others' homes kept, until
+    /// the hand resizes it again or lets go (see [`World::in_resize`]).
+    paused: bool,
+    /// The monitors whose size the magnet never gives the one it holds: those glued to
+    /// it when it was taken, and the PC's own displays. Kept and only cleared, as
+    /// `group` is.
+    same_size: Vec<DisplayKey>,
+}
+
+impl HandGrab {
+    /// The hand let go: it holds nothing, and keeps nothing of what it held.
+    fn clear(&mut self) {
+        // Every field named, so one added later cannot be left out of the reset.
+        let Self {
+            held,
+            group,
+            taken,
+            sized_at,
+            carrying,
+            carried_for,
+            paused,
+            same_size,
+        } = self;
+        *held = None;
+        group.clear();
+        *taken = None;
+        *sized_at = None;
+        *carrying = false;
+        *carried_for = 0.0;
+        *paused = false;
+        same_size.clear();
+    }
+}
+
 /// Two monitors that may not stay as they are, but one of which could not be moved when
 /// the other was resized (the other hand held it, or it did not show): put apart once
 /// both show and no hand holds either (see [`World::put_apart`]).
@@ -403,35 +461,14 @@ pub struct World {
     /// The palm menu, while the palm is turned to the face.
     wrist: Option<Placement>,
 
-    /// What the hands hold (two at most).
-    held: [Option<Thing>; 2],
-    /// What goes along with the monitor each hand holds: the rest of the group glued
-    /// to it, when it is the group's anchor (see [`World::hold`]); none otherwise.
-    groups: [Vec<DisplayKey>; 2],
-    /// Where the monitor each hand holds stood when taken, and whether it was resized
-    /// since (with both hands, or a controller's stick): the magnet gives it its
-    /// neighbour's size only when the hand moved it and did not resize it.
-    taken: [Option<(Placement, bool)>; 2],
-    /// Where the hand put the monitor it holds in the last frame that resized it, and
-    /// where it stood then, while that resize goes on: carried on further than
-    /// [`CARRY_TURN`] from there with no other size asked for, it moves as any monitor
-    /// does (see [`World::carry_on`]); none then, and before it is resized. Whether it
-    /// is that far now, and for how long it has been (seconds, counted by the frames).
-    sized_at: [Option<(Vec3, Placement)>; 2],
+    /// What each hand holds, and what it does with it.
+    grabs: [HandGrab; 2],
     /// Two of a piece scaled as one (see [`World::unbent`]) that cut into each other
     /// when first looked at in the hands' hold, how deep, and how wide the one held was
     /// then: no deeper while they hold it, frame after frame, than that as the piece is
     /// scaled. Lent to `unbent` for each look (it reads the rest of the world), and
     /// cleared when a hold begins and when the hands drop everything.
     unbent_first: FirstCuts,
-    carrying: [bool; 2],
-    carried_for: [f32; 2],
-    /// Carried on so after a resize: the resize waits, the others' homes kept, until
-    /// the hand resizes it again or lets go (see [`World::in_resize`]).
-    paused: [bool; 2],
-    /// The monitors whose size the magnet never gives the one each hand holds: those
-    /// glued to it when it was taken, and the PC's own displays.
-    same_size: [Vec<DisplayKey>; 2],
     /// The monitor resized with both hands.
     resizing: Option<DisplayKey>,
     /// The room the others make for a monitor resized in a hand (with both, or by a
@@ -583,15 +620,8 @@ impl World {
             keyboard,
             keyboard_tracked: false,
             wrist: None,
-            held: [None, None],
-            groups: [Vec::new(), Vec::new()],
-            taken: [None, None],
-            sized_at: [None, None],
+            grabs: Default::default(),
             unbent_first: FirstCuts::new(),
-            carrying: [false, false],
-            carried_for: [0.0, 0.0],
-            paused: [false, false],
-            same_size: [Vec::new(), Vec::new()],
             resizing: None,
             apart: layout::Apart::default(),
             full: None,
@@ -681,12 +711,12 @@ impl World {
 
     /// A hand holds `thing`.
     pub fn holds(&self, thing: Thing) -> bool {
-        self.held.contains(&Some(thing))
+        self.grabs.iter().any(|g| g.held == Some(thing))
     }
 
     /// A hand holds something.
     pub fn holding(&self) -> bool {
-        self.held.iter().any(Option::is_some)
+        self.grabs.iter().any(|g| g.held.is_some())
     }
 
     /// Follow mode is moving the monitors after the head right now.
