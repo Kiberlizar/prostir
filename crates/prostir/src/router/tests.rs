@@ -1479,3 +1479,67 @@ fn a_retired_encoder_sends_nothing() {
         "a stream that ended started again"
     );
 }
+
+/// Runs `f` on another thread while `outbox`'s lock is held by a third (as its writer
+/// or its reader would hold it), and says whether `f` ended while it was: were `f` to
+/// wait for that lock, it would not end until the lock is let go.
+fn ends_while_held(outbox: &Outbox, f: impl FnOnce() + Send) -> bool {
+    let (locked, is_locked) = std::sync::mpsc::channel();
+    let (release, released) = std::sync::mpsc::channel::<()>();
+    let (done, ended) = std::sync::mpsc::channel();
+    std::thread::scope(|scope| {
+        scope.spawn(move || {
+            outbox.deliveries(|_| {
+                let _ = locked.send(());
+                let _ = released.recv();
+            });
+        });
+        is_locked.recv().expect("the outbox's lock is held");
+        scope.spawn(move || {
+            f();
+            let _ = done.send(());
+        });
+        let came = ended.recv_timeout(Duration::from_secs(10)).is_ok();
+        // Let go whatever came, so both threads end.
+        let _ = release.send(());
+        came
+    })
+}
+
+/// A headset taken off has the stream marked once as waiting for a fresh picture;
+/// after that the stream's frames do not touch its outbox, so while that outbox's lock
+/// is held (its writer busy, say) another headset still gets them at once.
+#[test]
+fn a_headset_taken_off_does_not_hold_up_the_stream() {
+    let router = Router::new();
+    let s = id(5);
+    let on = attach(&router, 41, headset());
+    let off = attach(&router, 42, headset());
+    for session in [41, 42] {
+        router.list(session, &BTreeSet::from([s]));
+    }
+    let tx = router.add_stream(s, Codec::H264, "test".into());
+    keyframe(&router, s);
+    assert_eq!(frames(&sent(&on)).len(), 1);
+    assert_eq!(frames(&sent(&off)).len(), 1);
+    router.wear(42, false);
+    // The first frame after: marked there.
+    router.stream_event(&tx, frame_of(false));
+    assert_eq!(frames(&sent(&on)).len(), 1);
+    assert!(ends_while_held(&off, || {
+        router.stream_event(&tx, frame_of(false));
+    }));
+    assert_eq!(frames(&sent(&on)).len(), 1);
+    assert!(sent(&off).is_empty());
+    // Put on again, it waits for a keyframe, and the stream takes its outbox again.
+    router.wear(42, true);
+    router.stream_event(&tx, frame_of(false));
+    assert!(
+        frames(&sent(&off)).is_empty(),
+        "a frame before the keyframe"
+    );
+    assert_eq!(frames(&sent(&on)).len(), 1);
+    router.stream_event(&tx, frame_of(true));
+    assert_eq!(frames(&sent(&off)).len(), 1);
+    assert_eq!(frames(&sent(&on)).len(), 1);
+}

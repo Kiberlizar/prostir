@@ -85,8 +85,12 @@ struct StreamSlot {
     /// What the encoder makes, announced with the stream.
     codec: Codec,
     /// The sessions whose headset does not decode its picture (see [`too_big`]), as of
-    /// its size and the route table: kept, so a frame does not ask each headset again.
+    /// its size and the route table: a frame does not touch their outboxes.
     too_big_for: Vec<SessionId>,
+    /// The sessions whose headset is off that have the stream marked as waiting for a
+    /// fresh picture (see `Outbox::deliver_frame`): nothing changes there until the
+    /// table or the size does, so a frame does not touch their outboxes either.
+    marked_off: Vec<SessionId>,
     /// When the encoder started, for the log of how long its first picture took (and
     /// for the control loop, which tells one encoder of the stream from the next).
     since: Instant,
@@ -168,9 +172,11 @@ impl StreamSlot {
             .all(|t| t.is_some_and(|t| now.duration_since(t) < FLOWING))
     }
 
-    /// Finds again which sessions of its route table its picture is too large for.
+    /// Finds again which sessions of its route table its picture is too large for, and
+    /// has each headset that is off marked anew with the next frame.
     fn refit(&mut self) {
         let (size, codec) = (self.size, self.codec);
+        self.marked_off.clear();
         self.too_big_for.clear();
         for (session, route) in self.routes.iter() {
             if size.is_some_and(|(w, h)| !route.headset.fits(codec, w, h)) {
@@ -844,6 +850,7 @@ impl Router {
             size: None,
             codec,
             too_big_for: Vec::new(),
+            marked_off: Vec::new(),
             since: Instant::now(),
             last_frames: [None; 2],
             keyframe_at: None,

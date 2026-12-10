@@ -7,8 +7,9 @@
 //! its queues: a frame is numbered and queued in one step, a frame the outbox drops as
 //! too late marks its stream as waiting for a keyframe right there, and the session's
 //! reader reads it (`FrameShown`, a keyframe asked for an old generation) without
-//! anything of the router. Two encoders meet only here, on a session they both send
-//! to, and only for as long as one frame takes to queue.
+//! anything of the router. Two encoders meet only here, on a headset on the head that
+//! decodes both streams, and only for as long as one frame takes to queue (a headset
+//! off or too small for a stream has nothing of its frames to change).
 
 use std::collections::BTreeMap;
 use std::sync::atomic::{AtomicU32, Ordering};

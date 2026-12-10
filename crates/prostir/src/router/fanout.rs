@@ -190,8 +190,9 @@ impl SoundTx {
 /// (`locks::Level::Stream`). Its encoder hands it each frame and its size (through
 /// [`Router::stream_event`]); the control loop and the desktop's worker read and
 /// set it through the router. No other encoder takes its lock, so two encoders never
-/// wait for each other: they meet only at the outbox of a session both send to, for
-/// as long as a frame takes to queue there.
+/// wait for each other's: a frame takes only the outbox of each headset on the head
+/// that decodes the stream (one off is marked once, then left alone), for as long as
+/// it takes to queue there.
 pub struct StreamTx {
     pub(super) id: ScreenId,
     /// Where it tells the control loop what it finds (see `Router::events`).
@@ -356,13 +357,22 @@ impl StreamSlot {
         // one the control loop asks for.
         let mut key_now = false;
         for (session, route) in self.routes.iter() {
+            // Nothing of it goes to a headset too small for it, nor changes there; one
+            // that is off is marked once (it waits for a fresh picture), then nothing
+            // changes there either. Their outboxes are not touched.
+            if !fits(session) || (!route.worn && self.marked_off.contains(&session)) {
+                continue;
+            }
             let taking = taking(route);
-            let last = if taking.listed && fits(session) {
+            let last = if taking.listed {
                 takers -= 1;
                 takers == 0
             } else {
                 false
             };
+            if !route.worn {
+                self.marked_off.push(session);
+            }
             match route.tx.deliver_frame(&frame, taking, &mut data, last) {
                 Delivered::NoSize => key_now = true,
                 // Told once, as it begins to wait.

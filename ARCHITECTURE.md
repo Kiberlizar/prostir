@@ -249,8 +249,9 @@ control loop. The code is most of the way there (issue #369): each stream's stat
 and `SoundTx` for the sound), each under its own lock, which its encoder takes for a
 frame; what a headset has of each stream and of the sound (`outbox::delivery`) is in
 its session's `Outbox`, so a frame is numbered and queued for a headset under that
-outbox's lock alone. Two encoders take no lock in common but the outbox of a session
-both send to, one frame at a time. The router's own lock (`Router::inner`) keeps the
+outbox's lock alone. Two encoders take no lock in common but the outbox of a headset
+on the head that decodes both streams, one frame at a time (a headset off is marked
+once, then left alone, and one too small for a stream is never touched by it). The router's own lock (`Router::inner`) keeps the
 list of the streams, the routes it hands them and the pointer; no frame takes it. The
 routes are
 the control loop's already: it builds the table (`router::Routes`: each session's
