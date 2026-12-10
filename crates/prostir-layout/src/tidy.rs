@@ -426,6 +426,13 @@ fn line_up_rows<K: Copy + Ord>(
         .unwrap_or(0);
     let stack = all_axis.unwrap_or_else(|| axes.get(main_row).copied().unwrap_or(Vec3::Y));
     let turn = row_frame(stack);
+    let stacking = Stacking {
+        local: &local,
+        screen,
+        turn,
+        seen_rows,
+        curve,
+    };
     let height = |k: K, p: &Placement| p.width * local[&k].1.aspect();
     let mut inner: Vec<K> = rows.get(main_row).cloned().unwrap_or_default();
     // The glued pairs of the row being placed, the same buffer for every row.
@@ -441,19 +448,7 @@ fn line_up_rows<K: Copy + Ord>(
             .iter()
             .map(|&k| height(k, &out[&k]))
             .fold(0.0f32, f32::max);
-        let ok = |shift: f32| {
-            apart(
-                &rows[r],
-                &inner,
-                &out,
-                &local,
-                screen,
-                turn,
-                dir * shift,
-                seen_rows,
-                (true, curve),
-            )
-        };
+        let ok = |shift: f32| stacking.apart(&rows[r], &inner, &out, dir * shift, true);
         // The least move, outwards or back (a row lined up over the next one from the
         // other side goes back), up to four times its height: a row that cannot be kept
         // apart nearer stays where lining it up put it, rather than far from everything.
@@ -570,17 +565,7 @@ fn line_up_rows<K: Copy + Ord>(
                     })
                 })
             };
-            apart(
-                &rows[r],
-                &inner,
-                &out,
-                &local,
-                screen,
-                turn,
-                dir * s,
-                seen_rows,
-                (false, curve),
-            ) && fits()
+            stacking.apart(&rows[r], &inner, &out, dir * s, false) && fits()
         });
         let shift = match target {
             Some(s) => {
@@ -1040,89 +1025,95 @@ fn straighten_flat<K: Copy + Ord>(row: &[(K, Placement, PixelSize)]) -> Vec<(K, 
         .collect()
 }
 
-/// Whether `row` moved by `shift` keeps apart from the monitors `inner`: none covers
-/// one of them as seen, and, seen in the frame `turn` (the whole's) with the laptop
-/// `screen` where it stands and `rows` (as first seen) as what was, `row` is a row of its
-/// own, so it is taken for one row with none of them (only that, without
-/// `covering_counts`). Through one in the room as drawn, curved on the cylinder of
-/// `curve`. Corners and rows are taken in that frame: where two
-/// monitors are too far apart around the eye to be projected together, covering falls
-/// back to angles, which must be the whole's own.
-#[expect(
-    clippy::too_many_arguments,
-    reason = "the row and what it keeps apart from, the placements it is among, the laptop screen, the frame's turn, the row's shift and the rows as first seen: the parts of one test of a row's move"
-)]
-fn apart<K: Copy + Ord>(
-    row: &[K],
-    inner: &[K],
-    out: &BTreeMap<K, Placement>,
-    local: &BTreeMap<K, (Placement, PixelSize)>,
+/// What every step of keeping the rows apart shares: the monitors as they stood
+/// (`local`, in the frame), the laptop screen where it stands, the frame of the whole
+/// (`turn`), the rows as first seen and the curve the monitors are drawn on.
+struct Stacking<'a, K> {
+    local: &'a BTreeMap<K, (Placement, PixelSize)>,
     screen: Option<(K, (Placement, PixelSize))>,
     turn: Quat,
-    shift: Vec3,
-    rows: &[Vec<K>],
-    (covering_counts, curve): (bool, Option<f32>),
-) -> bool {
-    let size = |k: K| match screen {
-        Some((id, (_, px))) if id == k => px,
-        _ => local[&k].1,
-    };
-    let placed = |k: K| {
-        let mut p = match screen {
-            Some((id, (p, _))) if id == k => p,
-            _ => out[&k],
+    seen_rows: &'a [Vec<K>],
+    curve: Option<f32>,
+}
+
+impl<K: Copy + Ord> Stacking<'_, K> {
+    /// Whether `row` moved by `shift` keeps apart from the monitors `inner`: none covers
+    /// one of them as seen, and, seen in the frame of the whole with the laptop screen
+    /// where it stands and the rows as first seen as what was, `row` is a row of its
+    /// own, so it is taken for one row with none of them (only that, without
+    /// `covering_counts`). Through one in the room as drawn, curved on the cylinder of
+    /// the curve. Corners and rows are taken in that frame: where two monitors are too
+    /// far apart around the eye to be projected together, covering falls back to
+    /// angles, which must be the whole's own.
+    fn apart(
+        &self,
+        row: &[K],
+        inner: &[K],
+        out: &BTreeMap<K, Placement>,
+        shift: Vec3,
+        covering_counts: bool,
+    ) -> bool {
+        let size = |k: K| match self.screen {
+            Some((id, (_, px))) if id == k => px,
+            _ => self.local[&k].1,
         };
-        if row.contains(&k) {
-            p.position += shift;
-        }
-        Placement {
-            position: turn.inverse() * p.position,
-            rotation: (turn.inverse() * p.rotation).normalize(),
-            width: p.width,
-        }
-    };
-    let height = |k: K| placed(k).width * size(k).aspect();
-    let corners = |k: K| placed(k).corners(height(k));
-    // Seen over it, or through it in the room: the middle of a flat monitor far wider
-    // than the others bulges towards the eye beyond what its corners say.
-    let covering = || {
-        row.iter().any(|&u| {
-            inner.iter().any(|&p| {
-                covers(&corners(p), &corners(u), 0.001)
-                    || cut(
-                        &Face::shown(placed(p), height(p), curve),
-                        &Face::shown(placed(u), height(u), curve),
-                    )
+        let placed = |k: K| {
+            let mut p = match self.screen {
+                Some((id, (p, _))) if id == k => p,
+                _ => out[&k],
+            };
+            if row.contains(&k) {
+                p.position += shift;
+            }
+            Placement {
+                position: self.turn.inverse() * p.position,
+                rotation: (self.turn.inverse() * p.rotation).normalize(),
+                width: p.width,
+            }
+        };
+        let height = |k: K| placed(k).width * size(k).aspect();
+        let corners = |k: K| placed(k).corners(height(k));
+        // Seen over it, or through it in the room: the middle of a flat monitor far wider
+        // than the others bulges towards the eye beyond what its corners say.
+        let covering = || {
+            row.iter().any(|&u| {
+                inner.iter().any(|&p| {
+                    covers(&corners(p), &corners(u), 0.001)
+                        || cut(
+                            &Face::shown(placed(p), height(p), self.curve),
+                            &Face::shown(placed(u), height(u), self.curve),
+                        )
+                })
             })
+        };
+        if covering_counts && covering() {
+            return false;
+        }
+        let ids: Vec<K> = inner
+            .iter()
+            .chain(row)
+            .copied()
+            .chain(self.screen.map(|s| s.0))
+            .collect();
+        let monitors: Vec<Monitor<K>> = ids
+            .iter()
+            .map(|&k| Monitor {
+                id: k,
+                px: size(k),
+                placement: placed(k),
+            })
+            .collect();
+        let room = Room::new(&Frame::upright(Vec3::ZERO, 0.0), &monitors);
+        let now = rows_of(&ids, &room, Some(self.seen_rows));
+        // Its monitors make one row there, with nobody else in it.
+        let mut mine: Vec<K> = row.to_vec();
+        mine.sort();
+        now.iter().any(|r| {
+            let mut r = r.clone();
+            r.sort();
+            r == mine
         })
-    };
-    if covering_counts && covering() {
-        return false;
     }
-    let ids: Vec<K> = inner
-        .iter()
-        .chain(row)
-        .copied()
-        .chain(screen.map(|s| s.0))
-        .collect();
-    let monitors: Vec<Monitor<K>> = ids
-        .iter()
-        .map(|&k| Monitor {
-            id: k,
-            px: size(k),
-            placement: placed(k),
-        })
-        .collect();
-    let room = Room::new(&Frame::upright(Vec3::ZERO, 0.0), &monitors);
-    let now = rows_of(&ids, &room, Some(rows));
-    // Its monitors make one row there, with nobody else in it.
-    let mut mine: Vec<K> = row.to_vec();
-    mine.sort();
-    now.iter().any(|r| {
-        let mut r = r.clone();
-        r.sort();
-        r == mine
-    })
 }
 
 /// How far the edge `a0`..`a1` is from lying along the edge `b0`..`b1` where they run
