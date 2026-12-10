@@ -274,9 +274,10 @@ impl World {
         &mut self,
         s: &Settings,
         id: DisplayKey,
-        slot: Option<usize>,
+        slot: usize,
         stick: Option<Placement>,
     ) -> bool {
+        let slot = Some(slot);
         self.look_round(s, slot);
         self.apart.settle();
         let Some(at) = self.placements.get(&id).copied() else {

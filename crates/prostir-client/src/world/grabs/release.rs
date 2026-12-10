@@ -108,7 +108,6 @@ impl World {
         let Some(thing) = self.held(hand) else {
             return false;
         };
-        let slot = Some(hand);
         let resized = self.resizes_in(hand);
         if self.apart.on() {
             // What the other hand resizes goes by where this one stood last.
@@ -130,10 +129,10 @@ impl World {
             Thing::Menu if !self.cinema => self.save_layout(),
             Thing::Display(id) if !self.cinema => {
                 let mut moved = std::mem::take(&mut self.dragged);
-                let stick = self.stick_with(s, id, slot);
+                let stick = self.stick_with(s, id, Some(hand));
                 if resized && self.makes_room(s, id) {
                     moved = true;
-                    stuck = self.release(s, id, slot, stick.map(|st| st.placement));
+                    stuck = self.release(s, id, hand, stick.map(|st| st.placement));
                 } else if let Some(st) = stick {
                     // Stuck where it stood already (taken and let go): no change.
                     let was = self.placements.insert(id, st.placement);
@@ -142,8 +141,8 @@ impl World {
                             || w.rotation.angle_between(st.placement.rotation) > 1e-4
                             || (w.width - st.placement.width).abs() > 1e-4
                     });
-                    if let (Some(was), Some(i)) = (was, slot) {
-                        let group = &self.grabs[i].group;
+                    if let Some(was) = was {
+                        let group = &self.grabs[hand].group;
                         carry_along(
                             &mut self.placements,
                             |other| group.contains(&other),
@@ -153,17 +152,14 @@ impl World {
                     }
                     stuck = true;
                 }
-                if let Some(i) = slot
-                    && !resized
+                if !resized
                     && !self.carries_all(s, id)
                     && !self.in_resize()
-                    && let Some((taken, _)) = self.grabs[i].taken
+                    && let Some((taken, _)) = self.grabs[hand].taken
                 {
-                    moved |= self.clear_dropped(s, id, i, &taken);
+                    moved |= self.clear_dropped(s, id, hand, &taken);
                 }
-                if let Some(i) = slot {
-                    self.grabs[i].clear();
-                }
+                self.grabs[hand].clear();
                 self.end_resize(s);
                 if self.physical().iter().any(|p| p.0 == id) {
                     // The person put the group there: it stays, and what it is seen
@@ -185,9 +181,7 @@ impl World {
             | Thing::Attach(_)
             | Thing::Adding { .. } => {}
         }
-        if let Some(i) = slot {
-            self.free_hand(i);
-        }
+        self.free_hand(hand);
         stuck
     }
 
@@ -340,7 +334,7 @@ impl World {
             };
             if self.resizes_in(slot) {
                 if self.makes_room(s, id) {
-                    self.release(s, id, Some(slot), None);
+                    self.release(s, id, slot, None);
                 }
             } else if !self.carries_all(s, id)
                 && !self.in_resize()
