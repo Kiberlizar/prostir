@@ -1,5 +1,11 @@
 # Prostir protocol, version 2
 
+The key words "MUST", "MUST NOT", "REQUIRED", "SHALL", "SHALL NOT", "SHOULD", "SHOULD NOT",
+"RECOMMENDED", "NOT RECOMMENDED", "MAY", and "OPTIONAL" in this document are to be
+interpreted as described in BCP 14 ([RFC 2119](https://www.rfc-editor.org/rfc/rfc2119),
+[RFC 8174](https://www.rfc-editor.org/rfc/rfc8174)) when, and only when, they appear in
+all capitals, as shown here.
+
 This document describes how the PC program (`crates/prostir/`) and the Meta Quest app (`crates/prostir-client/`)
 talk to each other. It is meant for anyone who wants to understand the connection or
 write their own client or host. How programs on the PC talk to the PC program
@@ -20,7 +26,10 @@ Version 2 (Prostir 0.2) is a clean break from version 1 (Prostir 0.1.x): only th
 version handshake is the same, so the two can tell the user which side to update
 (see [The version handshake](#the-version-handshake-frozen)). Behaviour that comes from `crates/prostir/` or `crates/prostir-client/` rather than from `crates/prostir-proto/` is
 what the current apps do; it is marked **implementation-defined** where another
-implementation may reasonably differ.
+implementation may reasonably differ. A value marked so is the current apps' choice:
+another implementation MAY choose another one, but MUST keep the rule the value belongs
+to (a limit stays a limit). Sections 1 to 3 state their rules with the key words above;
+in sections 4 to 8, plain words still describe what the current apps do.
 
 Words used below:
 
@@ -55,7 +64,7 @@ Contents:
 | Connection | TCP, client connects to host |
 | Host TCP port | `47830` (`TCP_PORT`; the host's `--port` option changes it) |
 | Discovery | UDP port `47831` (`DISCOVERY_PORT`): the headset asks, the PC answers |
-| Connections | Set up in parallel, up to 16 at once (implementation-defined) |
+| Connections | Set up in parallel, up to 16 at once and 3 from one address (implementation-defined, see [Limits and timeouts](#limits-and-timeouts)) |
 | Sessions | Several headsets may have one at once; the current host serves one |
 
 The connection is plain TCP carrying encrypted records (see [Security](#2-security)
@@ -73,22 +82,23 @@ There are two ways to reach the host:
   10, 20 up to 60 s, and removes the reverses it set up when it quits with nothing left
   to listen on the port, so a headset is not left with a port that nobody answers on.
   Because a reverse can still outlive the program behind it (it was killed, or adb
-  restarted), a client must treat a connection to `127.0.0.1:47830` that closes before
+  restarted), a client SHOULD treat a connection to `127.0.0.1:47830` that closes before
   the host says anything as "no PC on the cable", not as a PC that refused it.
 
 ### Discovery
 
 A headset finds PCs by **asking** (the query below) on UDP port `47831`
-(`DISCOVERY_PORT`). A PC sends nothing on its own: the beacon of earlier development
-builds (`PROSTIR1`, its port and name, every second) is gone since step 7.9 of 0.2.0,
-and a PC drops one from an older PC unread.
+(`DISCOVERY_PORT`). A host MUST NOT send anything on its own, only answers: the beacon
+of earlier development builds (`PROSTIR1`, its port and name, every second) is gone
+since step 7.9 of 0.2.0, and a host drops one from an older PC unread (it is not a
+query, see the limits below).
 
 #### Asking
 
-The headset sends a query (`PRSQ`) to port `47831`: as a broadcast, and straight to the
+A headset sends a query (`PRSQ`) to port `47831`: as a broadcast, straight to the
 addresses of PCs it knows (an address typed in, or the last one it reached, a VPN
-address such as Tailscale or WireGuard too). A PC answers (`PRSA`) to the address and
-port the query came from, and only there. Nothing else is needed for a VPN: no UPnP,
+address such as Tailscale or WireGuard too), or both. A host MUST send its answer
+(`PRSA`) to the address and port the query came from, and only there. Nothing else is needed for a VPN: no UPnP,
 no port opened on a router. Source: [`crates/prostir-proto/src/discovery.rs`](crates/prostir-proto/src/discovery.rs).
 
 Query, at least 128 and at most 512 bytes:
@@ -98,27 +108,39 @@ Query, at least 128 and at most 512 bytes:
 | 0 | 4 | `PRSQ` in ASCII |
 | 4 | 1 | version, `1` |
 | 5 | 16 | nonce, random, new for every query |
-| 21 | 1 | `count`, 0 to 32 (a headset sends at least 8) |
+| 21 | 1 | `count`, 0 to 32 (a headset sends at least 8, see below) |
 | 22 | 8 × `count` | a tag for each PC looked for, random ones up to 8, in a random order |
 | . | 1 | `name_len`, 0 to 32 |
 | . | `name_len` | the headset's name, UTF-8; empty except while it looks for a PC to pair with |
 | . | . | zeros, up to 128 bytes at least |
 
 `tag = SHA-256("prostir-find" ‖ find_secret ‖ nonce)[0..8]`, where `find_secret` is
-the PC's find secret: 32 random bytes the PC gives only to the headsets it trusts, in
-`FindSecret` right after the `Snapshot` of every session, and makes anew whenever it
-forgets a headset (the others get the new one at their next session). Not the PC's
-static key: Noise `XX` shows that key to anyone who connects, so it would let anyone
-make tags. A headset makes a tag for each PC it trusts and keeps each PC's secret with
-its key. A query of a newer version is read by the fields of version 1 (a newer
-version only adds after them).
+the PC's find secret: 32 random bytes. A host MUST give its find secret only to the
+headsets it trusts, inside the encrypted session (`FindSecret`, right after the
+`Snapshot` of every session), and MUST make a new one whenever it forgets a headset
+(the others get the new one at their next session). Not the PC's static key: Noise
+`XX` shows that key to anyone who connects, so it would let anyone make tags. A
+headset makes a tag for each PC it trusts and keeps each PC's secret with its key.
+
+Writing a query, a headset MUST draw a new random nonce for every query, MUST put in
+at least 8 tags, filling up with random ones, in a random order, MUST leave the name
+empty except while it looks for a PC to pair with, and MUST pad the query with zeros
+to 128 bytes at least (`Query::renew`, `Query::encode_into`). What the tags hide
+(below) rests on these.
+
+Reading a query, a host MUST drop the datagram without an answer when it is shorter
+than 128 or longer than 512 bytes, does not start with `PRSQ`, has version 0, a
+`count` over 32 or a `name_len` over 32, a name that is not UTF-8, or ends inside a
+field. It MUST read a query of a newer version by the fields of version 1 (a newer
+version only adds after them), and MUST ignore the bytes after the name, the padding
+included, whatever they are (`QueryRef::read`).
 
 A trusted headset that was not in a session when the PC made a new secret still asks
 with the one it has. The PC keeps that one valid for it (answering its tags, with the
 same secret's tag in the answer) until a session of that headset gave it the current
-one, or the PC forgot that headset too; the PC keeps at most a few such older secrets
-(4, implementation-defined), a headset beyond them reaches the PC by its last address
-(below). A headset the PC forgot may still get answers while an older secret lives,
+one, or the PC forgot that headset too. A host MAY keep such older secrets valid; the
+current host keeps at most 4 (`STALE_KEPT`, implementation-defined), and a headset
+beyond them reaches the PC by its last address (below). A headset the PC forgot may still get answers while an older secret lives,
 but gains nothing by them: the handshake shows its key, which the PC no longer trusts.
 
 Answer, at most 97 bytes:
@@ -137,12 +159,21 @@ Answer, at most 97 bytes:
 The tag of an answer tells the headset which of the PCs it knows answered, before it
 connects.
 
-Whom a PC answers:
+A host MUST NOT send an answer longer than 97 bytes (it cuts its name to 64 bytes).
+Reading an answer, a headset MUST drop it when it does not start with `PRSA`, has
+version 0, a `name_len` over 64, a name that is not UTF-8, or ends inside a field,
+and when its nonce is not the nonce of a query it sent (the current headset takes
+only its last query's). It MUST ignore the bytes after the name and the flag bits it
+does not know (`AnswerRef::read`).
+
+Whom a host answers, and it MUST NOT answer any other query:
 
 - every query while it has no paired headset, or while its pairing window is open
   ("Pair a new headset" in the tray, the settings window or `prostir ctl pair`, 3
-  minutes, closed early by a pairing that succeeds or by "Stop pairing");
-- otherwise only a query that carries its own tag.
+  minutes in the current host (implementation-defined), closed early by a pairing that
+  succeeds or by "Stop pairing");
+- otherwise only a query that carries its own tag (made with its current find secret
+  or an older one it still keeps).
 
 What the tags hide, and what they do not:
 
@@ -161,18 +192,25 @@ What the tags hide, and what they do not:
   query can send it again later and get the same PC's answer, which tells them that
   PC is still there.
 
-Limits: a datagram that is not a whole query of 128 to 512 bytes is dropped unread
-(the host drops it in the kernel, with a socket filter); an answer is always smaller
-than the smallest query, so a forged sender address gets less than it sent and a PC
-cannot be used to amplify traffic. A query with the PC's own tag is always looked at
-and answered once for each nonce, 100 a second at most; of the rest, a PC looks at 20
-a second from one address and 200 in all at most and answers 20 a second at most
-(implementation-defined; the others are dropped). A nonce answered is remembered for
-10 s whatever comes: with no room left to remember one, a query gets no answer. Nothing a query says changes what a PC keeps: who is trusted, the find secrets and the pairing
-window change only by the person at the PC or inside an encrypted session.
+Limits: a host MUST drop unread a datagram that is not a whole query of 128 to 512
+bytes (the current host on Linux drops it in the kernel, with a socket filter,
+`platform::sockets::filter_queries`); an answer is always smaller than the smallest
+query, so a forged sender address gets less than it sent and a PC cannot be used to
+amplify traffic. A host SHOULD answer each nonce once only: the current host remembers
+a nonce it answered for 10 s whatever comes (`NONCES_KEPT_FOR`), and with no room left
+to remember one, a query gets no answer. A host SHOULD bound how many queries it looks
+at and answers. The current host (implementation-defined values in
+`crates/prostir/src/find.rs`; the others are dropped) always looks at a query with its
+own tag and answers it once for each nonce, 100 a second at most
+(`OWN_ANSWERS_PER_SECOND`); of the rest, it looks at 20 a second from one address
+(`READ_PER_SOURCE`) and 200 in all (`READ_PER_SECOND`) at most, and answers 20 a
+second at most (`ANSWERS_PER_SECOND`). A query MUST NOT change what a host keeps: who
+is trusted, the find secrets and the pairing window change only by the person at the
+PC or inside an encrypted session.
 
 Neither is encrypted: an answer is a hint where to connect, and trust comes from the
-handshake. Typing the PC's address and USB work whether the PC answers or not
+handshake. A headset MUST NOT trust a PC, or change what it keeps of one (its find
+secret, its last address), because of an answer. Typing the PC's address and USB work whether the PC answers or not
 (pairing is protected by its code).
 
 **Implementation-defined**, the host: a query from a headset that is not its own and
@@ -194,7 +232,8 @@ sockets' watcher starts the program for any connection.
 
 #### How the current client picks a host (implementation-defined)
 
-Source: `crates/prostir-client/src/session/mod.rs` (whom and when) and
+Nothing in this subsection is a requirement: another client MAY pick hosts in another
+way, within the rules above. Source: `crates/prostir-client/src/session/mod.rs` (whom and when) and
 `crates/prostir-client/src/net/discovery.rs` (the queries). The headset names each PC it
 trusts by a `PcId`: the first 8 bytes of the SHA-256 of the PC's public key (16 hex
 digits in its files). It is never sent; the headset knows it from the handshake, and a
@@ -275,17 +314,25 @@ its first session.
 
 The host sets up each connection on a thread of its own (implementation-defined): the
 Noise handshake, the version handshake, pairing and `Open`. A connection that waits for
-the person at the PC, or sends its bytes slowly, holds only itself. At most 16
-connections are set up at once; one more is closed at once. One pairing runs at a
-time: a `PairBegin` while another connection pairs is answered with `Error` ("Another
-headset is pairing with this PC right now") and `PairResult` without a tag, and the
-connection stays open for another `PairBegin`. A pairing whose connection ends (the
-headset hung up while the PC asks for its code) ends with it: its dialog closes, and a
-headset that dials again (for the other way round, say) pairs at once.
+the person at the PC, or sends its bytes slowly, holds only itself. A host MUST bound
+how many connections it sets up at once, and SHOULD bound how many from one address:
+the current host sets up at most 16 at once and 3 from one IPv4 address, and closes
+one more at once (see [Limits and timeouts](#limits-and-timeouts)).
+
+A host MUST run at most one pairing attempt at a time, across all its connections (the
+limit on wrong codes counts attempts one after another, see
+[Limits and timeouts](#limits-and-timeouts)). It MUST answer a `PairBegin` while another
+connection pairs with `PairResult` without a tag; the current host waits up to 1 s for
+the other attempt to end (`PAIRING_HANDOVER`), then sends `Error` ("Another headset is
+pairing with this PC right now") and that `PairResult`, and keeps the connection open,
+so a client MAY send another `PairBegin` on it. A pairing attempt SHOULD end when its
+connection ends (the headset hung up while the PC asks for its code): the current host
+closes its dialog, and a headset that dials again (for the other way round, say) pairs
+at once.
 
 A connection set up and trusted opens a session. The protocol lets several headsets
 have a session at once, each with every display and its own state (see
-[Rights](#rights)); the current host takes one: a session of another headset is turned
+[Rights](#rights)); a host MAY take fewer, and the current host takes one: a session of another headset is turned
 away with `Error` ("Another headset is already connected to this PC"), and the same
 headset connecting again takes over its own earlier session.
 
@@ -293,7 +340,7 @@ headset connecting again takes over its own earlier session.
 
 ### Noise handshake
 
-Every connection starts with a Noise handshake, before any protocol message. Its
+Every connection MUST start with a Noise handshake, before any protocol message. Its
 suite is hybrid: classic X25519 together with the post-quantum ML-KEM-768 (FIPS 203),
 so that whoever records a connection today has to break both to read it later:
 
@@ -316,9 +363,11 @@ host -> client   e, ee, s, es, payload(ct)      ct, ss = ML-KEM.Encaps(ek); ct: 
 client -> host   s, se, psk, payload()          ss = ML-KEM.Decaps(dk, ct); psk = ss (32 bytes)
 ```
 
-The client makes a new ML-KEM key pair for every connection. The host checks the
-encapsulation key as FIPS 203 (section 7.2) requires before it encapsulates. A payload
-of any other length (1184, 1088 and 0 bytes) ends the handshake. As Noise does in a
+The client MUST make a new ML-KEM key pair for every connection. The host MUST check
+the encapsulation key as FIPS 203 (section 7.2) requires (its length, and every number
+in it below the modulus) before it encapsulates, and MUST end the handshake when the
+check fails (`link::kem::encapsulate_with`). A payload of another length than these
+(1184, 1088 and 0 bytes) MUST end the handshake. As Noise does in a
 `psk` pattern, the first payload is already encrypted, but under a key derived from the
 client's ephemeral key alone, which travels in the clear: anyone can read `ek`, as
 anyone may (it is a public key). The handshake hash covers it all the same, so `ek`
@@ -327,8 +376,13 @@ cannot be swapped on the way. Only `ct`, in the second message, is confidential.
 Each handshake message is sent as a 2-byte **big-endian** length followed by the Noise
 message (at most 65535 bytes); in the client's first message the suite's byte comes
 first, then the Noise message, both inside the length. With their lengths the three
-messages are 1235, 1186 and 66 bytes. After the third message both sides switch to
-transport mode (see [Records](#records)).
+messages are 1235, 1186 and 66 bytes; inside their lengths, 1233 (the suite's byte
+included), 1184 and 64. Each side MUST check the length of each message it reads, and
+a message of another length MUST end the handshake (for the first message the table
+below says how the host does it, for the second see the older host below). A
+reader waits for all the bytes a length says, within its read timeout (see
+[Limits and timeouts](#limits-and-timeouts)), and MUST NOT read a message from fewer.
+After the third message both sides switch to transport mode (see [Records](#records)).
 
 Why this is hybrid: mixing the pre-shared key in sets the chaining key to
 `HKDF(ck, ss)`, where `ck` already holds `ee`, `es` and `se`, and the transport keys
@@ -346,30 +400,33 @@ portable code).
 
 **Suites and versions.** The suite is frozen as `Hello` is: it comes before any
 message, so a later one can only come as one a host tells apart by the client's first
-message. The host reads that message whole before it builds its handshake state:
+message. The host MUST read that message whole before it builds its handshake state,
+and MUST tell the cases apart in this order (a message of 32 bytes is classic whatever
+its first byte):
 
 | First message (inside its length) | What the host does |
 |---|---|
-| Exactly 32 bytes | The classic suite of 0.1 and of development builds before this one (`Noise_XX_25519_AESGCM_BLAKE2s`, no prologue, empty payloads). The host finishes that handshake, reads the client's first message and always answers `Error` and `Incompatible` ("update the headset"), then closes. It never sends `Welcome`, never pairs and never opens a session in it, even for a trusted key. |
-| Suite's byte `1`, then the Noise message | This suite. |
-| Any other suite's byte, or nothing | The host answers a frame of length 0 (two zero bytes) and closes. |
+| Exactly 32 bytes | The classic suite of 0.1 and of development builds before this one (`Noise_XX_25519_AESGCM_BLAKE2s`, no prologue, empty payloads). The host SHOULD finish that handshake, read the client's first message and answer `Error` and `Incompatible` ("update the headset"), then close; the current host always does (`LegacyLink::refuse`). It MUST NOT send `Welcome`, pair or open a session in it, even for a trusted key. |
+| Suite's byte `1`, then the Noise message | This suite, when the message is exactly 1233 bytes. Another length MUST end the handshake; the current host then closes the connection without an answer. |
+| Any other suite's byte, or nothing | The host MUST answer a frame of length 0 (two zero bytes) and close. |
 
-A client of this suite never speaks the classic one. A 0.1 host reads this suite's
+A client of this suite MUST NOT speak the classic one. A 0.1 host reads this suite's
 first message as a classic one (an ephemeral key, then a payload it never looks at)
-and answers with the classic second message, which is always 96 bytes; a client that
-gets a second message of exactly 96 bytes, or of length 0, knows the host is older and
-says "update the PC" (it cannot learn the host's version), and does not try again in
-another suite. Someone on the path can fake either answer, but that only denies the
+and answers with the classic second message, which is always 96 bytes. A client that
+gets a second message of exactly 96 bytes, or of length 0, MUST take the host as older
+(the current client says "update the PC"; it cannot learn the host's version), and
+MUST NOT try again in another suite. A second message of any other length than 1184
+MUST end the handshake. Someone on the path can fake either answer, but that only denies the
 connection, which they can do anyway. A client cannot be talked down to the classic
 suite: if the suite's byte and `ek` are taken out of its first message, the host takes
 the classic path, and the client cannot read the host's answer. A changed suite's byte
 breaks the handshake too, since the byte is in the prologue.
 
 An empty frame means "this host is older" to a client, and the client never tries
-another suite after it. So a future host that no longer speaks suite 1 must still
+another suite after it. So a future host that no longer speaks suite 1 MUST still
 finish that suite's handshake to refuse it (`Error` and `Incompatible`, as it does with
-the classic suite), and never answer suite 1 with an empty frame: the client would tell
-its user to update the newer host.
+the classic suite), and MUST NOT answer suite 1 with an empty frame: the client would
+tell its user to update the newer host.
 
 ### Static keys and identity
 
@@ -385,8 +442,8 @@ the other side.
 ### Trust
 
 Each side keeps a *trust store*: one entry per paired peer, its public key in hex and a
-label, written atomically with mode `0600`. A peer is trusted if and only if its static public
-key from the handshake is in the store.
+label, written atomically with mode `0600`. A side MUST trust a peer if and only if its
+static public key from the handshake is in the store.
 
 - Host: the `paired KEY LABEL` lines of `~/.config/prostir/headsets.txt`, which also
   holds each headset's rights, when it was last seen and the find secret it is still
@@ -398,11 +455,13 @@ key from the handshake is in the store.
   session (`PcInfo`), its IP address until then, or "PC (USB)". Settings → PC lists and
   forgets entries; forgetting a PC also drops its find secret and last address.
 
-The host serves only trusted headsets. Before trust it sends nothing but `Welcome`
-(its protocol version and interface language), `PairingRequired`, `PairMsg`,
-`PairResult`, `Error` and `Incompatible`, and it creates no monitors. The current client pairs with an untrusted host only after the user agreed
-in the menu (the agreement holds for 10 minutes); otherwise it closes the connection
-right after the handshake and asks the user (implementation-defined).
+A host MUST serve only trusted headsets. Before trust it MUST NOT send any message but
+`Welcome` (its protocol version and interface language), `PairingRequired`, `PairMsg`,
+`PairResult`, `Error` and `Incompatible`, and MUST NOT create monitors. A client MUST
+NOT send `Open` to a host it does not trust. A client SHOULD pair with a host it does
+not trust only after its user agreed: the current client asks in the menu (the
+agreement holds for 10 minutes), and until then closes the connection right after the
+handshake (implementation-defined).
 
 ### Pairing with a 6-digit code
 
@@ -415,15 +474,17 @@ with it. The client chooses the direction in `PairBegin`:
 | `1` | Headset (in its menu) | Host, in a dialog (`kdialog`, `zenity`, `fuzzel`, `wofi` or `rofi`, the first one found) |
 | `0` | Host (tray, desktop notification, log) | Headset, in its menu |
 
-**Code.** Six decimal digits: a random `u32` modulo 1,000,000, zero-padded. It is
-displayed as `123 456`. Before use, every character that is not an ASCII digit is
-removed, and the remaining ASCII digits are the SPAKE2 password. A code made by the
-host is reused for 5 minutes, across attempts and connections, so the code on screen
-does not change while the user types it.
+**Code.** A code MUST be six decimal digits drawn at random; the current apps take a
+random `u32` modulo 1,000,000, zero-padded (`secure::pairing_code`). It is displayed as
+`123 456`. Before use, each side MUST remove every character that is not an ASCII
+digit; the remaining ASCII digits are the SPAKE2 password. A host MAY use a code it
+made for several attempts, across connections, so the code on screen does not change
+while the user types it; the current host keeps one for 5 minutes (`CODE_LIFETIME`,
+implementation-defined).
 
 **SPAKE2.** Ed25519 group, *symmetric* mode, identity string `prostir pairing v1`. This
 is what the Rust crate `spake2` 0.4 does (and `python-spake2`), but the definition
-below is the protocol, not the crate: a later version of the crate that makes other
+below is the protocol, not the crate, and both sides MUST follow it: a later version of the crate that makes other
 bytes (one closer to RFC 9382, say) cannot pair with this one and would need a new
 protocol revision. Each side's message is 33 bytes; the derived key is 32 bytes. With
 different codes the keys differ, which shows up in the confirmation step.
@@ -439,8 +500,8 @@ different codes the keys differ, which shows up in the confirmation step.
 - Each side picks a random scalar `x` in `[0, L)` and sends `0x53 || X` with
   `X = x·B + w·S`.
 - On the other side's message `0x53 || Y` it computes `K = x·(Y − w·S)`. A message that
-  is not 33 bytes, does not start with `0x53` or whose point does not decode fails the
-  pairing.
+  is not 33 bytes, does not start with `0x53` or whose point does not decode MUST fail
+  the pairing (the current apps end the connection).
 - `key = SHA-256(SHA-256(pw) || SHA-256(id) || min(X, Y) || max(X, Y) || K)`, where `X`,
   `Y` and `K` are the 32-byte encodings (the messages without their `0x53`) and
   `min` and `max` compare them bytewise, so both sides put them in the same order.
@@ -457,9 +518,10 @@ tag(role) = HMAC-SHA256(key = SPAKE2 key,
 - `handshake_hash` is the Noise handshake hash of this connection (32 bytes for BLAKE2s).
 - `lo` and `hi` are the two static public keys (32 bytes each), sorted in ascending
   byte order, so both sides compute the same value.
-- Tags are 32 bytes and compared in constant time.
+- Tags are 32 bytes and MUST be compared in constant time (`secure::tags_match`).
 
-Because the tag covers the handshake hash and both static keys, a man in the middle
+The host MUST send its tag in `PairResult` only when the client's tag matched, and a
+client MUST NOT trust a host whose tag does not match. Because the tag covers the handshake hash and both static keys, a man in the middle
 who runs two separate handshakes cannot relay a valid confirmation.
 
 **Test vectors.** One pairing with fixed random scalars, all values in hex. An
@@ -503,31 +565,43 @@ client                                   host
   checks the host's tag
 ```
 
-The two `PairMsg` messages are independent, so their order on the wire does not
-matter: the current client sends its own as soon as it has the code. The host reads
-the client's `PairMsg` and then `PairConfirm`; any other message in their place closes
-the connection.
+The two `PairMsg` messages are independent, so a side MAY send its own before it read
+the other's: the current client sends its own as soon as it has the code. A client
+that shows the code MUST send its `PairMsg` right after its `PairBegin` (see
+[Limits and timeouts](#limits-and-timeouts) for why). The host MUST read the client's
+`PairMsg` and then `PairConfirm`, and MUST end the connection on any other message it
+knows in their place (one with a tag it does not know is skipped, as everywhere, see
+[Packets](#packets)).
 
-On success both sides add the other's static key to their trust store. The connection
-stays open, and the client continues with `Open`.
+On success both sides MUST add the other's static key to their trust store. The
+connection stays open, and the client continues with `Open`.
 
-If the host cannot obtain a code (the dialog was cancelled or timed out after 120 s, or
-no dialog program is installed), it sends `Error{text}` and `PairResult` without a tag
-and without a `PairMsg`. A client waiting for `PairMsg` treats that `PairResult` as a
-failed attempt.
+If the host cannot obtain a code (the dialog was cancelled or timed out, or no dialog
+program is installed), it MUST send `PairResult` without a tag and without a
+`PairMsg`; the current host sends `Error{text}` before it, and its dialog times out
+after 120 s (implementation-defined). A client waiting for `PairMsg` MUST treat that
+`PairResult` as the end of an attempt that did not succeed; the current client does
+not count it as a wrong code, and asks its user again.
 
 ### Limits and timeouts
 
-Host (implementation-defined values from `crates/prostir/src/pairing.rs` and
-`crates/prostir/src/listen.rs`):
+A host MUST bound how long the setup of a connection may take in all, whatever the
+peer sends (so that a byte now and then, each within the read timeout, does not hold
+it for hours), MUST bound how many connections it sets up at once, and MUST make the
+attempts to pair wait longer after wrong codes, counted across all connections, so
+that the code cannot be guessed by trying. A client SHOULD bound how long it waits for a host
+likewise. The values are implementation-defined.
+
+Host (values from `crates/prostir/src/pairing.rs`, `crates/prostir/src/pairing/limiter.rs`
+and `crates/prostir/src/listen.rs`):
 
 | Limit | Value |
 |---|---|
-| Connections being set up (from the TCP connection to `Open`, pairing included) | At most 16 at once, and at most 3 from one IPv4 address. A connection over either limit is closed at once, before the handshake |
-| Noise handshake, `Hello` and `Open` | Must be done within 10 s in total, from the TCP connection on; each read waits at most 5 s; each write at most 5 s |
-| While pairing | The deadline and the read timeout become 300 s, and go back to 10 s and 5 s after the attempt |
-| `PairBegin` per connection | At most 3; a 4th closes the connection |
-| Failed attempts in a row (all connections) | The first 3 are free. After the 4th, the next attempt has to wait 30 s, then 60 s, 120 s, 240 s, 480 s, and at most 900 s. A success resets the count |
+| Connections being set up (from the TCP connection to `Open`, pairing included) | At most 16 at once (`MAX_SETUPS`), and at most 3 from one IPv4 address (`MAX_SETUPS_PER_ADDRESS`). A connection over either limit is closed at once, before the handshake |
+| Noise handshake, `Hello` and `Open` | Done within 10 s in total from the TCP connection on (`SETUP_TIME`), or the connection is closed; each read waits at most 5 s (`READ_TIME`); each write at most 5 s (`WRITE_LIMIT`) |
+| While pairing | The deadline and the read timeout become 300 s (`PAIRING_TIME`), and go back to 10 s and 5 s after the attempt |
+| `PairBegin` per connection | At most 3 (`MAX_ATTEMPTS`); a 4th closes the connection |
+| Failed attempts in a row (all connections) | The first 3 are free (`FREE_FAILURES`). After the 4th, the next attempt has to wait 30 s (`FIRST_PAUSE`), then 60 s, 120 s, 240 s, 480 s, and at most 900 s (`LONGEST_PAUSE`). A success resets the count |
 | During a wait | `PairBegin` is answered with `Error` ("Too many wrong codes. Try again in N min.") and `PairResult` without a tag, and the connection is closed |
 
 The limit per address keeps one device from holding every place, but not a peer with
@@ -540,17 +614,21 @@ further than any stranger, and the host's threads and memory stay bounded by the
 16 places. The host listens on IPv4 only; should it ever listen on IPv6, a limit per
 address would mean nothing there, as one device has a whole /64 of addresses.
 
-Every attempt that does not succeed counts as a failed one, once: a wrong code, a
-cancelled dialog, a headset that hangs up while the host asks for the code, and an
-exchange that breaks off. An attempt that showed nothing (the host has no dialog
-program) does not count. When the headset shows the code and the host has none, the host reads and drops the
-headset's `PairMsg` (sent right after `PairBegin`), so the next `PairBegin` can follow on
-the same connection.
+A host MUST count every attempt that does not succeed as a failed one, once: a wrong
+code, a cancelled dialog, a headset that hangs up while the host asks for the code,
+and an exchange that breaks off. It MAY leave out an attempt that showed nothing; the
+current host does not count one when it has no dialog program. When the headset shows
+the code and the host makes no attempt (another headset pairs, or the host has no
+code), the current host reads the next message and drops it unread, whatever it is,
+waiting for it up to its read timeout: it is the headset's `PairMsg`, sent right after
+`PairBegin`, so the next `PairBegin` can follow on the same connection.
 
-Client (implementation-defined, `crates/prostir-client/src/net/link.rs`): read timeout 10 s, 300 s while
-pairing; each write at most 5 s; at most 3 attempts per connection, after which it
-stops and asks the user again; it waits up to 300 s for the user to type a code shown
-by the host, looking at the connection every half second meanwhile.
+Client (implementation-defined, `crates/prostir-client/src/net/link.rs`): read timeout
+10 s, 300 s while pairing; the whole setup up to the host's `Welcome` within 10 s
+(`SETUP_WITHIN`), or the connection is closed; each write at most 5 s; at most 3
+attempts per connection (`PAIR_ATTEMPTS`), after which it stops and asks the user
+again; it waits up to 300 s (`CODE_WITHIN`) for the user to type a code shown by the
+host, looking at the connection every half second meanwhile.
 
 For the timeouts in the session see [End of session](#end-of-session).
 
@@ -582,11 +660,12 @@ answer) never waits behind a whole video frame, and each packet is one encrypted
   each lane, or datagrams with error correction) would carry the same messages in its
   own way, with a version or a suite of its own; nothing above changes with it.
 
-**What a lane promises.** What arrives of one lane arrives whole, each message once,
-in the order it was sent; a message is missing only as its delivery class lets it be
-(below), and nothing else of the lane is missing. Messages of **different lanes have no order**: one sent after
-another in another lane may arrive first. One TCP connection keeps every record in
-order, but no reader relies on that: a transport with a stream for each lane does not
+**What a lane promises.** A transport MUST deliver what arrives of one lane whole,
+each message once, in the order it was sent; a message MAY be missing only as its
+delivery class lets it be (below), and nothing else of the lane may be missing.
+Messages of **different lanes have no order**: one sent after another in another lane
+may arrive first, and a receiver MUST NOT rely on an order between lanes. One TCP
+connection keeps every record in order, but no reader relies on that: a transport with a stream for each lane does not
 keep it, and the current apps are tested with the lanes delivered in an order of their
 own (`prostir_proto::link::shuffle`, in `cargo e2e` and the headset's network tests).
 Cause and effect hold whatever the lanes: what a side sends because of a message it
@@ -595,7 +674,8 @@ read arrives at the other side after that message was sent (`Snapshot` after `Op
 after `RequestKeyframe`).
 
 Each side relies on the order of one lane only where it puts the things to be
-ordered in that lane:
+ordered in that lane. A sender MUST send the messages of each row below in the lane
+named, in that order; a receiver MAY rely on that order, and on no other:
 
 | In one lane | Order relied on | Where |
 |---|---|---|
@@ -607,7 +687,8 @@ ordered in that lane:
 | Sound (`1`), host | `Audio` slices in order | [Sound](#sound) |
 | Sound (`1`), headset | `UpStart`, its `Up` pieces, then `UpEnd` | [Up streams](#up-streams-the-microphone) |
 
-Between lanes a receiver takes either order:
+Between lanes a receiver MUST accept either order of the messages of each row below.
+The right column says what the current apps do; its numbers are implementation-defined:
 
 | Messages | Either may come first; the receiver |
 |---|---|
@@ -619,15 +700,15 @@ Between lanes a receiver takes either order:
 | `UpState`, `UpWanted` (control) and `UpStart`, `Up`, `UpEnd` (sound lane) | The host follows an up stream from its `UpStart` whatever the parts say, and takes its pieces to its end of the microphone only while the control loop gives this session the microphone |
 | `CursorShape`, `CursorAt` (control) and a `StreamStart` of a new size | The pointer is placed across the picture (`u`, `v`), so a place comes right in either; a look scaled for the new size may show at the old one's scale until the stream catches up |
 
-A sender may keep an order between lanes where TCP shows it (the host sends
-`Displays` before a `StreamStart` that needs it), never as something a receiver needs.
+A sender MAY keep an order between lanes where TCP shows it (the host sends
+`Displays` before a `StreamStart` that needs it), but a receiver MUST NOT need it.
 
 **Delivery classes.** With every message its sender says what it may go through on
 the way, for a transport that can treat them differently; nothing on the wire says
 it, and TCP takes them all the same. A class says only whether a message arrives,
 never when: **no class loosens the order of a lane**, so a message that may be missing
-still never comes before one sent ahead of it in its lane, nor after one sent behind
-it, and the order the table above relies on holds next to such messages too
+MUST still never come before one sent ahead of it in its lane, nor after one sent
+behind it, and the order the table above relies on holds next to such messages too
 (`CursorShape` before `CursorAt`, `StreamStart` before frames before `StreamEnd`,
 `UpStart` before `Up` before `UpEnd`).
 
@@ -637,7 +718,7 @@ it, and the order the table above relies on holds next to such messages too
 | `Latest(kind)` | only when a newer one of the same lane and kind arrives after it; the newest one sent always arrives | `CursorAt` (lane `0`, one kind: the pointer), `FrameShown` (lane `1`, a kind for each display: its number) |
 | `Droppable` | yes; the receiver sees the gap | `Audio`, `Frame`, `Up` (after a lost frame the headset waits for a keyframe) |
 
-A transport that drops a message drops all of its packets. Keeping a lane's order
+A transport that drops a message MUST drop all of its packets. Keeping a lane's order
 where its own channels do not (datagrams) is the job of that transport's mapping, with
 numbers of its own: a receiver never sees an older `CursorAt` after a newer one, so
 `CursorAt` needs no number of its own. The current apps say the classes in `crates/prostir/src/outbox.rs` and
@@ -655,11 +736,12 @@ After the Noise handshake, everything travels in records:
 
 - `length` is **big-endian** (unlike everything inside) and counts the ciphertext
   including its 16-byte tag; at most 65535.
-- So one record holds at most 65519 bytes of plaintext.
+- So one record holds at most 65519 bytes of plaintext; a sender MUST NOT put more in
+  one.
 - Nonces are not sent. Each direction has its own Noise cipher state, and the nonce is
   a counter starting at 0 for the first record in that direction and growing by 1 per
-  record (standard Noise nonce encoding). A record that does not decrypt ends the
-  connection.
+  record (standard Noise nonce encoding). A receiver MUST end the connection on a
+  record that does not decrypt (one shorter than its 16-byte tag included).
 - Keys change on their own, each direction apart, with no message for it. Record `n`
   of a direction (`n` from 0, its nonce) is encrypted with key `k(floor(n / 2^20))`,
   where `k(0)` is the key the handshake gave that direction and `k(i + 1)` is Noise
@@ -668,13 +750,13 @@ After the Noise handshake, everything travels in records:
   nonce is encoded as every record's, 32 zero bits and then the 64-bit counter
   big-endian, here `00000000 ffffffffffffffff`). So records 0 to 1048575 use `k(0)`,
   record 1048576 is the first under `k(1)`, and so on.
-  Each side changes a direction's key right after the record numbered `i * 2^20 - 1` is
+  Each side MUST change a direction's key right after the record numbered `i * 2^20 - 1` is
   encrypted (sending) or decrypted and authenticated (receiving). The nonce goes on
   counting across the change; it never starts over. Every record counts, empty ones and
   those of the version handshake included; the three Noise handshake messages do not.
 - No associated data.
-- The TCP connection closing between two records is a normal end of session; closing in
-  the middle of a record is an error.
+- A receiver MUST take the TCP connection closing between two records as a normal end
+  of session, and closing in the middle of a record (of its length too) as an error.
 
 The version handshake comes first, in the stream format of protocol 1 (see
 [The version handshake](#the-version-handshake-frozen)); every record after it is a
@@ -689,30 +771,36 @@ packet.
 ```
 
 - `flags`: bit 0 `FIRST` (the message's first packet), bit 1 `LAST` (its last one); a
-  message in one packet has both. The other bits must be 0.
+  message in one packet has both. A sender MUST set the other bits to 0.
 - `lane`: where the message is put back together. A lane holds at most one message at
-  a time: its packets follow one another in that lane, and the next message in the
-  lane starts only after the last packet of the one before. Packets of other lanes may
-  come in between. A lane says nothing about what a message is (the tag does).
-- `body`: the next bytes of the message, at least one. The first packet's body starts
-  with the message's 5-byte header (tag and length, see
+  a time: its packets follow one another in that lane, and a sender MUST NOT start the
+  next message in the lane before the last packet of the one before. Packets of other
+  lanes MAY come in between. A lane says nothing about what a message is (the tag does).
+- `body`: the next bytes of the message, at least one. The first packet's body MUST
+  start with the message's 5-byte header (tag and length, see
   [Protocol messages](#protocol-messages)), whole, so the receiver knows the length at
   once. The bodies of a message's packets joined are exactly its bytes.
 - Order: the messages of one lane arrive in order. Between lanes there is none a
   reader may rely on (see [Layers](#layers)), although over one TCP connection the
   messages of different lanes complete in the order of their last packets.
-- The sender chooses the lanes and how big each packet is (the current apps: 16 KiB of
-  body, lane `0` for control messages, `1` for PC sound and the headset's up streams,
-  and a free lane from `2` to `31` for each video stream). A receiver accepts any body
-  size from 1 byte to the size of a record and any lane.
-- A message with a tag the receiver does not know is put together and skipped.
+- The sender MAY choose the lanes and how big each packet is (the current apps: 16 KiB
+  of body, lane `0` for control messages, `1` for PC sound and the headset's up
+  streams, and a free lane from `2` to `31` for each video stream). A receiver MUST
+  accept any body size from 1 byte to the size of a record and any lane from `0` to
+  `255`.
+- A receiver MUST put together and skip a message with a tag it does not know. Before
+  trust it SHOULD bound how many it skips, or how long: the current headset skips at
+  most 4 before the host's answer to its hello (`handshake::MAX_BEFORE_ANSWER`) and
+  around a refusal to pair (`REFUSAL_MESSAGES`), and otherwise only its read timeouts
+  bound it; the current host bounds them by its setup deadline (see
+  [Limits and timeouts](#limits-and-timeouts)).
 - Lanes, and what this document promises about order and loss (such as "after a gap
   in a stream, the next frame is a keyframe", see [When frames are late](#when-frames-are-late)),
-  are of this connection. A receiver drops a stream's non-key frames after a gap by
-  itself and waits for a keyframe, wherever the gap came from.
+  are of this connection. A receiver SHOULD drop a stream's non-key frames after a gap
+  by itself and wait for a keyframe, wherever the gap came from.
 
 TCP loses nothing and keeps every record in order, so over it a packet out of place is
-a bug or an attack, never a loss. Each of these ends the connection:
+a bug or an attack, never a loss. A receiver MUST end the connection on each of these:
 
 - flag bits other than `FIRST` and `LAST`, or a record too short for the 2-byte packet
   header;
@@ -729,7 +817,8 @@ a bug or an attack, never a loss. Each of these ends the connection:
 - more lanes holding a message at once than the limit, or more bytes in the messages
   being put together than the limit.
 
-Limits:
+Limits: a sender MUST NOT send a message over the receiver's limit, and a receiver
+MUST end the connection on one (above):
 
 | What | Before the session | In the session |
 |---|---|---|
@@ -743,9 +832,10 @@ until it pairs, so what either can make the other allocate stays small. The bigg
 headset messages in use, `Open` and a piece of microphone sound, are around 1 KiB
 (`Open` up to about 17 KiB with 255 profiles of the longest names); 1 MiB leaves later
 versions room, and these limits are frozen with the release: large data (a file, the
-clipboard) still goes in pieces. A message complete in one packet takes no lane. The headset applies the session column
-once it has sent `Open` (it sends it only to a host it trusts, so `Snapshot` need not
-fit in 64 KiB), the host once it has sent `Snapshot`.
+clipboard) still goes in pieces. A message complete in one packet takes no lane. A
+side MUST NOT apply the session column earlier than this: the headset once it has
+sent `Open` (it sends it only to a host it trusts, so `Snapshot` need not fit in
+64 KiB), the host once it has sent `Snapshot` (so `Open` MUST fit in 64 KiB).
 
 ### Protocol messages
 
@@ -758,8 +848,8 @@ fit in 64 KiB), the host once it has sent `Snapshot`.
 - `tag`: which message (see [Message reference](#5-message-reference)). Host→client tags
   are 1 to 99, client→host tags 101 to 254, by area (see [Numbers](#numbers)). Tag 100
   from the host and 255 from the headset are kept for a later way to number messages
-  past what a `u8` holds ("an extension: a `u16` number follows"); no message has
-  them, and a reader skips them as any tag it does not know.
+  past what a `u8` holds ("an extension: a `u16` number follows"); a sender MUST NOT
+  use them yet, and a reader MUST skip them as any tag it does not know.
 - `length`: payload length in bytes, **little-endian**, at most the limit above.
 
 ### Encoding
@@ -786,7 +876,8 @@ Enum tags are fixed numbers written next to each variant in the code, so reorder
 variants never changes the bytes. A request or command adds an envelope that a reader
 can skip whole (see [Requests, commands and replies](#requests-commands-and-replies)).
 
-Reading the fields a reader knows is strict, and any of these ends the connection:
+A reader MUST read the fields it knows strictly, and MUST end the connection on any of
+these:
 
 - a payload shorter than its fields;
 - a `bool` or `opt` byte other than `0` or `1`;
@@ -796,12 +887,12 @@ Reading the fields a reader knows is strict, and any of these ends the connectio
 - a string or list over its limit.
 
 A message with a tag the reader does not know is skipped whole (its length is known),
-see [Forward compatibility](#forward-compatibility). Unknown values inside a known
-message are not skipped: they are errors.
+see [Forward compatibility](#forward-compatibility). A reader MUST NOT skip an unknown
+value inside a known message: it is an error, as above.
 
 **The tail.** A reader reads the fields it knows in order; the bytes after the last of
-them (one or more) are the message's tail, fields of a newer peer, and it skips them:
-the message is read. Where the tail starts:
+them (one or more) are the message's tail, fields of a newer peer, and it MUST skip
+them: the message is read. Where the tail starts:
 
 | What | The tail is after |
 |---|---|
@@ -817,18 +908,19 @@ the message is read. Where the tail starts:
 There is no tail inside a value without a length: an item of a list (`Display`,
 `Placed`, `Decoder`, `Mode`, ...), the fields of an enum's variant, the value of an
 `opt`. Bytes put in there make what follows misread, possibly silently (a `0` put
-before an `opt` reads as none, and what the `opt` held becomes a tail), so nothing is
-ever added there. The code refuses a late field anywhere but at the end of a
+before an `opt` reads as none, and what the `opt` held becomes a tail), so a newer
+version MUST NOT add anything there. The code refuses a late field anywhere but at the end of a
 message or of a `sized` value. A `sized` value (`Spot`, `ScenePc`) has its own length
-in front, so it does take a tail, also as an item of a list: a newer peer may add
+in front, so it does take a tail, also as an item of a list: a newer peer MAY add
 fields at its end, which an older reader skips. The frozen messages and the
 media messages (`Frame`, `Audio`, `Up`, `CursorShape`) end in `str*` or `bytes*`, so
-they have no tail: more bytes are more of their text or data (and must still be a
+they have no tail: more bytes are more of their text or data (which MUST still be a
 valid one: whole samples of sound, a pointer's picture of its size).
 
-The tail counts toward the message's length limit and nothing else. A reader does
-nothing with it but log once a session, for each tag, how long it was (the current
-apps, at `debug`: so a newer peer shows). A writer writes its fields and nothing more.
+The tail counts toward the message's length limit and nothing else. A reader MUST NOT
+do anything with it, but MAY log how long it was (the current apps, once a session for
+each tag, at `debug`: so a newer peer shows). A writer MUST write its fields and
+nothing more.
 
 ## 4. Session flow
 
