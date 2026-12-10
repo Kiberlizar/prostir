@@ -1,10 +1,12 @@
 //! The Wayland side of the pointer sessions: the connection, the registry, the outputs
 //! and the seat, each watched output's pointer cursor session of
-//! `ext-image-copy-capture-v1` and its capture, and the loop that opens, ends and opens
-//! them again (see the top of `pointer.rs` for what the sessions are for).
+//! `ext-image-copy-capture-v1` and its capture into shared memory, and the loop that
+//! opens, ends and opens them again (see the top of `pointer.rs` for what the sessions
+//! are for).
 
 use std::collections::HashMap;
-use std::os::fd::AsRawFd;
+use std::fs::File;
+use std::os::fd::{AsFd, AsRawFd, FromRawFd};
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, mpsc};
 use std::time::{Duration, Instant};
@@ -26,9 +28,82 @@ use wayland_protocols::ext::image_copy_capture::v1::client::{
     ext_image_copy_capture_session_v1::{self, ExtImageCopyCaptureSessionV1},
 };
 
-use super::picture::{Captured, CursorTap, Overlay, Shm};
+use super::picture::{Captured, CursorTap, Overlay};
 use super::{Ask, SinkSlot, Units, Waker};
 use crate::platform::{CursorEvent, OutputKey};
+
+/// One shared-memory buffer the pointer's picture is captured into, made anew only
+/// when its size or format changes.
+struct Shm {
+    buffer: wl_buffer::WlBuffer,
+    pool: wl_shm_pool::WlShmPool,
+    map: *mut u8,
+    len: usize,
+    w: u32,
+    h: u32,
+    format: wl_shm::Format,
+    _file: File,
+}
+
+impl Shm {
+    fn new(
+        shm: &wl_shm::WlShm,
+        qh: &QueueHandle<State>,
+        (w, h): (u32, u32),
+        format: wl_shm::Format,
+    ) -> Result<Self> {
+        let len = w as usize * h as usize * 4;
+        // SAFETY: a fresh anonymous file; the name is a valid C string.
+        let fd = unsafe { libc::memfd_create(c"prostir-pointer".as_ptr(), libc::MFD_CLOEXEC) };
+        if fd < 0 {
+            return Err(std::io::Error::last_os_error().into());
+        }
+        // SAFETY: `fd` was just created and is owned by nobody else.
+        let file = unsafe { File::from_raw_fd(fd) };
+        file.set_len(len as u64)?;
+        // SAFETY: maps the whole file, which stays open as long as the mapping.
+        let map = unsafe {
+            libc::mmap(
+                std::ptr::null_mut(),
+                len,
+                libc::PROT_READ | libc::PROT_WRITE,
+                libc::MAP_SHARED,
+                file.as_raw_fd(),
+                0,
+            )
+        };
+        if map == libc::MAP_FAILED {
+            return Err(std::io::Error::last_os_error().into());
+        }
+        let pool = shm.create_pool(file.as_fd(), len as i32, qh, ());
+        let buffer = pool.create_buffer(0, w as i32, h as i32, w as i32 * 4, format, qh, ());
+        Ok(Self {
+            buffer,
+            pool,
+            map: map.cast(),
+            len,
+            w,
+            h,
+            format,
+            _file: file,
+        })
+    }
+
+    fn pixels(&self) -> &[u8] {
+        // SAFETY: the mapping is `len` bytes, and the compositor is done writing it
+        // (the frame is ready).
+        unsafe { std::slice::from_raw_parts(self.map, self.len) }
+    }
+}
+
+impl Drop for Shm {
+    fn drop(&mut self) {
+        self.buffer.destroy();
+        self.pool.destroy();
+        // SAFETY: `map` came from mmap with this length and is not used after.
+        unsafe { libc::munmap(self.map.cast(), self.len) };
+    }
+}
 
 /// An output as its `wl_output` says it.
 #[derive(Default)]

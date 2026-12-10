@@ -1,21 +1,14 @@
 //! The pointer's picture and what the core is told of it: how an output's frames and its
 //! pointer session agree on whether the pointer is drawn in (`Overlay`), the picture as
 //! the compositor captured it turned into the look the core gets, the events that tell
-//! only what changed (`CursorTap`), and the shared-memory buffer the picture is
-//! captured into. Nothing here talks to the compositor.
+//! only what changed (`CursorTap`). Nothing here talks to the compositor.
 
-use std::fs::File;
-use std::os::fd::{AsFd, AsRawFd, FromRawFd};
 use std::sync::atomic::{AtomicBool, AtomicU8, Ordering};
 use std::sync::{Arc, Mutex};
 
-use anyhow::Result;
 use log::warn;
-use wayland_client::QueueHandle;
-use wayland_client::protocol::wl_shm_pool;
-use wayland_client::protocol::{wl_buffer, wl_shm};
+use wayland_client::protocol::wl_shm;
 
-use super::wayland::State;
 use super::{Units, Waker};
 use crate::encoder::Pause;
 use crate::platform::linux::straighten;
@@ -409,79 +402,6 @@ fn resample(from: &[u8], size: (u32, u32), to: &mut Vec<u8>, to_size: (u32, u32)
                 *o = ((s + n / 2) / n.max(1)) as u8;
             }
         }
-    }
-}
-
-/// One shared-memory buffer the pointer's picture is captured into, made anew only
-/// when its size or format changes.
-pub(super) struct Shm {
-    pub(super) buffer: wl_buffer::WlBuffer,
-    pool: wl_shm_pool::WlShmPool,
-    map: *mut u8,
-    len: usize,
-    pub(super) w: u32,
-    pub(super) h: u32,
-    pub(super) format: wl_shm::Format,
-    _file: File,
-}
-
-impl Shm {
-    pub(super) fn new(
-        shm: &wl_shm::WlShm,
-        qh: &QueueHandle<State>,
-        (w, h): (u32, u32),
-        format: wl_shm::Format,
-    ) -> Result<Self> {
-        let len = w as usize * h as usize * 4;
-        // SAFETY: a fresh anonymous file; the name is a valid C string.
-        let fd = unsafe { libc::memfd_create(c"prostir-pointer".as_ptr(), libc::MFD_CLOEXEC) };
-        if fd < 0 {
-            return Err(std::io::Error::last_os_error().into());
-        }
-        // SAFETY: `fd` was just created and is owned by nobody else.
-        let file = unsafe { File::from_raw_fd(fd) };
-        file.set_len(len as u64)?;
-        // SAFETY: maps the whole file, which stays open as long as the mapping.
-        let map = unsafe {
-            libc::mmap(
-                std::ptr::null_mut(),
-                len,
-                libc::PROT_READ | libc::PROT_WRITE,
-                libc::MAP_SHARED,
-                file.as_raw_fd(),
-                0,
-            )
-        };
-        if map == libc::MAP_FAILED {
-            return Err(std::io::Error::last_os_error().into());
-        }
-        let pool = shm.create_pool(file.as_fd(), len as i32, qh, ());
-        let buffer = pool.create_buffer(0, w as i32, h as i32, w as i32 * 4, format, qh, ());
-        Ok(Self {
-            buffer,
-            pool,
-            map: map.cast(),
-            len,
-            w,
-            h,
-            format,
-            _file: file,
-        })
-    }
-
-    pub(super) fn pixels(&self) -> &[u8] {
-        // SAFETY: the mapping is `len` bytes, and the compositor is done writing it
-        // (the frame is ready).
-        unsafe { std::slice::from_raw_parts(self.map, self.len) }
-    }
-}
-
-impl Drop for Shm {
-    fn drop(&mut self) {
-        self.buffer.destroy();
-        self.pool.destroy();
-        // SAFETY: `map` came from mmap with this length and is not used after.
-        unsafe { libc::munmap(self.map.cast(), self.len) };
     }
 }
 
