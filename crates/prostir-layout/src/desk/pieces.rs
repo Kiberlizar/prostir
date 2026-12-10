@@ -320,16 +320,9 @@ pub(super) fn place_piece<K: Copy + Ord, V: View<K>>(
         touching: seen_touching,
     } = seen_against_placed(piece, &ix, dir, placed, adjacent, view, fallback);
 
-    let a0 = adjacent.iter().map(|s| s.x).min().unwrap_or(0);
-    let a1 = adjacent.iter().map(Spot::right).max().unwrap_or(0);
-    let k = REACH.min(width).min(a1 - a0).max(1);
-    let (lo, hi) = (a0 + k - width, (a1 - k).max(a0 + k - width));
-    let seen_x = mean(&votes);
-    let wanted = match (target, seen_x) {
-        (Some(t), _) => f64::from(t),
-        (None, Some(x)) => x,
-        (None, None) => f64::from(a0 + (a1 - a0 - width).div_euclid(2)),
-    };
+    let window = reach_window(adjacent, width);
+    let (lo, hi) = (window.lo, window.hi);
+    let wanted = wanted_across(target, &votes, &window, width);
 
     // Candidates across, each with how close a goal must be to snap onto it.
     let narrowest = piece.iter().map(|m| m.size.w).min().unwrap_or(1);
@@ -689,6 +682,44 @@ fn seen_against_placed<K: Copy + Ord, V: View<K>>(
     Seen {
         votes,
         touching: seen_touching,
+    }
+}
+
+/// Where across the piece can go and still share at least [`REACH`] with the row next
+/// to it.
+struct Window {
+    /// The left edge of the row next to it (0 without one).
+    a0: i32,
+    /// Its right edge (0 without one).
+    a1: i32,
+    /// The leftmost place of the piece's left edge within reach of that row.
+    lo: i32,
+    /// The rightmost (never left of `lo`).
+    hi: i32,
+}
+
+/// The window across within which a piece `width` wide shares [`REACH`] (or the whole
+/// of the narrower) with the row `adjacent`. A place inside it is preferred, so the
+/// mouse has room to cross between the rows wherever the votes put the piece.
+fn reach_window<K>(adjacent: &[Spot<K>], width: i32) -> Window {
+    let a0 = adjacent.iter().map(|s| s.x).min().unwrap_or(0);
+    let a1 = adjacent.iter().map(Spot::right).max().unwrap_or(0);
+    let k = REACH.min(width).min(a1 - a0).max(1);
+    let (lo, hi) = (a0 + k - width, (a1 - k).max(a0 + k - width));
+    Window { a0, a1, lo, hi }
+}
+
+/// Where the piece's left edge wants to be across, before snapping: `target` when the
+/// caller gives one (the laptop screen under the main monitor), else the weighted mean
+/// of the votes as seen, else centred on the row next to it. The goal follows the user's
+/// hand, so it comes from what is seen and not from what is placed.
+fn wanted_across(target: Option<i32>, votes: &[(f64, f64)], window: &Window, width: i32) -> f64 {
+    let Window { a0, a1, .. } = *window;
+    let seen_x = mean(votes);
+    match (target, seen_x) {
+        (Some(t), _) => f64::from(t),
+        (None, Some(x)) => x,
+        (None, None) => f64::from(a0 + (a1 - a0 - width).div_euclid(2)),
     }
 }
 
