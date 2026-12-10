@@ -740,6 +740,7 @@ fn an_encoder_failure_is_seen_without_the_workers_tick() {
         1,
         "Prostir-1".into(),
         Arc::clone(&harness.router),
+        harness.router.sender(id).expect("its stream"),
         Arc::clone(&harness.inbox),
         Arc::default(),
     );
@@ -834,6 +835,7 @@ fn an_encoder_that_did_not_open_is_seen_without_the_workers_tick() {
         1,
         "Prostir-41".into(),
         Arc::clone(&harness.router),
+        harness.router.sender(id).expect("its stream"),
         Arc::clone(&harness.inbox),
         Arc::default(),
     );
@@ -864,11 +866,14 @@ fn an_encoder_that_did_not_open_is_seen_without_the_workers_tick() {
 #[test]
 fn a_retired_encoder_says_nothing() {
     let inbox: Arc<Inbox<Wanted, Job>> = Arc::default();
+    let router = Arc::new(Router::new());
+    let stream = router.add_stream(ScreenId::saved(1), Codec::H264, "Prostir-1".into());
     let sink = encoder_sink(
         ScreenId::saved(1),
         1,
         "Prostir-1".into(),
-        Arc::new(Router::new()),
+        router,
+        stream,
         Arc::clone(&inbox),
         Arc::new(AtomicBool::new(true)),
     );

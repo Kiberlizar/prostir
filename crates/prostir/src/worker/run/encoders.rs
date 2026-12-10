@@ -217,7 +217,8 @@ impl Worker {
             self.shared
                 .steps
                 .begin(format!("starting the encoder of {name} ({choice})"));
-            self.shared
+            let stream = self
+                .shared
                 .router
                 .add_stream(id, choice.codec, name.to_owned());
             self.shared
@@ -235,6 +236,7 @@ impl Worker {
                 number,
                 name.to_owned(),
                 Arc::clone(&self.shared.router),
+                stream,
                 Arc::clone(&self.shared.inbox),
                 Arc::clone(&retired),
             );
@@ -481,8 +483,9 @@ impl Worker {
 }
 
 /// Where the encoder numbered `number` of screen `id` (output `name`) says what it
-/// does, from its own threads; nothing once it is `retired`. Its frames and size go to the router, which
-/// fans them out (the router's answer, whether to make a keyframe, is the encoder's);
+/// does, from its own threads; nothing once it is `retired`. Its frames and size go to
+/// its stream's sender `stream` (of `router`), which fans them out without the
+/// router's lock (the answer, whether to make a keyframe, is the encoder's);
 /// what it says of itself going wrong goes straight to the worker's inbox, since the
 /// worker owns the encoder and puts it right, at once rather than at its next look
 /// after the outputs.
@@ -491,6 +494,7 @@ pub(super) fn encoder_sink(
     number: u64,
     name: String,
     router: Arc<Router>,
+    stream: Arc<StreamTx>,
     inbox: Arc<Inbox<Wanted, Job>>,
     retired: Arc<AtomicBool>,
 ) -> impl Fn(EncoderEvent) -> bool + Send + Sync + 'static {
@@ -517,7 +521,7 @@ pub(super) fn encoder_sink(
             }
             // Not the end of anything: the worker starts the next encoder for it.
             EncoderEvent::Unopened(not) => EncoderNews::Unopened(not),
-            event => return router.on_event(id, event),
+            event => return router.stream_event(&stream, event),
         };
         inbox.ask(Job::Encoder {
             id,

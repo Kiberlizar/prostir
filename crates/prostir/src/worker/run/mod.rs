@@ -30,7 +30,7 @@ use crate::platform::{
     ActiveWindow, CursorSink, DeskPlan, Desktop, Geometry, MonitorSpec, NotYet, Output,
     OutputHealth, OutputKey, VirtualSpec, dialogs,
 };
-use crate::router::Router;
+use crate::router::{Router, StreamTx};
 use crate::screen::{ScreenId, SizeAction, SizeGuard};
 
 mod encoders;

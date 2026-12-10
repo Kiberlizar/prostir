@@ -1876,9 +1876,8 @@ mod tests {
         use crate::screen::ScreenId;
 
         let mut the_loop = Loop::with_session("keyframe-after-loss", 0);
-        let router = Arc::clone(&the_loop.brain.displays.as_ref().unwrap().router);
         // Its events go to the loop, as `Displays::create` has them.
-        router.send_events_to(the_loop.events.clone());
+        let router = Arc::clone(&the_loop.brain.displays.as_ref().unwrap().router);
         let s = ScreenId::from_wire(DisplayId(3));
         the_loop.router_headset(s);
         router.add_stream(s, Codec::H264, "test".into());

@@ -54,10 +54,10 @@ use std::time::Duration;
 /// Where a lock stands in the order: a thread holding one takes only larger ones.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord)]
 pub enum Level {
-    /// The router's routes and delivery state.
+    /// The router: its list of the streams, the route table, the pointer.
     Router = 1,
-    /// One of the router's small locks, taken alone and only for a moment.
-    RouterNote = 2,
+    /// One stream's sender (or the sound's): what its frames need.
+    Stream = 2,
     /// A session's outbox.
     Outbox = 3,
     /// A session's input route.
@@ -213,10 +213,10 @@ mod tests {
     #[test]
     fn locks_taken_down_the_order_pass() {
         let router = Ordered::new(Level::Router, 1);
-        let note = Ordered::new(Level::RouterNote, 2);
+        let stream = Ordered::new(Level::Stream, 2);
         let outbox = Ordered::new(Level::Outbox, 3);
         let r = router.lock();
-        let n = note.lock();
+        let n = stream.lock();
         drop(n);
         let o = outbox.lock();
         drop(r);

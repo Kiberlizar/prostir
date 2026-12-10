@@ -4,9 +4,13 @@
 
 use std::time::Instant;
 
+use log::info;
 use prostir_proto::{AUDIO_CHANNELS, MAX_SOUND_PIECE};
 
-use super::{Router, RouterInner, Routes, StreamSlot};
+use super::{Router, RouterInner, StreamSlot, big_frame};
+use crate::encoder::FrameTiming;
+use crate::events::{Event, EventSink};
+use crate::locks::{self, Ordered};
 use crate::outbox::delivery::{Delivered, FrameOut, Taking};
 use crate::screen::ScreenId;
 
@@ -108,40 +112,170 @@ impl Router {
             }
         }
     }
+}
 
-    /// A frame of stream `id` to every headset that takes it now (each numbered and
-    /// queued under its own outbox's lock, one after the other); whether to ask the
-    /// encoder for a keyframe at once (a stream without its size yet). The headsets
-    /// that begin to wait for a keyframe with it are left in `slot.waits`: each is
-    /// told once, until a frame is queued for it again or it stops taking the stream.
-    pub(super) fn fan_out(
-        slot: &mut StreamSlot,
-        routes: &Routes,
-        id: ScreenId,
+/// A stream's sender: what its encoder's frames need, under a lock of its own
+/// (`locks::Level::Stream`). Its encoder hands it each frame and its size (through
+/// [`Router::stream_event`]); the control loop and the desktop's worker read and
+/// set it through the router. No other encoder takes its lock, so two encoders never
+/// wait for each other: they meet only at the outbox of a session both send to, for
+/// as long as a frame takes to queue there.
+pub struct StreamTx {
+    pub(super) id: ScreenId,
+    /// Where it tells the control loop what it finds (see `Router::events`).
+    events: Option<EventSink>,
+    pub(super) slot: Ordered<StreamSlot>,
+}
+
+impl StreamTx {
+    pub(super) fn new(id: ScreenId, events: Option<EventSink>, slot: StreamSlot) -> Self {
+        Self {
+            id,
+            events,
+            slot: Ordered::new(locks::Level::Stream, slot),
+        }
+    }
+
+    /// Sends `event` to the control loop, if it listens.
+    fn tell(&self, event: Event) {
+        if let Some(events) = &self.events {
+            events.send(event);
+        }
+    }
+
+    /// Its encoder says its size, bitrate and whether it sharpens a still picture:
+    /// every headset gets the stream announced anew, from a keyframe, if it decodes it.
+    /// Whether to ask the encoder for a keyframe at once (not when no headset takes
+    /// it); none when it is not the stream's encoder any more.
+    pub(super) fn sized(&self, width: u32, height: u32, kbps: u32, sharpens: bool) -> Option<bool> {
+        let id = self.id;
+        let mut slot = self.slot.lock();
+        if slot.retired {
+            return None;
+        }
+        info!(
+            "{}: streaming {width}x{height} at {} Mbit/s",
+            slot.name,
+            kbps / 1000
+        );
+        slot.size = Some((width, height));
+        slot.kbps = kbps;
+        slot.sharpens = sharpens;
+        slot.refit();
+        let (mut fit_one, mut one_too_big) = (false, false);
+        for (session, route) in slot.routes.iter() {
+            let too_big = slot.too_big_for.contains(&session);
+            let counted = route.tx.deliveries(|ds| {
+                if ds.cut {
+                    return false;
+                }
+                let Some(d) = ds.of(id.wire(), slot.epoch) else {
+                    return false;
+                };
+                d.announced = false;
+                d.need_keyframe = true;
+                d.waits_told = false;
+                d.too_big = too_big;
+                true
+            });
+            fit_one |= counted && !too_big;
+            one_too_big |= counted && too_big;
+        }
+        // Whether its display stands failed for every headset is the control loop's
+        // to say: it hears the size was said.
+        self.tell(Event::StreamSized(id));
+        let too_big = one_too_big && !fit_one;
+        if !too_big && one_too_big {
+            info!(
+                "{}: {width}x{height} in {:?} is larger than one headset decodes: not sent to it",
+                slot.name, slot.codec
+            );
+        }
+        // A keyframe at once, unless no headset takes it.
+        Some(!too_big)
+    }
+
+    /// A frame its encoder made: to every headset that takes it, each numbered and
+    /// queued under its own outbox's lock, one after the other. Returns whether the
+    /// encoder should make a keyframe at once (a stream without its size yet).
+    pub(super) fn frame(
+        &self,
         pts_us: u64,
         keyframe: bool,
         data: Vec<u8>,
+        timing: Option<FrameTiming>,
     ) -> bool {
-        slot.last_frames = [Some(Instant::now()), slot.last_frames[0]];
-        let mut waits = std::mem::take(&mut slot.waits);
+        let id = self.id;
+        let mut slot = self.slot.lock();
+        if slot.retired {
+            return false;
+        }
+        slot.tally.add(keyframe, data.len(), timing);
+        if !timing.is_some_and(|t| t.repeat) {
+            slot.changed = Some(Instant::now());
+            slot.unsettled = !keyframe;
+        } else if keyframe {
+            slot.unsettled = false;
+        }
+        // A keyframe is sharp; a big frame after it is not.
+        slot.coarse =
+            !keyframe && slot.sharpens && (slot.coarse || big_frame(data.len(), slot.kbps));
+        let now = Instant::now();
+        if keyframe {
+            slot.keyframe_at = Some(now);
+            if let Some(tx) = slot.snapshot.take() {
+                let _ = tx.try_send(data.clone());
+            }
+        }
+        let key_now = slot.fan_out(id, pts_us, keyframe, data);
+        // Headsets that began to wait for a keyframe with this frame: the control loop
+        // decides when one is asked for (see `crate::keyframes`).
+        for session in &slot.waits {
+            self.tell(Event::KeyframeWait(*session, id, now));
+        }
+        // The keyframe comes with the next frame: on a still screen, now. A capture
+        // pushing its own frames (KWin's stream through the feed, Hyprland's capture)
+        // sends its last one again; one that sends its picture only when it starts is
+        // started over by the control loop, which hears so. On a still screen the
+        // source sends nothing until its keepalive (750 ms on KDE, 2 s on Hyprland).
+        if key_now && !slot.flowing(now) {
+            if let Some(k) = &slot.keyframer {
+                k.picture_again();
+            }
+            self.tell(Event::StillPicture(id));
+        }
+        key_now
+    }
+}
+
+impl StreamSlot {
+    /// A frame of stream `id` to every headset that takes it now (each numbered and
+    /// queued under its own outbox's lock, one after the other); whether to ask the
+    /// encoder for a keyframe at once (a stream without its size yet). The headsets
+    /// that begin to wait for a keyframe with it are left in `waits`: each is told
+    /// once, until a frame is queued for it again or it stops taking the stream.
+    fn fan_out(&mut self, id: ScreenId, pts_us: u64, keyframe: bool, data: Vec<u8>) -> bool {
+        self.last_frames = [Some(Instant::now()), self.last_frames[0]];
+        let mut waits = std::mem::take(&mut self.waits);
         waits.clear();
         let frame = FrameOut {
             id: id.wire(),
-            epoch: slot.epoch,
-            size: slot.size,
-            codec: slot.codec,
+            epoch: self.epoch,
+            size: self.size,
+            codec: self.codec,
             pts_us,
             keyframe,
-            name: &slot.name,
-            since: slot.since,
+            name: &self.name,
+            since: self.since,
         };
         let taking = |route: &super::Route| Taking {
             worn: route.worn,
             listed: route.worn && route.published.contains(&id),
         };
         // The last headset that takes the frame gets it as it is, the others a copy.
-        let fits = |session| !slot.too_big_for.contains(&session);
-        let mut takers = routes
+        let fits = |session| !self.too_big_for.contains(&session);
+        let mut takers = self
+            .routes
             .iter()
             .filter(|(session, route)| taking(route).listed && fits(*session))
             .count();
@@ -149,7 +283,7 @@ impl Router {
         // Asked at once (a stream without its size yet); the headsets that wait for
         // one the control loop asks for.
         let mut key_now = false;
-        for (session, route) in routes.iter() {
+        for (session, route) in self.routes.iter() {
             let taking = taking(route);
             let last = if taking.listed && fits(session) {
                 takers -= 1;
@@ -164,7 +298,7 @@ impl Router {
                 Delivered::Queued | Delivered::Waits { began: false } | Delivered::Nothing => {}
             }
         }
-        slot.waits = waits;
+        self.waits = waits;
         key_now
     }
 }

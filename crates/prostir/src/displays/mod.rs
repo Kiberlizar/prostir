@@ -288,8 +288,7 @@ impl Displays {
         manage_primary: bool,
         events: &EventSink,
     ) -> Self {
-        let router = Arc::new(Router::new());
-        router.send_events_to(events.clone());
+        let router = Arc::new(Router::with_events(events.clone()));
         let desk = Desk::start(
             worker::Start {
                 codec: settings.codec,
@@ -329,7 +328,7 @@ impl Displays {
     /// real desktop is touched.
     #[cfg(test)]
     pub(crate) fn idle(events: &EventSink) -> Self {
-        let router = Arc::new(Router::new());
+        let router = Arc::new(Router::with_events(events.clone()));
         Self::with_workers(
             &SavedScreens::default(),
             &Settings::default(),

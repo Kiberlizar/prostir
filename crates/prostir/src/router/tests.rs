@@ -1,6 +1,7 @@
 use std::collections::BTreeSet;
 
 use prostir_proto::MAX_SOUND_PIECE;
+use prostir_proto::state::Gen;
 
 use super::*;
 use crate::encoder::FrameTiming;
@@ -159,10 +160,8 @@ fn attach(router: &Router, session: SessionId, caps: state::HeadsetCaps) -> Arc<
 
 /// A router that tells its events: where they come.
 fn telling() -> (Router, std::sync::mpsc::Receiver<crate::events::Event>) {
-    let router = Router::new();
     let (sink, events) = crate::events::channel();
-    router.send_events_to(sink);
-    (router, events)
+    (Router::with_events(sink), events)
 }
 
 /// The streams whose encoder `events` said said its size, since the last look.
@@ -746,13 +745,8 @@ fn sized(router: &Router, id: ScreenId, keyframe: bool, repeat: bool, bytes: usi
 
 /// What stream `id` counted since the last report.
 fn counted(router: &Router, id: ScreenId) -> StreamStats {
-    let mut inner = router.inner.lock();
-    inner
-        .streams
-        .get_mut(&id)
-        .unwrap()
-        .tally
-        .take(Instant::now())
+    let stream = router.sender(id).unwrap();
+    stream.slot.lock().tally.take(Instant::now())
 }
 
 /// At 30 Mbit/s a frame's budget is 62.5 KB: 300 KB is a big change, 8 KB typing.
