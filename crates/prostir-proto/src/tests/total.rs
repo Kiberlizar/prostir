@@ -536,6 +536,6 @@ fn handshake_frames_of_any_bytes() {
         let (mut pc, _) = l.accept().unwrap();
         pc.write_all(&bytes).unwrap();
         pc.shutdown(Shutdown::Write).unwrap();
-        assert!(NoiseTcp::connect(headset, &id, Arc::new(Plain)).is_err());
+        assert!(NoiseTcp::connect(headset, &id, Arc::new(Plain), |_| true).is_err());
     }
 }

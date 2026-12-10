@@ -19,7 +19,7 @@ struct Headset {
 
 impl Headset {
     fn connect(stream: TcpStream, id: Identity) -> Self {
-        let link = NoiseTcp::connect(stream, &id, Arc::new(Plain)).unwrap();
+        let link = NoiseTcp::connect(stream, &id, Arc::new(Plain), |_| true).unwrap();
         Self {
             link,
             packets: HostMsg::assembler(),
@@ -378,6 +378,28 @@ fn a_hang_up_before_the_hello_is_told_apart() {
     let (refused, ()) = connect(&pc, |h| h.link.closer.close());
     let e = refused.unwrap_err();
     assert!(e.is::<HungUpBeforeHello>(), "{e:#}");
+}
+
+/// A headset that closes the link after the PC's handshake message, before its key
+/// (it neither trusts this PC nor pairs with it), is told apart too, and logged at
+/// debug, not as a warning: a searching headset does so every few seconds.
+#[test]
+fn a_hang_up_before_the_headsets_key_is_told_apart() {
+    let pc = TestPc::new("no-key");
+    let l = TcpListener::bind("127.0.0.1:0").unwrap();
+    let addr = l.local_addr().unwrap();
+    let h = std::thread::spawn(move || {
+        let id = identity("no-key-h");
+        let stream = TcpStream::connect(addr).unwrap();
+        NoiseTcp::connect(stream, &id, Arc::new(Plain), |_| false).is_err()
+    });
+    let (s, _) = l.accept().unwrap();
+    let e = accept(s, &pc.security, &pc.deadlines, &pc.events)
+        .err()
+        .expect("no session without the headset's key");
+    assert!(h.join().unwrap());
+    assert!(hung_up_before_key(&e), "{e:#}");
+    assert!(crate::listen::quiet(&e), "{e:#}");
 }
 
 /// A development build of another revision speaks the same protocol version but

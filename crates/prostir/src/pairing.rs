@@ -18,7 +18,7 @@ use std::time::{Duration, Instant};
 use anyhow::{Result, bail};
 use log::{debug, info, warn};
 use prostir_proto::handshake::{self, First};
-use prostir_proto::link::tcp::{Accepted, LegacyLink, NoiseTcp};
+use prostir_proto::link::tcp::{Accepted, HungUpBeforeKey, LegacyLink, NoiseTcp};
 use prostir_proto::link::{Class, Closer, Link, PeerInfo};
 use prostir_proto::packet::{self, Assembler, FRAGMENT, lane};
 use prostir_proto::secure::{self, Identity, Pairing, confirmation, tags_match};
@@ -500,6 +500,14 @@ impl std::fmt::Display for HungUpBeforeHello {
 }
 
 impl std::error::Error for HungUpBeforeHello {}
+
+/// Whether `e` is a headset's close after the PC's handshake message, before its key
+/// ([`HungUpBeforeKey`]): one that neither trusts this PC nor pairs with it. Nothing
+/// to warn about either.
+pub fn hung_up_before_key(e: &anyhow::Error) -> bool {
+    e.downcast_ref::<io::Error>()
+        .is_some_and(HungUpBeforeKey::is)
+}
 
 /// An error reading the hello: [`HungUpBeforeHello`] when the link just closed.
 fn before_hello(e: io::Error) -> anyhow::Error {

@@ -87,6 +87,7 @@ fn handshake() -> (Vec<u8>, Vec<u8>) {
             TcpStream::connect(relay_addr).unwrap(),
             &id,
             Arc::new(Plain),
+            |_| true,
         )
     });
     let (from_headset, _) = relay.accept().unwrap();

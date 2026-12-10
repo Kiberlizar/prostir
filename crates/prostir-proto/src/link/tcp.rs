@@ -23,6 +23,9 @@
 //!   message (both inside the length). Nonces are counters, one per direction, from 0.
 //! * Each direction changes its key (Noise `Rekey()`) after every [`REKEY_EVERY`] records
 //!   of that direction: both ends count, nothing is sent for it (see `Count`).
+//! * The headset sends the third message, and with it its long-term key, only to a PC
+//!   its caller goes on with once the second message showed the PC's key; to any other
+//!   it closes the connection there ([`KeyWithheld`]).
 //!
 //! Older builds (0.1, and development builds before this suite) speak the classic suite
 //! (`Noise_XX_25519_AESGCM_BLAKE2s`, no prologue, empty payloads), whose first message is
@@ -133,12 +136,26 @@ impl NoiseTcp {
     /// The headset's side: `stream` is connected to the PC. The handshake waits as
     /// long as the stream's read timeout allows. A PC of an older suite gives an error
     /// [`OlderPc::is`] knows.
+    ///
+    /// The PC's message shows its key before the headset's last message shows the
+    /// headset's own: `go_on` is asked with the PC's key then, and on `false` the
+    /// connection closes with nothing more sent, giving an error [`KeyWithheld::pc_of`]
+    /// knows. So a PC the headset neither trusts nor pairs with never learns the key
+    /// that would tell this headset apart on any network.
     pub fn connect(
         stream: TcpStream,
         identity: &Identity,
         options: Arc<dyn SocketOptions>,
+        go_on: impl FnOnce(&[u8; 32]) -> bool,
     ) -> io::Result<Link> {
-        connect_with(stream, identity, options, REKEY_EVERY, &Chance::default())
+        connect_with(
+            stream,
+            identity,
+            options,
+            REKEY_EVERY,
+            &Chance::default(),
+            go_on,
+        )
     }
 
     /// The PC's side: `stream` is a connection it accepted.
@@ -207,6 +224,54 @@ impl std::fmt::Display for OlderPc {
 }
 
 impl std::error::Error for OlderPc {}
+
+/// The headset closed the connection after the PC's message, before its own last one,
+/// which carries its key: `go_on` of [`NoiseTcp::connect`] said no to the PC's key.
+#[derive(Debug)]
+pub struct KeyWithheld {
+    /// The PC's key, from its message.
+    pub pc: [u8; 32],
+}
+
+impl KeyWithheld {
+    /// The PC's key, when `e` is this.
+    pub fn pc_of(e: &io::Error) -> Option<[u8; 32]> {
+        e.get_ref()
+            .and_then(|e| e.downcast_ref::<Self>())
+            .map(|w| w.pc)
+    }
+}
+
+impl std::fmt::Display for KeyWithheld {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.write_str("closed before this headset's key went to a PC it does not go on with")
+    }
+}
+
+impl std::error::Error for KeyWithheld {}
+
+/// The PC's side of [`KeyWithheld`]: the headset closed or reset the connection after
+/// the PC's message, before its last one. A headset that neither trusts this PC nor
+/// pairs with it does so (a USB dial meant for another PC, a last address this PC
+/// holds now, a pick in the menu): an ordinary end, not a fault.
+#[derive(Debug)]
+pub struct HungUpBeforeKey;
+
+impl HungUpBeforeKey {
+    /// Whether `e` is this.
+    pub fn is(e: &io::Error) -> bool {
+        e.get_ref()
+            .is_some_and(<dyn std::error::Error + Send + Sync>::is::<Self>)
+    }
+}
+
+impl std::fmt::Display for HungUpBeforeKey {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.write_str("the headset closed the connection before the handshake's last message")
+    }
+}
+
+impl std::error::Error for HungUpBeforeKey {}
 
 /// What a handshake draws at random, unless tests pin it.
 #[derive(Default)]
@@ -295,13 +360,15 @@ fn hybrid(identity: &Identity, initiator: bool, chance: &Chance) -> io::Result<H
 }
 
 /// The headset's side, with keys that change every `every` records (tests set a small
-/// number) and what it draws pinned by `chance` (in tests).
+/// number) and what it draws pinned by `chance` (in tests); `go_on` as in
+/// [`NoiseTcp::connect`].
 fn connect_with(
     stream: TcpStream,
     identity: &Identity,
     options: Arc<dyn SocketOptions>,
     every: u64,
     chance: &Chance,
+    go_on: impl FnOnce(&[u8; 32]) -> bool,
 ) -> io::Result<Link> {
     let began = Instant::now();
     let via = prepare(&stream, &*options)?;
@@ -338,6 +405,16 @@ fn connect_with(
         return Err(err(format!(
             "the PC's handshake carried {n} bytes, not a ciphertext"
         )));
+    }
+    // The PC's key is known now, and proved by its message: the headset's own goes in
+    // the next one, only to a PC the caller goes on with.
+    let pc: [u8; 32] = hs
+        .get_remote_static()
+        .and_then(|k| k.try_into().ok())
+        .ok_or_else(|| err("the PC sent no static key"))?;
+    if !go_on(&pc) {
+        let _ = stream.shutdown(Shutdown::Both);
+        return Err(io::Error::other(KeyWithheld { pc }));
     }
     let secret = kem.decapsulate(first(&payload, n)?)?;
     hs.set_psk(3, secret.bytes()).map_err(err)?;
@@ -409,7 +486,14 @@ fn accept_with(
     let n = hs.write_message(&ciphertext, &mut buf).map_err(err)?;
     send_frame(&stream, first(&buf, n)?)?;
     // -> s, se, psk, payload()
-    let len = read_frame(&stream, &mut buf)?;
+    let len = read_frame(&stream, &mut buf).map_err(|e| match e.kind() {
+        // What a headset does after the PC's message when it neither trusts this PC
+        // nor pairs with it: told apart, so the PC logs it as the ordinary end it is.
+        kind @ (io::ErrorKind::UnexpectedEof
+        | io::ErrorKind::ConnectionReset
+        | io::ErrorKind::ConnectionAborted) => io::Error::new(kind, HungUpBeforeKey),
+        _ => e,
+    })?;
     let read = match len {
         THIRD => hs.read_message(first(&buf, len)?, &mut payload).ok(),
         _ => None,
@@ -719,7 +803,13 @@ mod tests {
         let l = TcpListener::bind("127.0.0.1:0").unwrap();
         let addr = l.local_addr().unwrap();
         let h = std::thread::spawn(move || {
-            NoiseTcp::connect(TcpStream::connect(addr).unwrap(), &headset, Arc::new(Plain)).unwrap()
+            NoiseTcp::connect(
+                TcpStream::connect(addr).unwrap(),
+                &headset,
+                Arc::new(Plain),
+                |_| true,
+            )
+            .unwrap()
         });
         let (s, _) = l.accept().unwrap();
         let pc_link = hybrid_link(NoiseTcp::accept(s, &pc, Arc::new(Plain)).unwrap());
@@ -736,7 +826,7 @@ mod tests {
 
     /// The headset's side, its keys changing every `every` records.
     fn connect_every(s: TcpStream, id: &Identity, every: u64) -> io::Result<Link> {
-        connect_with(s, id, Arc::new(Plain), every, &Chance::default())
+        connect_with(s, id, Arc::new(Plain), every, &Chance::default(), |_| true)
     }
 
     /// The PC's side, as [`connect_every`].
@@ -921,6 +1011,36 @@ mod tests {
         }
     }
 
+    /// A headset that does not go on with the PC's key closes the connection after the
+    /// PC's message: the PC never gets the third message, which carries the headset's
+    /// key, and says so; the headset was asked about the PC's key and learns it.
+    #[test]
+    fn a_headset_that_does_not_go_on_sends_no_key() {
+        let (headset, pc) = (identity("withheld-h"), identity("withheld-p"));
+        let pc_key = pc.public;
+        let l = TcpListener::bind("127.0.0.1:0").unwrap();
+        let addr = l.local_addr().unwrap();
+        let h = std::thread::spawn(move || {
+            let s = TcpStream::connect(addr).unwrap();
+            let mut asked = None;
+            let e = NoiseTcp::connect(s, &headset, Arc::new(Plain), |k| {
+                asked = Some(*k);
+                false
+            })
+            .err()
+            .expect("no link with a PC it does not go on with");
+            (asked, KeyWithheld::pc_of(&e))
+        });
+        let (s, _) = l.accept().unwrap();
+        s.set_read_timeout(Some(Duration::from_secs(5))).unwrap();
+        let Err(e) = NoiseTcp::accept(s, &pc, Arc::new(Plain)) else {
+            panic!("the headset's last message came");
+        };
+        assert_eq!(e.kind(), io::ErrorKind::UnexpectedEof, "{e}");
+        assert!(HungUpBeforeKey::is(&e), "{e}");
+        assert_eq!(h.join().unwrap(), (Some(pc_key), Some(pc_key)));
+    }
+
     /// A link whose keys change every 3 records carries records both ways across many
     /// changes, records of any size and empty ones alike.
     #[test]
@@ -1089,6 +1209,7 @@ mod tests {
                 TcpStream::connect(relay_addr).unwrap(),
                 &headset,
                 Arc::new(Plain),
+                |_| true,
             )
             .unwrap();
             link.sender

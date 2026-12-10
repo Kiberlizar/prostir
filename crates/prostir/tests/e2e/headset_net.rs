@@ -484,17 +484,41 @@ fn a_picture_stays_clear_of_a_pairing_code_that_is_good() {
 /// (the person at the PC types it); both sides trust each other, and the session opens.
 #[test]
 fn the_headset_pairs_with_a_new_pc() {
-    let dir = TestDir::new("headset-net-pair");
+    pairs_with_a_new_pc("headset-net-pair", false);
+}
+
+/// A PC set up anew (a new key, no headsets) where a trusted one was: a new PC to the
+/// headset, offered and paired as any other.
+#[test]
+fn the_headset_pairs_with_a_pc_set_up_anew() {
+    pairs_with_a_new_pc("headset-net-pair-anew", true);
+}
+
+/// A new PC offered, without the headset's key (the PC's log says, at debug, that the
+/// handshake ended before its last message), then paired as the user agreed. `anew`: the
+/// headset trusted the PC under the key it had before it was set up anew.
+fn pairs_with_a_new_pc(name: &str, anew: bool) {
+    let dir = TestDir::new(name);
     dir.save_monitors(TWO_MONITORS);
+    let old_key = anew.then(|| {
+        let _keys = dir.pair();
+        let old = dir.pc_key();
+        std::fs::remove_file(dir.path().join("config/prostir/identity")).unwrap();
+        dir.forget_headsets();
+        old
+    });
     let pc_key = dir.pc_key();
+    assert_ne!(old_key, Some(pc_key), "a new key");
     let id = headset::ids::PcId::of(&pc_key);
     let started = Instant::now();
     let (mut net, rx, _) = headset(&dir.path().join("headset"));
-    let pc = Pc::start(
+    let mut pc = Pc::start(
         &dir,
         &Options {
             pair: true,
             typed_code: Some(CODE.into()),
+            // The headset's early close is logged at debug.
+            env: vec![("RUST_LOG".into(), "info,prostir::listen=debug".into())],
             ..Options::default()
         },
     );
@@ -512,6 +536,11 @@ fn the_headset_pairs_with_a_new_pc() {
         _ => None,
     });
     assert_eq!(key, pc_key);
+    let line = pc.wait_log(SOON, "before the handshake's last message");
+    assert!(
+        line.contains("DEBUG"),
+        "an ordinary end, not a warning: {line}"
+    );
     eprintln!(
         "{:?} offered, waiting for the first connection to end",
         started.elapsed()
@@ -545,7 +574,7 @@ fn the_headset_pairs_with_a_new_pc() {
     let (mut paired, mut connected) = (None, false);
     while paired.is_none() || !connected {
         match wait(&rx, START, |e| match e {
-            NetEvent::Paired(list) if !list.is_empty() => Some(Some(list)),
+            NetEvent::Paired(list) if list.iter().any(|p| p.pc == id) => Some(Some(list)),
             NetEvent::Connected { pc, .. } if pc == id => Some(None),
             _ => None,
         }) {
@@ -559,7 +588,7 @@ fn the_headset_pairs_with_a_new_pc() {
         );
     }
     let paired = paired.expect("the PC among the paired ones");
-    assert_eq!(paired[0].pc, id);
+    assert_eq!(paired.len(), 1 + usize::from(anew), "{paired:?}");
     assert!(net.stop(Duration::from_secs(2)));
     pc.quit();
 }

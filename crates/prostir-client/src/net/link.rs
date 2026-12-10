@@ -21,7 +21,7 @@ use std::time::{Duration, Instant};
 
 use log::{info, warn};
 use prostir_proto::handshake::{self, Answer};
-use prostir_proto::link::tcp::{NoiseTcp, OlderPc, Plain};
+use prostir_proto::link::tcp::{KeyWithheld, NoiseTcp, OlderPc, Plain};
 use prostir_proto::link::{Closer, Link, PeerInfo, RecordReceiver};
 use prostir_proto::packet::Assembler;
 use prostir_proto::secure::{self, Pairing, confirmation, tags_match};
@@ -98,7 +98,8 @@ pub(super) struct Dial {
     pub to: Dest,
     /// For [`Dest::LastOf`]: the PC's last address, as the network thread keeps it.
     pub last: Option<SocketAddr>,
-    /// The key of the PC the user agreed to pair with.
+    /// The key of the PC the user agreed to pair with. Besides the PCs it trusts, the
+    /// only one that gets this headset's key in the handshake.
     pub pair: Option<[u8; 32]>,
     /// Which PCs it takes once the handshake shows whose it is.
     pub takes: Takes,
@@ -375,12 +376,16 @@ fn until_welcome(
 ) -> io::Result<Option<(Wire, Option<Lang>, bool)>> {
     stream.set_read_timeout(Some(Duration::from_secs(10)))?;
     let shared = Arc::clone(&conn.d.shared);
+    // This headset's key goes only to a PC it trusts or the one the user agreed to pair
+    // with: the key would tell this headset apart on any network.
+    let pair = conn.d.pair;
+    let go_on = |pc: &[u8; 32]| shared.trusts(pc) || pair == Some(*pc);
     let Link {
         mut sender,
         mut receiver,
         closer: noise_closer,
         peer,
-    } = match NoiseTcp::connect(stream, &shared.identity, Arc::new(Plain)) {
+    } = match NoiseTcp::connect(stream, &shared.identity, Arc::new(Plain), go_on) {
         Ok(link) => link,
         // The PC answered with an older handshake (0.1, or a development build from
         // before ML-KEM): only an update of the PC helps, and nothing older is tried.
@@ -394,7 +399,13 @@ fn until_welcome(
             conn.ended.incompatible = true;
             return Ok(None);
         }
-        Err(e) => return Err(e),
+        Err(e) => match KeyWithheld::pc_of(&e) {
+            Some(key) => {
+                stranger(conn, key);
+                return Ok(None);
+            }
+            None => return Err(e),
+        },
     };
     // One connection to a PC at a time, and none once the app closes: closed now,
     // before anything is asked of the PC.
@@ -453,14 +464,44 @@ fn until_welcome(
     Ok(Some((wire, language, trusted)))
 }
 
+/// A PC of `key` that this headset neither trusts nor was asked to pair with: the
+/// handshake closed the connection before this headset's key went. Checked as a PC
+/// that got the key is (the app closing, the dial's PCs, another connection that has
+/// it), then offered to the user.
+fn stranger(conn: &mut Conn, key: [u8; 32]) {
+    let pc = PcId::of(&key);
+    if conn.d.shared.quitting() {
+        return;
+    }
+    if !conn.d.takes.takes(pc) {
+        info!("PC {pc} at {}: not the one this dial is for", conn.addr);
+        conn.ended.let_go = Some(pc);
+        return;
+    }
+    if conn.d.shared.holder(pc).is_some() {
+        info!(
+            "PC {pc} at {} has a connection already: this one closes",
+            conn.addr
+        );
+        return;
+    }
+    offer(conn, key, OfferWhy::New);
+}
+
 /// Pairs if the user agreed to (`true` once paired); otherwise asks them (saying
 /// `why`) and ends the connection (the PC must not be held waiting for an answer).
 fn pair_if_approved(conn: &mut Conn, wire: &mut Wire, why: OfferWhy) -> io::Result<bool> {
     if conn.d.pair == Some(wire.peer.key) {
         return pair(conn, wire);
     }
+    offer(conn, wire.peer.key, why);
+    Ok(false)
+}
+
+/// Asks the user whether to pair with the PC of `key` (saying `why`).
+fn offer(conn: &Conn, key: [u8; 32], why: OfferWhy) {
     conn.d.shared.tell(NetEvent::PairOffer {
-        key: wire.peer.key,
+        key,
         addr: conn.addr,
         why,
     });
@@ -468,7 +509,6 @@ fn pair_if_approved(conn: &mut Conn, wire: &mut Wire, why: OfferWhy) -> io::Resu
         "an unknown PC at {}: waiting for the user to approve pairing",
         conn.addr
     );
-    Ok(false)
 }
 
 /// Counts a message of a newer PC skipped while pairing: an error past

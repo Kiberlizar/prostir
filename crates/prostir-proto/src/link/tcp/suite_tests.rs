@@ -109,6 +109,7 @@ fn run(ids: (Identity, Identity), chances: [Chance; 2], change: Change) -> Run {
             Arc::new(Plain),
             REKEY_EVERY,
             &headset_chance,
+            |_| true,
         )
     });
     let (s, _) = l.accept().unwrap();
@@ -649,7 +650,7 @@ fn a_classic_pc_is_a_pc_to_update() {
         more
     });
     let s = TcpStream::connect(addr).unwrap();
-    let e = NoiseTcp::connect(s, &fixed_identity(1), Arc::new(Plain))
+    let e = NoiseTcp::connect(s, &fixed_identity(1), Arc::new(Plain), |_| true)
         .err()
         .unwrap();
     assert!(OlderPc::is(&e), "{e}");
@@ -768,7 +769,7 @@ fn the_headset_takes_its_suite_and_a_whole_ciphertext_only() {
         });
         let s = TcpStream::connect(addr).unwrap();
         s.set_read_timeout(Some(Duration::from_secs(5))).unwrap();
-        let headset = NoiseTcp::connect(s, &fixed_identity(1), Arc::new(Plain));
+        let headset = NoiseTcp::connect(s, &fixed_identity(1), Arc::new(Plain), |_| true);
         assert_eq!(headset.is_ok(), taken, "suite {suite}, {ct_len} bytes");
         if let Err(e) = &headset {
             assert!(!OlderPc::is(e), "{e}");

@@ -1174,12 +1174,14 @@ impl FakeHeadset {
             Some(_) => Arc::new(SmallReceiveBuffer),
             None => Arc::new(Plain),
         };
+        // A tool to test the PC with: it goes on with any PC, also one it is to pair
+        // with or to be refused by, unlike the headset app.
         let Link {
             mut sender,
             mut receiver,
             closer,
             peer,
-        } = NoiseTcp::connect(stream, &keys.identity, options)?;
+        } = NoiseTcp::connect(stream, &keys.identity, options, |_| true)?;
         // Versions first, before pairing.
         handshake::send_hello(&mut *sender, app)?;
         let (version, language) = match handshake::read_answer(&mut *receiver)? {

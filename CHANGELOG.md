@@ -674,6 +674,12 @@
 - The headset gives up a pairing that takes more than 10 minutes in all, and one in
   which the PC sends more than a few messages it does not know, so a PC it pairs with
   can no longer hold it in pairing by sending something every few minutes.
+- The headset no longer shows its key to a PC it does not trust and was not asked to
+  pair with (one at the end of its USB cable, at a trusted PC's old address, in
+  `host.txt`, picked in the menu or copying a real PC's answer): it closes the connection in the middle of the
+  handshake, before its key goes, and still offers that PC for pairing. Before, every
+  PC it dialed learned the key, which tells the headset apart on any network. Such a
+  PC's version is now said only once you agree to pair with it.
 
 ## 0.1.3 (2026-11-20)
 
