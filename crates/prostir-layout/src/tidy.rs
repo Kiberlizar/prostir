@@ -460,44 +460,7 @@ fn line_up_rows<K: Copy + Ord>(
         let stood = |k: K| local[&k].0;
         let lined = |k: K| out[&k];
         stacking.pairs_to_keep_glued(&outward, &inner, kept[r], keep, &mut pairs);
-        let closing = |p: K, u: K| {
-            close(
-                &|s: f32| seam_gap(p, u, &lined, &local, turn, dir * s, over).map(|g| g.0),
-                tallest,
-            )
-        };
-        // Each glued seam closes; so does each other seam of a glued monitor with the
-        // row it is glued to, along at least SHARES of the shorter edge, that needs the
-        // row at most TOUCH_GAP of its height nearer (the far end of a flat monitor glued
-        // over a curved row): as near as the seam that would open most needs.
-        let mut target: Option<f32> = None;
-        for &(p, u) in &pairs {
-            if let Some(s) = closing(p, u) {
-                target = Some(target.map_or(s, |t: f32| t.min(s)));
-            }
-        }
-        if let Some(at) = target {
-            let mut nearest = at;
-            for (i, &(_, u)) in pairs.iter().enumerate() {
-                if pairs[..i].iter().any(|q| q.1 == u) {
-                    continue;
-                }
-                let under = rows
-                    .iter()
-                    .filter(|row| pairs.iter().any(|(p, _)| row.contains(p)))
-                    .flatten();
-                for &p in under {
-                    let seam = !pairs.contains(&(p, u))
-                        && seam_gap(p, u, &lined, &local, turn, Vec3::ZERO, over)
-                            .is_some_and(|(_, share)| share >= SHARES);
-                    let near = |s: &f32| *s >= at - TOUCH_GAP as f32 * tallest;
-                    if let Some(s) = closing(p, u).filter(|_| seam).filter(near) {
-                        nearest = nearest.min(s);
-                    }
-                }
-            }
-            target = Some(nearest);
-        }
+        let target = stacking.where_seams_close(&outward, &rows, &pairs, &out);
         // Never into one row with the rows before it, and never deeper into a monitor
         // of them than OVERLAP_MAX where it did not cover it as it stood.
         let target = target.filter(|&s| {
@@ -1041,6 +1004,61 @@ impl<K: Copy + Ord> Stacking<'_, K> {
                 pairs.push((p, u));
             }
         }
+    }
+
+    /// How far the row moves outwards (negative: back) for its glued seams to close
+    /// (see the module's description): each seam of `pairs` closes; so does each other
+    /// seam of a glued monitor with the row it is glued to, along at least [`SHARES`] of
+    /// the shorter edge, that needs the row at most [`TOUCH_GAP`] of its height nearer
+    /// (the far end of a flat monitor glued over a curved row): as near as the seam that
+    /// would open most needs. `None` when no glued seam closes within its height. A seam
+    /// the magnet closed should still look closed once the row is lined up.
+    fn where_seams_close(
+        &self,
+        outward: &Outward<'_, K>,
+        rows: &[Vec<K>],
+        pairs: &[(K, K)],
+        out: &BTreeMap<K, Placement>,
+    ) -> Option<f32> {
+        let Outward {
+            dir, over, tallest, ..
+        } = *outward;
+        let lined = |k: K| out[&k];
+        let closing = |p: K, u: K| {
+            close(
+                &|s: f32| seam_gap(p, u, &lined, self.local, self.turn, dir * s, over).map(|g| g.0),
+                tallest,
+            )
+        };
+        let mut target: Option<f32> = None;
+        for &(p, u) in pairs {
+            if let Some(s) = closing(p, u) {
+                target = Some(target.map_or(s, |t: f32| t.min(s)));
+            }
+        }
+        if let Some(at) = target {
+            let mut nearest = at;
+            for (i, &(_, u)) in pairs.iter().enumerate() {
+                if pairs[..i].iter().any(|q| q.1 == u) {
+                    continue;
+                }
+                let under = rows
+                    .iter()
+                    .filter(|row| pairs.iter().any(|(p, _)| row.contains(p)))
+                    .flatten();
+                for &p in under {
+                    let seam = !pairs.contains(&(p, u))
+                        && seam_gap(p, u, &lined, self.local, self.turn, Vec3::ZERO, over)
+                            .is_some_and(|(_, share)| share >= SHARES);
+                    let near = |s: &f32| *s >= at - TOUCH_GAP as f32 * tallest;
+                    if let Some(s) = closing(p, u).filter(|_| seam).filter(near) {
+                        nearest = nearest.min(s);
+                    }
+                }
+            }
+            target = Some(nearest);
+        }
+        target
     }
 
     /// How far the row moves outwards (negative: back) to keep apart from `inner`: the
