@@ -1136,8 +1136,10 @@ A headset MUST put `HeadsetCaps` in `Open`, and a host MUST end the connection o
 `Open` without it. A host MUST put `HostCaps` in `Snapshot`; the current client takes a
 `Snapshot` without it as a host that names no feature. A headset MUST NOT send
 `HeadsetCaps` again in a session, and MUST send `DecoderPixels`, when it sends it, in
-`Open` only; the current host does not check either, and takes a later one as the
-headset's new state. `HostCaps` MAY change: the host sends it again when a right given
+`Open` only. The current host does not check either: it keeps a later one in the
+headset's state (`HeadsetState`), but goes on with the capabilities from `Open`
+(`Publisher` in `publish.rs`; see
+[#673](https://github.com/prostir-app/prostir/issues/673)). `HostCaps` MAY change: the host sends it again when a right given
 or taken changes what it names (feature 42, see [Rights](#rights)). A host MUST send
 `Displays` before a part that names a display of it (`Focus`, `SoundFrom`): the current
 host sends `Displays` first and `Focus` and `SoundFrom` last, in one pass.
@@ -1289,12 +1291,12 @@ headset lacks (the current host logs it). A right given or taken during a sessio
 hold at once: the host MUST send the new `Access` and `HostCaps` (feature 42 named or
 not), and MUST let go of what the headset held pressed once it has no input right.
 
-At most one session at a time MUST be the main one. Which one is the host's choice
+A host MUST NOT make more than one session the main one at a time. Which one is the host's choice
 (implementation-defined): of several headsets whose line makes them the main one, the
 current host keeps the session that was main already, else takes the first connected;
 the others are told `role` guest (with the rights of their line) until it ends, and
 then the next is told `role` main. Where several headsets have a session at once (a
-host MAY take only one), each MUST get every display and its own state; the current
+host MAY take only one), each gets the displays it can show, and its own state; the current
 host's commands go to the main headset, else to the first connected.
 
 A host MUST require the rights below; the rest of the right column says what the
@@ -1456,8 +1458,10 @@ host pairing messages, `Welcome` and `Incompatible`.
 
 ### End of session
 
-A side that ends a session on purpose SHOULD send `Goodbye{reason}`; the current apps
-always do. It MUST send it in the control lane, after the control messages it still
+A side that ends a session on purpose SHOULD send `Goodbye{reason}`. The current apps
+do, except in one case: when the same headset connects again, the current host closes
+its earlier session without a goodbye (`sessions.rs`), so it never sends code `3` today
+([#672](https://github.com/prostir-app/prostir/issues/672) fixes that). It MUST send it in the control lane, after the control messages it still
 had to send and instead of any more sound or video, and MUST send nothing after it.
 The other side SHOULD close the connection once it read it. The side that said goodbye
 SHOULD stop sending (a TCP half close) but still read and drop what arrives, until the
@@ -1904,7 +1908,8 @@ end), never because a `Displays` left its display out: that list may be older th
   before). A bit that changes how a frame is decoded MUST go only to a headset that
   names the capability for it.
 - A host MUST NOT send B-frames: decode order is display order.
-- Rows MUST go top first, except to a headset that names capability 21: its compositor shows
+- Rows MUST go top first unless every headset with a session names capability 21,
+  which says its compositor shows
   a stream's rows bottom first (an Android surface without a way to turn a layer
   over, which the current headset finds out from the compositor, not from its model), so
   the host sends the picture upside down, the bottom row first, and it shows the right
