@@ -18,8 +18,9 @@ use std::collections::BTreeMap;
 use std::time::Instant;
 
 use super::{
-    BUTTON_SIZE, Full, KEYBOARD_ASPECT, Kind, Listed, Owed, Pickable, STEP_WORK, Seen, World,
-    anchor_at, attach_height, lying_flat, moved_along, panel_height, window, wrist_menu_height,
+    BUTTON_SIZE, FirstCuts, Full, KEYBOARD_ASPECT, Kind, Listed, Owed, Pickable, STEP_WORK, Seen,
+    World, anchor_at, attach_height, lying_flat, moved_along, panel_height, window,
+    wrist_menu_height,
 };
 
 /// Two of a piece by their places in it, how deep they cut when first looked at, and
@@ -110,14 +111,20 @@ impl World {
         let (p, spent) = if self.carries_all(s, id) {
             let along = |other| other != id && !window(&self.listed, other);
             let p = one_scale(&self.placements, along, before, after);
-            self.unbent(s, id, (before, p), along, 4 * STEP_WORK)
+            let mut first = std::mem::take(&mut self.unbent_first);
+            let out = self.unbent(s, id, (before, p), along, &mut first, 4 * STEP_WORK);
+            self.unbent_first = first;
+            out
         } else {
             let Some(slot) = self.slot_of(id) else {
                 return after;
             };
             let group = &self.groups[slot];
             let p = one_scale(&self.placements, |k| group.contains(&k), before, after);
-            let (p, spent) = self.unbent(s, id, (before, p), |k| group.contains(&k), STEP_WORK);
+            let mut first = std::mem::take(&mut self.unbent_first);
+            let along = |k| group.contains(&k);
+            let (p, spent) = self.unbent(s, id, (before, p), along, &mut first, STEP_WORK);
+            self.unbent_first = first;
             self.apart.owe(spent);
             (p, spent)
         };
@@ -132,13 +139,15 @@ impl World {
     /// would, as near it as they do not (to a millimetre of its width). And how many
     /// pairs it looked at closely: no more than `allowed`. Where that is not enough to
     /// know, it stops as large (or small) as it knows to be clear, as it stands where
-    /// it knows nothing: never through a cut.
+    /// it knows nothing: never through a cut. `first`: the cuts first looked at in this
+    /// hold (see [`World::unbent_first`]), those looked at now added.
     fn unbent(
         &self,
         s: &Settings,
         id: DisplayKey,
         (before, after): (&Placement, Placement),
         along: impl Fn(DisplayKey) -> bool,
+        first: &mut FirstCuts,
         allowed: usize,
     ) -> (Placement, usize) {
         /// Pairs whose balls may come this near are looked at closely too: two faces
@@ -229,7 +238,6 @@ impl World {
                 spent.get(),
             );
         };
-        let mut first = self.unbent_first.borrow_mut();
         for ((i, j), may) in &mut was {
             let (a, b) = (piece[*i].0, piece[*j].0);
             let key = if a < b { (a, b) } else { (b, a) };
@@ -248,7 +256,6 @@ impl World {
                 }
             };
         }
-        drop(first);
         let fine = |width: f32| cutting(width, &was, false).is_some_and(|c| c.is_empty());
         if fine(after.width) {
             return (after, spent.get());
@@ -287,11 +294,11 @@ impl World {
         (self.full, self.wanted) = (None, None);
         self.held = [None, None];
         self.taken = [None, None];
-        self.unbent_first.get_mut().clear();
+        self.unbent_first.clear();
         self.sized_at = [None, None];
         (self.carrying, self.carried_for) = ([false; 2], [0.0; 2]);
         self.paused = [false, false];
-        for group in &mut self.groups {
+        for group in self.groups.iter_mut().chain(&mut self.same_size) {
             group.clear();
         }
     }
@@ -703,7 +710,7 @@ impl World {
         };
         self.taken[free] = thing.display().map(|_| (at, false));
         if self.held.iter().all(Option::is_none) {
-            self.unbent_first.get_mut().clear();
+            self.unbent_first.clear();
         }
         (self.sized_at[free], self.paused[free]) = (None, false);
         (self.carrying[free], self.carried_for[free]) = (false, 0.0);
@@ -1500,11 +1507,22 @@ impl World {
             | Thing::Adding { .. } => {}
         }
         if let Some(i) = slot {
-            self.groups[i].clear();
-            self.taken[i] = None;
-            (self.sized_at[i], self.paused[i], self.carrying[i]) = (None, false, false);
+            self.free_hand(i);
         }
         stuck
+    }
+
+    /// Hand `slot` let go of what it held: what it carried along, where it took it, and
+    /// how it resized and carried it on go with it.
+    pub(super) fn free_hand(&mut self, slot: usize) {
+        self.groups[slot].clear();
+        self.same_size[slot].clear();
+        self.taken[slot] = None;
+        (self.sized_at[slot], self.paused[slot], self.carrying[slot]) = (None, false, false);
+        if self.held.iter().all(Option::is_none) {
+            // The cuts first looked at in the hold are of the hold that ended.
+            self.unbent_first.clear();
+        }
     }
 
     /// Monitor `id`, let go by hand `slot` (taken at `taken`) with the group it carries,
