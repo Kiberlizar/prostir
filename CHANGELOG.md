@@ -20,6 +20,14 @@
   English. The headset's menu tests and the PC's text tests run in every built-in language.
 - Translators are named in a `# Translators: ...` comment at the top of the language file;
   the headset's Help page and the Look page of the settings window show them.
+- Spanish, Italian, French and Polish join English and Ukrainian, in the headset, the
+  settings window and the PC. They are machine translations that no native speaker has
+  read yet: the first line of each file says so, and the apps show no translator names
+  for them. Corrections are welcome (`TRANSLATING.md`). Some English texts are clearer
+  with them: the question about counting this PC says what is sent and when, the message
+  about the monitor limit states the limit, and Wi-Fi has one hyphen everywhere. The
+  switches Follow my head and Stick together in the headset's menu say Off and On like
+  every other switch (in Ukrainian they said No and Yes).
 
 ### Clearer text
 
@@ -187,6 +195,12 @@
 - A display keeps its number for good: a removed monitor's number is never given to
   another one, so after a restart or a change of monitors nothing lands in another
   monitor's place.
+- A monitor the PC removes leaves nothing of its own behind in the headset. A monitor
+  removed while a hand holds it is let go like one you let go yourself, with the
+  monitors that came along with it. How far it could be seen into one of the PC's own
+  displays no longer stays in the saved arrangement (`layout.txt`) once it is gone, also
+  in Cinema. A monitor whose picture starts again shows at full brightness and eases to
+  its Focus level, instead of keeping the brightness it had.
 - The sizes to add a monitor come from the PC, with 5120×1440 when the headset decodes
   HEVC.
 - "No limits" in the PC tray allows up to ten monitors and four of the PC's own
@@ -499,6 +513,10 @@
   `exec-once` right after login) also runs in the background, not the window; the
   autostart entry is changed to `prostir serve`, and on Hyprland a notification says to
   change the line. `install.sh` changes the entry too and points out such lines.
+- Starting the settings window while one is open brings the open one forward and quits,
+  also when the first has only just opened: the open window answers from the moment it
+  has its name on the session bus, so the second start, or Prostir quitting and asking
+  the window to close, no longer waits for an answer that was lost.
 - The log tells where a thread broke: a panic in the PC app or the headset app is written
   to the log as an error, with the thread's name, the place in the code and the first
   frames of its backtrace (for the first few panics; `RUST_BACKTRACE=0` turns it off),
@@ -632,6 +650,18 @@
   wrong code is over (15 minutes). Before, someone on the network could type four
   wrong codes, wait the 10 seconds until Prostir left, and start over with a fresh
   count, trying a few codes every half minute instead of one every 15 minutes.
+- One device on the network can no longer keep every other headset from connecting or
+  pairing. The PC sets up at most 3 connections at a time from one address (16 in all)
+  and closes the next one at once, with a line in its log once a minute. Headsets on USB
+  come from one address and share those 3. A device with several addresses can still
+  fill all 16 places.
+- What the PC and the headset read from the network before pairing is checked in every
+  place, so a message with a number at the edge of its range (an angle, a sound
+  timestamp) can no longer make either panic. The headset gives up on a PC that has not
+  finished the handshake within 10 s, whatever it sends meanwhile. While it waits for
+  the PC's answer or for the pairing code it accepts only a few extra messages, so a PC
+  it has not paired with cannot fill its memory, and the page of another version shows
+  at most 24 plain characters of the PC's version.
 
 ## 0.1.3 (2026-11-20)
 

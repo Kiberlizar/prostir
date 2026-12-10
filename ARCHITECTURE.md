@@ -71,14 +71,15 @@ local API.
 4. **The router.** Each encoded access unit goes, on the encoder's thread, through the
    routes the control loop published (`router`). A stream is encoded once and fans out
    to every session; what each headset has of it (announced, frame numbers, waiting for
-   a keyframe) is per session. Every session gets the same frame bytes by reference;
-   none is copied.
+   a keyframe) is per session. The last session takes the frame's bytes as they are and
+   every other session gets a copy (`fan_out`'s `data.clone()`), so with one headset
+   nothing is copied. Sharing one reference between sessions is planned (#386).
 5. **The outbox.** `outbox::Outbox` queues per session, by priority: control, then the
    newest pointer position, then sound, then video, streams taking turns a packet each.
    Big frames go in packets of `FRAGMENT` bytes so sound waits at most one packet. A
    video frame that waited too long is dropped with the frames after it up to the next
-   keyframe. The encoder's frame bytes are shared by reference from the encoder to the
-   writer; the one copy is encryption into the record.
+   keyframe. From the router to the writer a frame's bytes move without a further copy;
+   encryption copies them once, into the record.
 6. **The writer.** One writer thread per session takes `Outbox::next`, encrypts the
    record (`link::tcp`, buffers kept for the connection: sending allocates nothing) and
    sends it at the pace `pacing.rs` allows (round trip watched, BBR-like).
@@ -509,8 +510,9 @@ is told in their language.
   keyboard; on the headset `alloc_count.rs` logs allocations per frame and the selftest
   reports `alloc_per_frame`. New per-frame code gets a case there.
 - **The PC's hot paths reuse buffers.** Per frame, packet or input event: the transport
-  keeps its buffers for the connection; a frame's bytes are shared by reference, not
-  copied (section 2); the outbox frees dropped frames after letting go of its lock
+  keeps its buffers for the connection; a frame's bytes move from the router to the
+  writer without a further copy (the router's copy for each session but the last stays
+  until #386, section 2); the outbox frees dropped frames after letting go of its lock
   (`unlock`); the frame gate is atomics only; `std::mem::take` and put back instead of a
   new collection; a control loop pass runs only for events that can change state; the
   headset's input goes from its reader to the `input` thread past the control loop,
