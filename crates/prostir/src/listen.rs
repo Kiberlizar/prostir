@@ -162,7 +162,7 @@ pub fn spawn(
     events: EventSink,
 ) -> Result<Listening> {
     let setups = Arc::new(Setups::default());
-    let deadlines = Arc::new(pairing::Deadlines::start()?);
+    let deadlines = Arc::new(pairing::Deadlines::start(events.clone())?);
     // A connection the light phase accepted already: set up first.
     if let Some(stream) = first {
         let from = stream.peer_addr()?;
@@ -391,8 +391,8 @@ mod tests {
             identity: Arc::new(prostir_files::identity(&dir.join("key")).unwrap()),
             trust: Arc::new(crate::store::Trust::new(view)),
         });
-        let deadlines = Arc::new(pairing::Deadlines::start().unwrap());
         let (events, _told) = crate::events::channel();
+        let deadlines = Arc::new(pairing::Deadlines::start(events.clone()).unwrap());
         let listener = TcpListener::bind("127.0.0.1:0").unwrap();
         let addr = listener.local_addr().unwrap();
         let setups = Arc::new(Setups::default());

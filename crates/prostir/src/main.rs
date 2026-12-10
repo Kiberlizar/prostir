@@ -567,6 +567,17 @@ impl Brain {
                     d.too_big(id);
                 }
             }
+            // The timer closed every connection being set up, and closes each new one at
+            // once: a setup without its deadline could hold a place for hours. It is not
+            // started again, as a timer that panicked may do so again.
+            Event::DeadlinesEnded { asked } => {
+                if !asked {
+                    error!(
+                        "the timer of connection setups stopped: no new connection is set \
+                         up until Prostir starts again"
+                    );
+                }
+            }
             Event::Quit => {
                 self.quit = true;
                 self.quit_signaled = true;

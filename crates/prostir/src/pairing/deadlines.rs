@@ -8,6 +8,13 @@
 //! moment, and each connection's closer (its slot), under which the timer closes the
 //! connection and the setup says it is done. So a setup is either done before its
 //! deadline, and never closed after, or hears that it was closed.
+//!
+//! However the thread ends, [`EndTimer`] tells the control loop
+//! ([`Event::DeadlinesEnded`]) and leaves no connection without its deadline: it closes
+//! every connection watched, and a connection watched after that is closed at once.
+//! Restarting the thread instead would keep pairing open, but a thread that ended in a
+//! panic may meet the same fault again, and again, while closing never leaves a setup
+//! hanging: Prostir sets up connections again once it starts again.
 
 use std::collections::BTreeMap;
 use std::io;
@@ -16,6 +23,8 @@ use std::time::{Duration, Instant};
 
 use log::warn;
 use prostir_proto::link::Closer;
+
+use crate::events::{Event, EventSink};
 
 /// The timer; its thread ends once this is dropped.
 pub struct Deadlines {
@@ -38,6 +47,8 @@ struct State {
     /// The number of the last connection watched.
     last: u64,
     stop: bool,
+    /// The thread ended (see [`EndTimer`]): a connection watched now is closed at once.
+    ended: bool,
 }
 
 /// Takes a lock, a poisoned one too: every section under these locks assigns whole
@@ -47,20 +58,28 @@ fn lock<T>(m: &Mutex<T>) -> MutexGuard<'_, T> {
 }
 
 impl Deadlines {
-    /// The timer, its thread started.
-    pub fn start() -> io::Result<Self> {
+    /// The timer, its thread started; `events` hears when the thread ends.
+    pub fn start(events: EventSink) -> io::Result<Self> {
         let shared = Arc::new(Shared {
             state: Mutex::new(State {
                 due: BTreeMap::new(),
                 last: 0,
                 stop: false,
+                ended: false,
             }),
             ring: Condvar::new(),
         });
         let timer = Arc::clone(&shared);
         std::thread::Builder::new()
             .name("deadlines".into())
-            .spawn(move || run(&timer))?;
+            .spawn(move || {
+                let mut end = EndTimer {
+                    shared: &timer,
+                    events,
+                    closing: Vec::new(),
+                };
+                run(&mut end);
+            })?;
         Ok(Self { shared })
     }
 
@@ -71,11 +90,17 @@ impl Deadlines {
         let mut state = lock(&self.shared.state);
         state.last += 1;
         let number = state.last;
-        state
-            .due
-            .insert(number, (Instant::now() + after, Arc::clone(&slot)));
-        drop(state);
-        self.shared.ring.notify_all();
+        if state.ended {
+            drop(state);
+            // No timer would close it in time: closed now, as if its time were up.
+            close(&slot);
+        } else {
+            state
+                .due
+                .insert(number, (Instant::now() + after, Arc::clone(&slot)));
+            drop(state);
+            self.shared.ring.notify_all();
+        }
         Watch {
             shared: Arc::clone(&self.shared),
             number,
@@ -136,8 +161,50 @@ impl Drop for Watch {
     }
 }
 
+/// Closes the connection of `slot`, unless its setup was done or it was closed already.
+fn close(slot: &Mutex<Option<Closer>>) {
+    // Under its slot's lock: a setup done meanwhile took the closer first, or hears
+    // that it was closed.
+    let mut slot = lock(slot);
+    if let Some(closer) = slot.take() {
+        closer.close();
+    }
+}
+
+/// Ends the timer once its thread stops, however it stops: also when it panics, or no
+/// connection being set up would be closed for its deadline any more. Closes every
+/// connection still watched, and those the thread was closing, and marks the timer
+/// ended, so that one watched later is closed at once; then tells the control loop.
+/// It writes nothing to the log: a panic is there already (the panic hook).
+struct EndTimer<'a> {
+    shared: &'a Shared,
+    events: EventSink,
+    /// The connections the thread takes from the list and closes now, past their
+    /// deadline.
+    closing: Vec<Slot>,
+}
+
+impl Drop for EndTimer<'_> {
+    fn drop(&mut self) {
+        let mut state = lock(&self.shared.state);
+        let asked = state.stop;
+        state.ended = true;
+        let watched = std::mem::take(&mut state.due);
+        drop(state);
+        for (_, slot) in watched.into_values() {
+            close(&slot);
+        }
+        for slot in self.closing.drain(..) {
+            close(&slot);
+        }
+        // Once the control loop is gone (the program quits), this goes nowhere.
+        self.events.send(Event::DeadlinesEnded { asked });
+    }
+}
+
 /// The timer's thread: closes each connection at its deadline, until stopped.
-fn run(shared: &Shared) {
+fn run(end: &mut EndTimer<'_>) {
+    let shared = end.shared;
     let mut state = lock(&shared.state);
     loop {
         if state.stop {
@@ -151,13 +218,15 @@ fn run(shared: &Shared) {
             .map(|(number, _)| *number)
             .collect();
         if !over.is_empty() {
-            let slots: Vec<Slot> = over
+            // Kept in `end` until closed: should the thread stop on the way, it
+            // closes them.
+            end.closing = over
                 .iter()
                 .filter_map(|number| state.due.remove(number))
                 .map(|(_, slot)| slot)
                 .collect();
             drop(state);
-            for slot in slots {
+            while let Some(slot) = end.closing.pop() {
                 // Under its slot's lock: a setup done meanwhile took the closer first,
                 // or hears that it was closed.
                 let mut slot = lock(&slot);
@@ -190,6 +259,7 @@ fn run(shared: &Shared) {
 mod tests {
     use super::*;
     use std::sync::atomic::{AtomicBool, Ordering};
+    use std::sync::mpsc::{Receiver, RecvTimeoutError};
 
     /// A closer that notes it was called.
     fn closer() -> (Closer, Arc<AtomicBool>) {
@@ -199,6 +269,12 @@ mod tests {
             Closer::new(move || noted.store(true, Ordering::SeqCst)),
             closed,
         )
+    }
+
+    /// A timer, and what its owner hears.
+    fn timer() -> (Deadlines, Receiver<Event>) {
+        let (events, told) = crate::events::channel();
+        (Deadlines::start(events).unwrap(), told)
     }
 
     /// Waits up to 5 s for `closed` to be set; whether it was.
@@ -217,7 +293,7 @@ mod tests {
     /// off is closed later, and one whose watch is dropped (its setup done) never.
     #[test]
     fn one_timer_closes_each_connection_at_its_deadline() {
-        let deadlines = Deadlines::start().unwrap();
+        let (deadlines, _told) = timer();
         let (soon, soon_closed) = closer();
         let (later, later_closed) = closer();
         let (done, done_closed) = closer();
@@ -243,7 +319,7 @@ mod tests {
     /// closed) or hears that it was closed: never both, never neither.
     #[test]
     fn a_setup_done_as_its_deadline_passes_is_closed_or_not() {
-        let deadlines = Deadlines::start().unwrap();
+        let (deadlines, _told) = timer();
         for round in 0..300u32 {
             let (closer, closed) = closer();
             let watch = deadlines.watch(closer, Duration::from_micros(u64::from(round % 7)));
@@ -260,5 +336,59 @@ mod tests {
                 "round {round}: done {done}"
             );
         }
+    }
+
+    /// A timer whose thread panics (here in a connection's closer) tells its owner,
+    /// closes every connection it watched, and closes one watched after at once: no
+    /// setup is left without its deadline.
+    #[test]
+    fn a_timer_that_panics_tells_its_owner_and_closes_every_connection() {
+        let (deadlines, told) = timer();
+        let (later, later_closed) = closer();
+        let (due, due_closed) = closer();
+        let later = deadlines.watch(later, Duration::from_secs(60));
+        let due = deadlines.watch(due, Duration::ZERO);
+        let panics = deadlines.watch(
+            Closer::new(|| panic!("a closer that panics")),
+            Duration::ZERO,
+        );
+        match told.recv_timeout(Duration::from_secs(5)) {
+            Ok(Event::DeadlinesEnded { asked }) => assert!(!asked, "it panicked"),
+            Ok(_) => panic!("another event"),
+            Err(e) => panic!("the owner was not told: {e}"),
+        }
+        assert!(
+            later_closed.load(Ordering::SeqCst),
+            "its deadline was to come"
+        );
+        assert!(due_closed.load(Ordering::SeqCst), "its deadline passed");
+        assert!(!later.done(), "it was closed");
+        assert!(!due.done(), "it was closed");
+        assert!(!panics.done(), "its closer was called");
+        let (after, after_closed) = closer();
+        let after = deadlines.watch(after, Duration::from_secs(60));
+        assert!(
+            after_closed.load(Ordering::SeqCst),
+            "no timer would close it"
+        );
+        assert!(!after.done());
+        assert_eq!(deadlines.watched(), 0);
+    }
+
+    /// A timer dropped tells its owner once that it ended, as asked.
+    #[test]
+    fn a_timer_dropped_says_so_once() {
+        let (deadlines, told) = timer();
+        drop(deadlines);
+        match told.recv_timeout(Duration::from_secs(5)) {
+            Ok(Event::DeadlinesEnded { asked }) => assert!(asked, "it was dropped"),
+            Ok(_) => panic!("another event"),
+            Err(e) => panic!("the owner was not told: {e}"),
+        }
+        // The thread is gone with its sink: nothing more comes.
+        assert_eq!(
+            told.recv_timeout(Duration::from_secs(5)).err(),
+            Some(RecvTimeoutError::Disconnected)
+        );
     }
 }
