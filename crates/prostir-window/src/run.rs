@@ -94,8 +94,9 @@ pub fn run(mock: bool) -> eframe::Result {
         } else {
             instance::NAME
         };
-        // A first window that has its name but not yet its object answers Present
-        // with an error: ask again a few times before opening without the name.
+        // The first window may be quitting (its name gone before Present arrives) or be
+        // an older build that took its name before it could answer: ask again a few
+        // times before opening without the name.
         for attempt in 1..=5 {
             let claimed = zbus::blocking::connection::Builder::session()
                 .and_then(|b| instance::claim(b.method_timeout(dbus::CALL_TIMEOUT), name));
