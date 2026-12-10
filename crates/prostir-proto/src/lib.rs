@@ -850,7 +850,8 @@ impl HostMsg {
     }
 
     /// The message's bytes, to send in packets. Frame data and sound move into them
-    /// as they are.
+    /// as they are, and the fields before them are written in place, so a frame or a
+    /// slice of sound takes no new memory.
     pub fn encode(self) -> io::Result<Encoded> {
         match self {
             HostMsg::Frame {
@@ -861,14 +862,19 @@ impl HostMsg {
                 pts_us,
                 data,
             } => {
-                let mut head = Vec::with_capacity(FRAME_HEAD);
+                // The fields as `Wire` writes them, in an array: no memory taken.
+                let mut head = [0u8; FRAME_HEAD];
                 let flags = if keyframe { FRAME_KEYFRAME } else { 0 };
-                id.put(&mut head)
-                    .and_then(|()| generation.put(&mut head))
-                    .and_then(|()| seq.put(&mut head))
-                    .and_then(|()| flags.put(&mut head))
-                    .and_then(|()| pts_us.put(&mut head))
-                    .map_err(unsendable)?;
+                let fields =
+                    id.0.to_le_bytes()
+                        .into_iter()
+                        .chain(generation.0.to_le_bytes())
+                        .chain(seq.to_le_bytes())
+                        .chain([flags])
+                        .chain(pts_us.to_le_bytes());
+                for (h, b) in head.iter_mut().zip(fields) {
+                    *h = b;
+                }
                 Encoded::new(tag::FRAME, &head, data)
             }
             HostMsg::Audio { seq, at, pcm } => {
