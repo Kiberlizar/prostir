@@ -82,31 +82,40 @@ pub fn run(mock: bool) -> eframe::Result {
     let bus = dbus::session();
     #[cfg_attr(not(unix), expect(unused_mut, reason = "set on the session bus"))]
     let mut presented = None;
+    // The window's own connection, which owns its name: held until `run` returns, as
+    // the window closes.
     #[cfg(unix)]
-    if let Ok(conn) = &bus {
+    let _name_owner = 'claim: {
+        if bus.is_err() {
+            break 'claim None;
+        }
         let name = if mock {
             instance::MOCK_NAME
         } else {
             instance::NAME
         };
-        // A first window that has its name but not yet its object answers Present
-        // with an error: ask again a few times before opening without the name.
+        // The first window may be quitting (its name gone before Present arrives) or be
+        // an older build that took its name before it could answer: ask again a few
+        // times before opening without the name.
         for attempt in 1..=5 {
-            match instance::claim(conn, name) {
+            let claimed = zbus::blocking::connection::Builder::session()
+                .and_then(|b| instance::claim(b.method_timeout(dbus::CALL_TIMEOUT), name));
+            match claimed {
                 Ok(Start::Second) => {
                     log::info!("the settings window is open already: brought it forward");
                     return Ok(());
                 }
-                Ok(Start::First(p)) => {
+                Ok(Start::First(p, owner)) => {
                     end_when_closed(&p);
                     presented = Some(p);
-                    break;
+                    break 'claim Some(owner);
                 }
                 Err(e) if attempt == 5 => log::warn!("could not claim {name}: {e}"),
                 Err(_) => std::thread::sleep(std::time::Duration::from_millis(100)),
             }
         }
-    }
+        None
+    };
     let system = SystemScheme::default();
     // The note the first time the window closes while Prostir runs on, as a desktop
     // notification; remembered next to the window's theme file.

@@ -16,6 +16,8 @@ use eframe::egui;
 #[cfg(unix)]
 use zbus::blocking::Connection;
 #[cfg(unix)]
+use zbus::blocking::connection::Builder;
+#[cfg(unix)]
 use zbus::fdo::{RequestNameFlags, RequestNameReply};
 
 use crate::sync::lock;
@@ -118,32 +120,43 @@ impl Window {
     }
 }
 
+#[cfg(unix)]
 pub enum Start {
-    /// This is the window; it comes forward when `Presented` says so.
-    First(Presented),
+    /// This is the window; it comes forward when `Presented` says so. The connection
+    /// owns the name and answers for the window: keep it while the window is open.
+    First(Presented, Connection),
     /// Another window was there and has been asked to come forward.
     Second,
 }
 
-/// Claims `name`, or hands over to the window that has it.
+/// Claims `name` on a connection of its own made from `bus`, or hands over to the
+/// window that has it.
 #[cfg(unix)]
-pub fn claim(conn: &Connection, name: &str) -> zbus::Result<Start> {
+pub fn claim(bus: Builder<'_>, name: &str) -> zbus::Result<Start> {
     let presented = Presented::default();
-    // The object first, so a window found by its name always answers.
-    conn.object_server().at(
-        PATH,
-        Window {
-            presented: presented.clone(),
-            name: name.to_owned(),
-        },
-    )?;
-    // zbus reports a name someone else has as an error rather than as `Exists`.
+    // The object first, so a window found by its name always answers. zbus answers
+    // calls from a task of its own and drops a call that comes before that task
+    // listens. `build()` waits until it listens; `object_server().at()` on an open
+    // connection does not, so a `Present` or `Close` sent as soon as the name appeared
+    // could be lost and time out.
+    let conn = bus
+        .serve_at(
+            PATH,
+            Window {
+                presented: presented.clone(),
+                name: name.to_owned(),
+            },
+        )?
+        .build()?;
+    // Not the builder's `name()`: it asks without `DoNotQueue`, so for a name another
+    // window has it would wait in the queue and report no error, where this window must
+    // hand over instead. zbus reports a name someone else has as an error rather than
+    // as `Exists`.
     match conn.request_name_with_flags(name, RequestNameFlags::DoNotQueue.into()) {
         Ok(RequestNameReply::PrimaryOwner | RequestNameReply::AlreadyOwner) => {
-            Ok(Start::First(presented))
+            Ok(Start::First(presented, conn))
         }
         Ok(RequestNameReply::Exists | RequestNameReply::InQueue) | Err(zbus::Error::NameTaken) => {
-            let _ = conn.object_server().remove::<Window, _>(PATH);
             let token = std::env::var("XDG_ACTIVATION_TOKEN").unwrap_or_default();
             conn.call_method(Some(name), PATH, Some(INTERFACE), "Present", &(token,))?;
             Ok(Start::Second)
@@ -155,24 +168,25 @@ pub fn claim(conn: &Connection, name: &str) -> zbus::Result<Start> {
 #[cfg(all(test, unix))]
 mod tests {
     use super::*;
+    use crate::dbus::tests::builder;
 
     #[test]
     fn a_second_window_brings_the_first_forward() {
         let Some(bus) = crate::dbus::tests::bus() else {
             return;
         };
-        let first = crate::dbus::tests::connect(&bus);
-        let Start::First(presented) = claim(&first, NAME).unwrap() else {
+        let Start::First(presented, _first) = claim(builder(&bus), NAME).unwrap() else {
             panic!("the first window owns the name");
         };
         assert!(!presented.take());
-        let second = crate::dbus::tests::connect(&bus);
-        assert!(matches!(claim(&second, NAME).unwrap(), Start::Second));
+        assert!(matches!(claim(builder(&bus), NAME).unwrap(), Start::Second));
         assert!(presented.take(), "asked to come forward");
         assert!(!presented.take());
         // A window on the made-up service is a window of its own.
-        let mock = crate::dbus::tests::connect(&bus);
-        assert!(matches!(claim(&mock, MOCK_NAME).unwrap(), Start::First(_)));
+        assert!(matches!(
+            claim(builder(&bus), MOCK_NAME).unwrap(),
+            Start::First(..)
+        ));
     }
 
     /// Prostir quitting closes the window by its name, once.
@@ -181,8 +195,7 @@ mod tests {
         let Some(bus) = crate::dbus::tests::bus() else {
             return;
         };
-        let window = crate::dbus::tests::connect(&bus);
-        let Start::First(presented) = claim(&window, NAME).unwrap() else {
+        let Start::First(presented, _window) = claim(builder(&bus), NAME).unwrap() else {
             panic!("the first window owns the name");
         };
         let closed = presented.when_closed();
@@ -200,7 +213,9 @@ mod tests {
         // Coming forward is no closing.
         assert!(!presented.take());
         // The name went with the closing: a window opened now is a new one.
-        let next = crate::dbus::tests::connect(&bus);
-        assert!(matches!(claim(&next, NAME).unwrap(), Start::First(_)));
+        assert!(matches!(
+            claim(builder(&bus), NAME).unwrap(),
+            Start::First(..)
+        ));
     }
 }

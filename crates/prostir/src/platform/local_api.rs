@@ -982,8 +982,8 @@ mod tests {
         };
         let service = bus.connect();
         close_the_window(&service);
-        let window = bus.connect();
-        let Ok(Start::First(presented)) = claim(&window, NAME) else {
+        let window = zbus::blocking::connection::Builder::address(bus.address.as_str()).unwrap();
+        let Ok(Start::First(presented, _window)) = claim(window, NAME) else {
             panic!("the window owns its name");
         };
         assert_eq!(NAME, api::SETTINGS_NAME);
