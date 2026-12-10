@@ -2739,10 +2739,10 @@ networks.
   winning it until the window closes.
 - **Wrong codes slow pairing down for everyone, while pairing is open.** The pause
   after wrong codes is the PC's, not the peer's (`Limiter`,
-  `crates/prostir/src/pairing/limiter.rs`), and a stopped attempt counts too. Attempts
-  are taken only while the pairing window is open, and opening it lifts the pause, so
-  a stranger can pause pairing only within a window the person opened, until they open
-  it again. Paired headsets connect as before; only pairing a new one waits.
+  `crates/prostir/src/pairing/limiter.rs`). Attempts are taken only while the pairing
+  window is open, and opening it lifts the pause (the next wrong code pauses 30 s
+  again, not longer), so a stranger can pause pairing only within a window the person
+  opened, until they open it again. Paired headsets connect as before; only pairing a new one waits.
 - **A headset can be held while it pairs.** The headset drops its setup deadline at the
   PC's `Welcome` (`before_trust` in `crates/prostir-client/src/net/link.rs`), and while
   it pairs its 300 s (`CODE_WITHIN`) is a timeout for each read, not for the attempt:

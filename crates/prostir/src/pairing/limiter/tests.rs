@@ -7,26 +7,32 @@ const fn secs(s: u64) -> Duration {
     Duration::from_secs(s)
 }
 
-/// A pause lifted lets the next attempt go at once; the wrong codes stay counted, so
-/// that attempt failing pauses again, longer.
+/// A pause lifted lets the next attempt go at once, however long it was; the free
+/// wrong codes stay used up, so that attempt failing pauses again, for the first
+/// pause only.
 #[test]
 fn a_lifted_pause_lets_the_next_attempt_go() {
-    let mut l = Limiter::new();
-    let now = Instant::now();
-    for _ in 0..4 {
+    for wrong in [4, 9] {
+        let mut l = Limiter::new();
+        let mut now = Instant::now();
+        for _ in 0..wrong {
+            if let Some(wait) = l.wait(now) {
+                now += wait;
+            }
+            l.begin(now);
+            let _ = l.failed(now);
+        }
+        assert!(l.wait(now).is_some(), "{wrong} wrong codes");
+        l.lift();
+        assert_eq!(l.wait(now), None);
+        assert!(
+            l.remember_until().is_some(),
+            "the wrong codes are remembered"
+        );
         l.begin(now);
         let _ = l.failed(now);
+        assert_eq!(l.wait(now), Some(secs(30)), "after {wrong} wrong codes");
     }
-    assert_eq!(l.wait(now), Some(secs(30)));
-    l.lift();
-    assert_eq!(l.wait(now), None);
-    assert!(
-        l.remember_until().is_some(),
-        "the wrong codes are remembered"
-    );
-    l.begin(now);
-    let _ = l.failed(now);
-    assert_eq!(l.wait(now), Some(secs(60)));
 }
 
 /// One wrong code after another, each attempt starting as soon as it may and

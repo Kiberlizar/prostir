@@ -119,19 +119,29 @@ fn one_window_pairs_one_headset() {
 }
 
 /// Opening the pairing window lifts the pause after wrong codes, at once and for
-/// every connection; the wrong codes stay counted, so the next one pauses again.
+/// every connection, however long it was; the free wrong codes stay used up, so the
+/// next one pauses again, for the first pause.
 #[test]
 fn opening_the_window_lifts_the_pause() {
     let (mut desk, ends) = desk();
     let now = Instant::now();
-    desk.limiter.failures = FREE_FAILURES;
+    desk.limiter.failures = FREE_FAILURES + 4;
     let guess = ticket(&ask(&mut desk, asking(false), now));
     end(&mut desk, &ends, guess, Outcome::WrongCode, now);
-    assert_eq!(said(&ask(&mut desk, asking(false), now)), "paused 30 s");
+    assert_eq!(said(&ask(&mut desk, asking(false), now)), "paused 480 s");
     desk.pairing_opened();
     let right = ticket(&ask(&mut desk, asking(true), now));
     end(&mut desk, &ends, right, Outcome::WrongCode, now);
-    assert_eq!(said(&ask(&mut desk, asking(false), now)), "paused 60 s");
+    assert_eq!(said(&ask(&mut desk, asking(false), now)), "paused 30 s");
+}
+
+/// What a headset with key `key` asks from `from`.
+fn asking_from(key: u8, from: [u8; 4]) -> Ask {
+    Ask {
+        key: [key; 32],
+        from: from.into(),
+        ..asking(false)
+    }
 }
 
 /// The person at the PC sees which headset pairs and stops its attempt: its
