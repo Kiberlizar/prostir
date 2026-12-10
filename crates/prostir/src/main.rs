@@ -691,7 +691,7 @@ impl Brain {
         displays.still_keyframes();
         displays.restart_starved();
         // A monitor the gaze left a moment ago gets fewer frames once its time is up.
-        displays.levels_follow();
+        displays.levels_in_time();
         displays.push();
         self.store.flush();
         let busy = started.elapsed();

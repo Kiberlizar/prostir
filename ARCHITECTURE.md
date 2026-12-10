@@ -247,24 +247,24 @@ control loop's already: it decides it as headsets come and go and as the desktop
 connects (`Displays::cursor_follow`), and hands the router the result. So are the
 priority levels: the control loop keeps where the headsets look, their Focus and the
 active monitor (`priority.rs`, in `Displays`), and hands the router every stream's
-level (`Displays::levels_follow`), which it sets each encoder's gate to. What it found goes to its owner at once, though: an encoder's
-failure to the desktop's worker, a stream too big for every headset to the control loop
-(see "One event channel"). Locks are taken in one order, written down in `locks.rs`:
-the router's routes and delivery state (`Router::inner`), then the router's small locks
-(the screenshot waiting for a keyframe, where its events go), then one session's
-`Outbox`, then one session's input route (its reader holds it while it hands an event
-to the input thread's channel), then one session's quota (taken by its reader and by
-whoever drops one of its events), then one session's newest gaze and battery
-(`session::Latest`); never two of one level, never upwards. GStreamer's locks and an
-encoder's own come above them all (the appsink's callback holds its stream lock while
-it hands the router a frame), so whoever holds one of these never calls into GStreamer:
-the router asks an encoder for a keyframe only after letting go of `Router::inner`. An
-encoder's pause and gate come below them all. Each is a `locks::Ordered` mutex: in a
-debug build (the unit tests, `cargo e2e`) taking one out of order is said at once,
-naming both levels and the thread, and ends the program (an abort, since a panic on an
-encoder's thread would be caught and look like an encoder that broke); `cargo e2e`
-fails any test whose PC app said so. A release build checks nothing and pays nothing.
-They recover from poisoning.
+level (`Displays::levels_follow`), which it sets each encoder's gate to. What it found
+goes to its owner at once, though: an encoder's failure to the desktop's worker, a
+stream too big for every headset to the control loop (see "One event channel"). Locks
+are taken in one order, written down in `locks.rs`: the router's routes and delivery
+state (`Router::inner`), then the router's small locks (the screenshot waiting for a
+keyframe, where its events go), then one session's `Outbox`, then one session's input
+route (its reader holds it while it hands an event to the input thread's channel), then
+one session's quota (taken by its reader and by whoever drops one of its events), then
+one session's newest gaze and battery (`session::Latest`); never two of one level,
+never upwards. GStreamer's locks and an encoder's own come above them all (the
+appsink's callback holds its stream lock while it hands the router a frame), so whoever
+holds one of these never calls into GStreamer: the router asks an encoder for a
+keyframe only after letting go of `Router::inner`. An encoder's pause and gate come
+below them all. Each is a `locks::Ordered` mutex: in a debug build (the unit tests,
+`cargo e2e`) taking one out of order is said at once, naming both levels and the
+thread, and ends the program (an abort, since a panic on an encoder's thread would be
+caught and look like an encoder that broke); `cargo e2e` fails any test whose PC app
+said so. A release build checks nothing and pays nothing. They recover from poisoning.
 
 **How platform code plugs in.** The core reaches the OS only through
 `crate::platform`. Per desktop: the traits of `platform/contract.rs` (`Desktop`,

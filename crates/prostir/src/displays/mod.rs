@@ -238,6 +238,10 @@ pub struct Displays {
     /// Where the headsets with a session look, their "Focus" and the active monitor:
     /// how many frames each stream gets (see [`Displays::levels_follow`]).
     priority: Priority,
+    /// When the levels last handed to the router change by themselves (a stream the
+    /// gaze left gets fewer frames), as they were handed (see
+    /// [`Displays::levels_in_time`]).
+    levels_next: Option<Instant>,
     /// The sound thread (after `mic`: its share of the microphone goes last).
     sound: Sound,
     /// The input from the headsets (see `crate::input`): before the worker, so its
@@ -386,6 +390,7 @@ impl Displays {
             facts: None,
             cursor_apart: false,
             priority: Priority::default(),
+            levels_next: None,
             sound,
             input,
             input_places: Arc::default(),

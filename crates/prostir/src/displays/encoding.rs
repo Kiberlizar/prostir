@@ -277,12 +277,21 @@ impl Displays {
 
     /// How many frames each stream gets is decided anew at the time now
     /// ([`Priority::levels`]), and the router sets every encoder's gate to it. Called
-    /// on every change below, and on each pass of the control loop: a stream the gaze
-    /// left gets fewer frames [`crate::priority::HOLD`] later (see
-    /// [`Displays::levels_due`]).
-    pub fn levels_follow(&self) {
-        let levels = self.priority.levels(Instant::now());
+    /// on every change below, and by [`Displays::levels_in_time`].
+    pub fn levels_follow(&mut self) {
+        let now = Instant::now();
+        let levels = self.priority.levels(now);
         self.router.set_levels(levels);
+        self.levels_next = self.priority.due(now);
+    }
+
+    /// On a pass of the control loop: a stream the gaze left gets fewer frames
+    /// [`crate::priority::HOLD`] later (see [`Displays::levels_due`]). Only then are
+    /// the levels decided anew; nothing else changes them between the calls above.
+    pub fn levels_in_time(&mut self) {
+        if self.levels_next.is_some_and(|at| at <= Instant::now()) {
+            self.levels_follow();
+        }
     }
 
     /// When a stream next gets fewer frames by itself: the control loop wakes then.
