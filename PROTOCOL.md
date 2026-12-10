@@ -213,7 +213,7 @@ PC or inside an encrypted session.
 Neither is encrypted: an answer is a hint where to connect, and trust comes from the
 handshake. A headset MUST NOT trust a PC, or change what it keeps of one (its find
 secret, its last address), because of an answer. Typing the PC's address and USB work whether the PC answers or not
-(pairing is protected by its code).
+(pairing needs its code, and with the current host its pairing window open).
 
 **Implementation-defined**, the host: a query from a headset that is not its own and
 looks for a PC to pair with (it gives its name), while the host does not answer it
@@ -571,22 +571,35 @@ client                                   host
 ```
 
 The two `PairMsg` messages are independent, so a side MAY send its own before it read
-the other's: the current client sends its own as soon as it has the code. A client
-that shows the code MUST send its `PairMsg` right after its `PairBegin` (see
-[Limits and timeouts](#limits-and-timeouts) for why). The host MUST read the client's
-`PairMsg` and then `PairConfirm`, and MUST end the connection on any other message it
-knows in their place (one with a tag it does not know is skipped, as everywhere, see
-[Packets](#packets)).
+the other's: the current client sends its own as soon as it has the code, so a client
+that shows the code sends it right after its `PairBegin`. The host MUST read the
+client's `PairMsg` and then `PairConfirm`, and MUST end the connection on any other
+message it knows in their place (one with a tag it does not know is skipped, as
+everywhere, see [Packets](#packets)). When the host answers a `PairBegin` with a
+`PairResult` and no `PairMsg` of its own (it makes no attempt, see below), and that
+`PairBegin` had `headset_shows`, it MUST skip one `PairMsg` that comes next, the
+client's half sent before it heard the answer, and MUST handle any other next message
+as it would without that `PairBegin`.
 
 On success both sides MUST add the other's static key to their trust store. The
 connection stays open, and the client continues with `Open`.
 
-If the host cannot obtain a code (the dialog was cancelled or timed out, or no dialog
-program is installed), it MUST send `PairResult` without a tag and without a
-`PairMsg`; the current host sends `Error{text}` before it, and its dialog times out
-after 120 s (implementation-defined). A client waiting for `PairMsg` MUST treat that
-`PairResult` as the end of an attempt that did not succeed; the current client does
-not count it as a wrong code, and asks its user again.
+If the host makes no attempt (it takes no `PairBegin` now, or cannot obtain a code: the
+dialog was cancelled or timed out, or no dialog program is installed), it MUST send
+`PairResult` without a tag and without a `PairMsg`; the current host sends `Error{text}`
+before it, and its dialog times out after 120 s (implementation-defined). A client
+waiting for `PairMsg` MUST treat that `PairResult` as the end of an attempt that did not
+succeed; the current client does not count it as a wrong code. Its `reason` says why,
+for the client to act on. A client MUST read a reason it does not know as `0`:
+
+| `reason` | Meaning | What the current client does |
+|---:|---|---|
+| 0 | None given: the host ran the attempt (the codes did not match), gave no reason (no code was typed on it, wrong codes pause pairing), or is older | Shows the host's `Error` text and asks its user again |
+| 1 | Another headset pairs with the host now | Dials again after 10 s while its user stays on the pairing screen, and pairs once the host takes it |
+| 2 | Pairing is closed on the host: its user has to open it first (see [Limits and timeouts](#limits-and-timeouts)) | As for 0 |
+
+A host MUST send a reason other than 0 only in a `PairResult` without a tag and without
+a `PairMsg` before it. New reasons MAY be added without a new protocol version.
 
 ### Limits and timeouts
 
@@ -605,6 +618,7 @@ and `crates/prostir/src/listen.rs`):
 | Connections being set up (from the TCP connection to `Open`, pairing included) | At most 16 at once (`MAX_SETUPS`), and at most 3 from one IPv4 address (`MAX_SETUPS_PER_ADDRESS`). A connection over either limit is closed at once, before the handshake |
 | Noise handshake, `Hello` and `Open` | Done within 10 s in total from the TCP connection on (`SETUP_TIME`), or the connection is closed; each read waits at most 5 s (`READ_TIME`); each write at most 5 s (`WRITE_LIMIT`) |
 | While pairing | The deadline and the read timeout become 300 s (`PAIRING_TIME`), and go back to 10 s and 5 s after the attempt |
+| When `PairBegin` is taken | Only while the pairing window is open (3 minutes from "Pair a new headset", until a headset pairs or "Stop pairing"; `PairingDesk`, `crates/prostir/src/pairing/desk.rs`). Outside it, the host answers at once with `Error` ("Pairing is not open on this PC…") and `PairResult` without a tag, reason 2, shows no dialog and counts no failed attempt. Opening the window lifts a pause after wrong codes. While it is open, the person at the PC sees the name of the headset that pairs and can stop its attempt: its connection is closed, the attempt is not counted (the codes were not compared), and its headset (key, and address but loopback) is refused as outside the window until the window is opened again; the window stays open. "Stop pairing" stops the attempt too; a window that runs out lets it finish |
 | `PairBegin` per connection | At most 3 (`MAX_ATTEMPTS`); a 4th closes the connection |
 | Failed attempts in a row (all connections) | The first 3 are free (`FREE_FAILURES`). After the 4th, the next attempt has to wait 30 s (`FIRST_PAUSE`), then 60 s, 120 s, 240 s, 480 s, and at most 900 s (`LONGEST_PAUSE`). A success resets the count |
 | During a wait | `PairBegin` is answered with `Error` ("Too many wrong codes. Try again in N min.") and `PairResult` without a tag, and the connection is closed |
@@ -622,12 +636,10 @@ address would mean nothing there, as one device has a whole /64 of addresses.
 A host MUST count every attempt that does not succeed as a failed one, once: a wrong
 code, a cancelled dialog, a headset that hangs up while the host asks for the code,
 and an exchange that breaks off. It MAY leave out an attempt that showed nothing; the
-current host does not count one when it has no dialog program. When the headset shows
-the code and the host makes no attempt (another headset pairs, or the host has no
-code), the current host reads the next message and drops it unread, whatever it is,
-waiting for it up to its read timeout: it is the headset's `PairMsg`, sent right after
-`PairBegin`, so the next `PairBegin` can follow on the same connection (#659 makes it
-drop only that `PairMsg`).
+current host does not count one when it has no dialog program. When the host makes no
+attempt (another headset pairs, or the host has no code), the next `PairBegin` can
+follow on the same connection: a `PairMsg` the client sent before it heard that is
+skipped (see the message sequence above).
 
 Client (implementation-defined, `crates/prostir-client/src/net/link.rs`): read timeout
 10 s, 300 s while pairing; the whole setup up to the host's `Welcome` within 10 s
@@ -1521,7 +1533,9 @@ bound how long a write may block. Implementation-defined details of the current 
   the field existed. Each such field MUST state the default a newer reader takes when
   the field is not there (the payload ends right before it; in the code
   `#[wire(late)]`, and only late fields MAY follow a late field). A payload that ends
-  inside a field is an error, as ever. In 0.2.0 there is one, `Place.preview` (missing: false), there
+  inside a field is an error, as ever. In 0.2.0 there are two: `PairResult.reason`
+  (missing: 0, see [Pairing](#pairing-with-a-6-digit-code)), and `Place.preview`
+  (missing: false), there
   from the start so that a headset of 0.2.0 already refuses a preview it cannot show
   instead of saving it.
 - A field without which an older reader would do the wrong thing (and still say
@@ -1593,7 +1607,7 @@ MUST NOT send it to a peer that did not name that feature.
 | 9 | `Problem` | `error:ErrorCode, detail:str(512), display:opt<DisplayId>` | Something went wrong that nobody asked for and that does not last (what lasts is in the state: a display or the microphone `Failed`). |
 | 10 | `PairingRequired` | (empty) | The host does not know this headset: pair first (the answer to `Open`). |
 | 11 | `PairMsg` | `msg:bytes[33]` | The host's SPAKE2 message. |
-| 12 | `PairResult` | `tag:opt<bytes[32]>` | Whether the codes matched: the host's confirmation tag if they did. |
+| 12 | `PairResult` | `tag:opt<bytes[32]>, reason:u8` (late, missing: 0) | Whether the codes matched: the host's confirmation tag if they did; `reason`: why the host made no attempt, when it made none (see [Pairing](#pairing-with-a-6-digit-code)). |
 | 13 | `FindSecret` | `secret:[u8; 32]` | Right after `Snapshot` in every session: the PC's find secret, which the headset makes its discovery tags for this PC with (see [Discovery](#discovery)); kept with the PC's key, replacing the one before. |
 | 14 | `PcInfo` | `name:str(64), app:str(32), language:str(35), os:u8, desktop:str(32)` | Part. The PC's name, app version, interface language, OS (`1` Linux, `2` Windows) and desktop (`KDE Plasma`, `Hyprland`). |
 | 15 | `HostCaps` | `features:list<u16>(max 65535)` | Part, in `Snapshot`, and again when a right given or taken changes it. What the host can do (see [Capabilities](#capabilities)). |
@@ -2581,7 +2595,8 @@ files, the person at the PC and the user wearing the headset are trusted (see
   `secure::tags_match`).
 - **Guessing the pairing code.** SPAKE2 gives an attacker one guess per attempt, and a
   recording gives nothing to test guesses against offline. Guesses online are bounded
-  ([Limits and timeouts](#limits-and-timeouts)): one attempt at a time on a PC
+  ([Limits and timeouts](#limits-and-timeouts)): only while the person at the PC has
+  opened its pairing window, one attempt at a time on a PC
   (`PairingDesk`, `crates/prostir/src/pairing/desk.rs`), 3 per connection
   (`MAX_ATTEMPTS`), and after 3 free wrong codes a pause from 30 s up to 900 s before
   each attempt, across all connections (`FREE_FAILURES`, `FIRST_PAUSE`,
@@ -2712,20 +2727,24 @@ networks.
   the LAN can hold all 16 places of connection setup, and so keep other headsets, the
   owner's too, from connecting or pairing while it does; see
   [Limits and timeouts](#limits-and-timeouts). That is a denial of service and no more.
-- **The one pairing attempt can be held for up to 300 s.** A stranger that sends
-  `PairBegin` holds the one attempt a PC runs at a time (`PairingDesk`) for up to 300 s
+- **The one pairing attempt can be held while pairing is open.** Outside the pairing
+  window the host refuses `PairBegin` at once. While it is open, a stranger that asks
+  first holds the one attempt a PC runs at a time (`PairingDesk`) for up to 300 s
   (`PAIRING_TIME`): when the PC shows its code, the host waits that long for the
-  stranger's `PairMsg`; when the headset is to show the code, the host waits that long
-  for the code typed in the settings window while the settings window runs, and up to
-  120 s for a dialog otherwise. Other headsets that ask to pair meanwhile are told
-  that another headset is pairing. A stranger can also make the PC show a dialog that
-  asks for a code; the person at the PC can cancel it (#662).
-- **Wrong codes slow pairing down for everyone.** The pause after wrong codes is the
-  PC's, not the peer's (`Limiter`, `crates/prostir/src/pairing/limiter.rs`): a stranger
-  whose 4 attempts fail makes every headset wait 30 s before it may pair, and, failing
-  an attempt each time a pause ends, can keep pairing closed most of the time with
-  pauses of up to 900 s. Paired headsets connect as before; only pairing a new one
-  waits (#662).
+  stranger's `PairMsg`; when the headset is to show the code, it waits that long for
+  the code typed in the settings window, or up to 120 s for a dialog. The settings
+  window names the headset that pairs, and the person at the PC can stop its attempt
+  or cancel the dialog; a headset told that another headset is pairing tries again by
+  itself. A stopped headset is refused at once, by its key and by its address (but
+  loopback, so USB and the PC itself), until the window is opened again, and its stop
+  is no wrong code, so it pauses no one. A stranger with many keys and addresses can
+  still win the attempt again after each stop while the window is open.
+- **Wrong codes slow pairing down for everyone, while pairing is open.** The pause
+  after wrong codes is the PC's, not the peer's (`Limiter`,
+  `crates/prostir/src/pairing/limiter.rs`). Attempts are taken only while the pairing
+  window is open, and opening it lifts the pause (the next wrong code pauses 30 s
+  again, not longer), so a stranger can pause pairing only within a window the person
+  opened, until they open it again. Paired headsets connect as before; only pairing a new one waits.
 - **A headset can be held while it pairs.** The headset drops its setup deadline at the
   PC's `Welcome` (`before_trust` in `crates/prostir-client/src/net/link.rs`), and while
   it pairs its 300 s (`CODE_WITHIN`) is a timeout for each read, not for the attempt:

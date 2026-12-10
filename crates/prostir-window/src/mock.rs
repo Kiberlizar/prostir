@@ -428,6 +428,7 @@ impl Mock {
                 seconds_total: PAIR_SECONDS,
                 pc_code: None,
                 code_for: Some("Quest 3S".into()),
+                headset: Some("Quest 3S".into()),
                 last: None,
             });
             i.state.nearby = vec!["Quest 3S".into()];
@@ -661,6 +662,7 @@ impl Inner {
         p.seconds_left = PAIR_SECONDS - gone;
         if gone >= 4 && p.code_for.is_none() {
             p.code_for = Some("Quest 3S".into());
+            p.headset = Some("Quest 3S".into());
             self.state.nearby = vec!["Quest 3S".into()];
             return true;
         }
@@ -1017,7 +1019,10 @@ impl Inner {
                 s.encoding.cpu = *cpu;
             }
             Request::SetCounting { counting } => s.counting = Some(*counting),
-            Request::PairNewHeadset | Request::StopPairing | Request::PairingCode { .. }
+            Request::PairNewHeadset
+            | Request::StopPairing
+            | Request::StopPairingAttempt
+            | Request::PairingCode { .. }
                 if !self.pairing_steps =>
             {
                 return Err(refused(
@@ -1037,6 +1042,13 @@ impl Inner {
                 s.pairing = None;
                 s.nearby.clear();
                 self.pairing_since = None;
+            }
+            // The headset goes; the window stays open for the next one.
+            Request::StopPairingAttempt => {
+                if let Some(p) = &mut s.pairing {
+                    p.code_for = None;
+                    p.headset = None;
+                }
             }
             Request::PairingCode { code } => {
                 let Some(p) = &mut s.pairing else {

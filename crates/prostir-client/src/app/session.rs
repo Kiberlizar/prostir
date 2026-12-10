@@ -55,6 +55,7 @@ impl Model {
                 self.session.pairing(step, key, addr, code, &texts);
             }
             NetEvent::PairingFailed => self.session.pairing_failed(),
+            NetEvent::PairingBusy { step } => self.session.pairing_busy(step),
             NetEvent::Incompatible { pc_newer, pc_app } => {
                 warn!("the PC runs Prostir {pc_app}: versions differ");
                 self.session.incompatible(pc_newer, pc_app);

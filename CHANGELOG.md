@@ -662,6 +662,15 @@
   the PC's answer or for the pairing code it accepts only a few extra messages, so a PC
   it has not paired with cannot fill its memory, and the page of another version shows
   at most 24 plain characters of the PC's version.
+- The PC takes a pairing attempt only while "Pair a new headset" is open, over a typed
+  address and USB too, and one headset each time it is opened. A headset that asks
+  outside it is told at once that pairing is not open, with no dialog on the PC and no
+  wrong code counted, so someone on the network can no longer hold pairing or pause it
+  for 15 minutes while nobody pairs. Opening it lifts the pause after wrong codes, and
+  the settings window shows which headset pairs, with "Stop this attempt" for one that
+  is not yours. A headset told that another headset is pairing tries again by itself.
+- After a pairing attempt that did not start, the PC no longer drops the headset's
+  next message when it is not the pairing message of that attempt.
 
 ## 0.1.3 (2026-11-20)
 

@@ -609,6 +609,7 @@ impl Session {
         }
         if self.attempt_addr().is_some_and(|a| a != addr) {
             self.cmds.push(NetCmd::Hangup);
+            self.stop_waiting_to_pair();
         }
         self.round_now(now);
     }
@@ -650,6 +651,7 @@ impl Session {
         if self.attempt_addr().is_some() {
             self.cmds.push(NetCmd::Hangup);
         }
+        self.stop_waiting_to_pair();
     }
 
     /// The user forgot PC `pc`: the network thread leaves it, telling it so, and drops
@@ -898,8 +900,21 @@ impl Session {
             return;
         }
         self.search.round = Round::Open { step, at };
-        if !matches!(self.search.attempt, Some(Attempt::PairOffer { .. })) {
-            self.search.attempt = Some(Attempt::Dialing { step, addr });
+        match &mut self.search.attempt {
+            Some(Attempt::PairOffer { .. }) => {}
+            // Waiting while another headset pairs: the pairing screen stays through the
+            // next dial of its PC, which pairs again; a dial elsewhere leaves it be.
+            Some(Attempt::Pairing {
+                step: s,
+                addr: a,
+                view,
+                ..
+            }) if view.busy => {
+                if *a == addr {
+                    *s = step;
+                }
+            }
+            attempt => *attempt = Some(Attempt::Dialing { step, addr }),
         }
     }
 
@@ -964,7 +979,7 @@ impl Session {
     ) {
         let failed = matches!(
             &self.search.attempt,
-            Some(Attempt::Pairing { view, .. }) if view.failed
+            Some(Attempt::Pairing { view, .. }) if view.failed && !view.busy
         );
         let host = self.label(addr, texts);
         self.search.attempt = Some(Attempt::Pairing {
@@ -976,6 +991,7 @@ impl Session {
                 code,
                 typed: String::new(),
                 failed,
+                busy: false,
             },
         });
     }
@@ -984,6 +1000,21 @@ impl Session {
     pub fn pairing_failed(&mut self) {
         if let Some(view) = self.pairing_mut() {
             view.failed = true;
+            view.typed.clear();
+        }
+    }
+
+    /// Pairing at step `step` waits: another headset pairs with the PC now. The
+    /// pairing screen says so and stays while the search rests and dials the PC again
+    /// (the user's agreement to pair holds), until that pairs, the PC refuses
+    /// otherwise, the agreement runs out or the user turns elsewhere.
+    pub fn pairing_busy(&mut self, step: StepId) {
+        if let Some(Attempt::Pairing { step: s, view, .. }) = &mut self.search.attempt
+            && *s == step
+        {
+            view.busy = true;
+            view.failed = false;
+            view.code = None;
             view.typed.clear();
         }
     }
@@ -1147,10 +1178,13 @@ impl Session {
             }
             self.media_due();
         }
-        if matches!(
-            self.search.attempt,
-            Some(Attempt::Dialing { step: s, .. } | Attempt::Pairing { step: s, .. }) if s == step
-        ) {
+        let ended_its = match &self.search.attempt {
+            Some(Attempt::Dialing { step: s, .. }) => *s == step,
+            // Waiting while another headset pairs: the screen stays for the next dial.
+            Some(Attempt::Pairing { step: s, view, .. }) => *s == step && !view.busy,
+            _ => false,
+        };
+        if ended_its {
             self.search.attempt = None;
         }
         let pause = if refused {
@@ -1202,6 +1236,17 @@ impl Session {
             self.search.since = None;
         }
         self.search.hint = self.hint(now);
+        // Waiting to pair while another headset does: only while the user's agreement
+        // holds, which the next dial pairs with.
+        if let Some(Attempt::Pairing { key, view, .. }) = &self.search.attempt
+            && view.busy
+            && !self
+                .search
+                .approved
+                .is_some_and(|(k, until)| k == *key && now < until)
+        {
+            self.search.attempt = None;
+        }
         if let Round::Resting(at) = self.search.round
             && now >= at
         {
@@ -1227,6 +1272,15 @@ impl Session {
             && !self.quit
             && active < self.max_pcs
             && !matches!(self.search.attempt, Some(Attempt::PairOffer { .. }))
+    }
+
+    /// The user turned elsewhere while pairing waited for another headset: no
+    /// connection to hang up, and nothing dials the PC to pair again.
+    fn stop_waiting_to_pair(&mut self) {
+        if matches!(&self.search.attempt, Some(Attempt::Pairing { view, .. }) if view.busy) {
+            self.search.attempt = None;
+            self.search.approved = None;
+        }
     }
 
     /// The next round goes at once (the user picked something).

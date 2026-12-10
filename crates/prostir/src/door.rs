@@ -8,8 +8,10 @@
 //! The pairing window is open for [`PAIRING_TIME`] from "Pair a new headset" (the
 //! tray, the settings window, `prostir ctl pair`, the notice's button), and closes by
 //! itself, by "Stop pairing", or once a headset pairs. While it is open the PC answers
-//! every headset that asks (`crate::find`). A headset can pair whenever it asks over
-//! a connection (a typed address, USB): its code protects that, as before.
+//! every headset that asks (`crate::find`), and a headset may pair, over any
+//! connection (a typed address, USB too): the control loop tells the pairing desk as
+//! the window opens and closes, and opening it lifts the pause after wrong codes.
+//! Outside it a headset that asks to pair is told at once that pairing is closed.
 //!
 //! A program whose sockets came from outside leaves once nothing needs it: no session
 //! and no monitors waiting (the control loop is idle), no settings window, no pairing
@@ -275,14 +277,15 @@ impl Door {
 
     /// The pairing part of the local API's state at `now`: while the window is open,
     /// or the PC shows a code (`pc_code`), or a headset waits for its code to be typed
-    /// (`code_for`).
+    /// (`code_for`), or a headset pairs (`headset`, its name).
     pub fn pairing_state(
         &self,
         now: Instant,
         pc_code: Option<String>,
         code_for: Option<String>,
+        headset: Option<String>,
     ) -> Option<api::Pairing> {
-        if self.pairing.is_none() && pc_code.is_none() && code_for.is_none() {
+        if self.pairing.is_none() && pc_code.is_none() && code_for.is_none() && headset.is_none() {
             return None;
         }
         let (left, total) = self.pairing.map_or((0, 0), |(until, total)| {
@@ -297,6 +300,7 @@ impl Door {
             seconds_total: total,
             pc_code,
             code_for,
+            headset,
             last: self.last.clone(),
         })
     }
@@ -373,7 +377,7 @@ mod tests {
         let mut door = Door::new(open.clone(), false, now);
         assert_eq!(door.open_pairing(now, PAIRING_TIME), 180);
         assert!(open.get());
-        let state = door.pairing_state(now + Duration::from_millis(500), None, None);
+        let state = door.pairing_state(now + Duration::from_millis(500), None, None, None);
         let state = state.unwrap();
         assert_eq!((state.seconds_left, state.seconds_total), (180, 180));
         assert_eq!(door.due(), Some(now + PAIRING_TIME));
@@ -381,10 +385,13 @@ mod tests {
         assert!(door.pairing_open());
         assert!(door.expire(now + PAIRING_TIME));
         assert!(!door.pairing_open() && !open.get());
-        assert!(door.pairing_state(now + PAIRING_TIME, None, None).is_none());
+        assert!(
+            door.pairing_state(now + PAIRING_TIME, None, None, None)
+                .is_none()
+        );
         // A code shown on the PC is pairing too, without a time limit.
         let shown = door
-            .pairing_state(now, Some("123 456".into()), None)
+            .pairing_state(now, Some("123 456".into()), None, None)
             .unwrap();
         assert_eq!(
             (shown.seconds_total, shown.pc_code.as_deref()),
@@ -403,7 +410,7 @@ mod tests {
         door.wrong_code();
         assert!(door.pairing_open());
         let state = door
-            .pairing_state(now, None, Some("Quest 3S".into()))
+            .pairing_state(now, None, Some("Quest 3S".into()), None)
             .unwrap();
         assert_eq!(state.last, Some(api::PairResult::Wrong));
         door.paired("Quest 3S".into());
@@ -411,7 +418,12 @@ mod tests {
         assert!(door.nearby().is_empty());
         // Opened again: nothing of the last attempt.
         door.open_pairing(now, PAIRING_TIME);
-        assert!(door.pairing_state(now, None, None).unwrap().last.is_none());
+        assert!(
+            door.pairing_state(now, None, None, None)
+                .unwrap()
+                .last
+                .is_none()
+        );
         door.stop_pairing();
         assert!(!door.pairing_open());
     }

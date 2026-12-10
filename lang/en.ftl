@@ -364,6 +364,7 @@ pc-pairing-someone-typed-wrong-codes-several = Someone typed wrong codes several
 # $n (Number): minutes
 pc-pairing-too-many-wrong-codes-try-again = Too many wrong codes. Try again in { $n } min.
 pc-pairing-another-headset-is-pairing-with-this = Another headset is pairing with this PC right now. Try again in a minute.
+pc-pairing-pairing-is-not-open-on = Pairing is not open on this PC. On the PC, open the Prostir menu and choose "Pair a new headset", then try again.
 pc-pairing-no-code-was-typed-on-the = No code was typed on the PC
 pc-pairing-the-pc-has-no-dialog-for = The PC has no dialog for the code. Choose "The other way: code on the PC, type it here".
 pc-pairing-headset = Headset
@@ -774,6 +775,8 @@ window-pair-code = Code from the headset
 window-pair-go = Pair
 window-pair-checking = Checking the code
 window-pair-stop = Stop pairing
+window-pair-attempt = { $name } is pairing now.
+window-pair-stop-attempt = Stop this attempt
 window-pair-wrong = The code did not match. Check the digits on the headset and type it again.
 window-pair-done = { $name } is paired. It connects by itself from now on.
 window-pair-expired = Pairing time is over. Open it again when the headset is near.
@@ -962,6 +965,7 @@ headset-key-done = Done
 # $pc (String): the PC's name
 headset-pairing-with = Pairing with { $pc }
 headset-pairing-failed = The code did not match. Try again
+headset-pairing-busy = Another headset is pairing with this PC. Trying again in a moment.
 headset-pairing-type-on-pc = Type this code into the Prostir window on the PC:
 headset-pairing-once = This is needed only once per PC.
 headset-pairing-other-way-type-here = The other way: code on the PC, type it here

@@ -152,10 +152,10 @@ impl Brain {
                 }
             }
             TrayCommand::PairNewHeadset => {
-                self.door.open_pairing(Instant::now(), door::pairing_time());
+                self.open_pairing();
                 info!("pairing a new headset: from the tray");
             }
-            TrayCommand::StopPairing => self.door.stop_pairing(),
+            TrayCommand::StopPairing => self.stop_pairing(),
             TrayCommand::AllowInput(key) => {
                 // Only the headset the menu named, and only while it is asked about.
                 if self.input_asks.waits(&key) {

@@ -1113,7 +1113,10 @@ fn refusing_pc(
             if matches!(msg, ClientMsg::PairBegin { .. }) {
                 let replies = [
                     HostMsg::Error { text: text.into() },
-                    HostMsg::PairResult { tag: None },
+                    HostMsg::PairResult {
+                        tag: None,
+                        reason: 0,
+                    },
                 ];
                 let n = if no_result { 1 } else { 2 };
                 for reply in replies.into_iter().take(n) {
@@ -1566,7 +1569,7 @@ fn pairing_pc(dir: &Path, code: &'static str) -> (SocketAddr, [u8; 32], JoinHand
                     );
                     matched.push(ok);
                     let tag = ok.then(|| confirmation(secret, "pc", &link.peer, &identity.public));
-                    if !send(HostMsg::PairResult { tag }) {
+                    if !send(HostMsg::PairResult { tag, reason: 0 }) {
                         break;
                     }
                 }

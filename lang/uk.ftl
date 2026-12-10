@@ -352,6 +352,7 @@ pc-pairing-someone-typed-wrong-codes-several = Хтось кілька разі�
 # $n (Number): minutes
 pc-pairing-too-many-wrong-codes-try-again = Забагато неправильних кодів. Спробуйте за { $n } хв.
 pc-pairing-another-headset-is-pairing-with-this = Інший шолом саме сполучається з цим ПК. Спробуйте за хвилину.
+pc-pairing-pairing-is-not-open-on = Сполучення на цьому ПК не відкрито. На ПК відкрийте меню Prostir і натисніть «Сполучити новий шолом», потім спробуйте ще раз.
 pc-pairing-no-code-was-typed-on-the = На ПК код не введено
 pc-pairing-the-pc-has-no-dialog-for = На ПК немає вікна для коду. Виберіть «Навпаки: код на ноутбуці, ввести тут».
 pc-pairing-headset = Шолом
@@ -767,6 +768,8 @@ window-pair-code = Код із шолома
 window-pair-go = Сполучити
 window-pair-checking = Перевірка коду
 window-pair-stop = Зупинити сполучення
+window-pair-attempt = { $name } зараз сполучається.
+window-pair-stop-attempt = Зупинити цю спробу
 window-pair-wrong = Код не підійшов. Перевірте цифри на шоломі й введіть ще раз.
 window-pair-done = { $name } сполучено. Далі він підключатиметься сам.
 window-pair-expired = Час сполучення минув. Відкрийте його знову, коли шолом буде поруч.
@@ -949,6 +952,7 @@ headset-key-done = Готово
 
 headset-pairing-with = Сполучення з { $pc }
 headset-pairing-failed = Код не підійшов. Спробуйте ще раз
+headset-pairing-busy = Інший шолом саме сполучається з цим ПК. Спроба повториться за мить.
 headset-pairing-type-on-pc = Введіть цей код у віконці Prostir на ПК:
 headset-pairing-once = Це потрібно лише один раз для кожного ПК.
 headset-pairing-other-way-type-here = Навпаки: код на ПК, ввести тут

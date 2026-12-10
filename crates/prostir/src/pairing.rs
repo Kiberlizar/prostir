@@ -23,7 +23,7 @@ use prostir_proto::link::{Class, Closer, Link, PeerInfo};
 use prostir_proto::packet::{self, Assembler, FRAGMENT, lane};
 use prostir_proto::secure::{self, Identity, Pairing, confirmation, tags_match};
 use prostir_proto::state::Part;
-use prostir_proto::{ClientMsg, HostMsg, PROTOCOL_VERSION};
+use prostir_proto::{ClientMsg, HostMsg, PROTOCOL_VERSION, PairRefusal};
 
 use crate::events::{Event, EventSink};
 use crate::platform::NoCode;
@@ -140,6 +140,9 @@ fn accept_within(
     let closer = Closer::new(move || {
         let _ = socket.shutdown(std::net::Shutdown::Both);
     });
+    // The person at the PC stops an attempt to pair so.
+    let stop = closer.clone();
+    let from = stream.peer_addr()?.ip().to_canonical();
     let deadline = deadlines.watch(closer, setup);
     let mut link = match NoiseTcp::accept(
         stream,
@@ -214,8 +217,17 @@ fn accept_within(
         app: headset_app,
     };
     let mut attempts = 0;
+    // A headset that shows the code may send its half of the exchange right after its
+    // request, before it hears the answer: after a request with no attempt made, the
+    // next message is skipped if it is that half, and handled as ever if not.
+    let mut stale_half = false;
     loop {
-        match conn.recv()? {
+        let msg = conn.recv()?;
+        if std::mem::take(&mut stale_half) && matches!(msg, ClientMsg::PairMsg { .. }) {
+            debug!("the headset's half of an attempt not made: skipped");
+            continue;
+        }
+        match msg {
             ClientMsg::Open { parts } if security.trust.now().trusts(&peer.key) => {
                 conn.link.receiver.set_idle_limit(None);
                 // Done in time, the session's connection is never closed for it; a
@@ -245,9 +257,12 @@ fn accept_within(
                 // Where a code typed in the settings window would come.
                 let (typed_to, typed) = window_channel(headset_shows);
                 let ask = Ask {
+                    key: peer.key,
+                    from,
                     headset_shows,
                     name: name.clone(),
                     typed_to,
+                    stop: stop.clone(),
                 };
                 let ticket = match ask_the_loop(events, |reply| Event::PairTurn { ask, reply }) {
                     Some(Turn::Go(mut ticket)) => {
@@ -262,6 +277,7 @@ fn accept_within(
                                 "pc-pairing-too-many-wrong-codes-try-again",
                                 &[("n", minutes.into())],
                             ),
+                            PairRefusal::Other,
                         )?;
                         bail!(
                             "pairing paused after wrong codes ({} s left)",
@@ -273,11 +289,22 @@ fn accept_within(
                         refuse(
                             &mut conn,
                             t("pc-pairing-another-headset-is-pairing-with-this"),
+                            PairRefusal::Busy,
                         )?;
-                        // Its half of the exchange came with the request.
-                        if headset_shows {
-                            let _ = conn.recv();
-                        }
+                        stale_half = headset_shows;
+                        continue;
+                    }
+                    // At once, with no dialog and nothing counted: outside the pairing
+                    // window a stranger cannot hold the attempt nor pause pairing.
+                    Some(Turn::Closed) => {
+                        // Not logged above debug: a stranger can ask without end.
+                        debug!("pairing is closed: the headset is told so");
+                        refuse(
+                            &mut conn,
+                            t("pc-pairing-pairing-is-not-open-on"),
+                            PairRefusal::Closed,
+                        )?;
+                        stale_half = headset_shows;
                         continue;
                     }
                     None => bail!("no answer from the control loop to a turn to pair"),
@@ -310,21 +337,27 @@ fn accept_within(
                     Err(NoCode::Gone) => {
                         bail!("the headset hung up while its code was asked for");
                     }
-                    Err(NoCode::Cancelled) => {
-                        refuse(&mut conn, t("pc-pairing-no-code-was-typed-on-the")).map(|_| None)
-                    }
+                    Err(NoCode::Cancelled) => refuse(
+                        &mut conn,
+                        t("pc-pairing-no-code-was-typed-on-the"),
+                        PairRefusal::Other,
+                    )
+                    .map(|_| None),
                     Err(NoCode::NoDialog) => {
                         shown = false;
-                        refuse(&mut conn, t("pc-pairing-the-pc-has-no-dialog-for")).map(|_| None)
+                        refuse(
+                            &mut conn,
+                            t("pc-pairing-the-pc-has-no-dialog-for"),
+                            PairRefusal::Other,
+                        )
+                        .map(|_| None)
                     }
                 };
                 conn.set_idle_limit(READ_TIME);
                 let _ = deadline.extend(setup);
-                // The headset sent its half of the exchange with its request: with no
-                // attempt made, it is read and dropped so the next request can follow.
-                if headset_shows && matches!(paired, Ok(None)) {
-                    let _ = conn.recv();
-                }
+                // With no attempt made, a half of the exchange the headset sent with its
+                // request is skipped.
+                stale_half = headset_shows && matches!(paired, Ok(None));
                 // Every attempt that did not succeed counted towards the slowdown (from
                 // its start), once: a cancelled dialog or a broken exchange too (the
                 // ticket dropped as this returns), so a peer cannot keep the PC showing
@@ -621,9 +654,14 @@ fn peer_version(app: &str) -> String {
         .collect()
 }
 
-fn refuse(conn: &mut Connection, why: &str) -> Result<bool> {
+/// No attempt for the headset's request: it is told `why`, in words and as a
+/// `reason`.
+fn refuse(conn: &mut Connection, why: &str, reason: PairRefusal) -> Result<bool> {
     conn.send(HostMsg::Error { text: why.into() })?;
-    conn.send(HostMsg::PairResult { tag: None })?;
+    conn.send(HostMsg::PairResult {
+        tag: None,
+        reason: reason.code(),
+    })?;
     Ok(false)
 }
 
@@ -658,6 +696,7 @@ fn pair(conn: &mut Connection, identity: &Identity, peer: &PeerInfo, code: &str)
     let ok = tags_match(&tag, &confirmation(&key, "headset", peer, own));
     conn.send(HostMsg::PairResult {
         tag: ok.then(|| confirmation(&key, "pc", peer, own)),
+        reason: PairRefusal::Other.code(),
     })?;
     Ok(ok)
 }

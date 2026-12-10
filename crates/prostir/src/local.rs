@@ -745,14 +745,18 @@ impl Brain {
             }
             Request::SetMic { .. } => unsupported(t("pc-local-the-headset-microphone-is-switched")),
             Request::PairNewHeadset => {
-                let seconds = self
-                    .door
-                    .open_pairing(Instant::now(), crate::door::pairing_time());
+                let seconds = self.open_pairing();
                 info!("pairing a new headset: from the local API");
                 CtlReply::Pairing(seconds)
             }
             Request::StopPairing => {
-                self.door.stop_pairing();
+                self.stop_pairing();
+                done()
+            }
+            Request::StopPairingAttempt => {
+                if self.pairing.stop_attempt() {
+                    info!("the person at the PC stopped the attempt to pair");
+                }
                 done()
             }
             // Handled in `ctl`: answered once the attempt ends, or once the desktop
@@ -1344,6 +1348,7 @@ impl Brain {
                 Instant::now(),
                 self.pairing.code_shown(),
                 self.pairing.code_for(),
+                self.pairing.pairing_now(),
             ),
             nearby: self.door.nearby(),
             counting: crate::usage::possible().then_some(wanted.count),

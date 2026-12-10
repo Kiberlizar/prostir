@@ -311,6 +311,7 @@ fn the_other_way_round_while_the_pc_dialog_is_up() {
     let mut pc = Pc::start(
         &dir,
         &Options {
+            pair: true,
             typed_code: Some(CODE.into()),
             typed_code_delay: Duration::from_secs(60),
             ..Options::default()
@@ -389,7 +390,13 @@ fn a_picture_stays_clear_of_a_pairing_code_that_is_good() {
     let dir = TestDir::new("headset-net-picture-code");
     dir.save_monitors(TWO_MONITORS);
     let (mut net, rx, _) = headset(&dir.path().join("headset"));
-    let pc = Pc::start(&dir, &Options::default());
+    let pc = Pc::start(
+        &dir,
+        &Options {
+            pair: true,
+            ..Options::default()
+        },
+    );
     let Some(bus) = &pc.bus else {
         return;
     };
@@ -486,6 +493,7 @@ fn the_headset_pairs_with_a_new_pc() {
     let pc = Pc::start(
         &dir,
         &Options {
+            pair: true,
             typed_code: Some(CODE.into()),
             ..Options::default()
         },
@@ -568,7 +576,13 @@ fn the_headset_pairs_again_when_the_pc_forgot_it() {
     let pc_key = dir.pc_key();
     let id = headset::ids::PcId::of(&pc_key);
     let (mut net, rx, _) = headset(&dir.path().join("headset"));
-    let pc = Pc::start(&dir, &Options::default());
+    let pc = Pc::start(
+        &dir,
+        &Options {
+            pair: true,
+            ..Options::default()
+        },
+    );
     if pc.bus.is_none() {
         eprintln!("no session bus: the PC's code cannot be read, skipped");
         return;
@@ -847,7 +861,13 @@ fn a_pc_without_a_dialog_is_not_asked_again() {
     dir.save_monitors(TWO_MONITORS);
     let id = headset::ids::PcId::of(&dir.pc_key());
     let (mut net, rx, _) = headset(&dir.path().join("headset"));
-    let pc = Pc::start(&dir, &Options::default());
+    let pc = Pc::start(
+        &dir,
+        &Options {
+            pair: true,
+            ..Options::default()
+        },
+    );
     dial(&net, 1, &pc);
     let key = wait(&rx, START, |e| match e {
         NetEvent::PairOffer { key, .. } => Some(key),

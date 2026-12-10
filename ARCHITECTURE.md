@@ -131,8 +131,10 @@ PC's state: the `Store` (settings, and the paired headsets with their rights),
 for the turn, the limiter of wrong codes, the code the PC shows with its lifetime,
 where a code typed in the settings window goes), the `Door` (pairing window, when to
 leave), `Listening`, the local API's outlet. Nothing else changes these: the tray and
-the local API read the pairing code and the headset waiting for its code from the
-desk.
+the local API read the pairing code and the headset pairing or waiting for its code
+from the desk. The desk gives a turn only while the `Door`'s pairing window is open,
+which the loop tells it as the window opens and closes (`Brain::open_pairing`,
+`stop_pairing`).
 
 **One event channel.** Every other thread sends an `events::Event` through an
 `EventSink`: the listener (`Event::Accepted`), a connection being set up

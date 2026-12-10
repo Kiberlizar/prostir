@@ -9,10 +9,13 @@ const fn secs(s: u64) -> Duration {
     Duration::from_secs(s)
 }
 
-/// A desk, and where its tickets send the ends of their attempts.
+/// A desk with its pairing window open, and where its tickets send the ends of their
+/// attempts.
 fn desk() -> (PairingDesk, Receiver<Event>) {
     let (events, ends) = crate::events::channel();
-    (PairingDesk::new(events), ends)
+    let mut desk = PairingDesk::new(events);
+    desk.pairing_opened();
+    (desk, ends)
 }
 
 /// What a connection asks: the headset shows its code (`shows`), or asks for the PC's.
@@ -21,6 +24,9 @@ fn asking(shows: bool) -> Ask {
         headset_shows: shows,
         name: "test headset".into(),
         typed_to: None,
+        key: [0; 32],
+        from: std::net::Ipv4Addr::LOCALHOST.into(),
+        stop: Closer::new(|| {}),
     }
 }
 
@@ -31,11 +37,12 @@ fn ask(desk: &mut PairingDesk, what: Ask, now: Instant) -> Receiver<Turn> {
     answer
 }
 
-/// The answer that came, in words: `go`, `busy`, `paused N s`, or `none yet`.
+/// The answer that came, in words: `go`, `busy`, `paused N s`, `closed`, or `none yet`.
 fn said(answer: &Receiver<Turn>) -> String {
     match answer.try_recv() {
         Ok(Turn::Go(_)) => "go".into(),
         Ok(Turn::Busy) => "busy".into(),
+        Ok(Turn::Closed) => "closed".into(),
         Ok(Turn::Paused(wait)) => format!("paused {} s", wait.as_secs_f64()),
         Err(TryRecvError::Empty) => "none yet".into(),
         Err(TryRecvError::Disconnected) => "dropped".into(),
@@ -69,6 +76,180 @@ fn end(
 ) -> bool {
     assert!(ticket.end(outcome));
     take_end(desk, ends, now)
+}
+
+/// Outside the pairing window a headset is told at once that pairing is closed, even
+/// while another pairs: no turn, nothing counted against later attempts.
+#[test]
+fn outside_the_window_a_headset_is_told_at_once() {
+    let (events, _ends) = crate::events::channel();
+    let mut desk = PairingDesk::new(events);
+    let now = Instant::now();
+    for shows in [false, true, false, true] {
+        assert_eq!(said(&ask(&mut desk, asking(shows), now)), "closed");
+    }
+    assert_eq!(desk.limiter.failures, 0);
+    assert_eq!(desk.remember_until(), None);
+    assert!(!desk.busy() && desk.code_shown().is_none());
+    // Opened: a turn; closed while that attempt runs, which goes on: the next headset
+    // is told at once, not after the handover.
+    desk.pairing_opened();
+    let _pairing = ticket(&ask(&mut desk, asking(false), now));
+    desk.pairing_closed();
+    assert_eq!(said(&ask(&mut desk, asking(true), now)), "closed");
+    assert_eq!(desk.due(), None, "nobody waits");
+    assert!(desk.code_shown().is_some(), "the attempt goes on");
+}
+
+/// One window pairs one headset: a headset that waited for the turn while another
+/// paired is told that pairing is closed, and the next pairs once it is opened again.
+#[test]
+fn one_window_pairs_one_headset() {
+    let (mut desk, ends) = desk();
+    let now = Instant::now();
+    let first = ticket(&ask(&mut desk, asking(false), now));
+    let waiting = ask(&mut desk, asking(true), now);
+    let paired = Outcome::Paired {
+        key: [1; 32],
+        name: "first".into(),
+    };
+    end(&mut desk, &ends, first, paired, now);
+    assert_eq!(said(&waiting), "closed");
+    assert_eq!(said(&ask(&mut desk, asking(false), now)), "closed");
+    desk.pairing_opened();
+    assert_eq!(said(&ask(&mut desk, asking(false), now)), "go");
+}
+
+/// Opening the pairing window lifts the pause after wrong codes, at once and for
+/// every connection, however long it was; the free wrong codes stay used up, so the
+/// next one pauses again, for the first pause.
+#[test]
+fn opening_the_window_lifts_the_pause() {
+    let (mut desk, ends) = desk();
+    let now = Instant::now();
+    desk.limiter.failures = FREE_FAILURES + 4;
+    let guess = ticket(&ask(&mut desk, asking(false), now));
+    end(&mut desk, &ends, guess, Outcome::WrongCode, now);
+    assert_eq!(said(&ask(&mut desk, asking(false), now)), "paused 480 s");
+    desk.pairing_opened();
+    let right = ticket(&ask(&mut desk, asking(true), now));
+    end(&mut desk, &ends, right, Outcome::WrongCode, now);
+    assert_eq!(said(&ask(&mut desk, asking(false), now)), "paused 30 s");
+}
+
+/// What a headset with key `key` asks from `from`.
+fn asking_from(key: u8, from: [u8; 4]) -> Ask {
+    Ask {
+        key: [key; 32],
+        from: from.into(),
+        ..asking(false)
+    }
+}
+
+/// The person at the PC sees which headset pairs and stops its attempt: its
+/// connection is closed, the window waits for no code from it any more, and once its
+/// thread ends the attempt the pairing window takes the next headset. The stopped
+/// one, by its key or its address, is told that pairing is closed until the window
+/// opens again, and the stop is no wrong code: after the free ones, the right headset
+/// is not paused by it.
+#[test]
+fn the_person_at_the_pc_stops_an_attempt() {
+    use std::sync::Arc;
+    use std::sync::atomic::{AtomicBool, Ordering};
+    let (mut desk, ends) = desk();
+    assert!(!desk.window(true));
+    let now = Instant::now();
+    assert!(!desk.stop_attempt(), "nothing to stop");
+    desk.limiter.failures = FREE_FAILURES;
+    let closed = Arc::new(AtomicBool::new(false));
+    let mark = Arc::clone(&closed);
+    // Its code typed in the settings window, where a connection can wait for it.
+    #[cfg(unix)]
+    let (typed_to, typed) = window_channel();
+    #[cfg(unix)]
+    let typed_to = Some(typed_to);
+    #[cfg(not(unix))]
+    let typed_to = None;
+    let stranger = Ask {
+        headset_shows: true,
+        name: "Stranger".into(),
+        typed_to,
+        stop: Closer::new(move || mark.store(true, Ordering::SeqCst)),
+        ..asking_from(9, [192, 168, 1, 50])
+    };
+    let mut held = ticket(&ask(&mut desk, stranger, now));
+    held.hold();
+    let waiting = ask(&mut desk, asking_from(1, [192, 168, 1, 20]), now);
+    assert_eq!(desk.pairing_now().as_deref(), Some("Stranger"));
+    #[cfg(unix)]
+    assert_eq!(desk.code_for().as_deref(), Some("Stranger"));
+    assert!(desk.stop_attempt());
+    assert!(closed.load(Ordering::SeqCst), "its connection is closed");
+    assert_eq!(desk.code_for(), None);
+    assert!(!desk.type_code("123456".into()), "no code goes to it");
+    #[cfg(unix)]
+    assert_eq!(typed.try_recv(), Err(TryRecvError::Disconnected));
+    // Its thread finds the connection closed and lets go of the ticket: the headset
+    // that waited gets its turn, with no pause.
+    drop(held);
+    assert!(!take_end(&mut desk, &ends, now));
+    assert_eq!(said(&waiting), "go", "no pause for the right headset");
+    assert_eq!(
+        desk.limiter.failures,
+        FREE_FAILURES + 1,
+        "only its own turn"
+    );
+    let (mut desk, ends) = self::desk();
+    let mut stranger = ticket(&ask(&mut desk, asking_from(9, [192, 168, 1, 50]), now));
+    stranger.hold();
+    assert!(desk.stop_attempt());
+    drop(stranger);
+    assert!(!take_end(&mut desk, &ends, now));
+    assert_eq!(desk.pairing_now(), None);
+    for (who, answer) in [
+        (asking_from(9, [10, 0, 0, 7]), "closed"),
+        (asking_from(9, [127, 0, 0, 1]), "closed"),
+        (asking_from(2, [192, 168, 1, 50]), "closed"),
+        (asking_from(2, [192, 168, 1, 51]), "go"),
+    ] {
+        let from = who.from;
+        let answer_now = ask(&mut desk, who, now);
+        assert_eq!(said(&answer_now), answer, "from {from}");
+        desk.current = None;
+    }
+    // Opened again: the person may mean it after all.
+    desk.pairing_opened();
+    assert_eq!(
+        said(&ask(&mut desk, asking_from(9, [192, 168, 1, 50]), now)),
+        "go"
+    );
+    // A headset over USB or on the PC itself is stopped by its key alone.
+    desk.current = None;
+    let mut usb = ticket(&ask(&mut desk, asking_from(3, [127, 0, 0, 1]), now));
+    usb.hold();
+    assert!(desk.stop_attempt());
+    desk.current = None;
+    assert_eq!(
+        said(&ask(&mut desk, asking_from(4, [127, 0, 0, 1]), now)),
+        "go"
+    );
+    assert_eq!(
+        said(&ask(&mut desk, asking_from(3, [10, 0, 0, 2]), now)),
+        "closed"
+    );
+}
+
+/// The pairing window closing tells the connections waiting for their turn at once
+/// that pairing is closed, not after the handover that another headset pairs.
+#[test]
+fn closing_the_window_answers_the_waiting_at_once() {
+    let (mut desk, _ends) = desk();
+    let now = Instant::now();
+    let _pairing = ticket(&ask(&mut desk, asking(false), now));
+    let waiting = ask(&mut desk, asking(true), now);
+    desk.pairing_closed();
+    assert_eq!(said(&waiting), "closed");
+    assert_eq!(desk.due(), None);
 }
 
 /// One attempt at a time: a connection that asks while another pairs waits, and gets
@@ -279,6 +460,9 @@ fn a_code_typed_in_the_window_goes_to_the_connection_waiting() {
         &mut desk,
         Ask {
             typed_to: Some(typed_to),
+            key: [0; 32],
+            from: std::net::Ipv4Addr::LOCALHOST.into(),
+            stop: Closer::new(|| {}),
             ..asking(true)
         },
         now,
@@ -295,6 +479,9 @@ fn a_code_typed_in_the_window_goes_to_the_connection_waiting() {
         &mut desk,
         Ask {
             typed_to: Some(typed_to),
+            key: [0; 32],
+            from: std::net::Ipv4Addr::LOCALHOST.into(),
+            stop: Closer::new(|| {}),
             ..asking(true)
         },
         now,
@@ -314,6 +501,9 @@ fn a_code_typed_in_the_window_goes_to_the_connection_waiting() {
         &mut desk,
         Ask {
             typed_to: Some(typed_to),
+            key: [0; 32],
+            from: std::net::Ipv4Addr::LOCALHOST.into(),
+            stop: Closer::new(|| {}),
             ..asking(true)
         },
         now + secs(600),

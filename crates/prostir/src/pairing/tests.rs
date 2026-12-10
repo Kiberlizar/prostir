@@ -93,7 +93,7 @@ fn headset(mut h: Headset, code: &str) -> bool {
     h.send(ClientMsg::PairConfirm {
         tag: confirmation(&key, "headset", &peer, &h.id.public),
     });
-    let HostMsg::PairResult { tag } = h.recv().unwrap() else {
+    let HostMsg::PairResult { tag, .. } = h.recv().unwrap() else {
         panic!("expected PairResult")
     };
     tag.is_some_and(|tag| tags_match(&tag, &confirmation(&key, "pc", &peer, &h.id.public)))
@@ -164,7 +164,10 @@ impl TestPc {
             trust: Arc::new(crate::store::Trust::new(view)),
         };
         let (events, told) = crate::events::channel();
-        let desk = Arc::new(Mutex::new(PairingDesk::new(events.clone())));
+        // The pairing window open, as "Pair a new headset" opens it.
+        let mut desk = PairingDesk::new(events.clone());
+        desk.pairing_opened();
+        let desk = Arc::new(Mutex::new(desk));
         let paired = Arc::new(Mutex::new(Vec::new()));
         let serving = {
             let (desk, paired) = (Arc::clone(&desk), Arc::clone(&paired));
@@ -676,7 +679,7 @@ fn code_shown_on_the_pc_pairs() {
         h.send(ClientMsg::PairConfirm {
             tag: confirmation(&key, "headset", &peer, &h.id.public),
         });
-        let HostMsg::PairResult { tag } = h.recv().unwrap() else {
+        let HostMsg::PairResult { tag, .. } = h.recv().unwrap() else {
             panic!("expected PairResult")
         };
         h.send(ClientMsg::Open { parts: Vec::new() });
@@ -744,7 +747,7 @@ fn try_code(h: &mut Headset, typed: impl FnOnce() -> String) -> Result<bool, Str
         HostMsg::Error { text } => {
             assert!(matches!(
                 h.recv().unwrap(),
-                HostMsg::PairResult { tag: None }
+                HostMsg::PairResult { tag: None, .. }
             ));
             return Err(text);
         }
@@ -757,7 +760,7 @@ fn try_code(h: &mut Headset, typed: impl FnOnce() -> String) -> Result<bool, Str
     h.send(ClientMsg::PairConfirm {
         tag: confirmation(&key, "headset", &peer, &h.id.public),
     });
-    let HostMsg::PairResult { tag } = h.recv().unwrap() else {
+    let HostMsg::PairResult { tag, .. } = h.recv().unwrap() else {
         panic!("expected PairResult")
     };
     Ok(tag.is_some())
@@ -780,6 +783,9 @@ fn two_pcs_pair_apart() {
         headset_shows: true,
         name: "other headset".into(),
         typed_to: None,
+        key: [0; 32],
+        from: std::net::Ipv4Addr::LOCALHOST.into(),
+        stop: Closer::new(|| {}),
     };
     first.desk.lock().unwrap().ask(other, reply, Instant::now());
     let Ok(Turn::Go(_other)) = answer.try_recv() else {
@@ -811,6 +817,165 @@ fn two_pcs_pair_apart() {
         first.desk.lock().unwrap().busy(),
         "the other headset pairs still"
     );
+}
+
+/// A headset that shows its code is told that another headset pairs: the PC skips
+/// its half of the exchange, should it come right after its request, and only that.
+/// A message the PC knows in its place is handled as ever: the headset that sends
+/// `Open` there hears that it has to pair, and its half sent later is no stale one.
+#[test]
+fn after_a_refusal_only_a_stale_half_is_skipped() {
+    let pc = TestPc::new("stale-half");
+    let (reply, answer) = std::sync::mpsc::sync_channel(1);
+    let other = Ask {
+        headset_shows: true,
+        name: "other headset".into(),
+        typed_to: None,
+        key: [0; 32],
+        from: std::net::Ipv4Addr::LOCALHOST.into(),
+        stop: Closer::new(|| {}),
+    };
+    pc.desk.lock().unwrap().ask(other, reply, Instant::now());
+    let Ok(Turn::Go(_other)) = answer.try_recv() else {
+        panic!("the other headset's turn")
+    };
+    let refused = |h: &mut Headset| {
+        let HostMsg::Error { .. } = h.recv().unwrap() else {
+            panic!("expected the PC's words")
+        };
+        assert!(matches!(
+            h.recv().unwrap(),
+            HostMsg::PairResult { tag: None, .. }
+        ));
+    };
+    let begin = ClientMsg::PairBegin {
+        headset_shows: true,
+        name: "test headset".into(),
+    };
+    let (closed, said) = connect(&pc, move |h| {
+        hello_unknown(h);
+        // Its half right after the request: skipped.
+        h.send(begin.clone());
+        h.send(ClientMsg::PairMsg {
+            msg: Pairing::start("123456").1,
+        });
+        refused(h);
+        h.send(ClientMsg::Open { parts: Vec::new() });
+        let first = h.recv().map_err(|e| e.kind());
+        // No half after the request: the next message counts.
+        h.send(begin);
+        refused(h);
+        h.send(ClientMsg::Open { parts: Vec::new() });
+        let second = h.recv().map_err(|e| e.kind());
+        // A half that is not the stale one ends the connection, as before.
+        h.send(ClientMsg::PairMsg {
+            msg: Pairing::start("123456").1,
+        });
+        (first, second, h.recv().map_err(|e| e.kind()))
+    });
+    assert_eq!(said.0, Ok(HostMsg::PairingRequired), "after a stale half");
+    assert_eq!(said.1, Ok(HostMsg::PairingRequired), "without one");
+    assert!(said.2.is_err(), "{:?}", said.2);
+    let err = closed.unwrap_err().to_string();
+    assert!(err.contains("unexpected message"), "{err}");
+}
+
+/// Outside the pairing window a headset that asks to pair is told at once that
+/// pairing is closed, in words and as the reason, also while another headset pairs:
+/// no dialog, no wait for the turn, no wrong code counted. Its connection stays for
+/// what comes next (its half sent with the request skipped).
+#[test]
+fn outside_the_window_pairing_is_refused_at_once() {
+    let pc = TestPc::new("closed");
+    let (reply, answer) = std::sync::mpsc::sync_channel(1);
+    let other = Ask {
+        headset_shows: false,
+        name: "other headset".into(),
+        typed_to: None,
+        key: [0; 32],
+        from: std::net::Ipv4Addr::LOCALHOST.into(),
+        stop: Closer::new(|| {}),
+    };
+    pc.desk.lock().unwrap().ask(other, reply, Instant::now());
+    let Ok(Turn::Go(other)) = answer.try_recv() else {
+        panic!("the other headset's turn")
+    };
+    pc.desk.lock().unwrap().pairing_closed();
+    let (_, (said, took)) = connect(&pc, |h| {
+        hello_unknown(h);
+        let mut said = Vec::new();
+        let asked = Instant::now();
+        for shows in [true, false] {
+            h.send(ClientMsg::PairBegin {
+                headset_shows: shows,
+                name: "test headset".into(),
+            });
+            if shows {
+                h.send(ClientMsg::PairMsg {
+                    msg: Pairing::start("123456").1,
+                });
+            }
+            let HostMsg::Error { text } = h.recv().unwrap() else {
+                panic!("expected the PC's words")
+            };
+            let HostMsg::PairResult { tag: None, reason } = h.recv().unwrap() else {
+                panic!("expected PairResult without a tag")
+            };
+            said.push((text, PairRefusal::from_code(reason)));
+        }
+        let took = asked.elapsed();
+        h.send(ClientMsg::Open { parts: Vec::new() });
+        assert_eq!(h.recv().unwrap(), HostMsg::PairingRequired);
+        (said, took)
+    });
+    for (text, reason) in &said {
+        assert_eq!(text, t("pc-pairing-pairing-is-not-open-on"));
+        assert_eq!(*reason, PairRefusal::Closed);
+    }
+    assert!(took < desk::PAIRING_HANDOVER, "{took:?}");
+    // The other attempt never reached its connection: with it gone, nothing is
+    // counted, the refusals neither.
+    drop(other);
+    pc.settle("no wrong code counted", |d| {
+        !d.busy() && d.remember_until().is_none()
+    });
+}
+
+/// The person at the PC stops the attempt of the headset that pairs: its connection
+/// ends, and the pairing window, still open, takes the next headset.
+#[test]
+fn a_stopped_attempt_leaves_the_window_to_the_next_headset() {
+    let pc = TestPc::new("stopped");
+    let desk = Arc::clone(&pc.desk);
+    let (stopped, after) = connect(&pc, move |h| {
+        hello_unknown(h);
+        h.send(ClientMsg::PairBegin {
+            headset_shows: false,
+            name: "Stranger".into(),
+        });
+        assert!(matches!(h.recv().unwrap(), HostMsg::PairMsg { .. }));
+        assert_eq!(
+            desk.lock().unwrap().pairing_now().as_deref(),
+            Some("Stranger")
+        );
+        assert!(desk.lock().unwrap().stop_attempt());
+        h.recv().map_err(|e| e.kind())
+    });
+    assert!(after.is_err(), "the connection ends: {after:?}");
+    assert!(stopped.is_err());
+    pc.settle("the attempt ended", |d| d.pairing_now().is_none());
+    let desk = Arc::clone(&pc.desk);
+    let (accepted, paired) = connect(&pc, move |h| {
+        hello_unknown(h);
+        let paired = try_code(h, || {
+            desk.lock().unwrap().code_shown().unwrap().replace(' ', "")
+        });
+        h.send(ClientMsg::Open { parts: Vec::new() });
+        let _ = h.recv();
+        paired
+    });
+    assert_eq!(paired, Ok(true));
+    assert!(accepted.is_ok());
 }
 
 /// Wrong codes slow pairing down for the PC, not for a connection: the headset that
@@ -898,7 +1063,7 @@ fn a_code_typed_in_the_window_pairs() {
         h.send(ClientMsg::PairConfirm {
             tag: confirmation(&key, "headset", &peer, &h.id.public),
         });
-        let HostMsg::PairResult { tag } = h.recv().unwrap() else {
+        let HostMsg::PairResult { tag, .. } = h.recv().unwrap() else {
             panic!("expected PairResult")
         };
         h.send(ClientMsg::Open { parts: Vec::new() });

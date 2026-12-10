@@ -3,8 +3,11 @@
 //! in the settings window goes. The control loop owns it (`Brain::pairing`) and alone
 //! changes it; the tray and the local API read the code and the headset waiting from
 //! it. A connection being set up asks for its turn with `Event::PairTurn` and hears
-//! the answer on its own channel: a [`Ticket`] (its turn), [`Turn::Busy`] or
-//! [`Turn::Paused`]. Its attempt ends with `Event::PairEnded`, sent by the ticket,
+//! the answer on its own channel: a [`Ticket`] (its turn), [`Turn::Busy`],
+//! [`Turn::Paused`] or [`Turn::Closed`]. A headset gets its turn only while the
+//! pairing window is open (the `Door`'s, which the control loop tells the desk of as
+//! it opens and closes): one window pairs one headset, and opening it lifts the pause
+//! after wrong codes. Its attempt ends with `Event::PairEnded`, sent by the ticket,
 //! also when the ticket is dropped without saying how it ended (an error, a panic):
 //! one attempt at a time, so the wrong codes counted before each attempt hold for
 //! every connection, and a ticket goes with the thread of its connection.
@@ -13,9 +16,11 @@
 //! either: every answer goes out with `try_send` to a channel with room for it.
 
 use std::collections::VecDeque;
+use std::net::IpAddr;
 use std::sync::mpsc::{Sender, SyncSender, TrySendError};
 use std::time::{Duration, Instant};
 
+use prostir_proto::link::Closer;
 use prostir_proto::secure;
 
 use super::limiter::Limiter;
@@ -36,6 +41,10 @@ const TELL_AGAIN_AFTER: Duration = Duration::from_secs(600);
 
 /// What a connection asks for when its headset asks to pair.
 pub struct Ask {
+    /// The headset's key, from the handshake.
+    pub key: [u8; 32],
+    /// Where the connection comes from.
+    pub from: IpAddr,
     /// The headset shows the code and the PC asks for it (`PairBegin::headset_shows`).
     pub headset_shows: bool,
     /// The headset's name, cleaned (empty: it gave none).
@@ -44,6 +53,8 @@ pub struct Ask {
     /// there (the headset shows its code while the window is on the bus); none where
     /// the connection cannot wait for it (no [`Waker`] on this system).
     pub typed_to: Option<TypedTo>,
+    /// Closes the connection: how the person at the PC stops its attempt.
+    pub stop: Closer,
 }
 
 /// Where a code typed in the settings window goes: the channel of the connection that
@@ -63,6 +74,8 @@ pub enum Turn {
     Busy,
     /// Attempts wait after wrong codes, this long still.
     Paused(Duration),
+    /// The pairing window is closed: no attempt, nothing counted.
+    Closed,
 }
 
 /// Where the code of an attempt comes from.
@@ -145,6 +158,15 @@ impl Drop for Ticket {
 /// The attempt that has the turn.
 struct Attempt {
     ticket: u64,
+    /// Who asks: its headset's key and its address.
+    key: [u8; 32],
+    from: IpAddr,
+    /// The person at the PC stopped it.
+    stopped: bool,
+    /// Its headset's name, as the settings window shows it.
+    name: String,
+    /// Closes its connection.
+    stop: Closer,
     /// The code the PC shows for it, as shown (`123 456`).
     shows: Option<String>,
     /// The headset that waits for its code to be typed in the settings window.
@@ -156,8 +178,6 @@ struct Attempt {
 
 /// A headset waiting for its code to be typed in the settings window.
 struct WindowCode {
-    /// Its name, as the window shows it.
-    name: String,
     /// Where the code goes; none once one went.
     to: Option<TypedTo>,
 }
@@ -190,6 +210,12 @@ pub struct PairingDesk {
     /// Whether the settings window is on the bus: a code a headset shows is typed
     /// there, not in a dialog.
     window: bool,
+    /// Whether the pairing window is open: only then a headset gets its turn.
+    open: bool,
+    /// Whom the person at the PC stopped since the pairing window opened: told that
+    /// pairing is closed until it is opened again. Keys, and addresses but loopback
+    /// (USB and the PC itself are everyone's).
+    stopped: Vec<Stopped>,
     /// The number of the last ticket given.
     tickets: u64,
     /// The versions of headsets turned away that the person was told about, and when
@@ -208,6 +234,8 @@ impl PairingDesk {
             queue: VecDeque::new(),
             pc_code: None,
             window: false,
+            open: false,
+            stopped: Vec::new(),
             tickets: 0,
             told: (Vec::new(), None),
             events,
@@ -215,10 +243,12 @@ impl PairingDesk {
     }
 
     /// A connection asks for its turn at `now`: answered on `reply` at once when
-    /// nobody pairs, else once the attempt before it ends (or after
-    /// [`PAIRING_HANDOVER`], that another headset pairs).
+    /// nobody pairs or the pairing window is closed, else once the attempt before it
+    /// ends (or after [`PAIRING_HANDOVER`], that another headset pairs).
     pub fn ask(&mut self, ask: Ask, reply: SyncSender<Turn>, now: Instant) {
-        if self.current.is_some() {
+        if !self.takes(&ask) {
+            let _ = reply.try_send(Turn::Closed);
+        } else if self.current.is_some() {
             self.queue.push_back(Waiting {
                 ask,
                 reply,
@@ -229,10 +259,15 @@ impl PairingDesk {
         }
     }
 
-    /// The turn for `ask`, which nobody else has: the pause after wrong codes looked at
-    /// now, so connections that waited for the turn do not slip past a pause the
-    /// attempt before them set.
+    /// The turn for `ask`, which nobody else has: the pairing window and the pause
+    /// after wrong codes looked at now, so connections that waited for the turn do not
+    /// slip past a pause the attempt before them set, nor into a window that closed
+    /// (a headset paired).
     fn answer(&mut self, ask: Ask, reply: &SyncSender<Turn>, now: Instant) {
+        if !self.takes(&ask) {
+            let _ = reply.try_send(Turn::Closed);
+            return;
+        }
         if let Some(wait) = self.limiter.wait(now) {
             let _ = reply.try_send(Turn::Paused(wait));
             return;
@@ -251,12 +286,32 @@ impl PairingDesk {
         }
     }
 
+    /// Whether `ask` may have a turn: the pairing window is open, and the person at
+    /// the PC did not stop it (its key or its address) since it opened.
+    fn takes(&self, ask: &Ask) -> bool {
+        self.open
+            && !self.stopped.iter().any(|s| match s {
+                Stopped::Key(key) => *key == ask.key,
+                Stopped::From(ip) => *ip == ask.from,
+            })
+    }
+
     /// The attempt of `ask` begins at `now`: counted as a wrong code until it succeeds.
     fn go(&mut self, ask: Ask, now: Instant) -> Ticket {
         self.limiter.begin(now);
         self.tickets += 1;
+        let name = if ask.name.is_empty() {
+            crate::i18n::t("pc-pairing-headset").to_owned()
+        } else {
+            ask.name
+        };
         let mut attempt = Attempt {
             ticket: self.tickets,
+            key: ask.key,
+            from: ask.from,
+            stopped: false,
+            name,
+            stop: ask.stop,
             shows: None,
             window: None,
             announces: false,
@@ -279,12 +334,7 @@ impl PairingDesk {
                 new,
             }
         } else if let Some(to) = ask.typed_to.filter(|_| self.window) {
-            let name = if ask.name.is_empty() {
-                crate::i18n::t("pc-pairing-headset").to_owned()
-            } else {
-                ask.name
-            };
-            attempt.window = Some(WindowCode { name, to: Some(to) });
+            attempt.window = Some(WindowCode { to: Some(to) });
             Code::Window
         } else {
             Code::Dialog
@@ -308,9 +358,18 @@ impl PairingDesk {
         let Some(attempt) = self.current.take_if(|a| a.ticket == ticket) else {
             return false;
         };
+        // Stopped by the person at the PC before the codes were compared: the headset
+        // was told nothing, so no code was tried, and a pause it set would only keep
+        // the right headset waiting.
+        let outcome = match outcome {
+            Outcome::Failed if attempt.stopped => &Outcome::NotAttempted,
+            other => other,
+        };
         let tell = match outcome {
             Outcome::Paired { .. } => {
                 self.limiter.succeeded();
+                // One window pairs one headset: the next asks for it again.
+                self.open = false;
                 // Used: a code that is not good any more is not in the way of a
                 // screenshot either.
                 self.pc_code = None;
@@ -371,6 +430,43 @@ impl PairingDesk {
             .is_some()
     }
 
+    /// The pairing window opened, or opened again: a headset may have its turn, and
+    /// the pause after wrong codes is lifted, the person at the PC asking to pair now.
+    pub fn pairing_opened(&mut self) {
+        self.open = true;
+        self.stopped.clear();
+        self.limiter.lift();
+    }
+
+    /// The pairing window closed: a headset that asks from now on is told so, and
+    /// so are the connections waiting for their turn. An attempt under way goes on.
+    pub fn pairing_closed(&mut self) {
+        self.open = false;
+        for waiting in self.queue.drain(..) {
+            let _ = waiting.reply.try_send(Turn::Closed);
+        }
+    }
+
+    /// The person at the PC stops the attempt that has the turn: its connection is
+    /// closed, and the attempt ends once its thread finds that, not counted as a wrong
+    /// code. Its headset, by key and by address, is told that pairing is closed until
+    /// the pairing window opens again; the window stays as it is. Whether an attempt
+    /// had the turn.
+    pub fn stop_attempt(&mut self) -> bool {
+        let Some(attempt) = &mut self.current else {
+            return false;
+        };
+        // No code goes to it any more, and the window stops showing it at once.
+        attempt.window = None;
+        attempt.stopped = true;
+        attempt.stop.close();
+        self.stopped.push(Stopped::Key(attempt.key));
+        if !attempt.from.is_loopback() {
+            self.stopped.push(Stopped::From(attempt.from));
+        }
+        true
+    }
+
     /// The code a headset shows, typed in the settings window: `false` when no
     /// headset waits for one (or one was typed for it already).
     pub fn type_code(&mut self, code: String) -> bool {
@@ -406,8 +502,13 @@ impl PairingDesk {
     pub fn code_for(&self) -> Option<String> {
         self.current
             .as_ref()
-            .and_then(|a| a.window.as_ref())
-            .map(|w| w.name.clone())
+            .filter(|a| a.window.is_some())
+            .map(|a| a.name.clone())
+    }
+
+    /// The name of the headset whose attempt has the turn.
+    pub fn pairing_now(&self) -> Option<String> {
+        self.current.as_ref().map(|a| a.name.clone())
     }
 
     /// The pairing code the PC shows now, as shown (`123 456`).
@@ -441,6 +542,12 @@ impl PairingDesk {
         }
         first
     }
+}
+
+/// A headset the person at the PC stopped: by its key, or by its address.
+enum Stopped {
+    Key([u8; 32]),
+    From(IpAddr),
 }
 
 /// A code as shown to the person: `123 456`.

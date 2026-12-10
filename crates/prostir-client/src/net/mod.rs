@@ -202,6 +202,9 @@ pub enum NetEvent {
     },
     /// The codes did not match; a new attempt follows.
     PairingFailed,
+    /// Pairing at step `step` waits: another headset pairs with the PC now. Its
+    /// connection closes, and a later one pairs again.
+    PairingBusy { step: StepId },
     /// The PC speaks another protocol version: `pc_newer` says which side to update.
     Incompatible { pc_newer: bool, pc_app: String },
     /// The PC said why it cannot serve the headset; shown in the menu.

@@ -1158,6 +1158,84 @@ fn a_failed_forget_changes_nothing() {
     assert_eq!(dest(&cmd), Dest::Usb, "not picking: it goes its own way");
 }
 
+/// Told that another headset pairs with the PC, the pairing screen says so and stays
+/// while the search rests and dials the PC again to pair, with no question to the
+/// user; once the agreement to pair runs out, it is gone.
+#[test]
+fn pairing_while_another_headset_does_tries_again() {
+    let mut sim = Sim::new(MAX_PCS);
+    sim.after(MS);
+    let (s, _) = sim.step();
+    sim.s.dialed(s, usb());
+    sim.s.offered(key(5), usb(), OfferWhy::New, &sim.texts);
+    sim.end(s, None, &Ended::default(), MS);
+    sim.s.answer_offer(true, sim.now);
+    let agreed = sim.now;
+    let mut busy_dials = 0;
+    loop {
+        sim.after(Duration::ZERO);
+        let (s, cmd) = sim.step();
+        let NetCmd::Dial { to, pair, .. } = cmd else {
+            panic!("{cmd:?}")
+        };
+        assert_eq!((to, pair), (Dest::Usb, Some(key(5))), "the PC, to pair");
+        sim.s.dialed(s, usb());
+        sim.s.pairing(s, key(5), usb(), None, &sim.texts);
+        sim.s.pairing_busy(s);
+        let refused = Ended {
+            refused: Some(sim.now),
+            ..Ended::default()
+        };
+        sim.end(s, None, &refused, MS);
+        busy_dials += 1;
+        let view = sim.s.pairing_mut().expect("the pairing screen stays");
+        assert!(view.busy && !view.failed && view.typed.is_empty());
+        sim.after(REFUSED_PAUSE - MS);
+        assert!(sim.cmds().is_empty(), "resting");
+        if sim.now + REFUSED_PAUSE >= agreed + APPROVAL {
+            break;
+        }
+        sim.after(MS);
+    }
+    assert!(busy_dials > 10, "{busy_dials}");
+    sim.after(REFUSED_PAUSE);
+    assert!(sim.s.pairing_mut().is_none(), "the agreement ran out");
+}
+
+/// Waiting while another headset pairs ends when the user turns elsewhere: "Change
+/// PC" leaves the pairing screen, and the PC is not dialed to pair any more.
+#[test]
+fn waiting_to_pair_ends_with_change_pc() {
+    let mut sim = Sim::new(MAX_PCS);
+    sim.after(MS);
+    let (s, _) = sim.step();
+    sim.s.dialed(s, usb());
+    sim.s.offered(key(5), usb(), OfferWhy::New, &sim.texts);
+    sim.end(s, None, &Ended::default(), MS);
+    sim.s.answer_offer(true, sim.now);
+    sim.after(Duration::ZERO);
+    let (s, _) = sim.step();
+    sim.s.dialed(s, usb());
+    sim.s.pairing(s, key(5), usb(), None, &sim.texts);
+    sim.s.pairing_busy(s);
+    let refused = Ended {
+        refused: Some(sim.now),
+        ..Ended::default()
+    };
+    sim.end(s, None, &refused, MS);
+    sim.s.change_pc();
+    assert!(sim.s.pairing_mut().is_none());
+    for _ in 0..3 {
+        sim.after(REFUSED_PAUSE);
+        for cmd in sim.cmds() {
+            assert!(
+                !matches!(cmd, NetCmd::Dial { pair: Some(_), .. }),
+                "{cmd:?}"
+            );
+        }
+    }
+}
+
 /// The PC refused to pair (no dialog for the code): "the other way round" on the
 /// offer pairs again at once, with the other side showing the code.
 #[test]

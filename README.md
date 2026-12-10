@@ -418,7 +418,9 @@ rustup target add aarch64-linux-android
    where you pair). A paired headset finds its own PC by itself from then on, also
    at a VPN address where it connected before, and wakes a sleeping PC by asking.
 4. The first time, the headset shows "A new PC" with the PC's name and address. Press
-   "Pair" (or "Not now" if it is not your PC), and the headset shows a 6-digit code;
+   "Pair" (or "Not now" if it is not your PC). The PC pairs only while "Pair a new
+   headset" is open on it, and one headset each time it is opened; the headset says so
+   otherwise. The headset shows a 6-digit code;
    type it into the small dialog that opens on the PC. If you would rather do it the
    other way round, the button under the code shows the code on the PC (in the tray
    and a notification), and you type it in the headset.
@@ -724,8 +726,11 @@ together), never creates monitors and never sends any picture or sound. The head
 does not pair with a PC on its own: it asks first. The
 6-digit code goes through SPAKE2, so someone who records the traffic cannot guess it
 offline, and the confirmation is tied to that connection's handshake, which stops a
-man in the middle. After failed attempts the PC waits longer and longer before it
-accepts the next one, so the code cannot be guessed by trying.
+man in the middle. The PC takes pairing attempts only while "Pair a new headset" is
+open on it, and shows which headset pairs, so you can stop an attempt that is not
+yours. After failed attempts the PC waits longer and longer before it accepts the next
+one, so the code cannot be guessed by trying; opening "Pair a new headset" again lets
+the next attempt go at once.
 
 The PC keeps the paired headsets in `~/.config/prostir/headsets.txt`, each with its key,
 name, rights and when it was last seen; the tray item "Forget paired headsets" clears

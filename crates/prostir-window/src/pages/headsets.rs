@@ -84,6 +84,21 @@ pub(super) fn pair_body(
         ui.add_space(tk.th.shape.spacing);
         text(ui, tk.t("window-pair-firewall"), tk.small(), p.text_muted);
     }
+    // The headset pairing now, which may not be the one meant: its attempt can be
+    // stopped, and the window stays open for the right one.
+    if let Some(name) = &pr.headset {
+        ui.add_space(tk.th.shape.padding);
+        text(
+            ui,
+            tk.f("window-pair-attempt", &[("name", name.into())]),
+            tk.body(),
+            p.text,
+        );
+        ui.add_space(tk.th.shape.spacing);
+        if w::button(ui, tk, &tk.t("window-pair-stop-attempt"), Kind::Quiet, true).clicked() {
+            v.send(Request::StopPairingAttempt);
+        }
+    }
 }
 
 fn pairing_card(

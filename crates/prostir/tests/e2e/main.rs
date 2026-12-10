@@ -132,6 +132,7 @@ fn an_unknown_headset_must_pair_first() {
     let pc = Pc::start(
         &dir,
         &Options {
+            pair: true,
             typed_code: Some("314159".into()),
             ..Options::default()
         },
@@ -161,6 +162,48 @@ fn an_unknown_headset_must_pair_first() {
         .unwrap();
 }
 
+/// One pairing window pairs one headset: once the first has paired, a second is told
+/// at once that pairing is not open, and pairs when the person opens it again.
+#[test]
+fn a_second_headset_pairs_once_pairing_is_opened_again() {
+    let dir = TestDir::new("pairing-second");
+    dir.save_monitors(TWO_MONITORS);
+    let mut pc = Pc::start(
+        &dir,
+        &Options {
+            pair: true,
+            typed_code: Some("314159".into()),
+            ..Options::default()
+        },
+    );
+    let mut first = dir.headset_keys();
+    let headset = FakeHeadset::connect(pc.addr, &mut first, Some(&mut || "314159".into()))
+        .unwrap_or_else(|e| panic!("pairing the first: {e}"));
+    headset.disconnect();
+    pc.wait_log(SOON, "a headset paired: the pairing window closes");
+    let mut second = dir.keys_of("second");
+    let asked = Instant::now();
+    match FakeHeadset::connect(pc.addr, &mut second, Some(&mut || "314159".into())) {
+        Err(ConnectError::PairingFailed(why)) => assert!(why.contains("not open"), "{why}"),
+        other => panic!("expected pairing to be closed, got {:?}", other.err()),
+    }
+    assert!(asked.elapsed() < SOON, "told at once");
+    assert_eq!(pc.lines("types the code in").len(), 1, "no dialog for it");
+    pc.tray("pair");
+    pc.wait_log(SOON, "pairing a new headset: from the tray");
+    let mut headset = FakeHeadset::connect(pc.addr, &mut second, Some(&mut || "314159".into()))
+        .unwrap_or_else(|e| panic!("pairing the second: {e}"));
+    headset
+        .wait(START, "every monitor showing", View::all_monitors_show)
+        .unwrap();
+    headset.disconnect();
+    // The first stays paired and connects without a code.
+    let mut again = connect(&pc, &mut first);
+    again
+        .wait(START, "every monitor showing", View::all_monitors_show)
+        .unwrap();
+}
+
 /// A PC without a dialog for the code shows nothing, so the attempts are no wrong
 /// codes: however many times the headset tries, it is told there is no dialog, never
 /// to wait.
@@ -168,7 +211,13 @@ fn an_unknown_headset_must_pair_first() {
 fn attempts_without_a_dialog_on_the_pc_are_no_wrong_codes() {
     let dir = TestDir::new("pairing-no-dialog");
     dir.save_monitors(TWO_MONITORS);
-    let pc = Pc::start(&dir, &Options::default());
+    let pc = Pc::start(
+        &dir,
+        &Options {
+            pair: true,
+            ..Options::default()
+        },
+    );
     let mut keys = dir.headset_keys();
     for attempt in 1..=6 {
         let refused = FakeHeadset::connect(pc.addr, &mut keys, Some(&mut || "314159".into()));
@@ -193,6 +242,7 @@ fn a_headset_that_forgot_the_pc_pairs_again() {
     let pc = Pc::start(
         &dir,
         &Options {
+            pair: true,
             typed_code: Some("161803".into()),
             ..Options::default()
         },
@@ -216,6 +266,7 @@ fn a_pc_that_forgot_the_headset_pairs_again() {
     let pc = Pc::start(
         &dir,
         &Options {
+            pair: true,
             typed_code: Some("141421".into()),
             ..Options::default()
         },
