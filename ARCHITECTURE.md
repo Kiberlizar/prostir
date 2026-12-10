@@ -59,7 +59,7 @@ local API.
    and in which memory the frames live (`Memory::System`, `DmaBuf`, `D3D11`).
 2. **The gate.** Before the encoder each frame asks the stream's `encoder::gate::Gate`
    whether it may pass (`Gate::turn`). The control loop sets the level from where the
-   headsets look (`router/priority.rs`: the monitor looked at gets every frame, the
+   headsets look (`priority.rs`: the monitor looked at gets every frame, the
    others half, or 5 a second in Focus). The gate is atomics only: a frame takes no
    lock and no memory.
 3. **The encoder.** One GStreamer pipeline per output, its encoder chosen by
@@ -187,7 +187,7 @@ where before it waited for the next session.
 threads, files or clock: `brain.rs` (`Phase::Idle`, `Live`, `Lingering`, clocks, who may
 open a session), `door.rs`, `pairing::desk` (the queue, the code, the window's channel)
 and `pairing::limiter`, `find::Responder`,
-`wake.rs`, `router/priority.rs`, `input::held`. They take the time as a parameter and
+`wake.rs`, `priority.rs`, `input::held`. They take the time as a parameter and
 are tested with made-up times. The control loop itself is a state machine with the same
 shape as the headset's `Model`: events and the time in, effects out, built in unit tests
 without threads.
@@ -592,7 +592,7 @@ run time.
 ## 10. Testing methodology
 
 - **Unit tests of pure rules** next to the code, with the time and every input passed
-  in: `brain`, `door`, `pairing`, `pacing`, `router/priority`, `input/held`, `session`,
+  in: `brain`, `door`, `pairing`, `pacing`, `priority`, `input/held`, `session`,
   `pending`, `video`, `presence`, `autoscale`, the `World`, the headset's session core
   (`net::link::LinkCore`).
 - **Property tests with fixed seeds.** No property-testing crate: the generators are

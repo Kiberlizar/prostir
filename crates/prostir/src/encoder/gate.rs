@@ -2,7 +2,7 @@
 //! The monitor looked at gets every frame, the others half of their monitor's rate, or
 //! 5 a second in "Focus".
 //!
-//! The router sets the level ([`Gate::set_level`], from `router/priority.rs`); the
+//! The router sets the level ([`Gate::set_level`], from `priority.rs`); the
 //! capture asks the gate for each frame ([`Gate::turn`]) and keeps the newest one that
 //! has to wait, sending it once its turn comes. So a monitor slowed down still shows
 //! its last change, only later; and the first frame after a still while goes at once.

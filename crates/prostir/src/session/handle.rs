@@ -162,7 +162,7 @@ impl Session {
             | ClientMsg::Touch { .. } => {}
             // Said when the monitor looked at changes, at most four times a second: the
             // monitor looked at gets every frame, the others fewer (see
-            // `router/priority.rs`).
+            // `priority.rs`).
             ClientMsg::Gaze { display, u, v } => {
                 match display {
                     Some(id) => {

@@ -32,12 +32,11 @@ use crate::events::SessionId;
 use crate::locks::{self, Ordered};
 use crate::outbox::Outbox;
 use crate::platform::{CursorEvent, OutputKey};
+use crate::priority::Priority;
 use crate::screen::ScreenId;
 
-mod priority;
 mod sent;
 
-use priority::Priority;
 use sent::SentFrames;
 
 /// How often the router logs what each stream sent (see [`Router::report`]).

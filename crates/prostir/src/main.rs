@@ -39,6 +39,7 @@ mod pacing;
 mod pairing;
 mod panic_log;
 mod platform;
+mod priority;
 mod publish;
 mod requests;
 mod router;
