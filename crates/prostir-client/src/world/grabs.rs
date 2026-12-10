@@ -292,7 +292,9 @@ impl World {
     pub(super) fn drop_holds(&mut self) {
         self.apart.end();
         (self.full, self.wanted) = (None, None);
-        self.held = [None, None];
+        for grab in &mut self.grabs {
+            grab.clear();
+        }
         self.taken = [None, None];
         self.unbent_first.clear();
         self.sized_at = [None, None];
@@ -305,9 +307,9 @@ impl World {
 
     /// The hand (0 or 1) that holds monitor `id`.
     pub(super) fn slot_of(&self, id: DisplayKey) -> Option<usize> {
-        self.held
+        self.grabs
             .iter()
-            .position(|h| *h == Some(Thing::Display(id)))
+            .position(|g| g.held == Some(Thing::Display(id)))
     }
 
     /// The group carried with monitor `id`, its anchor, goes along as it went from
@@ -477,7 +479,7 @@ impl World {
             // Glued to it already: the magnet gives it none of their sizes.
             same.extend(group.iter().filter(|f| **f != id));
             let other = 1 - slot;
-            let held = self.held[other].and_then(Thing::display);
+            let held = self.grabs[other].held.and_then(Thing::display);
             group.retain(|f| {
                 Some(*f) != held
                     && !self.groups[other].contains(f)
@@ -537,15 +539,15 @@ impl World {
     pub(super) fn moving_now(&mut self, s: &Settings) {
         self.moving.clear();
         self.moving
-            .extend(self.held.iter().flatten().filter_map(|t| t.display()));
+            .extend(self.grabs.iter().filter_map(|g| g.held?.display()));
         // A group goes with the hand that holds its anchor (none left over from a
         // hold that ended otherwise).
-        let (held, groups) = (&self.held, &self.groups);
+        let (grabs, groups) = (&self.grabs, &self.groups);
         self.moving.extend(
             groups
                 .iter()
-                .zip(held)
-                .filter(|(_, h)| h.is_some_and(|t| t.display().is_some()))
+                .zip(grabs)
+                .filter(|(_, h)| h.held.is_some_and(|t| t.display().is_some()))
                 .flat_map(|(g, _)| g.iter().copied()),
         );
         // What makes room for a monitor being resized, or it would be drawn into them.
@@ -663,7 +665,7 @@ impl World {
         if self.holds(thing) {
             return None;
         }
-        let free = self.held.iter().position(Option::is_none)?;
+        let free = self.grabs.iter().position(|g| g.held.is_none())?;
         let at = match thing {
             Thing::Display(_) if s.locked => return None,
             Thing::Display(id) => {
@@ -705,12 +707,12 @@ impl World {
             }
         };
         self.taken[free] = thing.display().map(|_| (at, false));
-        if self.held.iter().all(Option::is_none) {
+        if !self.holding() {
             self.unbent_first.clear();
         }
         (self.sized_at[free], self.paused[free]) = (None, false);
         (self.carrying[free], self.carried_for[free]) = (false, 0.0);
-        *self.held.get_mut(free)? = Some(thing);
+        self.grabs.get_mut(free)?.held = Some(thing);
         Some(at)
     }
 
@@ -933,7 +935,7 @@ impl World {
         self.apart.on()
             && (self.resizing.is_some()
                 || (0..2).any(|i| {
-                    self.held[i].is_some_and(|h| h.display().is_some())
+                    self.grabs[i].held.is_some_and(|h| h.display().is_some())
                         && (self.resizes_in(i) || self.paused[i])
                 }))
     }
@@ -1034,7 +1036,9 @@ impl World {
     /// The hand other than `slot` that holds `k`, or carries it along.
     fn held_by_other(&self, k: DisplayKey, slot: Option<usize>) -> Option<usize> {
         (0..2).filter(|i| Some(*i) != slot).find(|&i| {
-            self.held[i].is_some_and(|h| h == Thing::Display(k) || self.groups[i].contains(&k))
+            self.grabs[i]
+                .held
+                .is_some_and(|h| h == Thing::Display(k) || self.groups[i].contains(&k))
         })
     }
 
@@ -1153,7 +1157,7 @@ impl World {
             }
             return;
         }
-        let other = (0..2).any(|i| Some(i) != slot && self.held[i].is_some());
+        let other = (0..2).any(|i| Some(i) != slot && self.grabs[i].held.is_some());
         let known = self.full.filter(|f| {
             !other
                 && f.at.distance(from.position) < NEAR
@@ -1420,15 +1424,15 @@ impl World {
     /// the desktop's arrangement follows what the eyes see. Resizing ends too. In
     /// cinema nothing is kept. The group it carries sticks with it, one piece.
     pub fn let_go(&mut self, thing: Thing, s: &Settings, now: Instant) -> bool {
-        let slot = self.held.iter().position(|h| *h == Some(thing));
+        let slot = self.grabs.iter().position(|g| g.held == Some(thing));
         let resized = slot.is_some_and(|i| self.resizes_in(i));
         if self.apart.on() {
             // What the other hand resizes goes by where this one stood last.
             self.look_round(s, None);
         }
-        for h in &mut self.held {
-            if *h == Some(thing) {
-                *h = None;
+        for g in &mut self.grabs {
+            if g.held == Some(thing) {
+                g.held = None;
             }
         }
         self.follow_hold = s.follow
@@ -1478,6 +1482,7 @@ impl World {
                     moved |= self.clear_dropped(s, id, i, &taken);
                 }
                 if let Some(i) = slot {
+                    self.grabs[i].clear();
                     self.groups[i].clear();
                     self.taken[i] = None;
                     (self.sized_at[i], self.paused[i], self.carrying[i]) = (None, false, false);
@@ -1512,11 +1517,12 @@ impl World {
     /// Hand `slot` let go of what it held: what it carried along, where it took it, and
     /// how it resized and carried it on go with it.
     pub(super) fn free_hand(&mut self, slot: usize) {
+        self.grabs[slot].clear();
         self.groups[slot].clear();
         self.same_size[slot].clear();
         self.taken[slot] = None;
         (self.sized_at[slot], self.paused[slot], self.carrying[slot]) = (None, false, false);
-        if self.held.iter().all(Option::is_none) {
+        if !self.holding() {
             // The cuts first looked at in the hold are of the hold that ended.
             self.unbent_first.clear();
         }
@@ -1636,7 +1642,7 @@ impl World {
     /// Every monitor the hands hold is let go (see [`World::let_go`]): the hands then
     /// hold none, as when locked.
     pub fn let_go_monitors(&mut self, s: &Settings, now: Instant) {
-        for thing in self.held {
+        for thing in self.grabs.each_ref().map(|g| g.held) {
             if let Some(thing @ Thing::Display(_)) = thing {
                 self.let_go(thing, s, now);
             }
@@ -1704,14 +1710,15 @@ impl World {
     /// is let go, and the arrangement is kept.
     pub fn cancel_holds(&mut self, s: &Settings) {
         // Saved only if something was held: nothing moved otherwise.
-        let held = self.held.iter().any(Option::is_some) || self.resizing.is_some();
+        let held = self.holding() || self.resizing.is_some();
         if self.apart.on() {
             self.look_round(s, None);
         }
         // Both hands let go at once: neither's is in the other's way for good. One
         // carried as any monitor (also on after a resize) is put clear of what it was
         // carried into, as when a hand lets go of it.
-        for (slot, thing) in std::mem::take(&mut self.held).into_iter().enumerate() {
+        let things = self.grabs.each_mut().map(|g| g.held.take());
+        for (slot, thing) in things.into_iter().enumerate() {
             let Some(Thing::Display(id)) = thing else {
                 continue;
             };

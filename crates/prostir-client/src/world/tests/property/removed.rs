@@ -132,7 +132,7 @@ impl Trial {
                     && !w.switching()
                     && w.curved_among.contains(&gone),
             ),
-            ("held", w.held.contains(&thing)),
+            ("held", w.grabs.iter().any(|g| g.held == thing)),
             ("groups", w.groups.iter().any(|g| g.contains(&gone))),
             ("same_size", w.same_size.iter().any(|g| g.contains(&gone))),
             ("resizing", w.resizing == Some(gone)),
@@ -343,7 +343,11 @@ fn a_removed_monitor_leaves_no_brightness_size_allowance_or_hold() {
         "pc_base"
     );
     assert!(!w.same_size.iter().any(|s| s.contains(&gone)), "same_size");
-    assert_eq!(w.held, [Some(Thing::Display(other)), None], "held");
+    assert_eq!(
+        w.grabs.each_ref().map(|g| g.held),
+        [Some(Thing::Display(other)), None],
+        "held"
+    );
     assert!(w.taken[1].is_none(), "taken");
     assert_eq!(w.resizing, None, "resizing");
 }

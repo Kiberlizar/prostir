@@ -584,7 +584,6 @@ impl World {
     ) -> &[(f32, DisplayKey)] {
         let mut order = std::mem::take(&mut self.draw_order);
         order.clear();
-        let held = self.held;
         order.extend(
             streams(&self.screens)
                 .map(|(id, _)| id)
@@ -592,7 +591,7 @@ impl World {
                 .filter(|id| !hidden(*id))
                 .filter_map(|id| {
                     let d = shown_at(&self.screens, id)?.position.distance(head);
-                    let in_hand = held.contains(&Some(Thing::Display(id)));
+                    let in_hand = self.holds(Thing::Display(id));
                     Some((if in_hand { -1.0 } else { d }, id))
                 }),
         );
@@ -612,7 +611,10 @@ impl World {
                 screen.brightness = None;
                 continue;
             }
-            let in_hand = self.held.contains(&Some(Thing::Display(id)));
+            let in_hand = self
+                .grabs
+                .iter()
+                .any(|g| g.held == Some(Thing::Display(id)));
             let target = match focus {
                 Some(f) if s.focus && f != id && !in_hand => DIMMED,
                 _ => 1.0,

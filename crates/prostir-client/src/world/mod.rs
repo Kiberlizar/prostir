@@ -185,6 +185,23 @@ fn streams(
     screens.iter().filter_map(|(id, s)| Some((*id, s.stream?)))
 }
 
+/// What one hand does with what it holds, from when it takes it (see [`World::hold`])
+/// until it lets go (see [`World::let_go`]). A hand that lets go keeps nothing of it.
+#[derive(Default)]
+struct HandGrab {
+    /// What the hand holds.
+    held: Option<Thing>,
+}
+
+impl HandGrab {
+    /// The hand let go: it holds nothing, and keeps nothing of what it held.
+    fn clear(&mut self) {
+        // Every field named, so one added later cannot be left out of the reset.
+        let Self { held } = self;
+        *held = None;
+    }
+}
+
 /// Two monitors that may not stay as they are, but one of which could not be moved when
 /// the other was resized (the other hand held it, or it did not show): put apart once
 /// both show and no hand holds either (see [`World::put_apart`]).
@@ -403,8 +420,8 @@ pub struct World {
     /// The palm menu, while the palm is turned to the face.
     wrist: Option<Placement>,
 
-    /// What the hands hold (two at most).
-    held: [Option<Thing>; 2],
+    /// What each hand holds, and what it does with it.
+    grabs: [HandGrab; 2],
     /// What goes along with the monitor each hand holds: the rest of the group glued
     /// to it, when it is the group's anchor (see [`World::hold`]); none otherwise.
     groups: [Vec<DisplayKey>; 2],
@@ -583,7 +600,7 @@ impl World {
             keyboard,
             keyboard_tracked: false,
             wrist: None,
-            held: [None, None],
+            grabs: Default::default(),
             groups: [Vec::new(), Vec::new()],
             taken: [None, None],
             sized_at: [None, None],
@@ -681,12 +698,12 @@ impl World {
 
     /// A hand holds `thing`.
     pub fn holds(&self, thing: Thing) -> bool {
-        self.held.contains(&Some(thing))
+        self.grabs.iter().any(|g| g.held == Some(thing))
     }
 
     /// A hand holds something.
     pub fn holding(&self) -> bool {
-        self.held.iter().any(Option::is_some)
+        self.grabs.iter().any(|g| g.held.is_some())
     }
 
     /// Follow mode is moving the monitors after the head right now.
