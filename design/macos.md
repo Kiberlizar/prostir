@@ -20,6 +20,7 @@ Status: after 0.2.0. The probe on real Macs showed that everything needed works 
 - Checking without a headset: the fake headset `prostir-probe` on the Mac (saves each monitor's video and the sound), the video is played on the Quest; `PROBE_SEND` is extended (clicks, wheel, touch, keys, changing monitors). At the end at least one check with a real headset.
 - The headset microphone on Mac needs a driver, a virtual camera is a CoreMediaIO extension (`webcams.md`): both after the first version of the module.
 - Packaging: `.app` and Homebrew through a separate repository `homebrew-tap` (`packaging.md`).
+- The settings window (eframe) uses the `wgpu` renderer (Metal) on macOS, because Apple's OpenGL is deprecated and frozen at 4.1. Linux and Windows stay on `glow` (faster start, smaller binary). It is one target-specific line in `crates/prostir-window/Cargo.toml`, with no change to the window code. Nothing else in Prostir needs wgpu: capture and encoding use ScreenCaptureKit and VideoToolbox, and the headset has its own renderer.
 
 ## Open
 - How to check input (clicks, keys) on a virtual monitor on Mac. Open, needs hardware: #311.
