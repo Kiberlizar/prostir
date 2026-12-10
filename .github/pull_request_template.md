@@ -10,7 +10,8 @@ Fixes #
 <!-- The commands you ran, and what you did by hand (app, fake headset, a real headset). -->
 
 ## AI tools
-<!-- Which tool, which parts, and how you checked them. "None" if none. See CONTRIBUTING.md. -->
+<!-- Which tool, which parts, and how you checked them. "None" if none. See CONTRIBUTING.md.
+     The whole description: a few hundred words at most. -->
 
 ## What I am unsure about
 <!-- Parts you did not fully check, guesses, questions for the reviewer. "Nothing" only if true. -->

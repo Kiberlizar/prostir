@@ -48,6 +48,12 @@ GitHub fills the description from `.github/pull_request_template.md` with these 
 
 Start it with "Fixes #<issue number>".
 
+Keep it short: a reviewer reads it before the diff, so a few hundred words at most. Facts a
+reader needs, not a diary of the work: no pasted logs, no arithmetic of how you found a
+number, no list of what the reviewer should check by hand (that belongs in "What I am
+unsure about", in a line each). "AI tools" says how you checked the tool's work, not who
+asked for the change.
+
 ## Repository layout
 
 All code is Rust, in a Cargo workspace (`crates/`):
