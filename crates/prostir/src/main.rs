@@ -1856,6 +1856,10 @@ mod tests {
             }],
             ..HeadsetCaps::default()
         };
+        // A headset of the router's own: the loop's session (number 1) lists no
+        // displays (the desktop has none), and each pass says so to the router for it.
+        router.attach(2, Arc::new(crate::outbox::Outbox::default()), caps, true);
+        let _ = router.publish(2, &BTreeSet::from([s]));
         router.add_stream(s, Codec::H264, "test".into());
         router.on_event(
             s,
@@ -1866,12 +1870,6 @@ mod tests {
                 sharpens: false,
             },
         );
-        // The size said is looked at by a pass, before the router's headset comes: a
-        // pass tells the router the displays of the loop's own session (none), which
-        // has the same number.
-        the_loop.settle();
-        router.attach(1, Arc::new(crate::outbox::Outbox::default()), caps, true);
-        let _ = router.publish(1, &BTreeSet::from([s]));
         let frame = |keyframe| {
             router.on_event(
                 s,
@@ -1888,7 +1886,7 @@ mod tests {
         assert_eq!(router.keyframes_asked(s), 0, "nothing waits");
 
         // Its queue dropped frames: the next frame cannot go to it.
-        router.lose_frames(1, s);
+        router.lose_frames(2, s);
         assert!(!frame(false), "the router itself asks for nothing");
         assert_eq!(router.keyframes_asked(s), 0);
         let (passes, _) = the_loop.settle();

@@ -103,7 +103,9 @@ impl Displays {
                     copies: e.copies,
                     note: e.note.clone(),
                     slowed: self.router.slowed(s.id),
-                    stats: self.reports.measured(s.id),
+                    stats: self
+                        .reports
+                        .measured(s.id, self.router.stream_started(s.id)),
                 })
             })
             .collect()

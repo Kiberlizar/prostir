@@ -1170,3 +1170,103 @@ fn a_panel_keeps_the_pointer_and_a_scaled_picture_scales_it() {
         .collect();
     assert_eq!(sizes, [(1, 1)]);
 }
+
+/// What stream `id`'s encoder made, as the counts of `router` say it now.
+fn made(router: &Router, id: ScreenId) -> Made {
+    router
+        .take_counts(Instant::now())
+        .streams
+        .into_iter()
+        .find(|m| m.id == id)
+        .unwrap()
+}
+
+/// The counts say what each encoder made and each headset got since they were last
+/// taken, and start anew once taken.
+#[test]
+fn the_counts_are_taken_and_start_anew() {
+    let router = Router::new();
+    let s = id(3);
+    let outbox = attach(&router, 1, headset());
+    router.publish(1, &BTreeSet::from([s]));
+    router.add_stream(s, Codec::H264, "test".into());
+    keyframe(&router, s);
+    frame(&router, s, false);
+    router.lose_frames(1, s);
+    frame(&router, s, false);
+    assert_eq!(frames(&sent(&outbox)).len(), 2);
+    let counts = router.take_counts(Instant::now());
+    let [made] = &counts.streams[..] else {
+        panic!("{counts:?}")
+    };
+    assert_eq!((made.id, made.name.as_str()), (s, "test"));
+    assert_eq!(Some(made.started), router.stream_started(s));
+    assert_eq!((made.stats.frames, made.stats.keyframes), (3, 1));
+    let [delivered] = &counts.sessions[..] else {
+        panic!("{counts:?}")
+    };
+    assert_eq!(delivered.session, 1);
+    assert_eq!(delivered.streams.len(), 1);
+    assert_eq!(
+        delivered.streams[0].skipped, 1,
+        "one skipped waiting for a keyframe"
+    );
+    let again = router.take_counts(Instant::now());
+    assert_eq!(
+        (
+            again.streams[0].stats.frames,
+            again.streams[0].stats.keyframes
+        ),
+        (0, 0)
+    );
+    assert_eq!(again.sessions[0].streams[0].skipped, 0);
+    // A stream gone is not counted.
+    router.remove_stream(s);
+    assert!(router.take_counts(Instant::now()).streams.is_empty());
+    assert_eq!(router.stream_started(s), None);
+}
+
+/// Each new gate and each new tuning of a stream's encoder is counted, so the report
+/// counts whether it falls behind from then; another encoder starts the count anew.
+#[test]
+fn every_tuning_of_an_encoder_is_counted() {
+    let router = Router::new();
+    let s = id(4);
+    router.add_stream(s, Codec::H264, "test".into());
+    let first = made(&router, s);
+    router.set_gate(s, Arc::new(Gate::default()));
+    assert_eq!(made(&router, s).tunings, first.tunings + 1, "a new gate");
+    router.set_tuning(s, 30_000, true, false);
+    let tuned = made(&router, s);
+    assert_eq!(tuned.tunings, first.tunings + 2, "a new tuning");
+    assert!(tuned.sharpens && !tuned.slowed);
+    assert_eq!(tuned.started, first.started, "the same encoder");
+    router.add_stream(s, Codec::H264, "test".into());
+    assert_ne!(made(&router, s).started, first.started, "another encoder");
+}
+
+/// An encoder is moved to the faster preset only while it is still the stream's: one
+/// that started the stream over since is left as it is.
+#[test]
+fn an_encoder_started_over_is_not_slowed_for_the_one_before() {
+    let router = Router::new();
+    let s = id(5);
+    router.add_stream(s, Codec::H265, "test".into());
+    let old = router.stream_started(s).unwrap();
+    std::thread::sleep(Duration::from_millis(2));
+    router.add_stream(s, Codec::H265, "test".into());
+    router.set_tuning(s, 30_000, true, false);
+    let now = router.stream_started(s).unwrap();
+    assert_ne!(old, now);
+    assert!(!router.slow_down(s, old), "not the stream's encoder");
+    assert!(!router.mark_slowed(s, old));
+    assert!(!router.slowed(s), "left as it is");
+    assert!(made(&router, s).sharpens);
+    // Its own encoder is marked once it went to the faster preset (asking it needs a
+    // running encoder: without one, nothing happens).
+    assert!(!router.slow_down(s, now), "no encoder runs");
+    assert!(!router.slowed(s));
+    assert!(router.mark_slowed(s, now));
+    assert!(router.slowed(s));
+    assert!(!made(&router, s).sharpens);
+}

@@ -236,10 +236,14 @@ impl Reports {
         self.period.due(now)
     }
 
-    /// What stream `id`'s encoder made in the last window of the report, once one
-    /// ended.
-    pub fn measured(&self, id: ScreenId) -> Option<StreamStats> {
-        self.streams.get(&id).map(|w| w.measured)
+    /// What the encoder of stream `id` that started at `started` (see [`Made`]) made
+    /// in the last window of the report, once one ended: nothing of an encoder before
+    /// it, nor of a stream gone (`started` none).
+    pub fn measured(&self, id: ScreenId, started: Option<Instant>) -> Option<StreamStats> {
+        self.streams
+            .get(&id)
+            .filter(|w| Some(w.started) == started)
+            .map(|w| w.measured)
     }
 
     /// Logs a window of `window` from `counts`: one line per stream and per stream
@@ -521,12 +525,28 @@ mod tests {
             "the person chose again"
         );
         assert_eq!(
-            reports.measured(id(5)),
+            reports.measured(id(5), Some(later)),
             Some(window(later, 5, 40, 10_000).stats),
             "what the last window measured"
         );
         // A stream gone is forgotten.
         reports.report(Duration::from_secs(10), Counts::default());
-        assert_eq!(reports.measured(id(5)), None);
+        assert_eq!(reports.measured(id(5), Some(later)), None);
+    }
+
+    /// What a window measured is said only of the encoder it measured: not of one that
+    /// started the stream over since, nor of a stream gone, before the next window.
+    #[test]
+    fn what_was_measured_is_of_its_encoder_only() {
+        let mut reports = Reports::default();
+        let t = Instant::now();
+        let made = window(t, 1, 0, 10_000);
+        let stats = made.stats;
+        slows(&mut reports, made);
+        assert_eq!(reports.measured(id(5), Some(t)), Some(stats));
+        let anew = t + Duration::from_secs(1);
+        assert_eq!(reports.measured(id(5), Some(anew)), None, "another encoder");
+        assert_eq!(reports.measured(id(5), None), None, "the stream is gone");
+        assert_eq!(reports.measured(id(6), Some(t)), None, "another stream");
     }
 }

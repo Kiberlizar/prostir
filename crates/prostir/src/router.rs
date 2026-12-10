@@ -862,17 +862,21 @@ impl Router {
         if !keyframer.is_some_and(|k| k.slow_down()) {
             return false;
         }
-        if let Some(slot) = self
-            .inner
-            .lock()
-            .streams
-            .get_mut(&id)
-            .filter(|s| s.since == started)
-        {
-            slot.slowed = true;
-            slot.sharpens = false;
-            slot.coarse = false;
-        }
+        self.mark_slowed(id, started);
+        true
+    }
+
+    /// The encoder of stream `id` that started at `started` went to the faster preset:
+    /// it no longer sharpens a still picture. Whether it is still the stream's encoder
+    /// (another that started the stream over since keeps its own tuning).
+    fn mark_slowed(&self, id: ScreenId, started: Instant) -> bool {
+        let mut inner = self.inner.lock();
+        let Some(slot) = inner.streams.get_mut(&id).filter(|s| s.since == started) else {
+            return false;
+        };
+        slot.slowed = true;
+        slot.sharpens = false;
+        slot.coarse = false;
         true
     }
 
@@ -895,6 +899,12 @@ impl Router {
         let inner = self.inner.lock();
         let slot = inner.streams.get(&id)?;
         Some((slot.size?, slot.codec))
+    }
+
+    /// When the encoder of stream `id` started (none: no stream): one encoder of the
+    /// stream told from the next.
+    pub fn stream_started(&self, id: ScreenId) -> Option<Instant> {
+        self.inner.lock().streams.get(&id).map(|s| s.since)
     }
 
     /// The size and codec of every stream whose encoder has said its size.
