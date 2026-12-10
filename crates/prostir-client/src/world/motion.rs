@@ -476,9 +476,9 @@ impl World {
     /// Moves the drawn monitors towards their places (held ones, and with "move all
     /// together" the ones going along, follow at once) and fades new ones in.
     pub fn animate(&mut self, s: &Settings, dt: f32) {
-        for (time, grab) in self.carried_for.iter_mut().zip(&self.grabs) {
+        for grab in &mut self.grabs {
             if grab.carrying {
-                *time += dt;
+                grab.carried_for += dt;
             }
         }
         self.moving_now(s);
