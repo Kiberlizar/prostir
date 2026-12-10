@@ -783,6 +783,8 @@ fn two_pcs_pair_apart() {
         headset_shows: true,
         name: "other headset".into(),
         typed_to: None,
+        key: [0; 32],
+        from: std::net::Ipv4Addr::LOCALHOST.into(),
         stop: Closer::new(|| {}),
     };
     first.desk.lock().unwrap().ask(other, reply, Instant::now());
@@ -829,6 +831,8 @@ fn after_a_refusal_only_a_stale_half_is_skipped() {
         headset_shows: true,
         name: "other headset".into(),
         typed_to: None,
+        key: [0; 32],
+        from: std::net::Ipv4Addr::LOCALHOST.into(),
         stop: Closer::new(|| {}),
     };
     pc.desk.lock().unwrap().ask(other, reply, Instant::now());
@@ -888,6 +892,8 @@ fn outside_the_window_pairing_is_refused_at_once() {
         headset_shows: false,
         name: "other headset".into(),
         typed_to: None,
+        key: [0; 32],
+        from: std::net::Ipv4Addr::LOCALHOST.into(),
         stop: Closer::new(|| {}),
     };
     pc.desk.lock().unwrap().ask(other, reply, Instant::now());

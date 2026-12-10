@@ -587,10 +587,14 @@ impl Brain {
         self.door.open_pairing(Instant::now(), door::pairing_time())
     }
 
-    /// Closes the pairing window: a headset that asks to pair is told so.
+    /// Closes the pairing window: a headset that asks to pair is told so, and the
+    /// attempt under way stops (a window that runs out lets it finish).
     fn stop_pairing(&mut self) {
         self.door.stop_pairing();
         self.pairing.pairing_closed();
+        if self.pairing.stop_attempt() {
+            info!("pairing stopped: the attempt under way too");
+        }
     }
 
     /// The pairing attempt of ticket `ticket` ended so: the next connection gets its
@@ -2126,6 +2130,8 @@ mod tests {
             headset_shows: false,
             name: "test headset".into(),
             typed_to: None,
+            key: [0; 32],
+            from: std::net::Ipv4Addr::LOCALHOST.into(),
             stop: prostir_proto::link::Closer::new(|| {}),
         };
         the_loop.events.send(Event::PairTurn { ask, reply });
@@ -2192,3 +2198,5 @@ mod tests {
         );
     }
 }
+                key: [0; 32],
+                from: std::net::Ipv4Addr::LOCALHOST.into(),

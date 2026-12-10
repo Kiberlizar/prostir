@@ -142,6 +142,7 @@ fn accept_within(
     });
     // The person at the PC stops an attempt to pair so.
     let stop = closer.clone();
+    let from = stream.peer_addr()?.ip();
     let deadline = deadlines.watch(closer, setup);
     let mut link = match NoiseTcp::accept(
         stream,
@@ -256,6 +257,8 @@ fn accept_within(
                 // Where a code typed in the settings window would come.
                 let (typed_to, typed) = window_channel(headset_shows);
                 let ask = Ask {
+                    key: peer.key,
+                    from,
                     headset_shows,
                     name: name.clone(),
                     typed_to,

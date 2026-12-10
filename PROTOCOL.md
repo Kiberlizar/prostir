@@ -618,7 +618,7 @@ and `crates/prostir/src/listen.rs`):
 | Connections being set up (from the TCP connection to `Open`, pairing included) | At most 16 at once (`MAX_SETUPS`), and at most 3 from one IPv4 address (`MAX_SETUPS_PER_ADDRESS`). A connection over either limit is closed at once, before the handshake |
 | Noise handshake, `Hello` and `Open` | Done within 10 s in total from the TCP connection on (`SETUP_TIME`), or the connection is closed; each read waits at most 5 s (`READ_TIME`); each write at most 5 s (`WRITE_LIMIT`) |
 | While pairing | The deadline and the read timeout become 300 s (`PAIRING_TIME`), and go back to 10 s and 5 s after the attempt |
-| When `PairBegin` is taken | Only while the pairing window is open (3 minutes from "Pair a new headset", until a headset pairs or "Stop pairing"; `PairingDesk`, `crates/prostir/src/pairing/desk.rs`). Outside it, the host answers at once with `Error` ("Pairing is not open on this PC…") and `PairResult` without a tag, reason 2, shows no dialog and counts no failed attempt. Opening the window lifts a pause after wrong codes. While it is open, the person at the PC sees the name of the headset that pairs and can stop its attempt (its connection is closed, and the attempt counts as failed); the window stays open |
+| When `PairBegin` is taken | Only while the pairing window is open (3 minutes from "Pair a new headset", until a headset pairs or "Stop pairing"; `PairingDesk`, `crates/prostir/src/pairing/desk.rs`). Outside it, the host answers at once with `Error` ("Pairing is not open on this PC…") and `PairResult` without a tag, reason 2, shows no dialog and counts no failed attempt. Opening the window lifts a pause after wrong codes. While it is open, the person at the PC sees the name of the headset that pairs and can stop its attempt: its connection is closed, the attempt is not counted (the codes were not compared), and its headset (key, and address but loopback) is refused as outside the window until the window is opened again; the window stays open. "Stop pairing" stops the attempt too; a window that runs out lets it finish |
 | `PairBegin` per connection | At most 3 (`MAX_ATTEMPTS`); a 4th closes the connection |
 | Failed attempts in a row (all connections) | The first 3 are free (`FREE_FAILURES`). After the 4th, the next attempt has to wait 30 s (`FIRST_PAUSE`), then 60 s, 120 s, 240 s, 480 s, and at most 900 s (`LONGEST_PAUSE`). A success resets the count |
 | During a wait | `PairBegin` is answered with `Error` ("Too many wrong codes. Try again in N min.") and `PairResult` without a tag, and the connection is closed |
@@ -2735,8 +2735,10 @@ networks.
   the code typed in the settings window, or up to 120 s for a dialog. The settings
   window names the headset that pairs, and the person at the PC can stop its attempt
   or cancel the dialog; a headset told that another headset is pairing tries again by
-  itself. A stranger who asks again each time the attempt is free can still keep
-  winning it until the window closes.
+  itself. A stopped headset is refused at once, by its key and by its address (but
+  loopback, so USB and the PC itself), until the window is opened again, and its stop
+  is no wrong code, so it pauses no one. A stranger with many keys and addresses can
+  still win the attempt again after each stop while the window is open.
 - **Wrong codes slow pairing down for everyone, while pairing is open.** The pause
   after wrong codes is the PC's, not the peer's (`Limiter`,
   `crates/prostir/src/pairing/limiter.rs`). Attempts are taken only while the pairing
