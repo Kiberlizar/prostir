@@ -8,7 +8,20 @@ use super::*;
 /// changes what is in it, and the readers never hold a share of it, so the
 /// microphone is always let go where `Displays` lets it go.
 #[derive(Default)]
-pub struct MicTap(Mutex<Option<Arc<MicIn>>>);
+pub struct MicTap(Mutex<Option<Arc<dyn MicWriter>>>);
+
+/// What a piece of the headset's microphone is written into: the PC's end of it. The
+/// platform's `MicIn` is the one that counts; a test puts in its own, to see what
+/// reaches it.
+pub trait MicWriter: Send + Sync {
+    fn push(&self, pcm: &[u8]);
+}
+
+impl MicWriter for MicIn {
+    fn push(&self, pcm: &[u8]) {
+        Self::push(self, pcm);
+    }
+}
 
 impl MicTap {
     /// Plays a piece of the headset's microphone into the PC's end, while there is one.
@@ -18,7 +31,7 @@ impl MicTap {
         }
     }
 
-    fn set(&self, mic: Option<Arc<MicIn>>) {
+    pub(crate) fn set(&self, mic: Option<Arc<dyn MicWriter>>) {
         let old = std::mem::replace(&mut *self.0.lock().unwrap(), mic);
         drop(old);
     }

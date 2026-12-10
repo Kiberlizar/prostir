@@ -38,7 +38,7 @@ mod physical;
 mod placing;
 mod sound;
 
-pub use sound::MicTap;
+pub use sound::{MicTap, MicWriter};
 mod windows;
 
 use encoding::too_big_why;
