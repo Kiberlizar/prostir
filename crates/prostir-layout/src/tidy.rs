@@ -397,17 +397,7 @@ fn line_up_rows<K: Copy + Ord>(
     curve: Option<f32>,
 ) -> BTreeMap<K, Placement> {
     let ids: Vec<K> = monitors.iter().map(|m| m.id).collect();
-    // The rows as seen, without the laptop screen (which is not lined up).
-    let rows: Vec<Vec<K>> = seen_rows
-        .iter()
-        .map(|r| {
-            r.iter()
-                .copied()
-                .filter(|k| ids.contains(k))
-                .collect::<Vec<K>>()
-        })
-        .filter(|r| !r.is_empty())
-        .collect();
+    let rows = rows_to_line_up(seen_rows, &ids);
     // In the frame: the eye at the origin.
     let local: BTreeMap<K, (Placement, PixelSize)> = monitors
         .iter()
@@ -683,6 +673,22 @@ fn line_up_rows<K: Copy + Ord>(
         inner.extend(rows[r].iter().copied());
     }
     out.into_iter().map(|(k, p)| (k, frame.place(p))).collect()
+}
+
+/// The rows as seen of the monitors `ids`, in their order, those left empty dropped. The
+/// laptop screen is not among `ids`: it is not lined up, and a row of it alone is no
+/// row to line up.
+fn rows_to_line_up<K: Copy + Ord>(seen_rows: &[Vec<K>], ids: &[K]) -> Vec<Vec<K>> {
+    seen_rows
+        .iter()
+        .map(|r| {
+            r.iter()
+                .copied()
+                .filter(|k| ids.contains(k))
+                .collect::<Vec<K>>()
+        })
+        .filter(|r| !r.is_empty())
+        .collect()
 }
 
 /// The pairs of monitors [`line_up`] keeps glued, the one of the row nearer the main
