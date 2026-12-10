@@ -4,7 +4,7 @@
 
 'use strict';
 
-const { CLAIM_LIMIT, REMIND_AFTER_DAYS, RELEASE_AFTER_DAYS } = require('./rules.js');
+const { CLAIM_LIMIT, REMIND_AFTER_DAYS, RELEASE_AFTER_DAYS, MAX_ESTIMATE_DAYS } = require('./rules.js');
 
 const BOARD_URL = 'https://github.com/orgs/prostir-app/projects/1';
 
@@ -17,6 +17,42 @@ function reminderMarker(login) {
 // The note on a pull request about the issues it did not claim, posted once per pull
 // request so that later edits do not repeat it.
 const PR_NOTE_MARKER = '<!-- prostir-claims: not claimed -->';
+
+// The planned time of a claim, kept in the bot's reply to "/take" so that the daily pass
+// can read it back: the number of days and the short form the person gave.
+function estimateMarker(login, estimate) {
+  return `<!-- prostir-claims: estimate for ${login.toLowerCase()}: ${estimate.days} days, ${estimate.text} -->`;
+}
+
+// { days, text } from a comment of the bot for this person, or null.
+function readEstimate(body, login) {
+  const pattern = /<!-- prostir-claims: estimate for (\S+): (\d+) days, (\d+[dw]) -->/g;
+  let found = null;
+  for (const match of String(body).matchAll(pattern)) {
+    if (match[1] === login.toLowerCase()) found = { days: Number(match[2]), text: match[3] };
+  }
+  return found;
+}
+
+// The check-in after the planned time, once per plan.
+function checkinMarker(login) {
+  return `<!-- prostir-claims: check-in for ${login.toLowerCase()} -->`;
+}
+
+// "2 weeks", "1 day": the short form in words.
+function estimateWords(text) {
+  const count = Number(text.slice(0, -1));
+  const unit = text.endsWith('w') ? 'week' : 'day';
+  return `${count} ${unit}${count === 1 ? '' : 's'}`;
+}
+
+const ESTIMATE_FORMAT =
+  'say on the same line roughly how long you expect to need, for example `/take 3d`, ' +
+  '`/take 2w` or `/take 10 days` (a number alone means days)';
+
+function marker(login, estimate) {
+  return estimate ? `${estimateMarker(login, estimate)}\n` : '';
+}
 
 function mention(login) {
   return `@${login}`;
@@ -42,11 +78,29 @@ const PR_REASONS = {
 };
 
 const texts = {
-  // `waitsFor` lists what the issue still waits for, when a maintainer takes it anyway.
-  taken: (login, issue, waitsFor = []) =>
-    `${mention(login)}, this issue is yours now. ${keepRule(issue)} To give it back, ` +
-    `comment /drop.` +
+  // `waitsFor` lists what the issue still waits for, when a maintainer takes it anyway;
+  // `estimate` and `until` ("2026-12-24") are the planned time, when one was given.
+  taken: (login, issue, waitsFor = [], estimate = null, until = '') =>
+    marker(login, estimate) +
+    `${mention(login)}, this issue is yours now` +
+    (estimate ? `, planned for about ${estimateWords(estimate.text)} (until ${until})` : '') +
+    `. ${keepRule(issue)} To give it back, comment /drop.` +
     (waitsFor.length > 0 ? ` Note that it still waits for ${waitsFor.join(', ')} to be closed.` : ''),
+
+  no_estimate: (login, unreadable) =>
+    `${mention(login)}, ${unreadable ? 'the time after /take could not be read, so ' : ''}the ` +
+    `issue is not assigned yet. Please ${ESTIMATE_FORMAT}. Then it is yours.`,
+
+  too_long: (login) =>
+    `${mention(login)}, a claim can be planned for at most ${MAX_ESTIMATE_DAYS / 7} weeks, so ` +
+    `the issue is not assigned. Take it for ${MAX_ESTIMATE_DAYS / 7} weeks or less, or ask a ` +
+    `maintainer here: for work that needs longer, they can add the label "long claim".`,
+
+  checkin: (login, issue, estimate) =>
+    `${checkinMarker(login)}\n` +
+    `${mention(login)}, you planned about ${estimateWords(estimate.text)} for this issue, and ` +
+    `that time has passed. How is it going? A short comment here or a draft pull request ` +
+    `that says "Fixes #${issue}" keeps it yours. If you have stopped, comment /drop.`,
 
   // `dependencies` are up to five open ones, `free` those of them nobody holds.
   depends: (login, dependencies, more, free) =>
@@ -58,8 +112,11 @@ const texts = {
       ? ` ${free.join(', ')} ${free.length > 1 ? 'are' : 'is'} free: you could take ${free.length > 1 ? 'one of those' : 'that one'} first.`
       : ''),
 
-  renewed: (login, issue) =>
-    `${mention(login)}, your claim is renewed and the ${RELEASE_AFTER_DAYS} days start again ` +
+  renewed: (login, issue, estimate = null, until = '') =>
+    marker(login, estimate) +
+    `${mention(login)}, your claim is renewed` +
+    (estimate ? `, now planned for about ${estimateWords(estimate.text)} (until ${until}). The ` : ' and the ') +
+    `${RELEASE_AFTER_DAYS} days start again ` +
     `from now. An open pull request that says "Fixes #${issue}", even a draft, keeps it yours ` +
     `without further comments.`,
 
@@ -144,4 +201,13 @@ const texts = {
     `\n\nThey stay where they are on the board, and merging still closes them.`,
 };
 
-module.exports = { texts, reminderMarker, PR_NOTE_MARKER, BOARD_URL };
+module.exports = {
+  texts,
+  reminderMarker,
+  checkinMarker,
+  estimateMarker,
+  readEstimate,
+  estimateWords,
+  PR_NOTE_MARKER,
+  BOARD_URL,
+};

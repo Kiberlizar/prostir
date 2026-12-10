@@ -6,7 +6,7 @@
 'use strict';
 
 const rules = require('./rules.js');
-const { texts, reminderMarker, PR_NOTE_MARKER } = require('./texts.js');
+const { texts, reminderMarker, checkinMarker, readEstimate, PR_NOTE_MARKER } = require('./texts.js');
 
 const MAX_LISTED_SUB_ISSUES = 5;
 
@@ -55,21 +55,16 @@ function prsFor(byIssue, number, pr) {
 
 // The issues this one still waits for, as "#N" (or "owner/repo#N" for another
 // repository): GitHub's own "blocked by" and the "## Dependencies" section of its body.
-// `openNumbers`, when given, is the set of open issue numbers of the repository, which
-// saves a call per dependency in the daily pass.
-async function openDependencies(api, issue, openNumbers) {
+// Whether a dependency of the body is open comes from one listing of the open issues
+// (kept for the run), not a call per dependency.
+async function openDependencies(api, issue) {
   const open = new Set(await api.openBlockers(issue));
-  for (const number of rules.parseDependencies(issue.body, api.repoFullName)) {
-    const key = `${api.repoFullName}#${number}`.toLowerCase();
-    if (open.has(key)) continue;
-    let isOpen;
-    if (openNumbers) {
-      isOpen = openNumbers.has(number);
-    } else {
-      const dependency = await api.getIssue(number);
-      isOpen = Boolean(dependency && !dependency.pull_request && dependency.state === 'open');
+  const fromBody = rules.parseDependencies(issue.body, api.repoFullName);
+  if (fromBody.length > 0) {
+    const openNumbers = new Set((await api.listOpenIssues()).map((i) => i.number));
+    for (const number of fromBody) {
+      if (openNumbers.has(number)) open.add(`${api.repoFullName}#${number}`.toLowerCase());
     }
-    if (isOpen) open.add(key);
   }
   const ours = `${api.repoFullName}#`.toLowerCase();
   return [...open].map((key) => (key.startsWith(ours) ? `#${key.slice(ours.length)}` : key));
@@ -77,7 +72,7 @@ async function openDependencies(api, issue, openNumbers) {
 
 // The column the rule gives an issue. Sub-issues and dependencies are only looked up
 // when the rest of the rule would put the issue in Next, the one column they decide.
-async function statusOf(api, issue, { assignees, hasOpenPr, openNumbers }) {
+async function statusOf(api, issue, { assignees, hasOpenPr }) {
   const facts = {
     closed: issue.state === 'closed',
     hasOpenPr,
@@ -88,61 +83,83 @@ async function statusOf(api, issue, { assignees, hasOpenPr, openNumbers }) {
   };
   if (rules.computeStatus(facts) !== rules.STATUS.NEXT) return rules.computeStatus(facts);
   facts.openSubIssueCount = (await api.openSubIssues(issue)).length;
-  facts.openDependencyCount = (await openDependencies(api, issue, openNumbers)).length;
+  facts.openDependencyCount = (await openDependencies(api, issue)).length;
   return rules.computeStatus(facts);
 }
 
-// The board column of one issue, from its current state.
-async function updateStatus({ api, board }, number, pr) {
+// The board's Estimate of an issue: cleared when nobody holds it or it is closed (the
+// claim has ended), otherwise `estimate` (a text to set, or undefined to leave it).
+function estimateFor(issue, estimate) {
+  return issue.state === 'closed' || logins(issue).length === 0 ? null : estimate;
+}
+
+// The board column (and Estimate) of one issue, from its current state.
+async function updateStatus({ api, board }, number, pr, estimate) {
   if (!board.enabled) return;
   const issue = await api.getIssue(number);
   if (!issue || issue.pull_request) return;
   const byIssue = await referencesByIssue(api);
   const assignees = logins(issue);
   const hasOpenPr = rules.reviewingPrs(prsFor(byIssue, number, pr), assignees).length > 0;
-  await board.setStatus(issue, await statusOf(api, issue, { assignees, hasOpenPr }));
+  await board.setStatus(issue, await statusOf(api, issue, { assignees, hasOpenPr }), estimateFor(issue, estimate));
 }
 
 // When an issue closes or reopens, the open issues that depend on it may move in or out
-// of Next. They are found at once, not left to the daily pass: by GitHub's own
-// "blocking" list and by the "## Dependencies" sections of the open issues.
+// of Next: GitHub's own "blocking" list, and one search for open issues whose text
+// mentions it, each then read to be sure. A dependent the search misses is set right by
+// the daily pass.
 async function updateDependents(ctx, number) {
   const { api, board } = ctx;
   if (!board.enabled) return;
   const dependents = new Set(await api.blocking(number));
-  for (const issue of await api.listOpenIssues()) {
+  for (const issue of await api.searchOpenMentioning(number)) {
     if (rules.parseDependencies(issue.body, api.repoFullName).includes(number)) dependents.add(issue.number);
   }
   for (const dependent of dependents) await updateStatus(ctx, dependent);
 }
 
+// The refusals that need no further lookups: the issue's own state, its holder, other
+// pull requests and its labels.
+const CHEAP_REFUSALS = new Set(['closed', 'taken', 'pr-open', 'needs-decision']);
+
 // Whether `login` may claim the issue now: the same rule for "/take" and for a pull
-// request. `claimedNow` are issues this run has just given the same person, which the
-// list of their assigned issues may not show yet.
-async function decideClaim(api, issue, login, byIssue, { excludePr = null, claimedNow = [] } = {}) {
+// request (`estimate` undefined: a pull request needs none). The lookups that cost
+// calls (sub-issues, dependencies, the person's other issues) are made only when the
+// cheaper reasons have not already decided. `claimedNow` are issues this run has just
+// given the same person, which the list of their assigned issues may not show yet.
+async function decideClaim(api, issue, login, byIssue, { excludePr = null, claimedNow = [], estimate } = {}) {
   const assignees = logins(issue);
   const isMaintainer = await api.isMaintainer(login);
-  const subIssues = await api.openSubIssues(issue);
   const holds = assignees.some((a) => rules.sameLogin(a, login));
-  const openAssigned =
-    isMaintainer || holds
-      ? []
-      : [...new Set([...(await api.openAssignedIssues(login)), ...claimedNow])].filter((n) => n !== issue.number);
   const otherPrs = (byIssue.get(issue.number) || [])
     .filter((p) => p.number !== excludePr && !p.isBot && !rules.sameLogin(p.author, login))
     .map((p) => p.number);
-  const decision = rules.decideTake({
+  const facts = {
     login,
     closed: issue.state === 'closed',
     assignees,
     labels: labelNames(issue),
-    openSubIssues: subIssues,
+    openSubIssues: [],
     isMaintainer,
-    openAssigned,
+    openAssigned: [],
     otherPrs,
-    openDependencies: await openDependencies(api, issue),
-  });
-  return { decision, subIssues };
+    openDependencies: [],
+    estimate: estimate || null,
+    needsEstimate: estimate !== undefined,
+  };
+  const first = rules.decideTake(facts);
+  if (holds || first.action === 'renew' || (first.action === 'refuse' && CHEAP_REFUSALS.has(first.reason))) {
+    return { decision: first, subIssues: [] };
+  }
+  facts.openSubIssues = await api.openSubIssues(issue);
+  if (facts.openSubIssues.length === 0) {
+    facts.openDependencies = await openDependencies(api, issue);
+    if (!isMaintainer && facts.openDependencies.length === 0) {
+      const mine = [...(await api.openAssignedIssues(login)), ...claimedNow];
+      facts.openAssigned = [...new Set(mine)].filter((n) => n !== issue.number);
+    }
+  }
+  return { decision: rules.decideTake(facts), subIssues: facts.openSubIssues };
 }
 
 // Assigns and then checks that no one else was assigned in the same moment (two claims
@@ -175,23 +192,34 @@ async function assign(ctx, number, login) {
   return { ok: true };
 }
 
-async function take(ctx, issue, login) {
+// Returns the board's Estimate after the command: a text, null to clear, undefined to
+// leave it.
+async function take(ctx, issue, login, estimate, now) {
   const { api } = ctx;
   const byIssue = await referencesByIssue(api);
-  const { decision, subIssues } = await decideClaim(api, issue, login, byIssue);
+  const { decision, subIssues } = await decideClaim(api, issue, login, byIssue, { estimate });
   const n = issue.number;
+  const plan = decision.estimate || null;
+  const until = plan ? rules.estimateUntil(plan, now) : '';
+  const label = plan ? rules.estimateLabel(plan, now) : null;
   switch (decision.action) {
     case 'renew':
-      return api.comment(n, texts.renewed(login, n));
+      await api.comment(n, texts.renewed(login, n, plan, until));
+      return plan ? label : undefined;
     case 'assign': {
       const result = await assign(ctx, n, login);
-      if (result.ok) return api.comment(n, texts.taken(login, n, decision.waitsFor));
-      if (result.lostTo) return api.comment(n, texts.taken_by_other(login, result.lostTo));
-      return api.comment(n, texts.assign_failed(login));
+      if (result.ok) {
+        await api.comment(n, texts.taken(login, n, decision.waitsFor, plan, until));
+        return label;
+      }
+      if (result.lostTo) await api.comment(n, texts.taken_by_other(login, result.lostTo));
+      else await api.comment(n, texts.assign_failed(login));
+      return undefined;
     }
     default:
-      if (decision.reason === 'depends') return api.comment(n, await dependsReply(api, login, decision.dependencies));
-      return api.comment(n, refusal(login, decision, subIssues));
+      if (decision.reason === 'depends') await api.comment(n, await dependsReply(api, login, decision.dependencies));
+      else await api.comment(n, refusal(login, decision, subIssues));
+      return undefined;
   }
 }
 
@@ -224,6 +252,12 @@ function refusal(login, decision, subIssues) {
     }
     case 'limit':
       return texts.limit(login, decision.others);
+    case 'no-estimate':
+      return texts.no_estimate(login, false);
+    case 'bad-estimate':
+      return texts.no_estimate(login, true);
+    case 'too-long':
+      return texts.too_long(login);
     default:
       return texts.closed(login);
   }
@@ -249,13 +283,13 @@ async function drop(ctx, issue, login) {
 }
 
 // A new comment on an issue: "/take" or "/drop" on a line of its own.
-async function onComment(ctx, payload) {
+async function onComment(ctx, payload, now = Date.now()) {
   const { api, log } = ctx;
   if (!payload.issue || payload.issue.pull_request) return;
   const author = payload.comment && payload.comment.user;
   if (!author || author.type === 'Bot') return;
-  const command = rules.parseCommand(payload.comment.body);
-  if (!command) {
+  const parsed = rules.parseCommand(payload.comment.body);
+  if (!parsed) {
     log.info('The comment has no command on a line of its own.');
     return;
   }
@@ -264,14 +298,15 @@ async function onComment(ctx, payload) {
   // that a claim made a moment ago is seen.
   const issue = await api.getIssue(number);
   if (!issue) return;
-  log.info(`/${command} by @${author.login} on #${number}.`);
+  log.info(`/${parsed.command} by @${author.login} on #${number}.`);
   if (issue.state === 'closed') {
     await api.comment(number, texts.closed(author.login));
     return;
   }
-  if (command === 'take') await take(ctx, issue, author.login);
+  let estimate;
+  if (parsed.command === 'take') estimate = await take(ctx, issue, author.login, parsed.estimate, now);
   else await drop(ctx, issue, author.login);
-  await updateStatus(ctx, number);
+  await updateStatus(ctx, number, undefined, estimate);
 }
 
 // An issue was opened, reopened, closed, assigned, unassigned or relabelled: its column
@@ -283,9 +318,12 @@ async function onIssue(ctx, payload) {
 }
 
 // Closes an issue that a merged pull request fixed, with a comment that says which.
+// The bot's token raises no "closed" event, so the issues waiting for this one are
+// moved here.
 async function closeDone(ctx, number, prNumber) {
   await ctx.api.comment(number, texts.done_in(prNumber));
   await ctx.api.closeIssue(number);
+  await updateDependents(ctx, number);
 }
 
 // One note per pull request about the issues it did not claim; later edits do not
@@ -351,6 +389,21 @@ async function onPullRequest(ctx, payload) {
   for (const number of [...refs, ...removed]) await updateStatus(ctx, number, event);
 }
 
+// The plan of this person's claim, from the newest of the bot's replies that carries it
+// and was posted for this claim (not before the assignment): { days, text, at } or null.
+function latestPlan(comments, login, claimedAt) {
+  let plan = null;
+  for (const c of comments) {
+    if (!c.isBot) continue;
+    const at = Date.parse(c.createdAt);
+    // The reply comes a moment after the assignment; a minute of leeway for clocks.
+    if (claimedAt !== null && at < claimedAt - 60 * 1000) continue;
+    const found = readEstimate(c.body, login);
+    if (found && (!plan || at > plan.at)) plan = { ...found, at };
+  }
+  return plan;
+}
+
 // The daily pass: issues of recently merged pull requests that are still open, then
 // reminders and releases of quiet claims, then the whole board.
 async function daily(ctx, now) {
@@ -369,7 +422,6 @@ async function daily(ctx, now) {
   }
 
   const issues = await api.listOpenIssues();
-  const openNumbers = new Set(issues.map((issue) => issue.number));
   const byIssue = await referencesByIssue(api);
   const wanted = [];
   for (const issue of issues) {
@@ -383,23 +435,31 @@ async function daily(ctx, now) {
       // The label `long claim` and an open pull request keep the claim before any
       // dates are read, which saves the calls for them.
       let decision = rules.decideExpiry({ now, labels, hasOpenPr: own.length > 0 });
+      let plan = null;
       if (decision.reason !== 'long-claim' && decision.reason !== 'open-pr') {
         const comments = issue.comments > 0 ? await api.listComments(n) : [];
-        const marker = reminderMarker(login);
-        const reminders = comments.filter((c) => c.isBot && c.body.includes(marker)).map((c) => Date.parse(c.createdAt));
+        const botTimes = (marker) =>
+          comments.filter((c) => c.isBot && c.body.includes(marker)).map((c) => Date.parse(c.createdAt));
+        const latest = (times) => (times.length ? Math.max(...times) : null);
+        const claimedAt = await api.assignedAt(n, login);
+        plan = latestPlan(comments, login, claimedAt);
         decision = rules.decideExpiry({
           now,
           labels,
-          claimedAt: await api.assignedAt(n, login),
+          claimedAt,
           commentTimes: comments.filter((c) => !c.isBot && rules.sameLogin(c.author, login)).map((c) => c.at),
           hasOpenPr: false,
-          lastReminderAt: reminders.length ? Math.max(...reminders) : null,
+          lastReminderAt: latest(botTimes(reminderMarker(login))),
+          estimateUntil: plan ? plan.at + plan.days * rules.DAY_MS : null,
+          lastCheckinAt: latest(botTimes(checkinMarker(login))),
         });
       }
       const idle = decision.idleDays === undefined ? '' : `, idle ${decision.idleDays.toFixed(1)} days`;
       log.info(`#${n} @${login}: ${decision.action} (${decision.reason || 'idle'}${idle}).`);
       if (decision.action === 'remind') {
         await api.comment(n, texts.reminder(login, n));
+      } else if (decision.action === 'checkin') {
+        await api.comment(n, texts.checkin(login, n, plan));
       } else if (decision.action === 'release') {
         if (await api.removeAssignees(n, [login])) {
           await api.comment(n, texts.released(login));
@@ -411,7 +471,9 @@ async function daily(ctx, now) {
     }
     if (!board.enabled) continue;
     const hasOpenPr = rules.reviewingPrs(prs, assignees).length > 0;
-    wanted.push({ issue, status: await statusOf(api, issue, { assignees, hasOpenPr, openNumbers }) });
+    const status = await statusOf(api, issue, { assignees, hasOpenPr });
+    // A claim that has ended leaves no Estimate; a held one keeps what "/take" set.
+    wanted.push({ issue, status, estimate: assignees.length === 0 ? null : undefined });
   }
   await board.reconcile(wanted, api.repoFullName);
 }

@@ -272,9 +272,10 @@ The way of working that keeps this project reliable. Follow it even for small ch
     you are unsure about. Do not present a guess as a fact.
 13. **Claim the issue before you start.** When the person has asked you to work on an
     issue here, claim it: check that nobody holds it (no assignee, no open pull request
-    that says it fixes it), then comment `/take` on it, on a line of its own, as the
-    person you work for. If the bot refuses, stop and tell the person. `/drop` gives an
-    issue back. CONTRIBUTING.md, "Taking an issue", has the rules.
+    that says it fixes it), then comment `/take <time>` on it, on a line of its own, as
+    the person you work for, with the time the person expects to need (`/take 2w`); if
+    they gave none, ask them. If the bot refuses, stop and tell the person. `/drop` gives
+    an issue back. CONTRIBUTING.md, "Taking an issue", has the rules.
 
 ## Stop and ask
 

@@ -17,6 +17,7 @@ function makeApi({ github, owner, repo, log, dryRun }) {
   const base = { owner, repo };
   const maintainers = new Map();
   let openPulls = null;
+  let openIssues = null;
 
   async function getIssue(number) {
     try {
@@ -45,14 +46,28 @@ function makeApi({ github, owner, repo, log, dryRun }) {
 
     getIssue,
 
-    // Every open issue, without pull requests (the issues API lists both).
+    // Every open issue, without pull requests (the issues API lists both). Read once
+    // per run, and again after the bot closes an issue.
     async listOpenIssues() {
-      const all = await github.paginate(github.rest.issues.listForRepo, {
-        ...base,
-        state: 'open',
+      if (!openIssues) {
+        const all = await github.paginate(github.rest.issues.listForRepo, {
+          ...base,
+          state: 'open',
+          per_page: 100,
+        });
+        openIssues = all.filter((issue) => !issue.pull_request);
+      }
+      return openIssues;
+    },
+
+    // The open issues whose text mentions "#N": one search, for the issues that may
+    // depend on N. The caller reads each one's dependencies to be sure.
+    async searchOpenMentioning(number) {
+      const { data } = await github.request('GET /search/issues', {
+        q: `repo:${owner}/${repo} is:issue is:open in:body "#${number}"`,
         per_page: 100,
       });
-      return all.filter((issue) => !issue.pull_request);
+      return data.items || [];
     },
 
     // Every open pull request, drafts too, on any base branch. Read once per run.
@@ -216,6 +231,7 @@ function makeApi({ github, owner, repo, log, dryRun }) {
         return;
       }
       await github.rest.issues.update({ ...base, issue_number: number, state: 'closed', state_reason: 'completed' });
+      openIssues = null;
     },
 
     // The comments of an issue as { author, isBot, body, at }, where "at" is the last

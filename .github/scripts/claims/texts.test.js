@@ -2,10 +2,13 @@
 
 const test = require('node:test');
 const assert = require('node:assert/strict');
-const { texts, reminderMarker, PR_NOTE_MARKER } = require('./texts.js');
+const { texts, reminderMarker, checkinMarker, readEstimate, estimateWords, PR_NOTE_MARKER } = require('./texts.js');
 
 const samples = {
   taken: texts.taken('ann', 12),
+  no_estimate: texts.no_estimate('ann', false),
+  too_long: texts.too_long('ann'),
+  checkin: texts.checkin('ann', 12, { days: 14, text: '2w' }),
   renewed: texts.renewed('ann', 12),
   closed: texts.closed('ann'),
   taken_by_other: texts.taken_by_other('ann', ['bob']),
@@ -72,6 +75,26 @@ test('the reply about open dependencies', () => {
   assert.doesNotMatch(texts.depends('ann', ['#2'], 0, []), /free/);
   assert.match(texts.taken('max', 1, ['#2']), /still waits for #2 to be closed/);
   assert.doesNotMatch(samples.taken, /waits for/);
+});
+
+test('a claim with a plan keeps it in a marker the daily pass reads back', () => {
+  const plan = { days: 14, text: '2w' };
+  const reply = texts.taken('Ann', 12, [], plan, '2026-12-24');
+  assert.match(reply, /planned for about 2 weeks \(until 2026-12-24\)/);
+  assert.deepEqual(readEstimate(reply, 'ann'), plan);
+  assert.equal(readEstimate(reply, 'bob'), null);
+  assert.deepEqual(readEstimate(texts.renewed('ann', 12, { days: 3, text: '3d' }, '2026-12-13'), 'ann'), { days: 3, text: '3d' });
+  assert.equal(readEstimate(texts.renewed('ann', 12), 'ann'), null);
+  assert.equal(estimateWords('1w'), '1 week');
+  assert.equal(estimateWords('10d'), '10 days');
+});
+
+test('the replies about the planned time', () => {
+  assert.match(samples.no_estimate, /`\/take 3d`, `\/take 2w` or `\/take 10 days`/);
+  assert.match(texts.no_estimate('ann', true), /could not be read/);
+  assert.match(samples.too_long, /at most 6 weeks.*long claim/s);
+  assert.ok(samples.checkin.startsWith(checkinMarker('ann')));
+  assert.match(samples.checkin, /you planned about 2 weeks.*How is it going\?.*short comment.*draft pull request/s);
 });
 
 test('the wording of the merge comment', () => {

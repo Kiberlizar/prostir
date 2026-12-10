@@ -80,8 +80,11 @@ Outside `crates/`:
 
 ## Taking an issue
 
-To work on an issue, comment `/take` on it, on a line of its own. A bot assigns it to you
-and replies. If it cannot, it says why: someone else holds the issue, it still needs a
+To work on an issue, comment `/take` on it, on a line of its own, with roughly how long
+you expect to need: `/take 3d`, `/take 2w`, `/take 10 days` or `/take 1 week` (a number
+alone means days; at most 6 weeks). A bot assigns it to you, puts the plan on the board
+("2w (until 2026-12-24)") and replies. `/take` with a new time later replaces the plan.
+If it cannot assign, it says why: someone else holds the issue, it still needs a
 decision (label `needs decision`), or it is split into sub-issues (the reply lists some
 to take instead). `/drop` gives the issue back; a maintainer can also drop it for you.
 An issue that waits for others (GitHub's "blocked by", or "Depends on: #N" and
@@ -96,10 +99,13 @@ until then stays out of Next; the reply names the open ones and which of them ar
   issue is released at 14 days at the earliest and at least 3 days after the reminder.
   If you need more time, say so in a comment; for work known to take longer, a
   maintainer adds the label `long claim`, which keeps the claim until it is removed.
+  The plan itself never releases a claim: a few days after its date the bot only asks
+  how it is going.
+- People with write access may leave out the time and plan for longer.
 - For a small fix you do not need to take the issue first: open a pull request that says
-  `Fixes #N`. If the issue is free, that claims it under the same rules as `/take` (a
-  pull request claims at most its first 5 issues); when it is merged, the bot closes
-  the issue.
+  `Fixes #N`. If the issue is free, that claims it under the same rules as `/take`, with
+  no time needed (a pull request claims at most its first 5 issues); when it is merged,
+  the bot closes the issue.
 
 The [project board](https://github.com/orgs/prostir-app/projects/1) shows where each
 issue stands, and the bot keeps it up to date. It holds issues only: a pull request

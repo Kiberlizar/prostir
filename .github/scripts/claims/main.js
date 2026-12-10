@@ -14,7 +14,11 @@ module.exports = async function run({ github, context, core }) {
   const log = core;
   const { owner, repo } = context.repo;
   const api = makeApi({ github, owner, repo, log, dryRun });
-  const board = makeBoard({ token: process.env.PROJECT_TOKEN, log, dryRun });
+  const daily = context.eventName === 'schedule' || context.eventName === 'workflow_dispatch';
+  // An event run has ten minutes (claims.yml): it waits out a rate limit for at most
+  // four, then fails with a clear line and leaves the board to the daily pass.
+  const retryBudgetMs = daily ? Infinity : 4 * 60 * 1000;
+  const board = makeBoard({ token: process.env.PROJECT_TOKEN, log, dryRun, retryBudgetMs });
   const ctx = { api, board, log };
   const payload = context.payload;
 

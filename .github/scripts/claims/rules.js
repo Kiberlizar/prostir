@@ -30,6 +30,13 @@ const CLAIM_LIMIT = 2;
 // step-by-step pull request may close many issues.
 const MAX_REFS_PER_PR = 5;
 
+// A claim by someone without write access is planned for at most this long; work that
+// needs more gets the label `long claim` from a maintainer.
+const MAX_ESTIMATE_DAYS = 42;
+
+// The dependencies read from one issue's text; more than this is not a real list.
+const MAX_DEPENDENCIES = 20;
+
 const DAY_MS = 24 * 60 * 60 * 1000;
 const REMIND_AFTER_DAYS = 10;
 const RELEASE_AFTER_DAYS = 14;
@@ -38,6 +45,8 @@ const RELEASE_AFTER_DAYS = 14;
 // Three days is the least notice anyone gets, also when the bot first meets a claim
 // that has been idle for weeks.
 const MIN_NOTICE_DAYS = 3;
+// A friendly check-in when the planned time has passed by this much.
+const CHECKIN_AFTER_DAYS = 3;
 
 // The lines of a Markdown text that a person wrote as their own words: HTML comments,
 // fenced code blocks and quoted lines (a reply that quotes "/take" or "Fixes #3") are
@@ -70,14 +79,37 @@ function ownLines(body) {
   return lines;
 }
 
-// "take", "drop" or null. The command is a line of its own, so a sentence that
-// mentions /take in passing does nothing.
+// How long someone expects to need: "3d", "2w", "10 days", "1 week", or a number alone
+// for days. Returns { days, text } with `text` short ("10d", "2w"), or { error: true }.
+function parseEstimate(text) {
+  const match = /^(\d{1,3})\s*(d|days?|w|weeks?)?\.?$/i.exec(String(text).trim());
+  if (!match || Number(match[1]) === 0) return { error: true };
+  const count = Number(match[1]);
+  const weeks = Boolean(match[2]) && match[2][0].toLowerCase() === 'w';
+  return { days: weeks ? count * 7 : count, text: `${count}${weeks ? 'w' : 'd'}` };
+}
+
+// { command: 'take', estimate }, { command: 'drop' } or null. The command is a line of
+// its own, so a sentence that mentions /take in passing does nothing. `estimate` is
+// null when none is given, else what parseEstimate makes of the rest of the line.
 function parseCommand(body) {
   for (const line of ownLines(body)) {
-    const match = /^\/(take|drop)$/i.exec(line.trim());
-    if (match) return match[1].toLowerCase();
+    const trimmed = line.trim();
+    if (/^\/drop$/i.test(trimmed)) return { command: 'drop' };
+    const take = /^\/take(?:\s+(.*))?$/i.exec(trimmed);
+    if (take) return { command: 'take', estimate: take[1] === undefined ? null : parseEstimate(take[1]) };
   }
   return null;
+}
+
+// The day a plan made at `fromMs` runs out, as "2026-12-24".
+function estimateUntil(estimate, fromMs) {
+  return new Date(fromMs + estimate.days * DAY_MS).toISOString().slice(0, 10);
+}
+
+// "2w (until 2026-12-24)": the planned time as the board shows it.
+function estimateLabel(estimate, fromMs) {
+  return `${estimate.text} (until ${estimateUntil(estimate, fromMs)})`;
 }
 
 // GitHub's closing keywords, in every form GitHub itself accepts, then "#N" or
@@ -139,7 +171,7 @@ function parseDependencies(body, repoFullName) {
       if (number > 0) numbers.add(number);
     }
   }
-  return [...numbers];
+  return [...numbers].slice(0, MAX_DEPENDENCIES);
 }
 
 function hasLabel(labels, name) {
@@ -172,7 +204,10 @@ function sameLogin(a, b) {
 // maintainers. `otherPrs` are the numbers of open pull requests by other people that
 // say they fix the issue: the first pull request wins. `openDependencies` are the issues
 // it still waits for: others may take it once they are closed; a maintainer, who
-// decides the order, may take it now and is told what it waits for.
+// decides the order, may take it now and is told what it waits for. `estimate` is from
+// parseCommand: required for people without write access, at most six weeks for them,
+// and a renewal with one replaces the old one. A pull request claims without one
+// (`needsEstimate` false).
 function decideTake({
   login,
   closed,
@@ -183,21 +218,37 @@ function decideTake({
   openAssigned,
   otherPrs = [],
   openDependencies = [],
+  estimate = null,
+  needsEstimate = true,
 }) {
   if (closed) return { action: 'refuse', reason: 'closed' };
-  if (assignees.some((a) => sameLogin(a, login))) return { action: 'renew' };
+  const estimateProblem = () => {
+    if (estimate && estimate.error) return 'bad-estimate';
+    if (isMaintainer || !needsEstimate) return null;
+    if (!estimate) return 'no-estimate';
+    return estimate.days > MAX_ESTIMATE_DAYS ? 'too-long' : null;
+  };
+  if (assignees.some((a) => sameLogin(a, login))) {
+    // A renewal keeps the old estimate when it gives none.
+    if (estimate) {
+      const problem = estimateProblem();
+      if (problem) return { action: 'refuse', reason: problem };
+    }
+    return { action: 'renew', estimate };
+  }
   if (assignees.length > 0) return { action: 'refuse', reason: 'taken', holders: assignees };
   if (otherPrs.length > 0) return { action: 'refuse', reason: 'pr-open', prs: otherPrs };
   if (hasLabel(labels, LABELS.NEEDS_DECISION)) return { action: 'refuse', reason: 'needs-decision' };
   if (openSubIssues.length > 0) return { action: 'refuse', reason: 'parent' };
-  if (openDependencies.length > 0) {
-    if (isMaintainer) return { action: 'assign', waitsFor: openDependencies };
+  if (openDependencies.length > 0 && !isMaintainer) {
     return { action: 'refuse', reason: 'depends', dependencies: openDependencies };
   }
   if (!isMaintainer && openAssigned.length >= CLAIM_LIMIT) {
     return { action: 'refuse', reason: 'limit', others: openAssigned };
   }
-  return { action: 'assign' };
+  const problem = estimateProblem();
+  if (problem) return { action: 'refuse', reason: problem };
+  return { action: 'assign', estimate, waitsFor: openDependencies };
 }
 
 // What "/drop" does. The assignee gives back their own claim; a maintainer may free
@@ -228,8 +279,19 @@ function latest(values) {
 // otherwise activity is the latest of the claim and their comments on the issue. A
 // reminder counts only when it came after the last activity, and a claim is released
 // only after a reminder, so nobody loses an issue without notice. A maintainer's label
-// `long claim` keeps the claim for work that is known to take longer.
-function decideExpiry({ now, claimedAt, commentTimes, hasOpenPr, lastReminderAt, labels = [] }) {
+// `long claim` keeps the claim for work that is known to take longer. When the planned
+// time (`estimateUntil`) has passed by a few days, a friendly check-in comes once
+// ("checkin"); the plan alone never releases a claim.
+function decideExpiry({
+  now,
+  claimedAt,
+  commentTimes,
+  hasOpenPr,
+  lastReminderAt,
+  labels = [],
+  estimateUntil = null,
+  lastCheckinAt = null,
+}) {
   if (hasLabel(labels, LABELS.LONG_CLAIM)) return { action: 'keep', reason: 'long-claim' };
   if (hasOpenPr) return { action: 'keep', reason: 'open-pr' };
   const activity = latest([claimedAt, ...(commentTimes || [])]);
@@ -242,6 +304,11 @@ function decideExpiry({ now, claimedAt, commentTimes, hasOpenPr, lastReminderAt,
     return { action: 'release', idleDays };
   }
   if (idleDays >= REMIND_AFTER_DAYS && !reminded) return { action: 'remind', idleDays };
+  const until = toMs(estimateUntil);
+  const checkin = toMs(lastCheckinAt);
+  if (until !== null && nowMs >= until + CHECKIN_AFTER_DAYS * DAY_MS && !(checkin !== null && checkin > until)) {
+    return { action: 'checkin', idleDays };
+  }
   return { action: 'keep', reason: 'active', idleDays };
 }
 
@@ -250,6 +317,12 @@ module.exports = {
   LABELS,
   CLAIM_LIMIT,
   MAX_REFS_PER_PR,
+  MAX_ESTIMATE_DAYS,
+  MAX_DEPENDENCIES,
+  CHECKIN_AFTER_DAYS,
+  parseEstimate,
+  estimateLabel,
+  estimateUntil,
   REMIND_AFTER_DAYS,
   RELEASE_AFTER_DAYS,
   MIN_NOTICE_DAYS,

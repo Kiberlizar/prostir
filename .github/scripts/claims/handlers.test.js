@@ -62,6 +62,9 @@ function fakeRepo({
     async listOpenIssues() {
       return [...byNumber.values()].filter((i) => i.state === 'open').map(toRest);
     },
+    async searchOpenMentioning(number) {
+      return [...byNumber.values()].filter((i) => i.state === 'open' && i.body.includes(`#${number}`)).map(toRest);
+    },
     async listOpenPulls() {
       return pulls;
     },
@@ -134,16 +137,30 @@ function fakeRepo({
   const board = {
     enabled: true,
     writes: [],
-    async setStatus(issue, status) {
+    estimates: [],
+    async setStatus(issue, status, estimate) {
       this.writes.push([issue.number, status]);
+      if (estimate !== undefined) this.estimates.push([issue.number, estimate]);
     },
     async reconcile(wanted, repoFullName) {
       assert.equal(repoFullName, 'prostir-app/prostir');
-      for (const { issue, status } of wanted) this.writes.push([issue.number, status]);
+      for (const { issue, status, estimate } of wanted) {
+        this.writes.push([issue.number, status]);
+        if (estimate !== undefined) this.estimates.push([issue.number, estimate]);
+      }
     },
   };
+  // How often each lookup that costs a call was made.
+  const calls = {};
+  for (const name of ['getIssue', 'listOpenIssues', 'openSubIssues', 'openAssignedIssues', 'searchOpenMentioning']) {
+    const real = api[name];
+    api[name] = (...args) => {
+      calls[name] = (calls[name] || 0) + 1;
+      return real(...args);
+    };
+  }
   const log = { info() {}, notice() {}, warning() {} };
-  return { ctx: { api, board, log }, writes, board, issue: (n) => byNumber.get(n) };
+  return { ctx: { api, board, log }, writes, board, calls, issue: (n) => byNumber.get(n) };
 }
 
 function commentEvent(number, login, body, type = 'User') {
@@ -154,7 +171,7 @@ const comments = (writes) => writes.filter((w) => w[0] === 'comment').map((w) =>
 
 test('/take on a free issue assigns, replies and moves it to In progress', async () => {
   const repo = fakeRepo({ issues: [{ number: 1, labels: ['priority: high'] }] });
-  await handlers.onComment(repo.ctx, commentEvent(1, 'ann', '/take'));
+  await handlers.onComment(repo.ctx, commentEvent(1, 'ann', '/take 2w'));
   assert.deepEqual(repo.issue(1).assignees, ['ann']);
   assert.match(comments(repo.writes)[0], /yours now/);
   assert.deepEqual(repo.board.writes, [[1, 'In progress']]);
@@ -162,7 +179,7 @@ test('/take on a free issue assigns, replies and moves it to In progress', async
 
 test('/take on a held issue is refused and changes nothing', async () => {
   const repo = fakeRepo({ issues: [{ number: 1, assignees: ['bob'] }] });
-  await handlers.onComment(repo.ctx, commentEvent(1, 'ann', '/take'));
+  await handlers.onComment(repo.ctx, commentEvent(1, 'ann', '/take 2w'));
   assert.deepEqual(repo.issue(1).assignees, ['bob']);
   assert.match(comments(repo.writes)[0], /, bob is already working/);
 });
@@ -170,10 +187,10 @@ test('/take on a held issue is refused and changes nothing', async () => {
 test('/take by a newcomer with two open issues is refused; a maintainer is not', async () => {
   const issues = [{ number: 1 }, { number: 2, assignees: ['ann', 'max'] }, { number: 3, assignees: ['ann', 'max'] }];
   const repo = fakeRepo({ issues, maintainers: ['max'] });
-  await handlers.onComment(repo.ctx, commentEvent(1, 'ann', '/take'));
+  await handlers.onComment(repo.ctx, commentEvent(1, 'ann', '/take 2w'));
   assert.match(comments(repo.writes)[0], /#2, #3/);
   assert.deepEqual(repo.issue(1).assignees, []);
-  await handlers.onComment(repo.ctx, commentEvent(1, 'max', '/take'));
+  await handlers.onComment(repo.ctx, commentEvent(1, 'max', '/take 2w'));
   assert.deepEqual(repo.issue(1).assignees, ['max']);
 });
 
@@ -185,21 +202,21 @@ test('/take on a parent lists its free open sub-issues first', async () => {
     { number: 4 },
   ];
   const repo = fakeRepo({ issues });
-  await handlers.onComment(repo.ctx, commentEvent(1, 'ann', '/take'));
+  await handlers.onComment(repo.ctx, commentEvent(1, 'ann', '/take 2w'));
   assert.match(comments(repo.writes)[0], /- #4\n- #2$/);
   assert.deepEqual(repo.issue(1).assignees, []);
 });
 
 test('/take that GitHub does not accept says so', async () => {
   const repo = fakeRepo({ issues: [{ number: 1 }], assignable: [] });
-  await handlers.onComment(repo.ctx, commentEvent(1, 'ann', '/take'));
+  await handlers.onComment(repo.ctx, commentEvent(1, 'ann', '/take 2w'));
   assert.match(comments(repo.writes)[0], /did not accept/);
   assert.deepEqual(repo.board.writes, [[1, 'Backlog']]);
 });
 
 test('a repeated /take renews', async () => {
   const repo = fakeRepo({ issues: [{ number: 1, assignees: ['ann'] }] });
-  await handlers.onComment(repo.ctx, commentEvent(1, 'ann', '/take'));
+  await handlers.onComment(repo.ctx, commentEvent(1, 'ann', '/take 2w'));
   assert.match(comments(repo.writes)[0], /renewed/);
   assert.equal(repo.writes.filter((w) => w[0] === 'assign').length, 0);
 });
@@ -224,14 +241,14 @@ test('comments without a command, from bots, or on pull requests do nothing', as
   const repo = fakeRepo({ issues: [{ number: 1 }] });
   await handlers.onComment(repo.ctx, commentEvent(1, 'ann', 'I could /take this'));
   await handlers.onComment(repo.ctx, commentEvent(1, 'bot', '/take', 'Bot'));
-  await handlers.onComment(repo.ctx, { ...commentEvent(1, 'ann', '/take'), issue: { number: 1, pull_request: {} } });
+  await handlers.onComment(repo.ctx, { ...commentEvent(1, 'ann', '/take 2w'), issue: { number: 1, pull_request: {} } });
   assert.deepEqual(repo.writes, []);
   assert.deepEqual(repo.board.writes, []);
 });
 
 test('a command on a closed issue gets a reply and nothing else', async () => {
   const repo = fakeRepo({ issues: [{ number: 1, state: 'closed' }] });
-  await handlers.onComment(repo.ctx, commentEvent(1, 'ann', '/take'));
+  await handlers.onComment(repo.ctx, commentEvent(1, 'ann', '/take 2w'));
   assert.equal(repo.writes.length, 1);
   assert.match(comments(repo.writes)[0], /closed/);
 });
@@ -356,17 +373,17 @@ test('an edit that removes a reference moves that issue back', async () => {
 test('/take is refused when someone else has an open pull request for the issue', async () => {
   const pulls = [{ number: 30, body: 'Fixes #1', author: 'bob', updatedAt: iso(0) }];
   const repo = fakeRepo({ issues: [{ number: 1 }], pulls });
-  await handlers.onComment(repo.ctx, commentEvent(1, 'ann', '/take'));
+  await handlers.onComment(repo.ctx, commentEvent(1, 'ann', '/take 2w'));
   assert.deepEqual(repo.issue(1).assignees, []);
   assert.match(comments(repo.writes)[0], /pull request #30 already says it fixes this issue/);
   // The author of that pull request may still take it.
-  await handlers.onComment(repo.ctx, commentEvent(1, 'bob', '/take'));
+  await handlers.onComment(repo.ctx, commentEvent(1, 'bob', '/take 2w'));
   assert.deepEqual(repo.issue(1).assignees, ['bob']);
 });
 
 test('two claims in the same moment: the later one steps back', async () => {
   const repo = fakeRepo({ issues: [{ number: 1 }], concurrent: { 1: { login: 'bob', at: iso(0.001) } } });
-  await handlers.onComment(repo.ctx, commentEvent(1, 'ann', '/take'));
+  await handlers.onComment(repo.ctx, commentEvent(1, 'ann', '/take 2w'));
   assert.deepEqual(repo.issue(1).assignees, ['bob']);
   assert.match(comments(repo.writes)[0], /bob is already working/);
 });
@@ -425,7 +442,7 @@ test('/take on an issue that waits for open ones is refused, with the free ones 
     { number: 3 },
   ];
   const repo = fakeRepo({ issues });
-  await handlers.onComment(repo.ctx, commentEvent(1, 'ann', '/take'));
+  await handlers.onComment(repo.ctx, commentEvent(1, 'ann', '/take 2w'));
   assert.deepEqual(repo.issue(1).assignees, []);
   const reply = comments(repo.writes)[0];
   assert.match(reply, /waits for #2, #3 to be closed/);
@@ -434,7 +451,7 @@ test('/take on an issue that waits for open ones is refused, with the free ones 
 
 test('a maintainer may take an issue that waits, and is told what it waits for', async () => {
   const repo = fakeRepo({ issues: [{ number: 1, blockedBy: [2] }, { number: 2 }], maintainers: ['max'] });
-  await handlers.onComment(repo.ctx, commentEvent(1, 'max', '/take'));
+  await handlers.onComment(repo.ctx, commentEvent(1, 'max', '/take 2w'));
   assert.deepEqual(repo.issue(1).assignees, ['max']);
   assert.match(comments(repo.writes)[0], /yours now.*still waits for #2 to be closed/s);
 });
@@ -445,6 +462,115 @@ test('a pull request does not claim an issue that waits for open ones', async ()
   assert.deepEqual(repo.issue(1).assignees, []);
   assert.match(comments(repo.writes)[0], /- #1: it waits for issues that are still open/);
   assert.deepEqual(repo.board.writes, [[1, 'Backlog']]);
+});
+
+test('a cheap refusal makes no further lookups', async () => {
+  const repo = fakeRepo({ issues: [{ number: 1, assignees: ['bob'], subIssues: [2], body: '## Dependencies\n\nDepends on: #2.' }, { number: 2 }] });
+  repo.ctx.board.enabled = false;
+  await handlers.onComment(repo.ctx, commentEvent(1, 'ann', '/take 2w'));
+  assert.match(comments(repo.writes)[0], /bob is already working/);
+  assert.equal(repo.calls.openSubIssues, undefined);
+  assert.equal(repo.calls.listOpenIssues, undefined);
+  assert.equal(repo.calls.openAssignedIssues, undefined);
+});
+
+test('dependencies are checked with one listing, not a call each', async () => {
+  const deps = Array.from({ length: 30 }, (_, i) => i + 2);
+  const issues = [{ number: 1, body: `## Dependencies\n\nDepends on: ${deps.map((n) => `#${n}`).join(', ')}.` }, ...deps.map((number) => ({ number }))];
+  const repo = fakeRepo({ issues });
+  repo.ctx.board.enabled = false;
+  await handlers.onComment(repo.ctx, commentEvent(1, 'ann', '/take 2w'));
+  assert.equal(repo.calls.listOpenIssues, 1);
+  // The issue itself, and the first five dependencies to see which are free.
+  assert.equal(repo.calls.getIssue, 1 + 5);
+  assert.match(comments(repo.writes)[0], /waits for #2, #3, #4, #5, #6 and 15 more/);
+});
+
+test('closing an issue finds its dependents with one search, not a listing', async () => {
+  const issues = [{ number: 1, labels: ['priority: high'], body: '## Dependencies\n\nDepends on: #3.' }, { number: 3, state: 'closed' }];
+  const repo = fakeRepo({ issues });
+  await handlers.onIssue(repo.ctx, { action: 'closed', issue: { number: 3 } });
+  assert.equal(repo.calls.searchOpenMentioning, 1);
+  assert.deepEqual(repo.board.writes, [
+    [3, 'Done'],
+    [1, 'Next'],
+  ]);
+});
+
+test('an issue the bot closes after a merge moves its dependents too', async () => {
+  const issues = [
+    { number: 1, assignees: ['ann'] },
+    { number: 2, labels: ['priority: high'], body: '## Dependencies\n\nAfter #1.' },
+  ];
+  const repo = fakeRepo({ issues });
+  await handlers.onPullRequest(repo.ctx, prEvent('closed', { body: 'Fixes #1', state: 'closed', merged: true }));
+  assert.deepEqual(repo.board.writes, [
+    [2, 'Next'],
+    [1, 'Done'],
+  ]);
+});
+
+test('/take without a planned time explains the format and assigns nothing', async () => {
+  const repo = fakeRepo({ issues: [{ number: 1 }] });
+  await handlers.onComment(repo.ctx, commentEvent(1, 'ann', '/take'));
+  await handlers.onComment(repo.ctx, commentEvent(1, 'ann', '/take soon'));
+  assert.deepEqual(repo.issue(1).assignees, []);
+  assert.match(comments(repo.writes)[0], /for example `\/take 3d`/);
+  assert.match(comments(repo.writes)[1], /could not be read/);
+});
+
+test('/take for longer than six weeks is refused with a pointer to a maintainer', async () => {
+  const repo = fakeRepo({ issues: [{ number: 1 }] });
+  await handlers.onComment(repo.ctx, commentEvent(1, 'ann', '/take 7w'));
+  assert.deepEqual(repo.issue(1).assignees, []);
+  assert.match(comments(repo.writes)[0], /long claim/);
+});
+
+test('the plan goes into the reply and onto the board, and a renewal replaces it', async () => {
+  const now = Date.parse('2026-12-10T06:00:00Z');
+  const repo = fakeRepo({ issues: [{ number: 1 }] });
+  await handlers.onComment(repo.ctx, commentEvent(1, 'ann', '/take 2w'), now);
+  assert.match(comments(repo.writes)[0], /^<!-- prostir-claims: estimate for ann: 14 days, 2w -->/);
+  await handlers.onComment(repo.ctx, commentEvent(1, 'ann', '/take 3 days'), now);
+  await handlers.onComment(repo.ctx, commentEvent(1, 'ann', '/take'), now);
+  await handlers.onComment(repo.ctx, commentEvent(1, 'ann', '/drop'), now);
+  assert.deepEqual(repo.board.estimates, [
+    [1, '2w (until 2026-12-24)'],
+    [1, '3d (until 2026-12-13)'],
+    // The plain renewal leaves the plan as it is; the drop ends the claim.
+    [1, null],
+  ]);
+});
+
+test('a maintainer may take without a plan', async () => {
+  const repo = fakeRepo({ issues: [{ number: 1 }], maintainers: ['max'] });
+  await handlers.onComment(repo.ctx, commentEvent(1, 'max', '/take'));
+  assert.deepEqual(repo.issue(1).assignees, ['max']);
+  assert.doesNotMatch(comments(repo.writes)[0], /planned/);
+});
+
+test('the daily pass checks in once a few days after the planned time', async () => {
+  const plan = { ...bot('<!-- prostir-claims: estimate for ann: 7 days, 1w -->\n@ann, this issue is yours now.', 12) };
+  const issues = [{ number: 1, assignees: ['ann'], comments: [plan, person('ann', 3)] }];
+  const repo = fakeRepo({ issues, claims: { '1:ann': iso(12) } });
+  await handlers.daily(repo.ctx, NOW);
+  assert.equal(comments(repo.writes).length, 1);
+  assert.match(comments(repo.writes)[0], /you planned about 1 week for this issue/);
+  assert.deepEqual(repo.issue(1).assignees, ['ann']);
+});
+
+test('a plan from an earlier claim does not count', async () => {
+  const old = bot('<!-- prostir-claims: estimate for ann: 3 days, 3d -->\n@ann, this issue is yours now.', 40);
+  const issues = [{ number: 1, assignees: ['ann'], comments: [old, person('ann', 1)] }];
+  const repo = fakeRepo({ issues, claims: { '1:ann': iso(5) } });
+  await handlers.daily(repo.ctx, NOW);
+  assert.deepEqual(repo.writes, []);
+});
+
+test('the daily pass clears the plan of an issue nobody holds', async () => {
+  const repo = fakeRepo({ issues: [{ number: 1 }, { number: 2, assignees: ['max'] }], maintainers: ['max'] });
+  await handlers.daily(repo.ctx, NOW);
+  assert.deepEqual(repo.board.estimates, [[1, null]]);
 });
 
 test('a closed issue goes to Done', async () => {

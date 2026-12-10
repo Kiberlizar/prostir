@@ -7,28 +7,56 @@ const rules = require('./rules.js');
 const { STATUS, DAY_MS } = rules;
 const REPO = 'prostir-app/prostir';
 
+// The command's name, for the tests that are about where a command may stand.
+const commandOf = (body) => {
+  const parsed = rules.parseCommand(body);
+  return parsed ? parsed.command : null;
+};
+
 test('a command is a line of its own', () => {
-  assert.equal(rules.parseCommand('/take'), 'take');
-  assert.equal(rules.parseCommand('I would like this.\n\n  /take  \n'), 'take');
-  assert.equal(rules.parseCommand('/DROP'), 'drop');
-  assert.equal(rules.parseCommand('/take\r\n'), 'take');
-  assert.equal(rules.parseCommand('Can I /take this?'), null);
-  assert.equal(rules.parseCommand('/take it'), null);
-  assert.equal(rules.parseCommand('/taken'), null);
-  assert.equal(rules.parseCommand(''), null);
-  assert.equal(rules.parseCommand(null), null);
+  assert.equal(commandOf('/take'), 'take');
+  assert.equal(commandOf('I would like this.\n\n  /take 2w  \n'), 'take');
+  assert.equal(commandOf('/DROP'), 'drop');
+  assert.equal(commandOf('/take\r\n'), 'take');
+  assert.equal(commandOf('Can I /take this?'), null);
+  assert.equal(commandOf('/taken'), null);
+  assert.equal(commandOf('/drop it'), null);
+  assert.equal(commandOf(''), null);
+  assert.equal(commandOf(null), null);
 });
 
 test('quoted, fenced and commented-out commands do nothing', () => {
-  assert.equal(rules.parseCommand('> /take\n\nThat was someone else.'), null);
-  assert.equal(rules.parseCommand('```\n/take\n```'), null);
-  assert.equal(rules.parseCommand('~~~~\n/drop\n~~~~'), null);
-  assert.equal(rules.parseCommand('<!--\n/take\n-->'), null);
-  assert.equal(rules.parseCommand('```\n/take\n```\n/drop'), 'drop');
+  assert.equal(commandOf('> /take\n\nThat was someone else.'), null);
+  assert.equal(commandOf('```\n/take\n```'), null);
+  assert.equal(commandOf('~~~~\n/drop\n~~~~'), null);
+  assert.equal(commandOf('<!--\n/take\n-->'), null);
+  assert.equal(commandOf('```\n/take\n```\n/drop'), 'drop');
 });
 
 test('the first command wins', () => {
-  assert.equal(rules.parseCommand('/drop\n/take'), 'drop');
+  assert.equal(commandOf('/drop\n/take'), 'drop');
+});
+
+test('the planned time after /take', () => {
+  const estimate = (line) => rules.parseCommand(line).estimate;
+  assert.equal(estimate('/take'), null);
+  assert.deepEqual(estimate('/take 3d'), { days: 3, text: '3d' });
+  assert.deepEqual(estimate('/take 2w'), { days: 14, text: '2w' });
+  assert.deepEqual(estimate('/take 10 days'), { days: 10, text: '10d' });
+  assert.deepEqual(estimate('/take 1 week'), { days: 7, text: '1w' });
+  assert.deepEqual(estimate('/take 2 Weeks.'), { days: 14, text: '2w' });
+  assert.deepEqual(estimate('/take 1 day'), { days: 1, text: '1d' });
+  // A number alone is days.
+  assert.deepEqual(estimate('/take 5'), { days: 5, text: '5d' });
+  for (const bad of ['/take it', '/take 0', '/take 2 months', '/take 1.5w', '/take soon', '/take -3d']) {
+    assert.deepEqual(estimate(bad), { error: true }, bad);
+  }
+});
+
+test('the board shows the plan with its date', () => {
+  const now = Date.parse('2026-12-10T06:00:00Z');
+  assert.equal(rules.estimateLabel({ days: 14, text: '2w' }, now), '2w (until 2026-12-24)');
+  assert.equal(rules.estimateUntil({ days: 3, text: '3d' }, now), '2026-12-13');
 });
 
 test('closing references in a pull request body', () => {
@@ -132,18 +160,43 @@ function take(overrides) {
     openSubIssues: [],
     isMaintainer: false,
     openAssigned: [],
+    estimate: TWO_WEEKS,
     ...overrides,
   });
 }
 
+const TWO_WEEKS = { days: 14, text: '2w' };
+
 test('/take on a free issue assigns', () => {
-  assert.deepEqual(take({}), { action: 'assign' });
-  assert.deepEqual(take({ openAssigned: [4] }), { action: 'assign' });
+  assert.deepEqual(take({}), { action: 'assign', estimate: TWO_WEEKS, waitsFor: [] });
+  assert.equal(take({ openAssigned: [4] }).action, 'assign');
 });
 
 test('/take by the assignee renews, whatever else holds', () => {
-  assert.deepEqual(take({ assignees: ['Ann'] }), { action: 'renew' });
-  assert.deepEqual(take({ assignees: ['ann'], labels: ['needs decision'], openAssigned: [1, 2] }), { action: 'renew' });
+  assert.deepEqual(take({ assignees: ['Ann'] }), { action: 'renew', estimate: TWO_WEEKS });
+  assert.equal(take({ assignees: ['ann'], labels: ['needs decision'], openAssigned: [1, 2] }).action, 'renew');
+  // A renewal without a plan keeps the old one.
+  assert.deepEqual(take({ assignees: ['ann'], estimate: null }), { action: 'renew', estimate: null });
+});
+
+test('a planned time is needed, and at most six weeks, for people without write access', () => {
+  assert.deepEqual(take({ estimate: null }), { action: 'refuse', reason: 'no-estimate' });
+  assert.deepEqual(take({ estimate: { error: true } }), { action: 'refuse', reason: 'bad-estimate' });
+  assert.equal(take({ estimate: { days: 42, text: '6w' } }).action, 'assign');
+  assert.deepEqual(take({ estimate: { days: 43, text: '43d' } }), { action: 'refuse', reason: 'too-long' });
+  assert.deepEqual(take({ assignees: ['ann'], estimate: { days: 49, text: '7w' } }), { action: 'refuse', reason: 'too-long' });
+  // Other reasons are given first.
+  assert.equal(take({ estimate: null, assignees: ['bob'] }).reason, 'taken');
+});
+
+test('a maintainer may leave out the planned time, and plan longer', () => {
+  assert.deepEqual(take({ isMaintainer: true, estimate: null }), { action: 'assign', estimate: null, waitsFor: [] });
+  assert.equal(take({ isMaintainer: true, estimate: { days: 70, text: '10w' } }).action, 'assign');
+  assert.equal(take({ isMaintainer: true, estimate: { error: true } }).reason, 'bad-estimate');
+});
+
+test('a pull request claims without a planned time', () => {
+  assert.equal(take({ estimate: null, needsEstimate: false }).action, 'assign');
 });
 
 test('/take refusals and their reasons', () => {
@@ -157,11 +210,15 @@ test('/take refusals and their reasons', () => {
 
 test('an issue that waits for open ones: refused, but a maintainer may take it', () => {
   assert.deepEqual(take({ openDependencies: ['#2'] }), { action: 'refuse', reason: 'depends', dependencies: ['#2'] });
-  assert.deepEqual(take({ openDependencies: ['#2'], isMaintainer: true }), { action: 'assign', waitsFor: ['#2'] });
+  assert.deepEqual(take({ openDependencies: ['#2'], isMaintainer: true }), {
+    action: 'assign',
+    estimate: TWO_WEEKS,
+    waitsFor: ['#2'],
+  });
 });
 
 test('a maintainer has no limit', () => {
-  assert.deepEqual(take({ isMaintainer: true, openAssigned: [1, 2, 3] }), { action: 'assign' });
+  assert.equal(take({ isMaintainer: true, openAssigned: [1, 2, 3] }).action, 'assign');
   // ...but the other refusals hold for maintainers too.
   assert.equal(take({ isMaintainer: true, assignees: ['bob'] }).reason, 'taken');
 });
@@ -228,6 +285,25 @@ test('the label long claim keeps the claim', () => {
   assert.equal(expiry({ claimedAt: daysAgo(100), lastReminderAt: daysAgo(50), labels: ['long claim'] }), 'keep');
   assert.equal(expiry({ claimedAt: daysAgo(100), labels: ['Long Claim'] }), 'keep');
   assert.equal(expiry({ claimedAt: daysAgo(100), labels: ['priority: high'] }), 'remind');
+});
+
+test('a friendly check-in a few days after the planned time, once, and never a release on it alone', () => {
+  const plan = { claimedAt: daysAgo(9), commentTimes: [daysAgo(1)] };
+  assert.equal(expiry({ ...plan, estimateUntil: daysAgo(2) }), 'keep');
+  assert.equal(expiry({ ...plan, estimateUntil: daysAgo(3) }), 'checkin');
+  assert.equal(expiry({ ...plan, estimateUntil: daysAgo(30), lastCheckinAt: daysAgo(1) }), 'keep');
+  // A check-in before a newer plan's date does not count for it.
+  assert.equal(expiry({ ...plan, estimateUntil: daysAgo(4), lastCheckinAt: daysAgo(20) }), 'checkin');
+  // An open pull request or the label keeps it quiet.
+  assert.equal(expiry({ ...plan, estimateUntil: daysAgo(10), hasOpenPr: true }), 'keep');
+  assert.equal(expiry({ ...plan, estimateUntil: daysAgo(10), labels: ['long claim'] }), 'keep');
+  // The activity reminder comes first when both are due.
+  assert.equal(expiry({ claimedAt: daysAgo(12), estimateUntil: daysAgo(5) }), 'remind');
+});
+
+test('at most twenty dependencies are read from one issue', () => {
+  const body = `## Dependencies\n\nDepends on: ${Array.from({ length: 30 }, (_, i) => `#${i + 1}`).join(', ')}.`;
+  assert.deepEqual(rules.parseDependencies(body, REPO), Array.from({ length: 20 }, (_, i) => i + 1));
 });
 
 test('a claim with no known time is kept', () => {
