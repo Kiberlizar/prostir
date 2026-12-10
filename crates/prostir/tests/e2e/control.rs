@@ -238,9 +238,11 @@ fn a_linger_too_long_to_reckon_keeps_the_monitors() {
     assert_eq!(pc.count_log("panicked"), 0);
 }
 
-/// Eight strangers asking to pair at once: one gets the dialog, the others are told
+/// Three strangers asking to pair at once: one gets the dialog, the others are told
 /// another headset is pairing, so the wrong codes counted before each attempt hold
 /// for all of them. After three wrong codes pairing pauses, as with one at a time.
+/// Three, as these all come from 127.0.0.1, and the PC sets up at most three
+/// connections from one address at once (`MAX_SETUPS_PER_ADDRESS`).
 #[test]
 fn strangers_pairing_at_once_get_one_dialog_and_the_pause() {
     let dir = TestDir::new("pairing-crowd");
@@ -264,7 +266,7 @@ fn strangers_pairing_at_once_get_one_dialog_and_the_pause() {
         Ok(_) => panic!("a wrong code paired"),
     };
     let crowd: Vec<String> = std::thread::scope(|s| {
-        let tries: Vec<_> = (0..8).map(|_| s.spawn(|| said(wrong()))).collect();
+        let tries: Vec<_> = (0..3).map(|_| s.spawn(|| said(wrong()))).collect();
         tries.into_iter().map(|t| t.join().unwrap()).collect()
     });
     assert_eq!(pc.lines("types the code in").len(), 1, "{crowd:?}");
@@ -272,7 +274,7 @@ fn strangers_pairing_at_once_get_one_dialog_and_the_pause() {
         .iter()
         .filter(|why| why.contains("Another headset is pairing"))
         .count();
-    assert_eq!(busy, 7, "{crowd:?}");
+    assert_eq!(busy, 2, "{crowd:?}");
     assert_eq!(
         crowd
             .iter()

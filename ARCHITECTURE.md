@@ -214,7 +214,14 @@ control loop for its turn to pair and hears the answer, and holds no pairing sta
 its own but its ticket, which ends its attempt as it goes; the loop answers with
 `try_send` into a channel with room, so it never waits for a setup thread). Each read
 of a setup has its timeout, and one `deadlines` thread closes every setup that runs
-over its time (a peer trickling a byte now and then), asleep until the earliest. A
+over its time (a peer trickling a byte now and then), asleep until the earliest. At
+most 16 connections are set up at once (`MAX_SETUPS` in `listen.rs`), and at most 3
+from one address (`MAX_SETUPS_PER_ADDRESS`; an IPv4 address mapped into IPv6 counts as
+itself); more are closed at once. The first cap keeps a peer from making the PC start
+threads without end, the second keeps one device on the LAN from holding every place
+and keeping the other headsets out. Three is a headset's connection, one more while the
+one it left waits out its time, and room for a second headset behind the same address
+(headsets on USB all come from 127.0.0.1). A
 setup waiting for the code typed in the settings window sleeps in the kernel until the
 code comes or its headset hangs up (`platform::sockets::hang_up_or_wake`); per session a reader (answers pings at once, hands input to the `input`
 thread through its input route, forwards the rest within its quota) and a writer; `find` (discovery answers); the local API's
