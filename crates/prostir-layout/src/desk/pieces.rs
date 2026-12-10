@@ -285,7 +285,7 @@ pub(super) fn put<K: Copy + Ord, V: View<K>>(
 /// its right), as near across to where it is seen (or to `target`) as it can be while
 /// the mouse can cross into it.
 ///
-/// Across: what every pair that faces each other as seen says (the weighted median),
+/// Across: what every pair that faces each other as seen says (the weighted mean),
 /// snapped to lining up with an edge or a centre when within noise. The candidates are
 /// that, and every offset that lines an edge or a centre of the piece's monitors up with
 /// one of a placed output's (or leaves exactly what the mouse needs). The winner shares
@@ -303,53 +303,36 @@ pub(super) fn place_piece<K: Copy + Ord, V: View<K>>(
     view: &V,
     target: Option<i32>,
 ) -> Vec<Spot<K>> {
-    let n = piece.len();
     let fallback = if target.is_some() {
         Lining::Top
     } else {
         Lining::Middle
     };
     let shape = shape_as_seen(piece, view, fallback);
-    let Shape {
-        ix,
-        down,
-        rel_y,
-        width,
-    } = &shape;
-    let width = *width;
-    let Seen {
-        votes,
-        touching: seen_touching,
-    } = seen_against_placed(piece, ix, dir, placed, adjacent, view, fallback);
-
-    let window = reach_window(adjacent, width);
-    let (lo, hi) = (window.lo, window.hi);
-    let wanted = wanted_across(target, &votes, &window, width);
-
+    let seen = seen_against_placed(piece, &shape.ix, dir, placed, adjacent, view, fallback);
+    let window = reach_window(adjacent, shape.width);
+    let wanted = wanted_across(target, &seen.votes, &window, shape.width);
     let candidates = candidates_across(piece, &shape, dir, placed, bounds, &window);
-    let (left, right) = bounds;
-    let free =
-        |x: i32| left.is_none_or(|l| x >= l.right()) && right.is_none_or(|r| x + width <= r.x);
     let goal = snapped_goal(&candidates, wanted);
     let xs = places_to_try(&candidates, goal, &window);
-
-    let layouts = layouts_at(piece, &shape, dir, placed, &seen_touching, &xs);
+    let layouts = layouts_at(piece, &shape, dir, placed, &seen.touching, &xs);
+    let (left, right) = bounds;
     let rank = |x: i32, spots: &[Spot<K>]| {
-        let contact = contact_of(spots, dir, placed, adjacent, &seen_touching);
+        let contact = contact_of(spots, dir, placed, adjacent, &seen.touching);
         Fit {
-            free: free(x),
+            free: left.is_none_or(|l| x >= l.right())
+                && right.is_none_or(|r| x + shape.width <= r.x),
             usable: contact.usable,
             kept: contact.kept,
             misfit: std::cmp::Reverse(contact.misfit),
             with_adjacent: contact.with_adjacent,
-            in_window: (lo..=hi).contains(&x),
+            in_window: (window.lo..=window.hi).contains(&x),
             off_goal: std::cmp::Reverse((i64::from(x) - i64::from(goal)).abs()),
             shared: contact.shared,
             leftmost: std::cmp::Reverse(x),
         }
     };
-    let best = best_layout(layouts, rank);
-    match best {
+    match best_layout(layouts, rank) {
         Some((
             Fit {
                 free: true,
@@ -358,50 +341,13 @@ pub(super) fn place_piece<K: Copy + Ord, V: View<K>>(
             },
             spots,
         )) => spots,
-        best => {
-            // No place between the row's other pieces rests on anything with an edge the
-            // mouse can cross: right beside the one on its left (or on its right), offset
-            // from it as seen, never into anything placed.
-            let beside = match (left, right) {
-                (Some(l), _) => {
-                    let first = piece[0];
-                    let rel = view.relate(l.id, first.id, Side::Right);
-                    Some((
-                        l.right(),
-                        l.y + side_offset(rel, l.h, first.size.h, fallback),
-                    ))
-                }
-                (None, Some(r)) => {
-                    let last = piece[n - 1];
-                    let rel = view.relate(last.id, r.id, Side::Right);
-                    let y_last = r.y - side_offset(rel, last.size.h, r.h, fallback);
-                    Some((r.x - width, y_last - rel_y[n - 1]))
-                }
-                (None, None) => None,
-            };
-            match beside {
-                Some((x, y)) => {
-                    let mut spots = chain_spots(piece, ix, down, x, y);
-                    for s in &mut spots {
-                        let under = placed.iter().filter(|p| s.x < p.right() && p.x < s.right());
-                        match dir {
-                            Dir::Up => {
-                                if let Some(top) = under.map(|p| p.y).min() {
-                                    s.y = s.y.min(top - s.h);
-                                }
-                            }
-                            Dir::Down => {
-                                if let Some(bottom) = under.map(Spot::bottom).max() {
-                                    s.y = s.y.max(bottom);
-                                }
-                            }
-                        }
-                    }
-                    spots
-                }
-                None => best.map_or_else(|| chain_spots(piece, ix, down, goal, 0), |(_, s)| s),
-            }
-        }
+        best => match beside_its_row(piece, &shape, dir, placed, bounds, view, fallback) {
+            Some(spots) => spots,
+            None => best.map_or_else(
+                || chain_spots(piece, &shape.ix, &shape.down, goal, 0),
+                |(_, s)| s,
+            ),
+        },
     }
 }
 
@@ -849,6 +795,62 @@ fn best_layout<K>(
         }
     }
     best
+}
+
+/// Where the piece goes when no place between its row's other pieces rests on
+/// anything with an edge the mouse can cross: right beside the piece on its left (or on
+/// its right), offset from it as seen, never into anything placed. Its row stays
+/// together where nothing else can hold it. `None` with no piece of its row placed.
+fn beside_its_row<K: Copy, V: View<K>>(
+    piece: &[Member<K>],
+    shape: &Shape,
+    dir: Dir,
+    placed: &[Spot<K>],
+    (left, right): (Option<Spot<K>>, Option<Spot<K>>),
+    view: &V,
+    fallback: Lining,
+) -> Option<Vec<Spot<K>>> {
+    let n = piece.len();
+    let Shape {
+        ix,
+        down,
+        rel_y,
+        width,
+    } = shape;
+    let (x, y) = match (left, right) {
+        (Some(l), _) => {
+            let first = piece[0];
+            let rel = view.relate(l.id, first.id, Side::Right);
+            (
+                l.right(),
+                l.y + side_offset(rel, l.h, first.size.h, fallback),
+            )
+        }
+        (None, Some(r)) => {
+            let last = piece[n - 1];
+            let rel = view.relate(last.id, r.id, Side::Right);
+            let y_last = r.y - side_offset(rel, last.size.h, r.h, fallback);
+            (r.x - width, y_last - rel_y[n - 1])
+        }
+        (None, None) => return None,
+    };
+    let mut spots = chain_spots(piece, ix, down, x, y);
+    for s in &mut spots {
+        let under = placed.iter().filter(|p| s.x < p.right() && p.x < s.right());
+        match dir {
+            Dir::Up => {
+                if let Some(top) = under.map(|p| p.y).min() {
+                    s.y = s.y.min(top - s.h);
+                }
+            }
+            Dir::Down => {
+                if let Some(bottom) = under.map(Spot::bottom).max() {
+                    s.y = s.y.max(bottom);
+                }
+            }
+        }
+    }
+    Some(spots)
 }
 
 /// Weighted mean of `(value, weight)`; `None` without weight. A mean, not a median: it
