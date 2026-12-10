@@ -833,6 +833,28 @@ fn a_keyframe_the_router_needs_soon_after_another_is_not_lost() {
     assert_eq!(rig.pending_keyframes(), 0);
 }
 
+/// A headset that waits for a keyframe is taken off, the control loop forgets that
+/// it waits, and it is put on again before a frame comes: the next frame it skips
+/// says again that it waits, and the keyframe is asked for.
+#[test]
+fn a_headset_put_on_again_while_it_waited_is_told_again() {
+    let mut rig = Asking::new();
+    let s = id(9);
+    let _outbox = attach(&rig.router, 1, headset());
+    rig.router.publish(1, &BTreeSet::from([s]));
+    rig.router.add_stream(s, Codec::H264, "test".into());
+    keyframe(&rig.router, s);
+    rig.router.lose_frames(1, s);
+    assert!(rig.frame(s, false), "asked at once");
+    // Off the head: the loop's next look finds it waiting no more.
+    rig.router.set_worn(1, false);
+    std::thread::sleep(KEYFRAME_EVERY + Duration::from_millis(20));
+    assert_eq!(rig.pending_keyframes(), 0, "nobody waits");
+    // On again, and frames come: it waits, and says so.
+    rig.router.set_worn(1, true);
+    assert!(rig.frame(s, false), "asked again");
+}
+
 /// A keyframe that goes out answers a request that waited for the window.
 #[test]
 fn a_keyframe_going_out_answers_a_waiting_request() {

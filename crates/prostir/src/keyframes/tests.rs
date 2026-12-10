@@ -75,20 +75,59 @@ fn what_waits_is_due_at_its_time() {
     assert_eq!(keyframes.due(ms(400)), Some(ms(400)));
     let f = facts(t0, ms(400), &[(1, true)]);
     assert!(keyframes.decide(s, ms(400), Some(&f)));
-    assert_eq!(keyframes.due(ms(400)), Some(ms(700)));
-    // Still waiting 300 ms later, with no frame since: nothing to ask, looked at again.
+    // While it waits, the loop looks again every 100 ms.
+    assert_eq!(keyframes.due(ms(400)), Some(ms(500)));
+    assert_eq!(keyframes.due_streams(ms(500)), [s]);
+    assert!(!keyframes.decide(s, ms(500), Some(&f)), "within 300 ms");
+    assert_eq!(keyframes.due(ms(500)), Some(ms(600)));
+    // Still waiting, with no frame since: nothing to ask.
+    assert_eq!(keyframes.due_streams(ms(700)), [s]);
     assert!(!keyframes.decide(s, ms(700), Some(&f)));
-    assert_eq!(keyframes.due(ms(700)), Some(ms(800)));
     // A frame came that it skipped too: asked again.
     let f = facts(t0, ms(750), &[(1, true)]);
+    assert_eq!(keyframes.due_streams(ms(800)), [s]);
     assert!(keyframes.decide(s, ms(800), Some(&f)));
     // Its keyframe came: nothing waits.
     let f = facts(t0, ms(1200), &[(1, false)]);
     assert!(!keyframes.decide(s, ms(1200), Some(&f)));
     assert_eq!(keyframes.due(ms(1200)), None);
 
+    // The stream started over: a headset that waited for the old encoder waits no
+    // more (the new one starts with a keyframe), one that waits for the new one does.
+    keyframes.waits(1, s, ms(1900));
+    let f = facts(ms(2000), ms(2100), &[(1, true)]);
+    assert!(
+        !keyframes.decide(s, ms(2100), Some(&f)),
+        "it waited for the old one"
+    );
+    assert_eq!(keyframes.due(ms(2100)), None);
+    keyframes.waits(1, s, ms(2150));
+    assert!(
+        keyframes.decide(s, ms(2150), Some(&f)),
+        "it waits for the new one"
+    );
+
     // A stream gone is forgotten.
-    keyframes.waits(1, s, ms(1300));
-    assert!(!keyframes.decide(s, ms(1300), None));
-    assert_eq!(keyframes.due(ms(1300)), None);
+    keyframes.waits(1, s, ms(2300));
+    assert!(!keyframes.decide(s, ms(2300), None));
+    assert_eq!(keyframes.due(ms(2300)), None);
+}
+
+/// Streams with a headset waiting are looked at again together: the loop wakes once
+/// every 100 ms for all of them, not once for each.
+#[test]
+fn streams_that_wait_are_looked_at_together() {
+    let t0 = Instant::now();
+    let ms = |n| t0 + Duration::from_millis(n);
+    let streams = [1, 2, 3].map(ScreenId::saved);
+    let mut keyframes = Keyframes::default();
+    for (n, s) in (0..).zip(streams) {
+        keyframes.waits(1, s, ms(10 * n));
+        let f = facts(t0, ms(0), &[(1, true)]);
+        assert!(keyframes.decide(s, ms(10 * n), Some(&f)));
+    }
+    assert_eq!(keyframes.due(ms(30)), Some(ms(100)), "one look for all");
+    assert!(keyframes.due_streams(ms(99)).is_empty());
+    assert_eq!(keyframes.due_streams(ms(100)), streams);
+    assert_eq!(keyframes.due(ms(100)), Some(ms(200)), "the next look");
 }

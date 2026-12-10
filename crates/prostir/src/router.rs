@@ -393,7 +393,9 @@ struct Delivery {
     /// Frames not queued because the stream waited for a keyframe.
     skipped: u32,
     /// The control loop was told that it waits for a keyframe (see
-    /// [`Router::fan_out`]): not again until a frame is queued for it.
+    /// [`Router::fan_out`]): not again until a frame is queued for it, it stops or
+    /// starts taking the stream, or it needs a keyframe for another reason (frames
+    /// dropped, a new size).
     waits_told: bool,
     /// Frames came that this headset did not get (its display not in its list yet, or
     /// the headset taken off), so it needs a fresh picture.
@@ -703,6 +705,12 @@ impl Router {
             return Vec::new();
         }
         r.worn = worn;
+        // Taken off it stops taking the streams, and put on it waits for keyframes: the
+        // control loop, which forgets a headset that stops taking, hears again once it
+        // skips a frame.
+        for d in r.streams.values_mut() {
+            d.waits_told = false;
+        }
         if !worn {
             return Vec::new();
         }
@@ -890,6 +898,13 @@ impl Router {
             return Vec::new();
         };
         let new: Vec<ScreenId> = ids.difference(&r.published).copied().collect();
+        // A stream it no longer takes, or takes now: the control loop hears again once
+        // it skips a frame of it (see `set_worn`).
+        for id in r.published.symmetric_difference(ids) {
+            if let Some(d) = r.streams.get_mut(id) {
+                d.waits_told = false;
+            }
+        }
         r.published.clone_from(ids);
         let now = Instant::now();
         let fresh: Vec<ScreenId> = new
@@ -1373,6 +1388,7 @@ impl Router {
             .and_then(|r| r.streams.get_mut(&id))
         {
             d.need_keyframe = true;
+            d.waits_told = false;
         }
     }
 
@@ -1575,6 +1591,7 @@ impl Router {
             for lost in r.tx.take_dropped() {
                 if let Some(d) = r.streams.get_mut(&ScreenId::from_wire(lost)) {
                     d.need_keyframe = true;
+                    d.waits_told = false;
                 }
             }
         }
@@ -1602,6 +1619,7 @@ impl Router {
                     let d = r.streams.entry(id).or_default();
                     d.announced = false;
                     d.need_keyframe = true;
+                    d.waits_told = false;
                     d.too_big = too_big;
                     fit_one |= !too_big;
                 }

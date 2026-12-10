@@ -38,6 +38,8 @@ pub const HEADSET_KEYFRAMES: Duration = Duration::from_millis(300);
 /// While a headset still waits for a keyframe the loop could not ask for, or asked
 /// for already, the loop looks again this often: whether its time is up, or a frame
 /// came that it skipped too (the router asked again with every such frame before).
+/// Every stream with a headset waiting is looked at in the same pass, so however many
+/// there are, the loop wakes for them at most once in this.
 const LOOK_AGAIN: Duration = Duration::from_millis(100);
 
 /// When one headset asks for keyframes of a stream others get too: every 300 ms at
@@ -117,6 +119,9 @@ pub struct Taker {
 #[derive(Debug, Default)]
 pub struct Keyframes {
     streams: BTreeMap<ScreenId, Stream>,
+    /// When the loop next looks at every stream with a headset waiting (see
+    /// [`LOOK_AGAIN`]).
+    look: Option<Instant>,
 }
 
 /// What one stream's keyframes wait for.
@@ -135,9 +140,12 @@ struct Stream {
     headset_pending: Option<Instant>,
     /// The headsets the router found waiting for a keyframe of it, each since when.
     waiting: BTreeMap<SessionId, Instant>,
-    /// A headset began to wait, or one that waits could not be asked for yet: a
-    /// keyframe is to be asked for once the stream may.
+    /// A headset began to wait since the loop last tried to ask for one: a keyframe
+    /// is to be asked for as soon as the stream may.
     fresh: bool,
+    /// The last try asked for nothing (not yet that headset's turn, or its keyframe
+    /// still in its queue): tried again at the next look.
+    retry: bool,
     /// When the loop last looked at the waiting headsets to ask for them.
     tried: Option<Instant>,
     /// How often each headset asks for keyframes of it.
@@ -183,6 +191,7 @@ impl Keyframes {
         let s = self.streams.entry(id).or_default();
         s.waiting.insert(session, since);
         s.fresh = true;
+        self.look.get_or_insert(since + LOOK_AGAIN);
     }
 
     /// Whether to ask the encoder of stream `id` for a keyframe at `now`, as the router
@@ -205,16 +214,32 @@ impl Keyframes {
     /// When a stream is next to be decided (see [`Keyframes::due_streams`]): the
     /// control loop wakes then.
     pub fn due(&self, now: Instant) -> Option<Instant> {
-        self.streams.values().filter_map(|s| s.due(now)).min()
+        let own = self.streams.values().filter_map(|s| s.due(now)).min();
+        let look = self.look.filter(|_| self.anyone_waits());
+        own.into_iter().chain(look).min()
     }
 
-    /// The streams to decide at `now` (see [`Keyframes::decide`]).
-    pub fn due_streams(&self, now: Instant) -> Vec<ScreenId> {
+    /// The streams to decide at `now` (see [`Keyframes::decide`]): each whose own time
+    /// came, and at a look, every one with a headset waiting.
+    pub fn due_streams(&mut self, now: Instant) -> Vec<ScreenId> {
+        let look = self.anyone_waits() && self.look.is_none_or(|at| at <= now);
+        if look {
+            self.look = Some(now + LOOK_AGAIN);
+        } else if !self.anyone_waits() {
+            self.look = None;
+        }
         self.streams
             .iter()
-            .filter(|(_, s)| s.due(now).is_some_and(|at| at <= now))
+            .filter(|(_, s)| {
+                s.due(now).is_some_and(|at| at <= now) || (look && !s.waiting.is_empty())
+            })
             .map(|(id, _)| *id)
             .collect()
+    }
+
+    /// Whether a headset waits for a keyframe of any stream.
+    fn anyone_waits(&self) -> bool {
+        self.streams.values().any(|s| !s.waiting.is_empty())
     }
 
     /// The session of `session` ended: nothing of it waits, and it counts no more.
@@ -225,14 +250,19 @@ impl Keyframes {
         }
     }
 
-    /// Stream `id` as it is now, by `facts`: started over, it keeps only who waits
-    /// (the router found them waiting for the new encoder's frames).
+    /// Stream `id` as it is now, by `facts`: started over, it keeps only the headsets
+    /// that began to wait for the new encoder's frames. One that waited for the old
+    /// encoder gets the new one's first frame, a keyframe, or says again that it waits.
     fn stream(&mut self, id: ScreenId, facts: &Facts) -> &mut Stream {
         let s = self.streams.entry(id).or_default();
         if s.started.is_some_and(|t| t != facts.started) {
+            let waiting: BTreeMap<SessionId, Instant> = std::mem::take(&mut s.waiting)
+                .into_iter()
+                .filter(|(_, since)| *since >= facts.started)
+                .collect();
             *s = Stream {
-                waiting: std::mem::take(&mut s.waiting),
-                fresh: s.fresh,
+                fresh: !waiting.is_empty(),
+                waiting,
                 ..Stream::default()
             };
         }
@@ -288,6 +318,7 @@ impl Stream {
         }
         if self.waiting.is_empty() {
             self.fresh = false;
+            self.retry = false;
             self.tried = None;
             return false;
         }
@@ -303,9 +334,10 @@ impl Stream {
             .last_frame
             .is_some_and(|f| self.tried.is_none_or(|t| f > t));
         self.tried = Some(now);
-        if !self.fresh && !frame_since {
+        if !self.fresh && !self.retry && !frame_since {
             return false;
         }
+        self.fresh = false;
         let shared = facts.takers.len() > 1;
         let mut ask = false;
         for session in self.waiting.keys() {
@@ -320,7 +352,7 @@ impl Stream {
                 .due(now, shared, queued);
         }
         // Not asked now, it waits: on a still screen no frame comes to ask again.
-        self.fresh = !ask;
+        self.retry = !ask;
         if ask {
             self.keyframe_asked = Some(now);
             let waited = self
@@ -339,19 +371,16 @@ impl Stream {
         ask
     }
 
-    /// When it is next to be decided, at `now`: a headset's request once its time is
-    /// up, the headsets that wait once the stream may ask again, and while they wait,
-    /// every [`LOOK_AGAIN`] for a frame they skipped.
+    /// When it is next to be decided by itself, at `now`: a headset's request once its
+    /// time is up, and a headset that began to wait once the stream may ask again.
+    /// The rest waits for the next look of every stream (see [`LOOK_AGAIN`]).
     fn due(&self, now: Instant) -> Option<Instant> {
         let headset = self
             .headset_pending
             .map(|_| self.headset_asked.map_or(now, |t| t + HEADSET_KEYFRAMES));
-        let waiting = (!self.waiting.is_empty()).then(|| {
-            let after_ask = self.keyframe_asked.map(|t| t + KEYFRAME_EVERY);
-            let look = self.tried.map(|t| t + LOOK_AGAIN);
-            after_ask.max(look).unwrap_or(now)
-        });
-        headset.into_iter().chain(waiting).min()
+        let fresh = (self.fresh && !self.waiting.is_empty())
+            .then(|| self.keyframe_asked.map_or(now, |t| t + KEYFRAME_EVERY));
+        headset.into_iter().chain(fresh).min()
     }
 }
 
