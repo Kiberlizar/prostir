@@ -744,7 +744,7 @@ mod tests {
             ..HeadsetCaps::default()
         };
         let gets = Arc::new(outbox::Outbox::default());
-        let _ = router.attach(7, Arc::clone(&gets), caps, true);
+        router.attach(7, Arc::clone(&gets), caps, true);
         let _ = router.publish(7, &std::collections::BTreeSet::from([display]));
         router.add_stream(display, Codec::H264, "test".into());
         router.on_event(

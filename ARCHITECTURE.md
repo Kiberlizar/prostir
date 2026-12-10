@@ -143,9 +143,9 @@ which the loop tells it as the window opens and closes (`Brain::open_pairing`,
 also when it is dropped; `Event::TurnedAway`, whether to tell the person about a
 headset of another version), each session's reader (`Event::Headset`,
 `Event::InputWish`, `Event::SessionEnded`), the tray, the local API (`Event::Ctl` with its `Reply`), the
-signals, the desktop's worker (`Event::Desk`), the router (`Event::TooBig`, a stream
-larger than every headset decodes, on an encoder's thread as it says its size or on the
-control loop's as a headset leaves; `Event::StillPicture`, a keyframe asked of a still
+signals, the desktop's worker (`Event::Desk`), the router (`Event::StreamSized`, an
+encoder said its size, on the encoder's thread: the loop looks whether every headset
+finds it too big; `Event::StillPicture`, a keyframe asked of a still
 screen for a stream that has no size yet, on an encoder's thread; `Event::KeyframeWait`,
 a headset that began to wait for a keyframe, on an encoder's thread, said once until a
 frame goes to it again), the
@@ -191,7 +191,8 @@ where before it waited for the next session.
 threads, files or clock: `brain.rs` (`Phase::Idle`, `Live`, `Lingering`, clocks, who may
 open a session), `door.rs`, `pairing::desk` (the queue, the code, the window's channel)
 and `pairing::limiter`, `find::Responder`,
-`wake.rs`, `priority.rs`, `input::held`. They take the time as a parameter and
+`wake.rs`, `priority.rs`, `keyframes.rs`, `too_big.rs`, `starved.rs`, `stats.rs`,
+`input::held`. They take the time as a parameter and
 are tested with made-up times. The control loop itself is a state machine with the same
 shape as the headset's `Model`: events and the time in, effects out, built in unit tests
 without threads.
@@ -257,9 +258,20 @@ headset's request comes as its message, and the router says only when a headset 
 to wait for one (`Event::KeyframeWait`) and, when asked, the facts (who still waits,
 when the last keyframe and frame came: `Router::keyframe_facts`); the loop asks the
 encoder as it takes the event, or at its deadline once the pacing lets it. Only a
-stream's first frame with no size yet still asks at once on the encoder's thread. What it found
-goes to its owner at once, though: an encoder's failure to the desktop's worker, a
-stream too big for every headset to the control loop (see "One event channel"). Locks
+stream's first frame with no size yet still asks at once on the encoder's thread. So
+are the displays too big for every headset (`too_big.rs`, in `Displays`, which keeps
+what each session's headset decodes): the router says when an encoder said its size
+(`Event::StreamSized`) and each stream's size and codec when asked, and the loop looks
+again as headsets come and go. So is starting over a stream a headset waits for a
+fresh picture of in vain (`starved.rs`): the router says, when asked, since when a
+headset waits so (`Router::fresh_waits`). So is the report of what the streams sent
+(`stats.rs`): the router counts and hands the counts over (`Router::take_counts`); the
+loop logs them, says when an encoder falls behind, and moves one that keeps falling
+behind to the faster preset (`Router::slow_down`). Still in the router, for the next
+steps of #369: who wears a headset and which displays it was told about (the routes),
+what each headset decodes (to send it no frame it cannot), and the pointer. What it
+found goes to its owner at once, though: an encoder's failure to the desktop's worker
+(see "One event channel"). Locks
 are taken in one order, written down in `locks.rs`: the router's routes and delivery
 state (`Router::inner`), then the router's small locks (the screenshot waiting for a
 keyframe, where its events go), then one session's `Outbox`, then one session's input

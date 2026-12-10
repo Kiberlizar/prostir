@@ -47,7 +47,10 @@ mod router;
 mod screen;
 mod session;
 mod sessions;
+mod starved;
+mod stats;
 mod store;
+mod too_big;
 mod usage;
 mod wake;
 mod worker;
@@ -559,7 +562,7 @@ impl Brain {
                     d.keyframe_waits(session, id, since);
                 }
             }
-            Event::TooBig(id) => {
+            Event::StreamSized(id) => {
                 if let Some(d) = &mut self.displays {
                     d.too_big(id);
                 }
@@ -1624,7 +1627,7 @@ mod tests {
         std::thread::sleep(Duration::from_millis(2));
         // A headset of the router's own: the loop's session lists no displays (the
         // desktop has none), and each pass says so to the router for it.
-        let _ = router.attach(2, Arc::new(crate::outbox::Outbox::default()), caps, true);
+        router.attach(2, Arc::new(crate::outbox::Outbox::default()), caps, true);
         router.publish(2, &std::collections::BTreeSet::from([s]));
         let starved = the_loop.brain.displays.as_ref().unwrap().starved_due();
         assert!(starved.is_some());
@@ -1853,8 +1856,10 @@ mod tests {
             }],
             ..HeadsetCaps::default()
         };
-        let _ = router.attach(1, Arc::new(crate::outbox::Outbox::default()), caps, true);
-        let _ = router.publish(1, &BTreeSet::from([s]));
+        // A headset of the router's own: the loop's session (number 1) lists no
+        // displays (the desktop has none), and each pass says so to the router for it.
+        router.attach(2, Arc::new(crate::outbox::Outbox::default()), caps, true);
+        let _ = router.publish(2, &BTreeSet::from([s]));
         router.add_stream(s, Codec::H264, "test".into());
         router.on_event(
             s,
@@ -1881,7 +1886,7 @@ mod tests {
         assert_eq!(router.keyframes_asked(s), 0, "nothing waits");
 
         // Its queue dropped frames: the next frame cannot go to it.
-        router.lose_frames(1, s);
+        router.lose_frames(2, s);
         assert!(!frame(false), "the router itself asks for nothing");
         assert_eq!(router.keyframes_asked(s), 0);
         let (passes, _) = the_loop.settle();

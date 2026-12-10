@@ -336,14 +336,14 @@ impl Session {
         displays.cursor_follow(&headsets);
         // Until it says where it looks, every stream gets every frame.
         displays.levels_attach(id, publisher.caps(), worn);
-        let too_big = displays
+        // The first headset: the report counts from now.
+        displays.reports_attach();
+        displays
             .router
             .attach(id, outbox.clone(), publisher.caps().clone(), worn);
         // Streams too big for every headset stand failed in the first `Displays` after
         // the snapshot, before anything of them could go.
-        for screen in too_big {
-            displays.too_big(screen);
-        }
+        displays.fits_attach(id, publisher.caps());
         // The streams the snapshot listed may start (each starts over just below).
         let listed = publisher.streamable().map(ScreenId::from_wire).collect();
         displays.router.publish(id, &listed);
@@ -672,6 +672,7 @@ impl Session {
         self.quota.close();
         self.input_quota.close();
         displays.router.detach(self.id);
+        displays.fits_detach(self.id);
         displays.levels_detach(self.id);
         displays.keyframes_detach(self.id);
         displays.input(crate::input::Ev::Release { from: self.id });

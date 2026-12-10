@@ -105,10 +105,10 @@ pub enum Event {
     /// to it again. When to ask for the keyframe is the control loop's to decide (see
     /// `crate::keyframes`).
     KeyframeWait(SessionId, crate::screen::ScreenId, Instant),
-    /// Stream `id` is larger than every headset with a session decodes, as the router
-    /// found when its encoder said its size (on the encoder's thread) or the headsets
-    /// changed: its display is to stand failed (see `Displays::too_big`).
-    TooBig(crate::screen::ScreenId),
+    /// The encoder of stream `id` said its size (on the encoder's thread): the control
+    /// loop looks whether every headset with a session finds it too big, and its
+    /// display is to stand failed then (see `Displays::too_big`).
+    StreamSized(crate::screen::ScreenId),
     /// A signal asked the program to quit.
     Quit,
 }
