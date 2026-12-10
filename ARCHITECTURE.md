@@ -506,6 +506,11 @@ is told in their language.
   new collection; a control loop pass runs only for events that can change state; the
   headset's input goes from its reader to the `input` thread past the control loop,
   through a snapshot read in place, with no memory taken on the way.
+  `crates/prostir/src/outbox/frame_allocations.rs` counts what a video frame and a
+  slice of sound allocate from the router to the socket, for one session and for two,
+  and fails when a number goes over its limit. The limits are today's numbers, each
+  with the issue that removes the copy; a change that lowers a number lowers its limit,
+  and new per-frame code on that path gets its case there.
 - **Zero copy where it matters.** Frames stay on the GPU from the desktop to the encoder
   (`encoder::choice` ranks encoders by whether they take the frames as they are;
   `Memory::DmaBuf`, `D3D11`). On the headset MediaCodec decodes into the compositor's

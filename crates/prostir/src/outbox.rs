@@ -681,4 +681,6 @@ impl State {
 }
 
 #[cfg(test)]
+mod frame_allocations;
+#[cfg(test)]
 pub(crate) mod tests;
