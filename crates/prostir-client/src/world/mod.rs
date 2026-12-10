@@ -137,6 +137,9 @@ struct Screen {
     /// How bright it is now while its stream shows, easing towards 1 or the dimmed
     /// level of focus mode.
     brightness: Option<f32>,
+    /// How sharp its layer is shown, while it has a place and its stream shows (see
+    /// [`World::layer_quality`]).
+    clear: Option<Clear>,
 }
 
 impl Screen {
@@ -360,8 +363,6 @@ pub struct World {
     /// The arrangement before a size of "For development" laid it out again.
     #[cfg(feature = "preview")]
     before_dev: Option<BeforeDev>,
-    /// How sharp each monitor's layer is (see [`World::layer_quality`]).
-    clear: BTreeMap<DisplayKey, Clear>,
     /// How far up the arrangement's frame is tilted (see `layout::frame`): lying down,
     /// a band overhead seen from below. The arrangement's own, as a profile keeps it:
     /// a preset sets it when it lays the monitors out.
@@ -561,7 +562,6 @@ impl World {
             dev,
             #[cfg(feature = "preview")]
             before_dev: None,
-            clear: BTreeMap::new(),
             tilt: layout::tilt(s.preset),
             placed_for: BTreeMap::new(),
             desk,

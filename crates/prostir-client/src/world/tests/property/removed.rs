@@ -109,7 +109,6 @@ impl Trial {
         let found = [
             ("screens", w.screens.contains_key(&gone)),
             ("placements", w.placements.contains_key(&gone)),
-            ("clear", w.clear.contains_key(&gone)),
             ("placed_for", w.placed_for.contains_key(&gone)),
             ("lineup", w.lineup.iter().any(|m| m.0 == gone)),
             ("sizes", w.sizes.iter().any(|m| m.0 == gone)),

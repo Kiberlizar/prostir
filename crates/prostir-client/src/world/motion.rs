@@ -17,7 +17,7 @@ use prostir_layout::m;
 use std::collections::BTreeMap;
 use std::time::Instant;
 
-use super::{Clear, HIDDEN, World, shown_at, stream, streams, window};
+use super::{Clear, HIDDEN, Kind, World, shown_at, streams};
 
 /// Focus mode: how bright a monitor without the mouse is.
 const DIMMED: f32 = 0.4;
@@ -526,45 +526,40 @@ impl World {
         let Self {
             placements,
             screens,
-            clear,
             ..
         } = self;
-        for (id, at) in placements.iter() {
-            let Some((width, _)) = stream(screens, *id) else {
+        for (id, screen) in screens.iter_mut() {
+            let (Some(at), Some((width, _))) = (placements.get(id), screen.stream) else {
+                screen.clear = None;
                 continue;
             };
-            let curve = curve.filter(|_| !window(screens, *id));
+            let window = screen.listed.is_some_and(|l| l.kind == Kind::Window);
+            let curve = curve.filter(|_| !window);
             let made_for = (*at, width, eye, curve, dev);
-            if clear.get(id).is_some_and(|c| c.made_for == made_for) {
+            if screen.clear.is_some_and(|c| c.made_for == made_for) {
                 continue;
             }
             let scale = ppd.map(|ppd| clarity::shown(at, width, eye, curve, ppd));
             // Supersampled before by the scale, or not: it changes only well past the
             // line (see `clarity::quality`).
-            let was = clear
-                .get(id)
+            let was = screen
+                .clear
                 .filter(|c| c.made_for.4.super_sampling == clarity::Filter::Auto)
                 .map(|c| c.quality.super_sampling);
-            let c = Clear {
+            screen.clear = Some(Clear {
                 made_for,
                 scale,
                 quality: clarity::quality(scale, &dev, was),
-            };
-            match clear.get_mut(id) {
-                Some(kept) => *kept = c,
-                None => {
-                    clear.insert(*id, c);
-                }
-            }
+            });
         }
-        clear.retain(|id, _| placements.contains_key(id) && stream(screens, *id).is_some());
     }
 
     /// The compositor's filters for monitor `id`'s layer, by the scale it is shown at
     /// (see `clarity::quality`); as for a scale not known until its place is known.
     pub fn layer_quality(&self, id: DisplayKey) -> Quality {
-        self.clear
+        self.screens
             .get(&id)
+            .and_then(|s| s.clear)
             .map_or_else(|| clarity::quality(None, &self.dev, None), |c| c.quality)
     }
 
@@ -572,7 +567,10 @@ impl World {
     /// middle, where it goes, seen from the arrangement's eye (where the head was when
     /// it was laid out or brought in front, not where it is now); `None`: not known.
     pub fn shown_scale(&self, id: DisplayKey) -> Option<f32> {
-        self.clear.get(&id).and_then(|c| c.scale)
+        self.screens
+            .get(&id)
+            .and_then(|s| s.clear)
+            .and_then(|c| c.scale)
     }
 
     /// The monitors in the order to draw them, far from `head` to near, two at about
