@@ -46,7 +46,7 @@ use wayland_client::{Connection, Dispatch, QueueHandle};
 use crate::platform::CursorSink;
 
 pub use picture::Overlay;
-use wayland::{State, run};
+use wayland::{HubEnd, State, run};
 
 /// Where the core's sink is while it asks for the pointer apart; none otherwise. One
 /// for the desktop, shared with the pointer sessions.
@@ -179,11 +179,10 @@ impl PointerHub {
             std::thread::Builder::new()
                 .name("pointer".into())
                 .spawn(move || {
-                    let mut state = State::new(sink, waker.clone());
-                    if let Err(e) = run(&mut state, &asked, &*units, &stop) {
+                    let mut hub = HubEnd(State::new(sink, waker.clone()));
+                    if let Err(e) = run(&mut hub.0, &asked, &*units, &stop) {
                         warn!("the pointer goes into the frames again: {e:#}");
                     }
-                    state.close_all();
                 })?
         };
         Ok(Self {
