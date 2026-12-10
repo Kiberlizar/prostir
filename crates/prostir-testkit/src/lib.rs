@@ -60,5 +60,5 @@ fn shuffled(
 
 pub use headset::{
     Arrival, ConnectError, CursorAt, FIRST_VOLUME, FakeHeadset, Keys, Stream, VOLUME_STEPS, View,
-    sample_scene, stepped,
+    connect_from, sample_scene, stepped,
 };

@@ -36,8 +36,9 @@ anyhow.workspace = true
 log.workspace = true
 snow.workspace = true
 
-# CLOCK_MONOTONIC, which the fake desktop stamps its sound with, and the small receive
-# buffer: the end-to-end tests run on Linux only, so elsewhere the kit builds without.
+# CLOCK_MONOTONIC, which the fake desktop stamps its sound with, the small receive
+# buffer, and connections from another loopback address than 127.0.0.1: the end-to-end
+# tests run on Linux only, so elsewhere the kit builds without.
 [target.'cfg(unix)'.dependencies]
 libc.workspace = true
 

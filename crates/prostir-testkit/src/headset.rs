@@ -1,5 +1,5 @@
 use std::collections::BTreeMap;
-use std::net::{SocketAddr, TcpStream};
+use std::net::{Ipv4Addr, SocketAddr, TcpStream};
 use std::path::Path;
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::mpsc::{self, Receiver, RecvTimeoutError};
@@ -860,6 +860,59 @@ impl SocketOptions for SmallReceiveBuffer {
     fn set_pace(&self, _stream: &TcpStream, _bytes_per_sec: u64) {}
 }
 
+/// A TCP connection to `to` from the address `from` of this machine (127.0.0.2, say),
+/// which the standard library cannot make: the PC tells devices apart by address, and
+/// every connection to a loopback address would come from 127.0.0.1. Linux only, where
+/// the whole of 127.0.0.0/8 is this machine and the end-to-end tests run.
+#[cfg(target_os = "linux")]
+pub fn connect_from(from: Ipv4Addr, to: SocketAddr) -> std::io::Result<TcpStream> {
+    use std::os::fd::{AsRawFd, FromRawFd, OwnedFd};
+    let SocketAddr::V4(to) = to else {
+        return Err(std::io::Error::new(
+            std::io::ErrorKind::InvalidInput,
+            "connecting from an IPv4 address to an IPv6 one",
+        ));
+    };
+    let at = |ip: Ipv4Addr, port: u16| libc::sockaddr_in {
+        sin_family: libc::AF_INET as libc::sa_family_t,
+        sin_port: port.to_be(),
+        sin_addr: libc::in_addr {
+            s_addr: u32::from(ip).to_be(),
+        },
+        sin_zero: [0; 8],
+    };
+    let len = size_of::<libc::sockaddr_in>() as libc::socklen_t;
+    // Closed on exec, so that a PC the test starts does not keep it open.
+    // SAFETY: socket takes no pointers; a negative result is an error, checked below.
+    let fd = unsafe { libc::socket(libc::AF_INET, libc::SOCK_STREAM | libc::SOCK_CLOEXEC, 0) };
+    if fd < 0 {
+        return Err(std::io::Error::last_os_error());
+    }
+    // SAFETY: `fd` is a socket just made, and nothing else owns or closes it.
+    let socket = unsafe { OwnedFd::from_raw_fd(fd) };
+    let local = at(from, 0);
+    // SAFETY: an open socket, and a sockaddr_in of `len` bytes that lives through the
+    // call.
+    if unsafe { libc::bind(socket.as_raw_fd(), (&raw const local).cast(), len) } != 0 {
+        return Err(std::io::Error::last_os_error());
+    }
+    let remote = at(*to.ip(), to.port());
+    // SAFETY: as for bind just above.
+    if unsafe { libc::connect(socket.as_raw_fd(), (&raw const remote).cast(), len) } != 0 {
+        return Err(std::io::Error::last_os_error());
+    }
+    Ok(TcpStream::from(socket))
+}
+
+/// Elsewhere a connection comes from the address the system picks.
+#[cfg(not(target_os = "linux"))]
+pub fn connect_from(_from: Ipv4Addr, _to: SocketAddr) -> std::io::Result<TcpStream> {
+    Err(std::io::Error::new(
+        std::io::ErrorKind::Unsupported,
+        "connecting from a chosen address needs Linux",
+    ))
+}
+
 /// `CLOCK_MONOTONIC` now, in nanoseconds (the clock the fake desktop stamps sound with).
 #[cfg(unix)]
 fn monotonic_ns() -> u64 {
@@ -1007,6 +1060,25 @@ impl FakeHeadset {
         Self::open(addr, keys, how)
     }
 
+    /// As [`FakeHeadset::connect`] from the address `from` of this machine (127.0.0.2,
+    /// say), so that the PC sees it come from another device than 127.0.0.1. Linux
+    /// only (see [`connect_from`]).
+    pub fn connect_from(
+        from: Ipv4Addr,
+        addr: SocketAddr,
+        keys: &mut Keys,
+        pairing: Option<&mut dyn FnMut() -> String>,
+    ) -> Result<Self, ConnectError> {
+        let app = prostir_proto::app_version(env!("CARGO_PKG_VERSION"));
+        let state = Self::state();
+        let how = How {
+            pairing,
+            from: Some(from),
+            ..How::new(&app, &state)
+        };
+        Self::open(addr, keys, how)
+    }
+
     /// As [`FakeHeadset::connect`] for a trusted headset whose connection delivers the
     /// lanes in an order of their own both ways, from the welcome on, as a transport
     /// with a stream for each lane may (see `prostir_proto::link::shuffle`): the
@@ -1084,6 +1156,7 @@ impl FakeHeadset {
             state,
             prefs_tail,
             shuffle: shuffled,
+            from,
         } = how;
         let mut opening = state.open().map_err(|e| anyhow!("{e}"))?;
         if let ClientMsg::Open { parts } = &mut opening {
@@ -1092,7 +1165,10 @@ impl FakeHeadset {
                 part.body.extend_from_slice(prefs_tail);
             }
         }
-        let stream = TcpStream::connect_timeout(&addr, Duration::from_secs(5))?;
+        let stream = match from {
+            Some(from) => connect_from(from, addr)?,
+            None => TcpStream::connect_timeout(&addr, Duration::from_secs(5))?,
+        };
         stream.set_read_timeout(Some(REPLY))?;
         let options: Arc<dyn SocketOptions> = match read_rate {
             Some(_) => Arc::new(SmallReceiveBuffer),
@@ -1546,6 +1622,8 @@ struct How<'a, 'p> {
     prefs_tail: &'a [u8],
     /// The seed of the lanes' order, when they are shuffled.
     shuffle: Option<u64>,
+    /// The address of this machine it connects from, if not the one the system picks.
+    from: Option<Ipv4Addr>,
 }
 
 impl<'a> How<'a, '_> {
@@ -1557,6 +1635,7 @@ impl<'a> How<'a, '_> {
             state,
             prefs_tail: &[],
             shuffle: None,
+            from: None,
         }
     }
 }
