@@ -1180,60 +1180,6 @@ fn a_panel_keeps_the_pointer_and_a_scaled_picture_scales_it() {
     assert_eq!(sizes, [(1, 1)]);
 }
 
-/// The report says what each gate let through, and when an encoder getting every
-/// frame of a busy picture takes longer than a frame of its monitor lasts.
-#[test]
-fn the_report_says_what_the_gate_held() {
-    let gate = GateStats {
-        level: Level::Side,
-        rate_mhz: 60_000,
-        fps_mhz: 30_000,
-        held: 300,
-        unchanged: 12,
-        dropped: 0,
-    };
-    assert_eq!(
-        gate.summary(),
-        "half rate 30/s, 300 frames held by rate, 12 skipped for no change, 0 dropped by a \
-         busy encoder"
-    );
-    let full = GateStats {
-        level: Level::Full,
-        fps_mhz: 60_000,
-        dropped: 40,
-        ..gate
-    };
-    let stats = StreamStats {
-        window_ms: 10_000,
-        frames: 560,
-        encode_us_avg: 20_000,
-        gate: Some(full),
-        ..StreamStats::default()
-    };
-    assert!(
-        stats.summary().ends_with(
-            "; gate: full rate 60/s, 300 frames held by rate, 12 skipped for no change, 40 \
-             dropped by a busy encoder"
-        ),
-        "{}",
-        stats.summary()
-    );
-    assert!(stats.behind(), "40 of 600 dropped");
-    let keeps_up = StreamStats {
-        gate: Some(GateStats { dropped: 2, ..full }),
-        ..stats
-    };
-    assert!(!keeps_up.behind(), "a few");
-    let slow_only = StreamStats {
-        gate: Some(GateStats { dropped: 0, ..full }),
-        ..stats
-    };
-    assert!(
-        !slow_only.behind(),
-        "slow to come out, but every frame encoded"
-    );
-}
-
 /// A stream whose encoder is behind in the windows of one report for about 10 s, with
 /// the slower preset, is to go to the faster one; a window that keeps up starts the
 /// count again, and a stream already on the faster preset is left alone.

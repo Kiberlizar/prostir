@@ -94,7 +94,7 @@ pub struct OutputEncoding {
     /// `Router::slowed`).
     pub slowed: bool,
     /// What its encoder made in the last window of the router's report.
-    pub stats: Option<crate::router::StreamStats>,
+    pub stats: Option<crate::stats::StreamStats>,
 }
 
 /// A screen that did not change for this long gets one keyframe (see

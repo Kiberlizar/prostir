@@ -47,6 +47,7 @@ mod router;
 mod screen;
 mod session;
 mod sessions;
+mod stats;
 mod store;
 mod usage;
 mod wake;
