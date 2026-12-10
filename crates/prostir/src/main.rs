@@ -1605,6 +1605,109 @@ mod tests {
         );
     }
 
+    /// What a desktop that tells the pointer apart from the pictures (`cursor`) or not
+    /// says as its worker connects, with nothing else.
+    fn connected(cursor: bool) -> crate::worker::Connected {
+        use crate::platform::{AddModel, DesktopCaps, Injects, Scales};
+
+        crate::worker::Connected {
+            caps: DesktopCaps {
+                name: "test",
+                virtual_monitors: Ok(AddModel::OneByOne),
+                has_primary: false,
+                origin_is_primary: false,
+                scales: Scales::Any { min: 50, max: 400 },
+                scales_in_place: true,
+                refresh: vec![60],
+                screenshot_one_output: true,
+                injects: Injects::NONE,
+                cleans_up_after_crash: true,
+            },
+            scales: Vec::new(),
+            window_list: None,
+            has_windows: false,
+            no_windows_why: None,
+            backend: crate::encoder::Backend::X264,
+            codec: prostir_proto::Codec::H264,
+            choices: Vec::new(),
+            physical: Vec::new(),
+            cursor,
+            input: None,
+        }
+    }
+
+    /// Whether the pointer goes apart from the pictures is the control loop's to say
+    /// (`Displays::cursor_follow`), from whether the desktop tells it and what the
+    /// headsets with a session draw: it follows sessions opening and ending, and the
+    /// router and the desktop's worker get each change.
+    #[test]
+    fn the_loop_decides_whether_the_pointer_goes_apart_from_the_pictures() {
+        use prostir_proto::state::{HeadsetCaps, caps};
+
+        use crate::worker::Done;
+
+        let access = Access {
+            role: role::GUEST,
+            perms: 0,
+        };
+        let drawing = HeadsetCaps {
+            features: vec![caps::headset::CURSOR],
+            ..HeadsetCaps::default()
+        };
+        let plain = HeadsetCaps::default();
+        let end = |the_loop: &mut Loop, session: u8| {
+            let eof = std::io::Error::from(std::io::ErrorKind::UnexpectedEof);
+            the_loop
+                .events
+                .send(Event::SessionEnded(session.into(), eof));
+            the_loop.settle();
+            assert!(!the_loop.brain.sessions.contains_key(&[session; 32]));
+        };
+        // Whether the router and the desktop's worker have the pointer apart.
+        let apart = |the_loop: &Loop| {
+            let displays = the_loop.brain.displays.as_ref().unwrap();
+            let wanted = displays.desk().sent().unwrap().cursor_apart;
+            assert_eq!(displays.router.cursor_apart(), wanted);
+            wanted
+        };
+
+        // The desktop, which tells the pointer, connects before any session opens.
+        let mut the_loop = Loop::new("pointer-apart");
+        the_loop.brain.displays = Some(Displays::idle(&the_loop.events));
+        let done = Done::Connected(Box::new(connected(true)));
+        the_loop.events.send(Event::Desk(0, done));
+        the_loop.settle();
+        assert!(!apart(&the_loop), "no headset yet");
+
+        // Sessions 1 and 2, whose headsets draw the pointer, open, then session 3,
+        // whose headset does not. Each counts its headset before it is attached to the
+        // router, as `Session::start` does (a session cannot open in a unit test: the
+        // e2e test `cursor.rs` covers that a headset that does not draw the pointer is
+        // never told where it is).
+        for (n, caps) in [(1_u8, &drawing), (2, &drawing), (3, &plain)] {
+            let brain = &mut the_loop.brain;
+            let others = brain.sessions.values().map(Session::caps);
+            let displays = brain.displays.as_mut().unwrap();
+            displays.cursor_follow(others.chain([caps]));
+            displays.push();
+            assert_eq!(apart(&the_loop), n < 3, "session {n}");
+            let session = Session::idle_as(n.into(), access, caps.clone());
+            the_loop.brain.sessions.insert([n; 32], session);
+        }
+
+        // Through the loop: apart once the headset that does not draw it leaves, and
+        // kept apart as long as the headsets left draw it.
+        end(&mut the_loop, 3);
+        assert!(apart(&the_loop), "every headset left draws it");
+        end(&mut the_loop, 2);
+        assert!(apart(&the_loop));
+        // With no headset nothing changes: one that comes back starts nothing over.
+        let displays = the_loop.brain.displays.as_mut().unwrap();
+        displays.cursor_follow([]);
+        displays.push();
+        assert!(apart(&the_loop));
+    }
+
     fn pointer() -> ClientMsg {
         ClientMsg::MouseTo {
             id: DisplayId(1),

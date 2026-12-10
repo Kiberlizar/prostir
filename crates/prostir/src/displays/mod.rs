@@ -231,6 +231,9 @@ pub struct Displays {
     focus: Option<ScreenId>,
     /// What the desktop is, once the worker connected to it.
     facts: Option<Facts>,
+    /// The pointer goes apart from the pictures, as last decided for the headsets with
+    /// a session (see [`Displays::cursor_follow`]).
+    cursor_apart: bool,
     /// The sound thread (after `mic`: its share of the microphone goes last).
     sound: Sound,
     /// The input from the headsets (see `crate::input`): before the worker, so its
@@ -377,6 +380,7 @@ impl Displays {
             manage_primary,
             focus: None,
             facts: None,
+            cursor_apart: false,
             sound,
             input,
             input_places: Arc::default(),
@@ -450,7 +454,6 @@ impl Displays {
         self.cfg.backend = c.backend;
         self.cfg.codec = c.codec;
         self.choices = c.choices;
-        self.router.set_cursor_source(c.cursor);
         self.input.set_opener(c.input);
         self.facts = Some(Facts {
             caps: c.caps,
@@ -583,9 +586,9 @@ impl Displays {
                 primary,
             },
             wake_physical: self.physical().any(Screen::is_shown_physical),
-            // Every headset with a session draws the pointer itself (the router
-            // knows them at once; a session opening is attached before this).
-            cursor_apart: self.tells_cursor() && self.router.cursor_apart(),
+            // Every headset with a session draws the pointer itself (decided as a
+            // session opens, before this).
+            cursor_apart: self.tells_cursor() && self.cursor_apart,
         }
     }
 

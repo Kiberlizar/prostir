@@ -330,6 +330,10 @@ impl Session {
         }
 
         let worn = worn(&publisher.headset);
+        // Whether the pointer goes apart from the pictures, with this headset counted:
+        // decided before it is attached, so a headset that does not draw the pointer
+        // is never told where it is.
+        displays.cursor_follow(&headsets);
         let too_big = displays
             .router
             .attach(id, outbox.clone(), publisher.caps().clone(), worn);
@@ -888,6 +892,18 @@ impl Session {
             input_quota: Quota::with(crate::input::INPUT_IN_FLIGHT),
             latest: Arc::default(),
             arranged: arranged::Arranged::default(),
+        }
+    }
+
+    /// The same, of a headset that can do what `caps` says.
+    pub(crate) fn idle_as(id: SessionId, access: Access, caps: state::HeadsetCaps) -> Self {
+        let headset = HeadsetState {
+            caps: Some(caps),
+            ..HeadsetState::default()
+        };
+        Session {
+            publisher: publish::Publisher::new(headset, access),
+            ..Self::idle(id, access)
         }
     }
 
