@@ -5,6 +5,8 @@
 /// The code, for the dash check.
 const SOURCES: &[(&str, &str)] = &[
     ("app.rs", include_str!("../src/app.rs")),
+    ("app/style.rs", include_str!("../src/app/style.rs")),
+    ("app/chrome.rs", include_str!("../src/app/chrome.rs")),
     ("pages/mod.rs", include_str!("../src/pages/mod.rs")),
     (
         "pages/overview.rs",
@@ -26,6 +28,8 @@ const SOURCES: &[(&str, &str)] = &[
         include_str!("../src/pages/first_run.rs"),
     ),
     ("map.rs", include_str!("../src/map.rs")),
+    ("map/flat.rs", include_str!("../src/map/flat.rs")),
+    ("map/around.rs", include_str!("../src/map/around.rs")),
     ("widgets.rs", include_str!("../src/widgets.rs")),
 ];
 
@@ -41,6 +45,8 @@ const ALL_CODE: &[(&str, &str)] = &[
     ("link.rs", include_str!("../src/link.rs")),
     ("run.rs", include_str!("../src/run.rs")),
     ("mock.rs", include_str!("../src/mock.rs")),
+    ("mock/samples.rs", include_str!("../src/mock/samples.rs")),
+    ("mock/service.rs", include_str!("../src/mock/service.rs")),
     ("portal.rs", include_str!("../src/portal.rs")),
     ("snap.rs", include_str!("../src/snap.rs")),
     ("theme.rs", include_str!("../src/theme.rs")),
