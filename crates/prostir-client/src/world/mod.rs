@@ -22,6 +22,7 @@ mod catalog;
 mod furniture;
 mod grabs;
 mod motion;
+mod pointing;
 mod screens;
 #[cfg(test)]
 mod tests;

@@ -135,6 +135,16 @@ impl World {
         self.pc_clear_due = true;
     }
 
+    /// The floor is this high in the room (none: not known): neither a hand nor the
+    /// PC's own displays put clear of the monitors take a monitor into it.
+    pub fn set_floor(&mut self, floor: Option<f32>) {
+        if floor != self.floor {
+            info!("floor: {floor:?}");
+            self.floor = floor;
+            self.pc_clear_due = true;
+        }
+    }
+
     /// The PC's own displays turned down round the eye (or up), as one piece, out of
     /// the way of the monitors as the eye sees them, or made smaller where they must
     /// (see `layout::clear_group`, plans/pc-display-placement.md): once something may
@@ -690,32 +700,6 @@ impl World {
             && !order.iter().any(|id| self.placements.contains_key(id));
         if due {
             self.arrange_all(s, now);
-        }
-    }
-
-    /// PC `pc` was forgotten: the places of its displays go (from the arrangement, and
-    /// from the desk arrangement kept aside in cinema), so does the cinema's pick of
-    /// one. Paired again later, its displays are laid out afresh.
-    pub fn forget_pc(&mut self, pc: PcId) {
-        let of_pc = |k: &DisplayKey| k.pc == pc;
-        self.placements.retain(|k, _| !of_pc(k));
-        self.placed_for.retain(|k, _| !of_pc(k));
-        self.pcs.remove(&pc);
-        if self.last == Some(pc) {
-            self.last = None;
-        }
-        let gone: Vec<DisplayKey> = self
-            .desk
-            .arrangement()
-            .placements
-            .keys()
-            .copied()
-            .chain(self.desk.cinema())
-            .chain(self.desk.rows(pc).iter().flatten().copied())
-            .filter(of_pc)
-            .collect();
-        if self.desk.forget(&gone) {
-            self.saves.mark(File::Desk);
         }
     }
 
