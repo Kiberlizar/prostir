@@ -713,7 +713,10 @@ screen in the headset:
 ## Security
 
 Every connection starts with a Noise `XX` handshake (Curve25519, AES-256-GCM,
-BLAKE2s). After it, the picture, sound and microphone are encrypted and authenticated.
+BLAKE2s) that also mixes in a post-quantum ML-KEM-768 key exchange, so a recording kept
+today cannot be read later by breaking Curve25519 alone. After it, the picture, sound
+and microphone are encrypted and authenticated. The threats this guards against, and
+what it leaves open, are in [PROTOCOL.md](PROTOCOL.md#9-security-considerations).
 
 A headset and a PC pair once. Until then, the PC sends only what pairing needs (the
 pairing messages, an error text, or its version when the two versions cannot work
