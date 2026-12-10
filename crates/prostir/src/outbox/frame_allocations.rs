@@ -2,8 +2,8 @@
 //! counted for every frame and slice. The headset has the same kind of test
 //! (`crates/prostir-client/tests/frame_allocations.rs`); here the rule is the PC's
 //! (AGENTS.md, code rule 5: no new `Vec`, `String` or `Box` for each frame, packet or
-//! sound slice), and the numbers below are what the code takes today, not zero: each
-//! limit says which copy it is and which issue removes it. When a change lowers a
+//! sound slice), and the numbers below are what the code takes today: each limit
+//! that is not zero says which copy it is and which issue removes it. When a change lowers a
 //! number, lower its limit in the same change, so nothing can take the room it frees.
 //!
 //! Where it starts: an encoded frame enters at [`Router::on_event`], as the appsink's
@@ -46,8 +46,8 @@ use std::io;
 use std::sync::Arc;
 
 use prostir_proto::link::{Class, LinkInfo, RecordSender};
-use prostir_proto::state::{Decoder, HeadsetCaps};
-use prostir_proto::{AUDIO_CHANNELS, AUDIO_RATE, Codec};
+use prostir_proto::state::{Decoder, Gen, HeadsetCaps};
+use prostir_proto::{AUDIO_CHANNELS, AUDIO_RATE, Codec, HostMsg};
 
 use super::{Lanes, Outbox};
 use crate::alloc_count::Tally;
@@ -61,12 +61,16 @@ use crate::screen::ScreenId;
 const FRAME: usize = 40_000;
 /// Frames pushed before counting starts, so what grows to its size (the queues, the
 /// maps, the router's list of the streams' sessions) has grown. It is more than two
-/// turns of the map of sent frames, which starts over every 257 frames.
+/// turns of the router's room for sent frames (`router/sent.rs`, 256 of them), so
+/// counting starts with frames taking the place of older ones.
 const WARM_UP: usize = 600;
 /// Frames or slices counted.
 const COUNTED: usize = 600;
 /// Every this many frames is a keyframe, as a stream of a desktop sends them.
 const KEYFRAME_EVERY: usize = 60;
+/// Every this many frames each headset reports one shown (`FrameShown`): about every
+/// 100 ms at 120 frames a second, as often as a headset reports.
+const SHOWN_EVERY: usize = 12;
 /// A slice of 10 ms of the PC's sound: 16-bit samples of both channels.
 const SLICE: usize = AUDIO_RATE as usize / 100 * 2 * AUDIO_CHANNELS as usize;
 
@@ -280,21 +284,15 @@ fn within(what: &str, taken: Tally, limit: &Limit) {
 // The limits, from what the code allocates today. Each part is one thing the code does,
 // counted over COUNTED (600) frames or slices of the run, for a session it goes to.
 
-/// The fields before a frame's data, built in a new `Vec` for every frame and every
-/// session: `HostMsg::encode` (prostir-proto) writes them with `Vec::with_capacity`
-/// (21 bytes) while the data itself moves into the message as it is. #656 removes it;
-/// #386 changes `Encoded`, the message it goes into.
-const FRAME_HEADERS: u64 = COUNTED as u64;
-/// The nodes of the map of frames sent to a session (`Delivery::sent` in the router,
-/// frame number to time): a leaf for about every 6 frames, an inner node now and then,
-/// and all of it freed again every 257 frames when the map starts over. Amortized it
-/// is about one allocation in six frames. #656 removes it; #622 moves the per-session
-/// delivery state this map is part of.
-const SENT_MAP_NODES: u64 = 101;
-/// The small allocations of the two above, in bytes, for a session, with room for a
-/// platform whose clock is larger (the nodes hold a time each): 21 bytes a header and
-/// the nodes make 37 472 over 600 frames here.
-const SMALL_BYTES: u64 = 40_000;
+/// The fields before a frame's data: `HostMsg::encode` (prostir-proto) writes them
+/// into an array, and `Encoded` keeps them in one, so they take no memory (#656).
+const FRAME_HEADERS: u64 = 0;
+/// The frames sent to a session (`Delivery::sent` in the router): a room of fixed
+/// size taken when the headset gets the stream, each frame in the place of one 256
+/// frames older, so a frame takes no memory (#656).
+const SENT_MAP_NODES: u64 = 0;
+/// Bytes of the two above, for a session.
+const SMALL_BYTES: u64 = 0;
 /// A copy of a frame's bytes for every session but the last, which takes the frame
 /// itself: `fan_out`'s `data.clone()` in the router. #386 shares one reference
 /// instead.
@@ -341,14 +339,44 @@ fn assert_delivered(what: &str, sent: &[(u64, u64)], count: usize, bytes: usize)
 
 /// Frames pushed to the sessions of `rig`: the warm-up first (its first frame is a
 /// keyframe, which starts the stream in each headset), then the frames that count.
+/// Every [`SHOWN_EVERY`] frames each headset reports the frame just pushed shown, so
+/// what a report takes counts too.
 fn push_video(rig: &mut Rig) {
     let sessions = rig.sessions.len() as u64;
-    let push = |router: &Router, id: ScreenId, event: EncoderEvent| {
+    // The first frame starts the stream: each session's generation is in its
+    // `StreamStart`. Those messages are read here, not sent to the socket.
+    rig.router.on_event(rig.id, rig.frame(0));
+    let generations: Vec<Gen> = rig
+        .sessions
+        .iter()
+        .map(|s| {
+            s.outbox
+                .sent()
+                .iter()
+                .find_map(|m| match m {
+                    HostMsg::StreamStart { generation, .. } => Some(*generation),
+                    _ => None,
+                })
+                .expect("the first frame starts the stream in every session")
+        })
+        .collect();
+    // Frame `n` of the run is frame `n` of each session's stream: none is dropped.
+    let push = |router: &Router, id: ScreenId, (event, n): (EncoderEvent, usize)| {
         router.on_event(id, event);
+        if n.is_multiple_of(SHOWN_EVERY) {
+            for (session, &generation) in (1..).zip(&generations) {
+                router.frame_shown(session, id, generation, n as u32);
+            }
+        }
     };
-    let _ = counted(rig, WARM_UP, Rig::frame, push);
+    let _ = counted(rig, WARM_UP - 1, |rig, n| (rig.frame(1 + n), 1 + n), push);
     // The numbering goes on, so a keyframe still comes every 60th frame.
-    let (taken, sent) = counted(rig, COUNTED, |rig, n| rig.frame(WARM_UP + n), push);
+    let (taken, sent) = counted(
+        rig,
+        COUNTED,
+        |rig, n| (rig.frame(WARM_UP + n), WARM_UP + n),
+        push,
+    );
     assert_delivered("video", &sent, COUNTED, COUNTED * FRAME);
     within(
         &format!("video to {sessions} session(s)"),

@@ -35,8 +35,10 @@ use crate::platform::{CursorEvent, OutputKey};
 use crate::screen::ScreenId;
 
 mod priority;
+mod sent;
 
 use priority::Priority;
+use sent::SentFrames;
 
 /// How often the router logs what each stream sent (see [`Router::report`]).
 const REPORT_EVERY: Duration = Duration::from_secs(10);
@@ -456,8 +458,8 @@ struct Delivery {
     generation: Gen,
     seq: u32,
     need_keyframe: bool,
-    /// Frame number → when the encoded frame was queued for sending.
-    sent: BTreeMap<u32, Instant>,
+    /// The frames queued for sending and not reported shown yet, with when.
+    sent: SentFrames,
     /// Encoded on the PC → handed to the headset's compositor, as the headset reports
     /// back with `FrameShown` (for some frames only).
     shown: Histogram,
@@ -484,7 +486,7 @@ impl Default for Delivery {
             generation: Gen(0),
             seq: 0,
             need_keyframe: true,
-            sent: BTreeMap::new(),
+            sent: SentFrames::default(),
             shown: Histogram::default(),
             skipped: 0,
             held: false,
@@ -1659,12 +1661,11 @@ impl Router {
         if d.generation != generation {
             return;
         }
-        match d.sent.remove(&seq) {
+        // The headset reports only some frames: older ones are done too.
+        match d.sent.shown(seq) {
             Some(sent) => d.shown.add(sent.elapsed()),
             None => debug!("shown frame {seq} of {id} is unknown"),
         }
-        // The headset reports only some frames: older ones are done too.
-        d.sent = d.sent.split_off(&seq);
     }
 
     /// What the encoder of stream `id` says. Returns `true` when it should produce a
@@ -1887,10 +1888,7 @@ impl Router {
                     d.fresh_since = None;
                 }
                 d.seq += 1;
-                if d.sent.len() > 256 {
-                    d.sent.clear();
-                }
-                d.sent.insert(seq, Instant::now());
+                d.sent.sent(seq, Instant::now());
             } else {
                 // Too much waiting already: drop until the next keyframe so the
                 // decoder never sees a broken reference chain.
