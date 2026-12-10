@@ -107,7 +107,7 @@ impl Trial {
         let w = &self.sim.world;
         let thing = Some(Thing::Display(gone));
         let found = [
-            ("listed", w.listed.contains_key(&gone)),
+            ("screens", w.screens.contains_key(&gone)),
             ("streams", w.streams.contains_key(&gone)),
             ("placements", w.placements.contains_key(&gone)),
             ("shown", w.shown.contains_key(&gone)),

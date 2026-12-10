@@ -119,6 +119,40 @@ struct Listed {
     paused: Option<ErrorCode>,
 }
 
+/// A display that is here now: listed by its PC in this session. Removing a monitor
+/// removes its `Screen`, and nothing of it is left. Its place is not here: a place is
+/// the desk's, kept while the monitor is away so it comes back to it (see
+/// `World::placements`).
+#[derive(Debug, Clone, Copy, Default)]
+struct Screen {
+    /// As the PC's list says.
+    listed: Option<Listed>,
+}
+
+impl Screen {
+    /// Not listed: not here any more.
+    fn gone(&self) -> bool {
+        self.listed.is_none()
+    }
+}
+
+/// Display `id` as its PC's list says.
+fn listed(screens: &BTreeMap<DisplayKey, Screen>, id: DisplayKey) -> Option<Listed> {
+    screens.get(&id)?.listed
+}
+
+/// The size of display `id`'s stream, while it shows.
+fn stream(streams: &BTreeMap<DisplayKey, PixelSize>, id: DisplayKey) -> Option<PixelSize> {
+    streams.get(&id).copied()
+}
+
+/// Every stream that shows, with its size, by key.
+fn streams(
+    streams: &BTreeMap<DisplayKey, PixelSize>,
+) -> impl Iterator<Item = (DisplayKey, PixelSize)> + '_ {
+    streams.iter().map(|(id, size)| (*id, *size))
+}
+
 /// Two monitors that may not stay as they are, but one of which could not be moved when
 /// the other was resized (the other hand held it, or it did not show): put apart once
 /// both show and no hand holds either (see [`World::put_apart`]).
@@ -269,8 +303,8 @@ pub struct World {
     last: Option<PcId>,
     /// Cinema: one screen shown, the desk arrangement kept aside (see `set_cinema`).
     cinema: bool,
-    /// The PCs' displays as their lists last said (none of a PC outside its session).
-    listed: BTreeMap<DisplayKey, Listed>,
+    /// The displays here now (see [`Screen`]).
+    screens: BTreeMap<DisplayKey, Screen>,
     /// Every stream shown, and its size in pixels.
     streams: BTreeMap<DisplayKey, PixelSize>,
     /// The runtime draws curved layers.
@@ -437,9 +471,9 @@ pub fn floor_height(y: f32) -> Option<f32> {
     (-2.2..=-0.5).contains(&y).then_some(y)
 }
 
-/// A window panel, as `listed` says.
-fn window(listed: &BTreeMap<DisplayKey, Listed>, id: DisplayKey) -> bool {
-    listed.get(&id).is_some_and(|l| l.kind == Kind::Window)
+/// A window panel, as its PC's list says.
+fn window(screens: &BTreeMap<DisplayKey, Screen>, id: DisplayKey) -> bool {
+    listed(screens, id).is_some_and(|l| l.kind == Kind::Window)
 }
 
 /// The turn round `eye` that takes the way to `from` to the way to `to`, upright (no
@@ -495,7 +529,7 @@ impl World {
             pcs: BTreeMap::new(),
             last: None,
             cinema: s.cinema,
-            listed: BTreeMap::new(),
+            screens: BTreeMap::new(),
             streams: BTreeMap::new(),
             curve_supported,
             lineup: Vec::new(),
@@ -688,15 +722,15 @@ impl World {
 
     /// The height of display `id` where it goes.
     pub fn height_of(&self, id: DisplayKey) -> f32 {
-        match (self.placements.get(&id), self.streams.get(&id)) {
-            (Some(p), Some(&(w, h))) => p.width * (h as f32 / w as f32),
+        match (self.placements.get(&id), stream(&self.streams, id)) {
+            (Some(p), Some((w, h))) => p.width * (h as f32 / w as f32),
             _ => 0.0,
         }
     }
 
     /// The height of display `id` drawn at `p`.
     fn height_at(&self, id: DisplayKey, p: &Placement) -> Option<f32> {
-        let &(w, h) = self.streams.get(&id)?;
+        let (w, h) = stream(&self.streams, id)?;
         Some(p.width * (h as f32 / w as f32))
     }
 

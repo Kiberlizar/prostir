@@ -96,8 +96,7 @@ impl World {
             .filter(shown)
             .or_else(|| self.lineup.iter().map(|m| m.0).find(|id| shown(id)));
         let hanging = |id: &DisplayKey| {
-            self.streams
-                .contains_key(id)
+            self.streams(*id)
                 .then(|| Some((*self.placements.get(id)?, self.height_of(*id))))
                 .flatten()
         };

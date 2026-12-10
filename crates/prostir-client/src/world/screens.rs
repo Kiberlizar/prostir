@@ -23,7 +23,7 @@ use std::time::Instant;
 
 #[cfg(feature = "preview")]
 use super::BeforeDev;
-use super::{Adding, Kind, PLACEHOLDER_FOR, World, window};
+use super::{Adding, Kind, PLACEHOLDER_FOR, World, listed, stream, streams, window};
 
 impl World {
     // ---- Laying out ----
@@ -92,7 +92,7 @@ impl World {
         // One that shows first: one without a stream may stand where it stood long ago.
         let anchor = laid
             .iter()
-            .filter(|(id, _)| self.streams.contains_key(id))
+            .filter(|(id, _)| self.streams(*id))
             .chain(laid.iter())
             .find_map(|(id, at)| Some((*id, *at, *self.placements.get(id)?)));
         let mut out: Vec<(DisplayKey, Placement, f32)> = laid
@@ -103,11 +103,8 @@ impl World {
                     (None, Some((_, from, to))) => layout::kept_to(at, from, to),
                     (None, None) => at,
                 };
-                let (w, h) = self
-                    .streams
-                    .get(&id)
-                    .copied()
-                    .or_else(|| self.listed.get(&id).map(|l| l.size))
+                let (w, h) = stream(&self.streams, id)
+                    .or_else(|| listed(&self.screens, id).map(|l| l.size))
                     .unwrap_or((16, 9));
                 (id, p, p.width * h as f32 / w.max(1) as f32)
             })
@@ -124,7 +121,7 @@ impl World {
     fn place_new_physical(&mut self, s: &Settings) {
         let mut new = Vec::new();
         for (id, p, _) in self.group_places(s) {
-            if !self.placements.contains_key(&id) && self.streams.contains_key(&id) {
+            if !self.placements.contains_key(&id) && self.streams(id) {
                 self.placements.insert(id, p);
                 new.push(id);
             }
@@ -201,11 +198,15 @@ impl World {
             })
             .collect();
         let main = self.pc();
-        for (id, l) in &self.listed {
+        for (id, l) in self
+            .screens
+            .iter()
+            .filter_map(|(id, sc)| Some((id, sc.listed?)))
+        {
             if Some(id.pc) == main
                 && l.kind == Kind::Monitor
                 && !l.failed
-                && !self.streams.contains_key(id)
+                && !self.streams(*id)
                 && let Some(p) = self.placements.get(id)
             {
                 out.push((*id, *p, p.width * l.size.1 as f32 / l.size.0.max(1) as f32));
@@ -239,7 +240,7 @@ impl World {
         self.physical()
             .iter()
             .map(|p| p.0)
-            .filter(|id| self.streams.contains_key(id) && self.placements.contains_key(id))
+            .filter(|id| self.streams(*id) && self.placements.contains_key(id))
             .collect()
     }
 
@@ -269,9 +270,9 @@ impl World {
             // The view takes the place of the monitors here, which it does not show (the
             // desk keeps theirs).
             let view = self.around_user(layout::cinema(&self.lineup, self.desk.cinema()));
-            let (listed, pc) = (&self.listed, self.pc());
+            let (screens, pc) = (&self.screens, self.pc());
             self.placements
-                .retain(|k, _| window(listed, *k) || pc.is_some_and(|pc| pc != k.pc));
+                .retain(|k, _| window(screens, *k) || pc.is_some_and(|pc| pc != k.pc));
             self.placements.extend(view);
             self.drop_holds();
             return;
@@ -389,7 +390,7 @@ impl World {
         if self
             .physical()
             .iter()
-            .any(|(id, _)| self.streams.contains_key(id) && !self.placements.contains_key(id))
+            .any(|(id, _)| self.streams(*id) && !self.placements.contains_key(id))
         {
             self.place_new_physical(s);
             placed = true;
@@ -490,7 +491,7 @@ impl World {
     /// A new window panel: in front of the user, a little closer than the monitors and
     /// below eye level, beside panels already there. Flat, at the monitors' sharpness.
     pub(super) fn place_window_panel(&mut self, id: DisplayKey, (head, forward): (Vec3, Vec3)) {
-        let Some(&(width_px, _)) = self.streams.get(&id) else {
+        let Some((width_px, _)) = stream(&self.streams, id) else {
             return;
         };
         const DISTANCE: f32 = 0.8;
@@ -528,11 +529,11 @@ impl World {
             return;
         }
         self.unsaved = false;
-        let listed = &self.listed;
+        let screens = &self.screens;
         let kept = self.desk.keep(
             self.placements
                 .iter()
-                .filter(|(id, _)| !window(listed, **id))
+                .filter(|(id, _)| !window(screens, **id))
                 .map(|(id, p)| (*id, *p)),
             &self.placed_for,
             (self.center, self.radius, self.tilt),
@@ -548,8 +549,8 @@ impl World {
     /// keep facing the way this one was laid out (from a file that does not say, the
     /// way its monitors face).
     pub(super) fn adopt_desk(&mut self, saved: layout::Arrangement) {
-        let listed = &self.listed;
-        self.placements.retain(|id, _| window(listed, *id));
+        let screens = &self.screens;
+        self.placements.retain(|id, _| window(screens, *id));
         self.placements.extend(saved.placements);
         self.placed_for = saved.sizes;
         self.radius = saved.radius.unwrap_or(layout::RADIUS);
@@ -557,8 +558,8 @@ impl World {
         if saved.center.is_some() {
             self.tilt = saved.tilt;
         }
-        for (&id, &size) in &self.streams {
-            if !window(&self.listed, id) {
+        for (id, size) in streams(&self.streams) {
+            if !window(&self.screens, id) {
                 if let (Some(p), Some(&was)) =
                     (self.placements.get_mut(&id), self.placed_for.get(&id))
                 {
@@ -600,11 +601,8 @@ impl World {
             .iter()
             .filter(|(id, _)| !self.is_window(**id))
             .filter_map(|(id, p)| {
-                let (w, _) = self
-                    .streams
-                    .get(id)
-                    .or_else(|| self.placed_for.get(id))
-                    .copied()?;
+                let (w, _) =
+                    stream(&self.streams, *id).or_else(|| self.placed_for.get(id).copied())?;
                 let per_pixel = p.width / w.max(1) as f32;
                 Some((per_pixel, clarity::shown(p, w, eye, None, ppd)))
             })
@@ -688,7 +686,7 @@ impl World {
         let order = self.main().map_or(&[][..], |v| &v.order);
         let due = self.cinema
             && !order.is_empty()
-            && order.iter().all(|id| self.streams.contains_key(id))
+            && order.iter().all(|id| self.streams(*id))
             && !order.iter().any(|id| self.placements.contains_key(id));
         if due {
             self.arrange_all(s, now);
@@ -789,7 +787,8 @@ impl World {
         shown
             .iter()
             .filter(|(k, _)| {
-                Some(k.pc) == pc && self.listed.get(k).is_some_and(|l| l.kind == Kind::Physical)
+                Some(k.pc) == pc
+                    && listed(&self.screens, *k).is_some_and(|l| l.kind == Kind::Physical)
             })
             .map(|&(k, p)| (k, profiles::stand(p, frame, at)))
             .collect()
@@ -854,11 +853,11 @@ impl World {
                 // in the group once it does, where one of the group streams; where none
                 // does, each keeps the profile's place until its stream starts.
                 let standing = self.displays_standing(pc, &shown, frame, self.center);
-                let streams = |id: &DisplayKey| self.streams.contains_key(id);
+                let streams = |id: &DisplayKey| self.streams(*id);
                 let any_streams = standing.iter().any(|(id, _)| streams(id));
                 let waiting: Vec<DisplayKey> = self.physical_waiting().collect();
                 for (id, p) in standing {
-                    if !any_streams || self.streams.contains_key(&id) {
+                    if !any_streams || self.streams(id) {
                         self.placements.insert(id, p);
                     }
                 }
@@ -906,8 +905,8 @@ impl World {
     /// (`pending::PROFILE_STANDS_WITHIN`), with what streams then.
     pub(super) fn profile_streams(&mut self, s: &Settings, now: Instant) {
         let settled = |k: DisplayKey| {
-            self.streams.contains_key(&k)
-                || (self.has_list(k.pc) && self.listed.get(&k).is_none_or(|l| l.failed))
+            self.streams(k)
+                || (self.has_list(k.pc) && listed(&self.screens, k).is_none_or(|l| l.failed))
         };
         let stands = self
             .switch
@@ -967,10 +966,10 @@ impl World {
         let Some(a) = &self.adding else {
             return;
         };
-        let failed = a
-            .id
-            .is_some_and(|k| self.has_list(k.pc) && self.listed.get(&k).is_none_or(|l| l.failed));
-        let shown = a.id.is_some_and(|id| self.streams.contains_key(&id));
+        let failed = a.id.is_some_and(|k| {
+            self.has_list(k.pc) && listed(&self.screens, k).is_none_or(|l| l.failed)
+        });
+        let shown = a.id.is_some_and(|id| self.streams(id));
         let asked = waits || a.id.is_some();
         if shown
             || failed
@@ -991,11 +990,10 @@ impl World {
     pub fn stands_at(&self, p: &Placement, at: Vec2, size: Vec2, except: DisplayKey) -> bool {
         let turn = p.rotation.inverse();
         let (lo, hi) = (at - size / 2.0, at + size / 2.0);
-        self.streams
-            .iter()
-            .filter(|(id, _)| **id != except)
-            .any(|(id, &(w, h))| {
-                let Some(q) = self.shown.get(id) else {
+        streams(&self.streams)
+            .filter(|(id, _)| *id != except)
+            .any(|(id, (w, h))| {
+                let Some(q) = self.shown.get(&id) else {
                     return false;
                 };
                 let corners = q.corners(q.width * h as f32 / w.max(1) as f32);

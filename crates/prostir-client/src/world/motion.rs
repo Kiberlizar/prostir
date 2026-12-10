@@ -17,7 +17,7 @@ use prostir_layout::m;
 use std::collections::BTreeMap;
 use std::time::Instant;
 
-use super::{Clear, HIDDEN, World, window};
+use super::{Clear, HIDDEN, World, stream, streams, window};
 
 /// Focus mode: how bright a monitor without the mouse is.
 const DIMMED: f32 = 0.4;
@@ -334,7 +334,7 @@ impl World {
             .physical()
             .iter()
             .map(|p| p.0)
-            .find(|id| self.streams.contains_key(id) && self.placements.contains_key(id));
+            .find(|id| self.streams(*id) && self.placements.contains_key(id));
         let sizes = self
             .sizes
             .iter()
@@ -502,8 +502,8 @@ impl World {
         }
         let placements = &self.placements;
         self.shown.retain(|id, _| placements.contains_key(id));
-        for id in self.streams.keys() {
-            let a = self.appear.entry(*id).or_insert(0.0);
+        for (id, _) in streams(&self.streams) {
+            let a = self.appear.entry(id).or_insert(0.0);
             *a = (*a + dt / 0.3).min(1.0);
         }
         let streams = &self.streams;
@@ -520,16 +520,16 @@ impl World {
         let (eye, ppd, dev) = (self.center.0, self.ppd, self.dev);
         let Self {
             placements,
+            screens,
             streams,
-            listed,
             clear,
             ..
         } = self;
         for (id, at) in placements.iter() {
-            let Some(&(width, _)) = streams.get(id) else {
+            let Some((width, _)) = stream(streams, *id) else {
                 continue;
             };
-            let curve = curve.filter(|_| !window(listed, *id));
+            let curve = curve.filter(|_| !window(screens, *id));
             let made_for = (*at, width, eye, curve, dev);
             if clear.get(id).is_some_and(|c| c.made_for == made_for) {
                 continue;
@@ -584,14 +584,14 @@ impl World {
         order.clear();
         let held = self.held;
         order.extend(
-            self.streams
-                .keys()
+            streams(&self.streams)
+                .map(|(id, _)| id)
                 // Gone from view as soon as asked to go; back if the PC does not remove it.
-                .filter(|id| !hidden(**id))
+                .filter(|id| !hidden(*id))
                 .filter_map(|id| {
-                    let d = self.shown.get(id)?.position.distance(head);
-                    let in_hand = held.contains(&Some(Thing::Display(*id)));
-                    Some((if in_hand { -1.0 } else { d }, *id))
+                    let d = self.shown.get(&id)?.position.distance(head);
+                    let in_hand = held.contains(&Some(Thing::Display(id)));
+                    Some((if in_hand { -1.0 } else { d }, id))
                 }),
         );
         layout::draw_order(&mut order, &self.drawn);
@@ -604,13 +604,13 @@ impl World {
     /// Focus mode: monitors without the mouse (on `focus`, as the PC says) fade to a
     /// dim level, the one in a hand never.
     pub fn brighten(&mut self, s: &Settings, dt: f32, focus: Option<DisplayKey>) {
-        for id in self.streams.keys() {
-            let in_hand = self.held.contains(&Some(Thing::Display(*id)));
+        for (id, _) in streams(&self.streams) {
+            let in_hand = self.held.contains(&Some(Thing::Display(id)));
             let target = match focus {
-                Some(f) if s.focus && f != *id && !in_hand => DIMMED,
+                Some(f) if s.focus && f != id && !in_hand => DIMMED,
                 _ => 1.0,
             };
-            let b = self.brightness.entry(*id).or_insert(1.0);
+            let b = self.brightness.entry(id).or_insert(1.0);
             let step = dt * 5.0;
             *b = if *b < target {
                 (*b + step).min(target)
