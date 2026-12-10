@@ -2007,7 +2007,7 @@ fn exchange_codes(
         tag: confirmation(&key, "headset", peer, &identity.public),
     })?;
     match ends.recv()? {
-        HostMsg::PairResult { tag: Some(tag) }
+        HostMsg::PairResult { tag: Some(tag), .. }
             if tags_match(&tag, &confirmation(&key, "pc", peer, &identity.public)) =>
         {
             Ok(())

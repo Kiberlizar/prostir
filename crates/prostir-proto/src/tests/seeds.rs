@@ -210,7 +210,12 @@ fn write_fuzz_seeds() {
         vec![
             HostMsg::PairingRequired.encode().unwrap(),
             HostMsg::PairMsg { msg: [5; 33] }.encode().unwrap(),
-            HostMsg::PairResult { tag: Some([6; 32]) }.encode().unwrap(),
+            HostMsg::PairResult {
+                tag: Some([6; 32]),
+                reason: 0,
+            }
+            .encode()
+            .unwrap(),
         ],
         packet::FRAGMENT,
     ));

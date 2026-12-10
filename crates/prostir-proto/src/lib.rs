@@ -273,6 +273,34 @@ impl HeadsetGoodbye {
     }
 }
 
+/// Why the PC made no pairing attempt for a `PairBegin` ([`HostMsg::PairResult`]'s
+/// `reason`). A code a reader does not know reads as [`PairRefusal::Other`], so a new
+/// reason needs no new protocol version.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum PairRefusal {
+    /// None said: the codes did not match, or the PC gave no reason (no code was
+    /// typed there, wrong codes pause pairing), or it is older.
+    Other = 0,
+    /// Another headset pairs with the PC now: asking again a little later may work.
+    Busy = 1,
+    /// Pairing is closed on the PC: the person there has to open it first.
+    Closed = 2,
+}
+
+impl PairRefusal {
+    pub fn code(self) -> u8 {
+        self as u8
+    }
+
+    pub fn from_code(code: u8) -> Self {
+        match code {
+            1 => Self::Busy,
+            2 => Self::Closed,
+            _ => Self::Other,
+        }
+    }
+}
+
 /// Largest message from the PC (a video frame can be several megabytes).
 const MAX_HOST_PAYLOAD: u32 = 64 * 1024 * 1024;
 /// Largest message from the PC before the session is open ([`HostMsg::read_setup`]):
@@ -493,7 +521,13 @@ wire_enum! {
             shape: u32,
         },
         /// Whether the codes matched: the PC's confirmation tag if they did.
-        12 => PairResult { tag: Option<[u8; secure::CONFIRM_LEN]> },
+        12 => PairResult {
+            tag: Option<[u8; secure::CONFIRM_LEN]>,
+            /// Why the PC made no attempt, when it made none (a [`PairRefusal`] code;
+            /// 0 when it said none, ran the attempt, or is older). Missing: 0.
+            #[wire(late)]
+            reason: u8,
+        },
     }
 }
 

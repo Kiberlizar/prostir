@@ -385,8 +385,14 @@ pub(crate) fn host_samples() -> Vec<HostMsg> {
         HostMsg::FindSecret { secret: [7; 32] },
         HostMsg::PairingRequired,
         HostMsg::PairMsg { msg: [4; 33] },
-        HostMsg::PairResult { tag: Some([1; 32]) },
-        HostMsg::PairResult { tag: None },
+        HostMsg::PairResult {
+            tag: Some([1; 32]),
+            reason: 0,
+        },
+        HostMsg::PairResult {
+            tag: None,
+            reason: 2,
+        },
         HostMsg::Ping { seq: 7 },
         HostMsg::Pong { seq: u32::MAX },
         HostMsg::Goodbye { reason: 3 },
@@ -918,6 +924,33 @@ fn messages_with_a_tail_read_the_same() {
         Err(WireError::Trailing(1))
     );
     assert_eq!(HostMsg::decode(3, &[1, 0, 0, 0, 9]), Ok(ping));
+}
+
+/// `PairResult`'s reason is late: an older PC's, which ends after the tag, reads as
+/// none given, and an older headset skips it as a tail. A reason this build does not
+/// know reads as `Other`.
+#[test]
+fn a_pair_result_without_its_reason_reads_as_none_given() {
+    assert_eq!(
+        HostMsg::decode_exact(12, &[0]),
+        Ok(HostMsg::PairResult {
+            tag: None,
+            reason: 0
+        })
+    );
+    let closed = HostMsg::PairResult {
+        tag: None,
+        reason: PairRefusal::Closed.code(),
+    };
+    assert_eq!(HostMsg::decode_exact(12, &[0, 2]), Ok(closed));
+    for (code, refusal) in [
+        (0, PairRefusal::Other),
+        (1, PairRefusal::Busy),
+        (2, PairRefusal::Closed),
+        (9, PairRefusal::Other),
+    ] {
+        assert_eq!(PairRefusal::from_code(code), refusal, "{code}");
+    }
 }
 
 /// The frozen and the media messages with bytes added: their data is longer by exactly
