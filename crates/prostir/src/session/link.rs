@@ -396,6 +396,19 @@ mod tests {
     /// A reader of `receiver`, its input route with display 1, the headset worn and
     /// with the input right as `input` says.
     fn reader(receiver: Box<dyn RecordReceiver>, input: bool) -> Reading {
+        let ups = Arc::new(ups::Ups::new(false, false));
+        let mic = Arc::new(crate::displays::MicTap::default());
+        reader_with(receiver, input, ups, mic)
+    }
+
+    /// The same, with the session's up streams and the PC's end of the microphone as
+    /// the caller has them.
+    fn reader_with(
+        receiver: Box<dyn RecordReceiver>,
+        input: bool,
+        ups: Arc<ups::Ups>,
+        mic: Arc<crate::displays::MicTap>,
+    ) -> Reading {
         let (events, rx) = crate::events::channel();
         let (to, watched) = crate::input::InputSender::watched();
         let route = Arc::new(Route::new(to));
@@ -407,8 +420,8 @@ mod tests {
         let shared = Shared {
             outbox: Arc::clone(&outbox),
             router: Arc::new(Router::new()),
-            ups: Arc::new(ups::Ups::new(false, false)),
-            mic: Arc::new(crate::displays::MicTap::default()),
+            ups,
+            mic,
             route: Arc::clone(&route),
             quota: Arc::clone(&quota),
             input_quota: Arc::clone(&input_quota),
@@ -536,6 +549,78 @@ mod tests {
                 .iter()
                 .all(|e| matches!(e, Event::Headset(7, _, ClientMsg::Request { .. }, _)))
         );
+    }
+
+    /// The PC's end of the microphone that tells the test each piece it is given.
+    struct Written(std::sync::mpsc::Sender<Vec<u8>>);
+
+    impl crate::displays::MicWriter for Written {
+        fn push(&self, pcm: &[u8]) {
+            let _ = self.0.send(pcm.to_vec());
+        }
+    }
+
+    /// The control loop holds back what it has (it is busy, and the headset's requests
+    /// wait for it): a second of the headset's microphone, sent after them, still
+    /// reaches the PC's end of it whole and in order, piece by piece as the reader
+    /// reads it. The loop hears of the stream's start and no more of it. Were the
+    /// pieces to go through the loop, none would come: the test takes no event. Only 4
+    /// of the `IN_FLIGHT` places in the loop's queue are taken: with all of them taken
+    /// the reader stops, and the microphone waits with it, by design.
+    #[test]
+    fn the_microphone_reaches_the_sound_writer_while_the_loop_is_busy() {
+        const PIECES: u32 = 100;
+        let (written, at_the_writer) = std::sync::mpsc::channel();
+        let mic = Arc::new(crate::displays::MicTap::with(Arc::new(Written(written))));
+        let ups = Arc::new(ups::Ups::new(true, true));
+        let (script, headset) = fed();
+        let reading = reader_with(Box::new(script), true, Arc::clone(&ups), mic);
+        for n in 1..=3 {
+            headset.send(request(n)).unwrap();
+        }
+        headset
+            .send(ClientMsg::UpStart {
+                up: 0,
+                kind: UpKind::Mic,
+                format: state::UpFormat::Pcm16 {
+                    rate: prostir_proto::AUDIO_RATE,
+                    channels: 1,
+                },
+            })
+            .unwrap();
+        // 10 ms of mono each, every piece with a sound of its own.
+        let sound = |seq: u32| vec![seq as u8; 960];
+        for seq in 0..PIECES {
+            headset
+                .send(ClientMsg::Up {
+                    up: 0,
+                    seq,
+                    at: u64::from(seq) * 480,
+                    data: sound(seq),
+                })
+                .unwrap();
+        }
+        for seq in 0..PIECES {
+            assert_eq!(
+                at_the_writer.recv_timeout(WAIT),
+                Ok(sound(seq)),
+                "piece {seq} did not reach the sound writer"
+            );
+        }
+        assert!(ups.mic_streams(), "the stream is the reader's");
+        // The reader sent each event before it read the next message, so what waits for
+        // the loop is all there is: the requests and the start, no piece.
+        let waiting: Vec<Event> = reading.events.try_iter().collect();
+        assert_eq!(waiting.len(), 4);
+        assert!(
+            waiting[..3]
+                .iter()
+                .all(|e| matches!(e, Event::Headset(7, _, ClientMsg::Request { .. }, _)))
+        );
+        assert!(matches!(
+            waiting[3],
+            Event::Headset(7, _, ClientMsg::UpStart { .. }, _)
+        ));
     }
 
     /// Without the right a move goes nowhere, and the control loop hears of it once;
