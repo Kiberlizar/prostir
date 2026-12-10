@@ -28,8 +28,8 @@ version handshake is the same, so the two can tell the user which side to update
 what the current apps do; it is marked **implementation-defined** where another
 implementation may reasonably differ. A value marked so is the current apps' choice:
 another implementation MAY choose another one, but MUST keep the rule the value belongs
-to (a limit stays a limit). Sections 1 to 3 state their rules with the key words above;
-in sections 4 to 8, plain words still describe what the current apps do.
+to (a limit stays a limit). Sections 1 to 4 state their rules with the key words above;
+in sections 5 to 8, plain words still describe what the current apps do.
 
 Words used below:
 
@@ -960,10 +960,10 @@ client                                         host
 
 `Hello`, `Welcome`, `Incompatible` and `Error` keep the bytes they have in version 1 in
 every version: the fixed fields, then a UTF-8 text running to the end of the payload
-(`str*`). `Hello` is always the client's first message, before pairing or anything
+(`str*`). A client MUST send `Hello` as its first message, before pairing or anything
 else. So any two versions, older or newer, can finish this exchange and tell the user
-which side to update. These four must never change; what a new version needs goes into
-other messages.
+which side to update. A later version MUST NOT change these four; what it needs goes
+into other messages.
 
 | Tag | Message | Bytes |
 |---:|---|---|
@@ -980,21 +980,26 @@ wrote them: the records joined into one byte stream, the messages one after the 
 in it, across record boundaries (an empty record carries nothing here). What decides
 where the stream ends:
 
-- the client puts `Hello` in a record of its own, with nothing else in it; once the
-  versions fit, the host requires that (a `Hello` that shares its record closes the
-  connection);
-- the host puts `Welcome` in a record of its own; a `Welcome` that shares its record
-  closes the connection;
+- the client MUST put `Hello` in a record of its own, with nothing else in it; once
+  the versions fit, the host MUST end the connection on a `Hello` that shares its
+  record;
+- the host MUST put `Welcome` in a record of its own, and the client MUST end the
+  connection on a `Welcome` that shares its record;
 - the next record from the client after `Hello`, and from the host after `Welcome`, is
   the first [packet](#packets); everything from then on is packets, pairing included;
 - `Error` and `Incompatible` end a connection whose versions do not fit, so they stay
-  in the stream format; a client reads them across any record boundaries.
+  in the stream format; a client MUST read them across any record boundaries.
 
-**Hello.** The client sends its newest protocol (`version` = `PROTOCOL_VERSION`), the
-oldest it still understands (`min` = `MIN_PROTOCOL`) and its app version (for example
-`0.2.0`).
+Before the host's answer (`Welcome` or `Incompatible`), a client MUST end the
+connection on any other message it knows but `Error`. It MAY skip `Error`s and messages
+it does not know, and SHOULD bound how many: the current client skips at most 4
+together (`handshake::MAX_BEFORE_ANSWER`).
 
-**Version check.** The host decides with:
+**Hello.** The client MUST send its newest protocol (`version` = `PROTOCOL_VERSION`),
+the oldest it still understands (`min` = `MIN_PROTOCOL`) and its app version (for
+example `0.2.0`).
+
+**Version check.** The host MUST decide with:
 
 ```rust
 fn compatible(version: u32, min: u32) -> bool {
@@ -1006,21 +1011,23 @@ where `PROTOCOL_VERSION` and `MIN_PROTOCOL` are the host's own. In this version 
 `2`. There is no negotiated version: if the ranges overlap, both sides speak, and each
 skips messages it does not know.
 
-If the check fails, the host sends `Error` with a human-readable text (for clients
-older than `Incompatible`), then `Incompatible{protocol: host PROTOCOL_VERSION, app:
-host app version}`, and closes the connection. This happens before any trust check or
-pairing, so an unpaired client also learns this. The client compares `protocol` with
-its own `PROTOCOL_VERSION` to tell which side needs an update. The current client waits
-10 s before trying again.
+If the check fails, the host MUST send `Incompatible{protocol: host PROTOCOL_VERSION,
+app: host app version}` and close the connection, and SHOULD send `Error` with a
+human-readable text before it (for clients older than `Incompatible`); the current
+host always does (`pairing::incompatible`). It MUST do this before any trust check or
+pairing, so an unpaired client also learns this. A client SHOULD compare `protocol`
+with its own `PROTOCOL_VERSION` to tell its user which side needs an update. The
+current client waits 10 s before trying again (implementation-defined).
 
 **Development builds.** Between releases the messages of version 2 change on the
 development branch while the version stays 2. A development build says so in its app
 version: `0.2.0-dev+p5` reads messages of revision 5 (`PROTO_REVISION`). A development
-host turns away a `Hello` whose app version carries another revision (or none) the same
-way as an incompatible one: `Error`, then `Incompatible`; the side with the lower
+host MUST turn away a `Hello` whose app version carries another revision (or none) the
+same way as an incompatible one: `Error`, then `Incompatible`; the side with the lower
 revision is the one to update. Released builds carry no revision, and a released host
-turns away a `Hello` whose app version carries one (`+pN`) the same way: a development
-build may read other messages than the release of the same version.
+MUST turn away a `Hello` whose app version carries one (`+pN`) the same way: a
+development build may read other messages than the release of the same version
+(`same_revision`).
 
 Revision 11 makes the host the one that lays the desktop out (see
 [Layout](#7-layout)): `Arrange` carries its `seq`, and `Displays` says with `arranged`
@@ -1030,11 +1037,11 @@ which `Arrange` its `desk`s answer. Builds of revision 10 and 11 turn each other
 Within revision 6, `Decoder.max_w` and `max_h` changed their meaning (0.2.0 B6): they
 were one box, every picture within it decoding in time; now they are the widest and the
 tallest picture apart, and how many pixels a picture may have is the budget in
-`DecoderPixels`. A host reads both: a size fits a decoder only within its sides and,
-where it has a budget, within that budget. The revision stayed 6, as no development
-build of the old meaning is in use. A headset that measured no budget for a decoder
-says sides no larger than those taken for granted for its codec (4096x4096 for H.264,
-8192x4320 for H.265), and no budget for it.
+`DecoderPixels`. A host MUST read both: a size fits a decoder only within its sides
+and, where it has a budget, within that budget (`HeadsetCaps::fits`). The revision
+stayed 6, as no development build of the old meaning is in use. A headset that
+measured no budget for a decoder SHOULD say sides no larger than those taken for
+granted for its codec (4096x4096 for H.264, 8192x4320 for H.265), and no budget for it.
 
 Revision 7 changes the keys of a connection every 2^20 records (see
 [Records](#records)). Builds of revision 6 and 7 turn each other away at `Hello`, long
@@ -1059,26 +1066,31 @@ which an earlier build of revision 9 skips or answers `UNSUPPORTED`, so the revi
 stayed 9.
 
 A first message other than `Hello` can only come from a version 1 client (Prostir
-0.1.x), which may ask to pair before saying hello. The host answers it the same way
-(`Error` saying to update the headset, then `Incompatible`) and closes the connection,
-skipping the message unread.
+0.1.x), which may ask to pair before saying hello. The host MUST answer it the same
+way (`Error` saying to update the headset, then `Incompatible`) and close the
+connection; it skips the message unread.
 
 **Welcome.** The versions fit. `version` is the host's `PROTOCOL_VERSION`; `language`
 is the PC's interface language, `uk` or `en`, which the headset follows by default.
 Nothing else starts yet.
 
-**Trust.** If the client does not trust the host's key, it pairs now (only after the
-user agreed in its menu; otherwise it closes the connection and asks the user). Then it
-sends `Open` with every part of its state (see [State](#state)). The host answers
-`PairingRequired` if it does not trust the client: the client may pair and send `Open`
+**Trust.** If the client does not trust the host's key, it MUST pair before it sends
+`Open` (see [Trust](#trust): only after its user agreed). Then it MUST send `Open` with
+every part of its state (see [State](#state)). The host MUST answer `PairingRequired`
+to an `Open` from a client it does not trust; the client MAY then pair and send `Open`
 again. Once the host trusts the client, it sets up its displays and encoders (which can
-take a few seconds) and answers `Snapshot` with every part of its own state, and the
-session starts: from then on both sides ping and count silence. Until then the host
-accepts only `Open` and `PairBegin` (and skips unknown tags), and closes the connection
-on anything else.
+take a few seconds) and MUST answer `Snapshot` with every part of its own state, and
+the session starts: from then on both sides ping and count silence. Until then the
+host MUST accept only `Open` and `PairBegin` (with the pairing messages that follow a
+`PairBegin`), MUST skip a message with a tag it does not know, and MUST end the
+connection on any other message (see
+[Threats on the local network](#threats-on-the-local-network)). Between its `Open` and
+the `Snapshot`, a client MUST accept the messages that other lanes may bring before the
+`Snapshot` (see [Layers](#layers)), `PairingRequired` and `Error`; the current client
+ends the connection on any other message it knows.
 
-If the host cannot set up its displays at all, it answers `Error{text}` instead of
-`Snapshot` and closes the connection. A display that does not start is not that: it
+If the host cannot set up its displays at all, it MUST answer `Error{text}` instead of
+`Snapshot` and close the connection. A display that does not start is not that: it
 stands in `Displays` as `Failed`.
 
 ### What a version 1 peer sees
@@ -1097,9 +1109,10 @@ the client's key.
 ### State
 
 Each side keeps a state the other one is told about, cut into **parts**: a part is a
-message of its own (`Displays`, `Prefs`, …), sent whole whenever it changes, never as
-a difference. At the start of a session the whole state goes as the parts inside one
-message: `Open` from the headset, `Snapshot` from the host. A part inside them is
+message of its own (`Displays`, `Prefs`, …). A side MUST send a part whole whenever it
+changes, never as a difference, and MUST send its whole state at the start of a session
+as the parts inside one message: `Open` from the headset, `Snapshot` from the host. A
+part inside them is
 
 ```
 part: tag:u8, body:list<u8>(max 65535)
@@ -1107,35 +1120,42 @@ part: tag:u8, body:list<u8>(max 65535)
 
 where `tag` and `body` are the tag and the payload the part has as a message of its
 own, so a reader parses a part in `Snapshot` with the same code as the same part
-arriving later (a tail after its fields included, see [Encoding](#encoding)). A part
-with a tag the reader does not know is skipped; a part twice in one `Open` or
-`Snapshot` (of the same kind, for the parts kept per kind) is an error. A part is at
-most 64 KiB and goes whole on every change, so large data (a picture, a profile's
-contents, a keyboard's labels) goes in messages of its own, never in a part.
+arriving later (a tail after its fields included, see [Encoding](#encoding)). A reader
+MUST skip a part with a tag it does not know, and MUST end the connection on a part
+twice in one `Open` or `Snapshot` (of the same kind, for the parts kept per kind;
+`PcState::from_snapshot`, `HeadsetState::from_open`). A part is at most 64 KiB and goes
+whole on every change, so a later version MUST put large data (a picture, a profile's
+contents, a keyboard's labels) in messages of its own, never in a part.
 
 | Side | Parts | Kept |
 |---|---|---|
 | Host | `Displays`, `PcInfo`, `HostCaps`, `Access`, `Limits`, `ScaleAuto`, `Encoding`, `Sound`, `UpWanted`, `Focus`, `SoundFrom` | one of each; `UpWanted` one per kind |
 | Headset | `HeadsetCaps`, `DecoderPixels`, `Prefs`, `Presence`, `Battery`, `Volume`, `UpState`, `Profiles`, `Scene` | one of each; `UpState` one per kind |
 
-`HeadsetCaps` is always in `Open`, and `HostCaps` in `Snapshot`. `HeadsetCaps` never
-changes in a session; `HostCaps` may: the host sends it again when a right given or
-taken changes what it names (feature 42, see [Rights](#rights)). `DecoderPixels`, when
-the headset sends it, is in `Open` only. The host sends `Displays` first and `Focus` and `SoundFrom` last, in one pass,
-so a part that names a display comes after the `Displays` that lists it.
+A headset MUST put `HeadsetCaps` in `Open`, and a host MUST end the connection on an
+`Open` without it. A host MUST put `HostCaps` in `Snapshot`; the current client takes a
+`Snapshot` without it as a host that names no feature. A headset MUST NOT send
+`HeadsetCaps` again in a session, and MUST send `DecoderPixels`, when it sends it, in
+`Open` only; the current host does not check either, and takes a later one as the
+headset's new state. `HostCaps` MAY change: the host sends it again when a right given
+or taken changes what it names (feature 42, see [Rights](#rights)). A host MUST send
+`Displays` before a part that names a display of it (`Focus`, `SoundFrom`): the current
+host sends `Displays` first and `Focus` and `SoundFrom` last, in one pass.
 
-**Checked on arrival**, on both sides: the ids in `Displays` differ, `primary`, `Focus`
+**Checked on arrival.** Each side MUST check, as it reads them: the ids in `Displays`
+differ, `primary`, `Focus`
 and `SoundFrom` are among them or none, every scale is above 0, a `Volume` is at most
 100 %, an up stream is 48 kHz with 1 or 2 channels, a decoder is bigger than 0×0, a
 pixel budget is above 0, and
 an `Arrange` lists each display once, and a `Scene` keeps the rules of
 [The arrangement from the PC](#the-arrangement-from-the-pc). A state that breaks these is the other side's
-bug: the session ends, as for a message that does not parse. Bad arguments of a
-request are not: they get a failed reply.
+bug: the reader MUST end the session, as for a message that does not parse
+(`HostMsg::check`, `ClientMsg::check`). Bad arguments of a request are not: they MUST
+get a failed reply.
 
-The host cuts its texts (window titles, names, details) to their limits on a character
-boundary when it builds its state, so a long text never makes a part impossible to
-send. Limits of texts count bytes, not letters: a name of 64 bytes holds 32 Cyrillic
+A host SHOULD cut its texts (window titles, names, details) to their limits on a
+character boundary when it builds its state, as the current host does, so a long text
+never makes a part impossible to send. Limits of texts count bytes, not letters: a name of 64 bytes holds 32 Cyrillic
 letters, a window title of 128 bytes 64.
 
 ### Requests, commands and replies
@@ -1148,43 +1168,49 @@ Request / Command: req:u32, kind:u8, the kind's fields
 Reply:             req:u32, outcome:Outcome
 ```
 
-Each side counts its own `req` from 1 in every session, and each request or command
-gets **exactly one** `Reply` with its number. A `kind` the reader does not know is
-read with its fields skipped (the envelope runs to the end of the message) and answered
-`Failed{UNSUPPORTED}`, so this holds between any two versions. A reply with a `req`
-nobody asked is skipped and logged.
+Each side counts its own `req` from 1 in every session (the current apps), and MUST
+NOT give two requests or commands waiting for their replies the same number. A side
+MUST answer each request or command with **exactly one** `Reply` carrying its number.
+A reader MUST read a `kind` it does not know with its fields skipped (the envelope runs
+to the end of the message) and answer it `Failed{UNSUPPORTED}`, so this holds between
+any two versions. A side MUST skip a reply with a `req` it is not waiting for (the
+current apps log it).
 
 The bytes after the fields of a known kind, and after the fields of a reply's
-`Outcome`, are the message's tail (see [Encoding](#encoding)): a later version may add
+`Outcome`, are the message's tail (see [Encoding](#encoding)): a later version MAY add
 a field at the end of a kind that an older reader can do without, doing what it did
 before the field. A field without which an older reader would do the wrong thing and
 still answer `Done` (a curve for `Place`, say, which an older headset would not bend)
-makes a new kind instead. A new `Outcome`, or a new meaning of a field, comes only with
-a new kind or a capability.
+MUST come as a new kind instead. A new `Outcome`, or a new meaning of a field, MUST
+come only with a new kind or a capability.
 
-**The state before the reply.** The side that answers first sends the parts the
-request changed, then the `Reply`, in the same lane: when the headset reads
+**The state before the reply.** The side that answers MUST send the parts the request
+or command changed first, then the `Reply`, in the same lane: when the headset reads
 `Added{id}`, it has the `Displays` with `id` already. The same the other way: the
 headset answers `Command FocusMode` after its `Prefs`, and `Command Profile` once the
 profile is in place (after the host's reply to the `SetDisplays` it sent for it).
 
-**Partial success.** A request that makes displays answers with all it made, also
-those that did not start: they stand in `Displays` as `Failed` and keep their place.
-It fails only when nothing was made (`LIMIT`, `BAD_SIZE`). The host may answer before
-its desktop made them (implementation-defined): they stand in `Displays` as `Starting`
-with the reply, and turn `Running` or `Failed` later. A request whose answer only the
-desktop has (`DetachWindow`, `WindowHere`, `Screenshot`, `FindMouse`) is answered once
-the desktop did it, or with `DESKTOP` when it does not within 20 s.
+**Partial success.** A host MUST answer a request that makes displays with all it
+made, also those that did not start: they stand in `Displays` as `Failed` and keep
+their place. It MUST fail it only when nothing was made (`LIMIT`, `BAD_SIZE`). The host
+MAY answer before its desktop made them (implementation-defined): they stand in
+`Displays` as `Starting` with the reply, and turn `Running` or `Failed` later. A
+request whose answer only the desktop has (`DetachWindow`, `WindowHere`, `Screenshot`,
+`FindMouse`) is answered once the desktop did it; as every request, it MUST get its
+reply even when the desktop does not do it: the current host answers `DESKTOP` after
+20 s (`worker::answer_within`, implementation-defined).
 
-A command the headset has not answered within 30 s is closed on the host as "the
-headset does not answer" (implementation-defined); a late reply is skipped.
+A host MAY give up a command the headset has not answered: the current host closes it
+after 30 s as "the headset does not answer" (`COMMAND_ANSWER`, implementation-defined)
+and skips a late reply.
 
 ### Capabilities
 
-`HostCaps.features` and `HeadsetCaps.features` name what each side can do (numbers a
-reader does not know are ignored). The rule: **a value of an enum goes on the wire only
-when the other side named the capability it needs**; otherwise the sender falls back as
-the table says. A new value later comes with a capability and a fallback of its own.
+`HostCaps.features` and `HeadsetCaps.features` name what each side can do; a reader
+MUST ignore numbers it does not know. The rule: **a sender MUST NOT put a value of an
+enum on the wire unless the other side named the capability it needs** (the table
+below); otherwise it MUST fall back as the table says. A new value later MUST come with
+a capability and a fallback of its own.
 
 Feature numbers go by area, the same for both sides (see [Numbers](#numbers)).
 
@@ -1228,43 +1254,51 @@ Feature numbers go by area, the same for both sides (see [Numbers](#numbers)).
 | `MouseButton`, `MouseScroll`, `Touch` (and `Button`, `TouchPhase`) | all | host 42 | the headset sends none of them; `MouseTo` alone moves the mouse (host 40) |
 | `CursorShape`, `CursorAt` | | host 43, and headset 41 named by every headset with a session | the pointer is in the pictures, as in every older build (see [The mouse pointer](#the-mouse-pointer)) |
 
-A capability's number never changes its meaning: an extension of a feature is a new
+A capability's number MUST NOT change its meaning: an extension of a feature is a new
 number. Host features 63 and 64, headset features 62 and 63, right bit 17, and the values
 1 and 2 of `UpKind` and `UpFormat` are reserved (they were the camera and the poses,
-planned without a function): no feature or value takes them, and they come back with
-such a function, behind a capability. The current code checks every value of every
+planned without a function): they MUST NOT be given to another feature or value, and
+they come back only with such a function, behind a capability. The current code checks every value of every
 enum against this table (`every_enum_value_has_a_capability_and_a_fallback`).
 
-Soft values need no capability: `role`, `permission` and `os` read an unknown value as
-a guest, not known and another OS; unknown bits of `perms` and unknown `features` are
-ignored; an unknown `ErrorCode` reads as `OTHER` and an unknown goodbye reason as `0`;
-a `Request` or `Command` of an unknown kind gets `UNSUPPORTED`, an unknown preset
-`BAD_ARGUMENT`.
+Soft values need no capability, and a reader MUST NOT take an unknown one as an
+error: it MUST read an unknown `role`, `permission` and `os` as a guest, not known and
+another OS; it MUST ignore unknown bits of `perms` and unknown `features`; it MUST read
+an unknown `ErrorCode` as `OTHER` and an unknown goodbye reason as `0`; it MUST answer a
+`Request` or `Command` of an unknown kind `UNSUPPORTED`, and the headset an unknown
+preset `BAD_ARGUMENT`.
 
 ### Rights
 
-The host checks the rights of the headset (`Access`, told to it as a part, again
-whenever it changes). The rights (`perms` bits): `1 << 0` changes, `1 << 1` private,
-`1 << 8` input, `1 << 16` the microphone, `1 << 24` the clipboard; `1 << 17` is
-reserved (it was the camera). Without a
-line of its own in the host's `settings.txt` a headset is the main one with the
-microphone, changes and private, not input nor the clipboard (the current host names
-these one by one, so a right added later is off for such a headset until decided
-otherwise): those the person at the host gives each headset (the current host asks the first time a headset without the
-input right sends `MouseTo`, `MouseButton`, `MouseScroll` or `Touch`, or a request
-that needs it, and writes the answer into the headset's line; never from a headset). A
-line of its own with a word that is no role or right gives it no rights (a guest),
-never every right. A request without its right fails `NOT_ALLOWED`; anything else
-without its right is dropped and logged. A right given or taken during a session
-holds at once: the host sends the new `Access` and `HostCaps` (feature 42 named or
-not), and lets go of what the headset held pressed once it has no input right.
+A host MUST check the rights of each headset, and MUST tell them to it in `Access`, a
+part sent again whenever it changes. The rights are what bounds a paired headset (see
+[Out of scope](#out-of-scope)). The rights (`perms` bits): `1 << 0` changes, `1 << 1`
+private, `1 << 8` input, `1 << 16` the microphone, `1 << 24` the clipboard; `1 << 17`
+is reserved (it was the camera). Only the person at the host gives a headset its
+rights: a host MUST NOT give a right because of a headset's message alone. Which rights a headset has by default
+is implementation-defined. Without a line of its own in the current host's
+`settings.txt` a headset is the main one with the microphone, changes and private, not
+input nor the clipboard (the current host names these one by one, so a right added
+later is off for such a headset until decided otherwise); the current host asks the
+person the first time a headset without the input right sends `MouseTo`,
+`MouseButton`, `MouseScroll` or `Touch`, or a request that needs it, and writes the
+answer into the headset's line. A line of its own with a word that is no role or right
+gives it no rights (a guest), never every right. A host MUST answer a request without
+its right `Failed{NOT_ALLOWED}`, and MUST drop anything else that needs a right the
+headset lacks (the current host logs it). A right given or taken during a session MUST
+hold at once: the host MUST send the new `Access` and `HostCaps` (feature 42 named or
+not), and MUST let go of what the headset held pressed once it has no input right.
 
-One session at a time is the main one. Of several headsets whose line makes them the
-main one, the session that was main already stays so, else the first connected; the
-others are told `role` guest (with the rights of their line) until it ends, and then
-the next is told `role` main. Where several headsets have a session at once (a host
-may take only one), each gets every display and its own state; the host's commands
-go to the main headset, else to the first connected.
+At most one session at a time MUST be the main one. Which one is the host's choice
+(implementation-defined): of several headsets whose line makes them the main one, the
+current host keeps the session that was main already, else takes the first connected;
+the others are told `role` guest (with the rights of their line) until it ends, and
+then the next is told `role` main. Where several headsets have a session at once (a
+host MAY take only one), each MUST get every display and its own state; the current
+host's commands go to the main headset, else to the first connected.
+
+A host MUST require the rights below; the rest of the right column says what the
+current host does:
 
 | What | Needs |
 |---|---|
@@ -1284,7 +1318,10 @@ go to the main headset, else to the first connected.
 ### Volume
 
 One volume for the PC's slider and the headset's buttons, where both sides name the
-capability (the host names it only to the main headset: a guest's volume is its own).
+capability (the host MUST name it only to the main headset: a guest's volume is its
+own). Where both name it, both MUST keep the two counters as the list below says; the
+rounding, the echo and the mute below are how the current apps keep the slider and the
+headset's steps from fighting, and another implementation SHOULD do the same.
 The current host names it (feature 60) when it has a sound device to follow it with; the
 current headset names it (feature 60) only where its system lets the app set the media
 volume and the level could be read at the start (some headsets fix it). The headset
@@ -1293,34 +1330,36 @@ owns the level (its system volume is the sound); `level` is a percent, `0..=100`
 only its own changes (its buttons, its system menu), the host's `ask` counts its
 requests.
 
-- **The headset changes it**: `seq + 1`, and `Volume{level, muted, seq, ask: 0}`. The
-  host sets its sound device to it and remembers what it set.
+- **The headset changes it**: it MUST count `seq + 1`, and send
+  `Volume{level, muted, seq, ask: 0}`. The host sets its sound device to it and
+  remembers what it set.
 - **The PC's device moves**: its first change after the host set it, to exactly that
   level and within a second, is the write's echo, and nothing happens; so is a change
   to where the device already was. Every other change is the person's, a 1 % one too.
   It asks once it passed the headset's level the way it went (up: above it, down:
   below it; the way from the person's previous move within a second, or from where
   the device stood, whichever is nearer), or changes the mute, or while a request is
-  unanswered: `ask + 1`, and
+  unanswered. To ask, the host MUST count `ask + 1`, and send
   `VolumeAsk{level, muted, seen: the last seq from the headset, ask}`; while a slider
   is dragged, at most every 50 ms, with the newest level. Short of the headset's
   level, nothing is asked, and the device goes back to the headset's level once it
   rests: a slider dragged slowly past a headset's steps does not flip between two.
 - **The headset gets `VolumeAsk`**: if `seen` is at least its own last `seq` (the host
-  saw every change of the headset's), it takes the level, keeps `seq`, and answers
+  saw every change of the headset's), it MUST take the level, keep `seq`, and answer
   at once `Volume{the level it took, seq, ask}`. Otherwise its own change wins, and it
-  answers `Volume{its level, seq, ask}`. A headset whose volume goes in steps takes the
+  MUST answer `Volume{its level, seq, ask}`. A headset whose volume goes in steps takes the
   next step the way the slider moved, so a slider moved by 1 % is not stuck between two
   steps (the rounding below); requests of one drag (less than 100 ms apart) go on from
   the level the last one asked for. The steps are the headset's own: they are not on
   the wire. Should its system then hold another level (a limit of its own), that is a
   change of the headset's own.
 - **The host gets `Volume`**: if `ask` is older than its newest request not answered
-  yet, it leaves the device alone (the slider is still moving, it does not jump back).
-  Otherwise it sets the device to `level`, so the slider rests on the headset's step.
+  yet, it MUST leave the device alone (the slider is still moving, it does not jump
+  back). Otherwise it MUST set the device to `level`, so the slider rests on the
+  headset's step.
 - `Volume` is in `Open`, so the PC takes the headset's level at the start. A host with
-  other headsets in a session does not take a new one's level: it asks the new headset
-  to take the PC's, so the sound the others hear does not jump.
+  other headsets in a session SHOULD NOT take a new one's level, but ask the new
+  headset to take the PC's, so the sound the others hear does not jump.
 
 **Rounding.** A headset whose system volume has `n` steps above silence says the level
 of step `i` as `round(100 * i / n)` percent (halves up) and puts a level `p` at the
@@ -1352,7 +1391,7 @@ as `level: 0, muted: false`, so an unmute then stays unmuted. A request is put i
 place in this order: the level, then the mute. The headset reads its volume every
 250 ms while a session is open and every second without one (so `Open` says it as it
 is), and not while it is not worn; a change it did not make itself is one of the
-headset's own (`seq + 1`). These are implementation-defined.
+headset's own and MUST count (`seq + 1`). The times are implementation-defined.
 
 `crates/prostir-proto/src/volume.rs` has both sides of this as plain functions.
 
@@ -1361,67 +1400,71 @@ headset's own (`seq + 1`). These are implementation-defined.
 `Gaze{display, u, v}` tells the host which of its displays the user looks at. It is for
 a host that can use it, for example to give the display looked at the most bits. The
 host says so with feature 41 (`HostCaps`), and the headset sends `Gaze` only to a host
-that did; a host that did not name 41 never gets one. The headset names feature 40 for
-what it can say, and the host does not need it. No right is needed.
+that did: a headset MUST NOT send `Gaze` to a host that did not name 41. The headset
+names feature 40 for what it can say, and the host does not need it. No right is needed.
 
-- `display` is a display of this host's `Displays`, and `u`, `v` are where on its
-  picture the user looks, from `0` to `65535` from the top left. `display` none, with
-  `u` and `v` `0`, says the user looks at none of this host's displays (at another PC's
-  monitor, or at nothing).
-- It is a change, not a stream. The current headset says it only when the display
+- `display` MUST be a display of this host's `Displays` or none, and `u`, `v` are
+  where on its picture the user looks, from `0` to `65535` from the top left.
+  `display` none, with `u` and `v` `0`, says the user looks at none of this host's
+  displays (at another PC's monitor, or at nothing).
+- It is a change, not a stream: a headset SHOULD send it only when the display looked
+  at changes. The current headset says it only when the display
   looked at has changed and stayed the one looked at for 150 ms (a gaze that flickers
   over the seam between two monitors says nothing), and at most one message every
   250 ms, four a second. While the user looks at one display nothing is sent, so `u`
   and `v` are where the gaze was as it settled there.
-- Each PC hears only about its own displays. When the gaze goes from one PC's monitor to
-  another's, the first PC hears "none" and the second hears its display. A PC that is
-  gone by then is not told, and a message to it does not count against the pace of the
-  next one. A new session starts as if nothing was told, so a headset that is looking
-  at a monitor says so soon after it.
+- A headset MUST tell each PC only about its own displays. When the gaze goes from one
+  PC's monitor to another's, the first PC hears "none" and the second hears its
+  display. A PC that is gone by then is not told, and a message to it does not count
+  against the pace of the next one. A new session SHOULD start as if nothing was told,
+  so a headset that is looking at a monitor says so soon after it.
 - The headset's "where the user looks" is the head's forward ray, the same one its
   menu pointing and the mouse that follows the gaze work from, not eye tracking. It is
   worked out only while the headset app has the focus.
 - The current host gives the display looked at every frame and the others fewer (half
   their rate, 5 a second where every headset on the head has `Prefs.focus_mode`); a
   display the gaze left keeps every frame for 2 s. Until a headset that names feature
-  6 sends its first `Gaze`, and for a headset that does not name it, every display gets
+  40 sends its first `Gaze`, and for a headset that does not name it, every display gets
   every frame. None of this changes a message: only the frames come less often. The
-  rate and the 150 ms are the current headset's (implementation-defined); a host must
-  take any rate.
+  rate and the 150 ms are the current headset's (implementation-defined); a host MUST
+  take `Gaze` at any rate.
 
 ### Steady state
 
-Right after `Snapshot` every stream starts with `StreamStart` and a keyframe (see
-[Streams](#6-streams-sound-and-microphone)). The host sends a part again whenever it
-changes: `Focus` whenever the display under the mouse changes (checked every 150 ms),
+Right after `Snapshot` the host MUST start every stream with `StreamStart` and a
+keyframe (see [Streams](#6-streams-sound-and-microphone)). The host MUST send a part
+again whenever it changes (see [State](#state)): `Focus` whenever the display under the
+mouse changes (the current host checks every 150 ms, implementation-defined),
 `Displays` when a display comes, goes, moves on the desktop or changes its state, and
 when the desktop's layout answers an `Arrange` (see [Layout](#7-layout)).
 
-The current client sends `Arrange` once the displays are placed and the arrangement
-has held still for 800 ms, and a part of its state whenever it changes. Everything
-else is sent when the user does something.
+The client MUST send a part of its state whenever it changes. The current client sends
+`Arrange` once the displays are placed and the arrangement has held still for 800 ms
+(implementation-defined). Everything else is sent when the user does something.
 
-Both sides send `Ping{seq}` every second once the session is open (the host from
-`Snapshot` on, the client from reading it), with `seq` counting up from 0, and answer
-a `Ping` at once with a `Pong` carrying its `seq`. A peer must answer pings; it may
-send its own at another rate or not at all, but then the other side sees silence
-(below) when nothing else flows. The current apps answer from their reading thread, so
-the round trip measures the network and not a busy main loop, and log it every 10 s.
+A side MUST answer every `Ping` at once with a `Pong` carrying its `seq`. It SHOULD
+send `Ping{seq}` of its own once the session is open, with `seq` counting up from 0:
+the current apps send one every second (`PING_EVERY`), the host from `Snapshot` on, the
+client from reading it. A side MAY send its own at another rate or not at all, but
+then the other side sees silence (below) when nothing else flows. The current apps
+answer from their reading thread, so the round trip measures the network and not a
+busy main loop, and log it every 10 s.
 
-The host ignores (and logs) known client messages that have no meaning in the session,
-such as `Open` or `PairBegin`. The client ignores host pairing messages, `Welcome` and
-`Incompatible` in the session.
+In the session, a host MUST ignore known client messages that have no meaning there,
+such as `Open` or `PairBegin` (the current host logs them), and a client MUST ignore
+host pairing messages, `Welcome` and `Incompatible`.
 
 ### End of session
 
-A side that ends a session on purpose sends `Goodbye{reason}` in the control lane,
-after the control messages it still had to send and instead of any more sound or
-video, and then sends nothing more. The other side closes the connection once it read
-it. The side that said goodbye stops sending (a TCP half close) but still reads and
-drops what arrives, until the other side closed the connection or for a short while
-(1 s in the current apps), and then closes too: closing with unread data would reset
-the connection, which can throw away the goodbye on its way (over `adb reverse` it
-does). A reason a reader does not know reads as `0`.
+A side that ends a session on purpose SHOULD send `Goodbye{reason}`; the current apps
+always do. It MUST send it in the control lane, after the control messages it still
+had to send and instead of any more sound or video, and MUST send nothing after it.
+The other side SHOULD close the connection once it read it. The side that said goodbye
+SHOULD stop sending (a TCP half close) but still read and drop what arrives, until the
+other side closed the connection or for a short while (1 s in the current apps,
+`GOODBYE_WAIT`), and then close too: closing with unread data would reset the
+connection, which can throw away the goodbye on its way (over `adb reverse` it does).
+A reader MUST read a reason it does not know as `0`.
 
 The host's codes go by area: 1..9 the app or the person, 10..19 the headset, 20..29
 the desktop.
@@ -1442,7 +1485,8 @@ PC" for `4`, "The PC ended the connection" for `0` and unknown codes, and nothin
 `3`, `10` and `20` (whose `Error` it showed already). The current host logs the headset's reason; its monitors stay for
 `--linger` as after any session.
 
-Without a goodbye, implementation-defined details of the current apps:
+Without a goodbye, a side SHOULD end a session whose peer has gone quiet, and SHOULD
+bound how long a write may block. Implementation-defined details of the current apps:
 
 - Both: no record at all for 5 s ends the session (the other side pings every
   second, so only a dead link or a stopped peer is that quiet). The client then shows
@@ -1460,44 +1504,46 @@ Without a goodbye, implementation-defined details of the current apps:
 
 ### Forward compatibility
 
-- **Unknown tags must be skipped.** A reader that gets a tag it does not know reads
-  and discards `length` bytes and goes on. Both sides do this, also before the session.
-  The same holds for a part with an unknown tag inside `Open` or `Snapshot`.
-- Unknown values inside a known message (an enum tag, an `opt` byte) are errors, not
-  skipped, except the soft values of [Capabilities](#capabilities). A new value of an
-  enum therefore comes with a capability, and is sent only to a peer that names it.
-- **New fields go at the end.** A later version may add a field only at the end of a
+- **Unknown tags MUST be skipped.** A reader that gets a tag it does not know MUST
+  read and discard `length` bytes and go on, also before the session. The same holds
+  for a part with an unknown tag inside `Open` or `Snapshot`.
+- A reader MUST NOT skip an unknown value inside a known message (an enum tag, an
+  `opt` byte): it is an error, except the soft values of
+  [Capabilities](#capabilities). A new value of an enum therefore MUST come with a
+  capability, and is sent only to a peer that names it.
+- **New fields go at the end.** A later version MUST add a field only at the end of a
   message's fields (of a part, of a request's or command's kind, of an `Outcome`,
   of any message that has a tail, see [Encoding](#encoding)), and only one an older
   reader can safely not know: without it, the older reader does what it did before
-  the field existed. Each such field states the default a newer reader takes when the
-  field is not there (the payload ends right before it; in the code `#[wire(late)]`,
-  and only late fields may follow a late field). A payload that ends inside a field is
-  an error, as ever. In 0.2.0 there is one, `Place.preview` (missing: false), there
+  the field existed. Each such field MUST state the default a newer reader takes when
+  the field is not there (the payload ends right before it; in the code
+  `#[wire(late)]`, and only late fields MAY follow a late field). A payload that ends
+  inside a field is an error, as ever. In 0.2.0 there is one, `Place.preview` (missing: false), there
   from the start so that a headset of 0.2.0 already refuses a preview it cannot show
   instead of saving it.
 - A field without which an older reader would do the wrong thing (and still say
-  `Done`) comes as a new kind or a new part, as does a new field of an item of a list
-  that is not `sized` (say `DisplayHdr{id, …}` next to `Displays`); a `sized` item
-  (`Spot`, `ScenePc`) takes one at its end. A new meaning of an existing field, or
-  a new `Outcome`, comes only with a capability or a new kind.
+  `Done`) MUST come as a new kind or a new part, as MUST a new field of an item of a
+  list that is not `sized` (say `DisplayHdr{id, …}` next to `Displays`); a `sized` item
+  (`Spot`, `ScenePc`) MAY take one at its end. A new meaning of an existing field, or
+  a new `Outcome`, MUST come only with a capability or a new kind.
 - So new optional things need no new protocol version: older peers skip them.
-- Raise `MIN_PROTOCOL` (and `PROTOCOL_VERSION` with it) only for a change an older peer
-  cannot just skip: a different layout or meaning of an existing message, a message the
-  other side must understand for the session to work, or a change to framing, the
-  handshake or pairing. Peers whose ranges no longer overlap then get `Incompatible`
-  instead of misreading each other.
-- Never reuse a number for something else once a release is out (a tag, a kind, a
-  code, a feature, a right), and never change the
-  [frozen messages](#the-version-handshake-frozen) or the
-  [Noise suite](#noise-handshake). The reserved numbers (tags 100 and 255, the features,
-  the right and the values of [Capabilities](#capabilities)) are never given to
-  anything else. A new number is the next free one of its area (see [Numbers](#numbers)).
+- A later version MUST raise `MIN_PROTOCOL` (and `PROTOCOL_VERSION` with it) for a
+  change an older peer cannot just skip, and only for one: a different layout or
+  meaning of an existing message, a message the other side must understand for the
+  session to work, or a change to framing, the handshake or pairing. Peers whose
+  ranges no longer overlap then get `Incompatible` instead of misreading each other.
+- A number MUST NOT be used for something else once a release is out (a tag, a kind,
+  a code, a feature, a right), and the
+  [frozen messages](#the-version-handshake-frozen) and the
+  [Noise suite](#noise-handshake) MUST NOT change. The reserved numbers (tags 100 and
+  255, the features, the right and the values of [Capabilities](#capabilities)) MUST
+  NOT be given to anything else. A new number SHOULD be the next free one of its area
+  (see [Numbers](#numbers)).
 
 ### Numbers
 
 Every kind of number is given out by area, the same areas everywhere, with room left
-in each (development builds of revision 9 moved every number into these areas; nothing
+in each, and a new number MUST come from the area of what it is for (development builds of revision 9 moved every number into these areas; nothing
 of protocol 2 was released before). The four frozen messages keep the tags protocol 1
 has: `Welcome` 1, `Error` 6, `Incompatible` 17, `Hello` 101.
 
