@@ -1,6 +1,7 @@
 use std::collections::BTreeSet;
 
 use prostir_proto::MAX_SOUND_PIECE;
+use prostir_proto::state::Gen;
 
 use super::*;
 use crate::encoder::FrameTiming;
@@ -159,10 +160,8 @@ fn attach(router: &Router, session: SessionId, caps: state::HeadsetCaps) -> Arc<
 
 /// A router that tells its events: where they come.
 fn telling() -> (Router, std::sync::mpsc::Receiver<crate::events::Event>) {
-    let router = Router::new();
     let (sink, events) = crate::events::channel();
-    router.send_events_to(sink);
-    (router, events)
+    (Router::with_events(sink), events)
 }
 
 /// The streams whose encoder `events` said said its size, since the last look.
@@ -287,7 +286,7 @@ fn a_restarted_stream_is_announced_and_ended() {
         panic!("a start and its first frame")
     };
     assert_eq!(first, g);
-    assert!(router.is_current(1, s0, first));
+    assert!(outbox.is_current(s0.wire(), first));
     router.add_stream(s0, Codec::H264, "test".into());
     keyframe(&router, s0);
     let [
@@ -302,7 +301,7 @@ fn a_restarted_stream_is_announced_and_ended() {
         panic!("a start and its first frame")
     };
     assert!(second > first, "a new generation");
-    assert!(!router.is_current(1, s0, first), "the old one is over");
+    assert!(!outbox.is_current(s0.wire(), first), "the old one is over");
     router.add_stream(s0, Codec::H265, "test".into());
     router.remove_stream(s0);
     assert_eq!(
@@ -336,23 +335,24 @@ fn a_shown_frame_is_timed_from_when_it_was_sent() {
         HostMsg::StreamStart { generation, .. } => generation,
         ref other => panic!("{other:?}"),
     };
-    let shown = |router: &Router| {
-        let inner = router.inner.lock();
-        let d = &inner.receivers[&1].streams[&s];
-        (d.shown.count(), d.shown.max(), d.sent.len())
+    let shown = |outbox: &Outbox| {
+        outbox.deliveries(|ds| {
+            let d = &ds.streams[&s.wire()];
+            (d.shown.count(), d.shown.max(), d.sent.len())
+        })
     };
     // Another generation says nothing.
-    router.frame_shown(1, s, Gen(generation.0 + 1), 1);
-    assert_eq!(shown(&router).0, 0);
-    router.frame_shown(1, s, generation, 2);
-    let (count, max, waiting) = shown(&router);
+    outbox.frame_shown(s.wire(), Gen(generation.0 + 1), 1);
+    assert_eq!(shown(&outbox).0, 0);
+    outbox.frame_shown(s.wire(), generation, 2);
+    let (count, max, waiting) = shown(&outbox);
     assert_eq!(count, 1);
     assert!(max < Duration::from_secs(1), "{max:?}");
     assert_eq!(waiting, 1, "only the frame after it is still out");
     // Nor does a frame never sent, nor another session's report.
-    router.frame_shown(1, s, generation, 99);
-    router.frame_shown(2, s, generation, 3);
-    assert_eq!(shown(&router).0, 1);
+    outbox.frame_shown(s.wire(), generation, 99);
+    Outbox::default().frame_shown(s.wire(), generation, 3);
+    assert_eq!(shown(&outbox).0, 1);
 }
 
 /// A stream larger than the headset decodes in its codec never starts: no
@@ -597,18 +597,7 @@ fn a_headset_behind_asks_no_keyframe_for_the_others() {
     keyframe(&rig.router, s);
     let _ = sent(&a);
     // The second one lost a frame; its keyframe is still queued, never sent.
-    let need = |router: &Router| {
-        let mut inner = router.inner.lock();
-        let d = inner
-            .receivers
-            .get_mut(&2)
-            .unwrap()
-            .streams
-            .get_mut(&s)
-            .unwrap();
-        d.need_keyframe = true;
-    };
-    need(&rig.router);
+    b.deliveries(|ds| ds.streams.get_mut(&s.wire()).unwrap().need_keyframe = true);
     assert!(!rig.frame(s, false), "no keyframe for it yet");
     assert_eq!(frames(&sent(&a)).len(), 1, "the first one goes on");
     // Sent now: it asks.
@@ -756,13 +745,8 @@ fn sized(router: &Router, id: ScreenId, keyframe: bool, repeat: bool, bytes: usi
 
 /// What stream `id` counted since the last report.
 fn counted(router: &Router, id: ScreenId) -> StreamStats {
-    let mut inner = router.inner.lock();
-    inner
-        .streams
-        .get_mut(&id)
-        .unwrap()
-        .tally
-        .take(Instant::now())
+    let stream = router.sender(id).unwrap();
+    stream.slot.lock().tally.take(Instant::now())
 }
 
 /// At 30 Mbit/s a frame's budget is 62.5 KB: 300 KB is a big change, 8 KB typing.
@@ -1407,4 +1391,337 @@ fn an_encoder_started_over_is_not_slowed_for_the_one_before() {
     assert!(router.mark_slowed(s, now));
     assert!(router.slowed(s));
     assert!(!made(&router, s).sharpens);
+}
+
+/// A frame as an encoder hands it to its stream's sender.
+fn frame_of(keyframe: bool) -> EncoderEvent {
+    EncoderEvent::Frame {
+        pts_us: 0,
+        keyframe,
+        data: vec![0],
+        timing: None,
+    }
+}
+
+/// Two encoders never wait for each other: while one stream's lock is held (here by
+/// the test, as its encoder would hold it in the middle of a frame), the other stream's
+/// frames still reach a headset both go to. Were the two to share a lock, the frame
+/// would wait for it and never come while it is held.
+#[test]
+fn two_encoders_never_wait_for_each_other() {
+    let router = Router::new();
+    let (a, b) = (id(5), id(6));
+    let outbox = attach(&router, 41, headset());
+    router.list(41, &BTreeSet::from([a, b]));
+    router.add_stream(a, Codec::H264, "a".into());
+    let b_tx = router.add_stream(b, Codec::H264, "b".into());
+    size(&router, a);
+    size(&router, b);
+    let a_tx = router.sender(a).expect("stream a");
+    let held = a_tx.slot.lock();
+    let (done, delivered) = std::sync::mpsc::channel();
+    std::thread::scope(|scope| {
+        scope.spawn(|| {
+            // As b's encoder does: its sender, no lock of the router's.
+            router.stream_event(&b_tx, frame_of(true));
+            let _ = done.send(());
+        });
+        let came = delivered.recv_timeout(Duration::from_secs(10));
+        // Let go before the thread is waited for, whatever came.
+        drop(held);
+        assert!(came.is_ok(), "b's frame waited for a's lock");
+    });
+    let msgs = sent(&outbox);
+    assert!(
+        msgs.iter()
+            .any(|m| matches!(m, HostMsg::StreamStart { id, .. } if *id == b.wire())),
+        "{msgs:?}"
+    );
+    assert_eq!(frames(&msgs).len(), 1);
+    // And a still delivers once its lock is let go.
+    frame(&router, a, true);
+    assert_eq!(frames(&sent(&outbox)).len(), 1);
+}
+
+/// An encoder replaced by another, or whose stream ended, sends nothing more: a frame
+/// it still had on its way (its thread was in the middle of one) is dropped, and
+/// starts nothing again for a headset.
+#[test]
+fn a_retired_encoder_sends_nothing() {
+    let router = Router::new();
+    let s = id(7);
+    let outbox = attach(&router, 41, headset());
+    router.list(41, &BTreeSet::from([s]));
+    let old = router.add_stream(s, Codec::H264, "test".into());
+    keyframe(&router, s);
+    assert_eq!(frames(&sent(&outbox)).len(), 1);
+    // Another encoder of the stream: the old one's late frame goes nowhere.
+    let new = router.add_stream(s, Codec::H264, "test".into());
+    assert!(!router.stream_event(&old, frame_of(true)));
+    assert!(sent(&outbox).is_empty(), "the old encoder's frame went out");
+    router.stream_event(
+        &new,
+        EncoderEvent::Size {
+            width: 64,
+            height: 32,
+            kbps: 30_000,
+            sharpens: true,
+        },
+    );
+    router.stream_event(&new, frame_of(true));
+    assert_eq!(frames(&sent(&outbox)).len(), 1);
+    // The stream ends: a late frame of its encoder does not start it again.
+    router.remove_stream(s);
+    assert!(matches!(sent(&outbox)[..], [HostMsg::StreamEnd { .. }]));
+    assert!(!router.stream_event(&new, frame_of(true)));
+    assert!(
+        sent(&outbox).is_empty(),
+        "a stream that ended started again"
+    );
+}
+
+/// Runs `f` on another thread while `outbox`'s lock is held by a third (as its writer
+/// or its reader would hold it), and says whether `f` ended while it was: were `f` to
+/// wait for that lock, it would not end until the lock is let go.
+fn ends_while_held(outbox: &Outbox, f: impl FnOnce() + Send) -> bool {
+    let (locked, is_locked) = std::sync::mpsc::channel();
+    let (release, released) = std::sync::mpsc::channel::<()>();
+    let (done, ended) = std::sync::mpsc::channel();
+    std::thread::scope(|scope| {
+        scope.spawn(move || {
+            outbox.deliveries(|_| {
+                let _ = locked.send(());
+                let _ = released.recv();
+            });
+        });
+        is_locked.recv().expect("the outbox's lock is held");
+        scope.spawn(move || {
+            f();
+            let _ = done.send(());
+        });
+        let came = ended.recv_timeout(Duration::from_secs(10)).is_ok();
+        // Let go whatever came, so both threads end.
+        let _ = release.send(());
+        came
+    })
+}
+
+/// A headset taken off has the stream marked once as waiting for a fresh picture;
+/// after that the stream's frames do not touch its outbox, so while that outbox's lock
+/// is held (its writer busy, say) another headset still gets them at once.
+#[test]
+fn a_headset_taken_off_does_not_hold_up_the_stream() {
+    let router = Router::new();
+    let s = id(5);
+    let on = attach(&router, 41, headset());
+    let off = attach(&router, 42, headset());
+    for session in [41, 42] {
+        router.list(session, &BTreeSet::from([s]));
+    }
+    let tx = router.add_stream(s, Codec::H264, "test".into());
+    keyframe(&router, s);
+    assert_eq!(frames(&sent(&on)).len(), 1);
+    assert_eq!(frames(&sent(&off)).len(), 1);
+    router.wear(42, false);
+    // The first frame after: marked there.
+    router.stream_event(&tx, frame_of(false));
+    assert_eq!(frames(&sent(&on)).len(), 1);
+    assert!(ends_while_held(&off, || {
+        router.stream_event(&tx, frame_of(false));
+    }));
+    assert_eq!(frames(&sent(&on)).len(), 1);
+    assert!(sent(&off).is_empty());
+    // Put on again, it waits for a keyframe, and the stream takes its outbox again.
+    router.wear(42, true);
+    router.stream_event(&tx, frame_of(false));
+    assert!(
+        frames(&sent(&off)).is_empty(),
+        "a frame before the keyframe"
+    );
+    assert_eq!(frames(&sent(&on)).len(), 1);
+    router.stream_event(&tx, frame_of(true));
+    assert_eq!(frames(&sent(&off)).len(), 1);
+    assert_eq!(frames(&sent(&on)).len(), 1);
+}
+
+/// A headset too small for a stream gets nothing of it, and the stream's frames do not
+/// touch its outbox: while its lock is held, another headset gets them at once.
+#[test]
+fn a_headset_too_small_does_not_hold_up_the_stream() {
+    let router = Router::new();
+    let s = id(5);
+    let fits = attach(&router, 41, headset());
+    let small = attach(&router, 42, small());
+    for session in [41, 42] {
+        router.list(session, &BTreeSet::from([s]));
+    }
+    let tx = router.add_stream(s, Codec::H264, "test".into());
+    size(&router, s);
+    let _ = sent(&small);
+    assert!(ends_while_held(&small, || {
+        router.stream_event(&tx, frame_of(true));
+    }));
+    assert_eq!(frames(&sent(&fits)).len(), 1);
+    assert!(frames(&sent(&small)).is_empty());
+}
+
+/// As [`two_encoders_never_wait_for_each_other`], with the router's own lock held as
+/// well (the control loop or the pointer's thread in the middle of something): a frame
+/// takes neither.
+#[test]
+fn a_frame_waits_neither_for_another_stream_nor_for_the_router() {
+    let router = Router::new();
+    let (a, b) = (id(5), id(6));
+    let outbox = attach(&router, 41, headset());
+    router.list(41, &BTreeSet::from([a, b]));
+    router.add_stream(a, Codec::H264, "a".into());
+    let b_tx = router.add_stream(b, Codec::H264, "b".into());
+    size(&router, a);
+    size(&router, b);
+    let a_tx = router.sender(a).expect("stream a");
+    let (done, delivered) = std::sync::mpsc::channel();
+    // In the order of the locks: the router's, then a stream's.
+    let registry = router.inner.lock();
+    let held = a_tx.slot.lock();
+    let came = std::thread::scope(|scope| {
+        scope.spawn(|| {
+            router.stream_event(&b_tx, frame_of(true));
+            let _ = done.send(());
+        });
+        let came = delivered.recv_timeout(Duration::from_secs(10));
+        drop(held);
+        drop(registry);
+        came
+    });
+    assert!(
+        came.is_ok(),
+        "b's frame waited for the router's lock or a's"
+    );
+    assert_eq!(frames(&sent(&outbox)).len(), 1);
+}
+
+/// New route tables handed over while an encoder sends (as the control loop does at
+/// any time) lose no frame and send none twice: each goes whole by the table before
+/// or the one after, which take it alike. A headset told of one display more and then
+/// not, again and again, gets every frame, numbered in order, in one generation.
+#[test]
+fn new_tables_while_frames_go_lose_and_repeat_nothing() {
+    const FRAMES: u32 = 20_000;
+    let router = Router::new();
+    let s = id(5);
+    let outbox = attach(&router, 41, headset());
+    router.list(41, &BTreeSet::from([s]));
+    let tx = router.add_stream(s, Codec::H264, "test".into());
+    size(&router, s);
+    let done = std::sync::atomic::AtomicBool::new(false);
+    let (got, tables) = std::thread::scope(|scope| {
+        let sending = scope.spawn(|| {
+            let mut got = Vec::new();
+            for n in 0..FRAMES {
+                router.stream_event(&tx, frame_of(n % 100 == 0));
+                // Taken as the writer would, so the queue never fills.
+                got.extend(sent(&outbox));
+            }
+            done.store(true, std::sync::atomic::Ordering::Relaxed);
+            got
+        });
+        let (one, two) = (BTreeSet::from([s]), BTreeSet::from([s, id(99)]));
+        let mut tables = 0u32;
+        while !done.load(std::sync::atomic::Ordering::Relaxed) {
+            let listed = if tables.is_multiple_of(2) { &two } else { &one };
+            router.list(41, listed);
+            tables += 1;
+        }
+        (sending.join().expect("the encoder's thread"), tables)
+    });
+    let starts = got
+        .iter()
+        .filter(|m| matches!(m, HostMsg::StreamStart { .. }))
+        .count();
+    assert_eq!(starts, 1, "started once");
+    let frames = frames(&got);
+    assert_eq!(
+        frames.len(),
+        FRAMES as usize,
+        "every frame, once ({tables} tables)"
+    );
+    assert!(
+        frames.iter().all(|(g, _)| *g == frames[0].0),
+        "one generation"
+    );
+    assert!(
+        frames.iter().zip(0..).all(|((_, seq), n)| *seq == n),
+        "in order"
+    );
+}
+
+/// A frame goes whole to the last headset that takes it, not to the last that may:
+/// with the later headset waiting for a keyframe, the one before gets the frame as it
+/// is, and no copy of it is made.
+#[test]
+fn the_last_headset_that_takes_a_frame_gets_it_whole() {
+    const BYTES: usize = 64 * 1024;
+    let router = Router::new();
+    let s = id(5);
+    let takes = attach(&router, 41, headset());
+    let waits = attach(&router, 42, headset());
+    for session in [41, 42] {
+        router.list(session, &BTreeSet::from([s]));
+    }
+    let tx = router.add_stream(s, Codec::H264, "test".into());
+    keyframe(&router, s);
+    let _ = (sent(&takes), sent(&waits));
+    // Session 42, last in the table, waits for a keyframe; 41 takes the next frame.
+    router.lose_frames(42, s);
+    let frame = EncoderEvent::Frame {
+        pts_us: 0,
+        keyframe: false,
+        data: vec![0; BYTES],
+        timing: None,
+    };
+    let before = crate::alloc_count::Tally::now();
+    router.stream_event(&tx, frame);
+    let made = crate::alloc_count::Tally::now().since(before);
+    assert!(
+        made.bytes < BYTES as u64,
+        "a copy of the frame was made: {made:?}"
+    );
+    assert_eq!(frames(&sent(&takes)).len(), 1);
+    assert!(frames(&sent(&waits)).is_empty());
+}
+
+/// A headset off is marked anew after each new table: told of the stream's display
+/// again while off, the frames it misses after that still count, so put on again it
+/// needs a fresh picture, gets a keyframe and frames again.
+#[test]
+fn a_headset_off_is_marked_anew_after_a_new_table() {
+    let router = Router::new();
+    let s = id(5);
+    let outbox = attach(&router, 41, headset());
+    router.list(41, &BTreeSet::from([s]));
+    let tx = router.add_stream(s, Codec::H264, "test".into());
+    keyframe(&router, s);
+    assert_eq!(frames(&sent(&outbox)).len(), 1);
+    // Taken off: one frame marks it.
+    router.wear(41, false);
+    router.stream_event(&tx, frame_of(false));
+    // Told of the display again while off: a fresh picture is due, and the next frame,
+    // which it misses, marks it again.
+    router.list(41, &BTreeSet::new());
+    assert_eq!(router.list(41, &BTreeSet::from([s])), [s]);
+    router.stream_event(&tx, frame_of(false));
+    // Put on again, it needs a fresh picture of what it missed.
+    assert_eq!(
+        router.wear(41, true),
+        [s],
+        "the frame it missed went unmarked"
+    );
+    router.stream_event(&tx, frame_of(false));
+    assert!(
+        frames(&sent(&outbox)).is_empty(),
+        "a frame before the keyframe"
+    );
+    router.stream_event(&tx, frame_of(true));
+    router.stream_event(&tx, frame_of(false));
+    assert_eq!(frames(&sent(&outbox)).len(), 2);
 }

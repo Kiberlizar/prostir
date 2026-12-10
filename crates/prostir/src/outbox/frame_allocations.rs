@@ -6,8 +6,9 @@
 //! that is not zero says which copy it is and which issue removes it. When a change lowers a
 //! number, lower its limit in the same change, so nothing can take the room it frees.
 //!
-//! Where it starts: an encoded frame enters at [`Router::on_event`], as the appsink's
-//! callback in `encoder.rs` gives it (`EncoderEvent::Frame`, its bytes in a `Vec`),
+//! Where it starts: an encoded frame enters at [`Router::stream_event`] with its
+//! stream's sender, as the appsink's callback in `encoder.rs` gives it
+//! (`EncoderEvent::Frame`, its bytes in a `Vec`),
 //! and a slice of sound at [`Router::send_audio`], as the capture gives it. That
 //! callback needs a GStreamer pipeline and runs on a thread of GStreamer's, so it is not
 //! driven here: its own copy (`map.as_slice().to_vec()`, one allocation of the frame's
@@ -53,7 +54,7 @@ use super::{Lanes, Outbox};
 use crate::alloc_count::Tally;
 use crate::encoder::{EncoderEvent, FrameTiming};
 use crate::events::SessionId;
-use crate::router::{Route, Router, Routes};
+use crate::router::{Route, Router, Routes, StreamTx};
 use crate::screen::ScreenId;
 
 /// The size of an encoded frame in these tests: about what 2560x1440 at 60 frames a
@@ -62,7 +63,7 @@ use crate::screen::ScreenId;
 const FRAME: usize = 40_000;
 /// Frames pushed before counting starts, so what grows to its size (the queues, the
 /// maps, the router's list of the streams' sessions) has grown. It is more than two
-/// turns of the router's room for sent frames (`router/sent.rs`, 256 of them), so
+/// turns of the room for sent frames (`outbox/sent.rs`, 256 of them), so
 /// counting starts with frames taking the place of older ones.
 const WARM_UP: usize = 600;
 /// Frames or slices counted.
@@ -144,6 +145,8 @@ impl Session {
 struct Rig {
     router: Router,
     id: ScreenId,
+    /// The stream's sender, as its encoder holds it.
+    stream: Arc<StreamTx>,
     sessions: Vec<Session>,
 }
 
@@ -151,9 +154,9 @@ impl Rig {
     fn new(sessions: u64) -> Self {
         let router = Router::new();
         let id = ScreenId::saved(1);
-        router.add_stream(id, Codec::H264, "test".into());
-        router.on_event(
-            id,
+        let stream = router.add_stream(id, Codec::H264, "test".into());
+        router.stream_event(
+            &stream,
             EncoderEvent::Size {
                 width: 2560,
                 height: 1440,
@@ -171,6 +174,7 @@ impl Rig {
         let rig = Self {
             router,
             id,
+            stream,
             sessions,
         };
         rig.route(|_| false);
@@ -308,14 +312,14 @@ fn within(what: &str, taken: Tally, limit: &Limit) {
 /// The fields before a frame's data: `HostMsg::encode` (prostir-proto) writes them
 /// into an array, and `Encoded` keeps them in one, so they take no memory (#656).
 const FRAME_HEADERS: u64 = 0;
-/// The frames sent to a session (`Delivery::sent` in the router): a room of fixed
+/// The frames sent to a session (`Delivery::sent` in its outbox): a room of fixed
 /// size taken when the headset gets the stream, each frame in the place of one 256
 /// frames older, so a frame takes no memory (#656).
 const SENT_MAP_NODES: u64 = 0;
 /// Bytes of the two above, for a session.
 const SMALL_BYTES: u64 = 0;
 /// A copy of a frame's bytes for every session but the last, which takes the frame
-/// itself: `fan_out`'s `data.clone()` in the router. #386 shares one reference
+/// itself: `Outbox::deliver_frame`'s `data.clone()`. #386 shares one reference
 /// instead.
 const FRAME_COPIES: u64 = COUNTED as u64;
 
@@ -368,7 +372,7 @@ fn push_video(rig: &mut Rig, retable: bool) {
     let sessions = rig.sessions.len() as u64;
     // The first frame starts the stream: each session's generation is in its
     // `StreamStart`. Those messages are read here, not sent to the socket.
-    rig.router.on_event(rig.id, rig.frame(0));
+    rig.router.stream_event(&rig.stream, rig.frame(0));
     let generations: Vec<Gen> = rig
         .sessions
         .iter()
@@ -383,12 +387,15 @@ fn push_video(rig: &mut Rig, retable: bool) {
                 .expect("the first frame starts the stream in every session")
         })
         .collect();
-    // Frame `n` of the run is frame `n` of each session's stream: none is dropped.
+    // Frame `n` of the run is frame `n` of each session's stream: none is dropped. Each
+    // session's reader hands its headset's report to its own outbox.
+    let outboxes: Vec<Arc<Outbox>> = rig.sessions.iter().map(|s| Arc::clone(&s.outbox)).collect();
+    let stream = Arc::clone(&rig.stream);
     let push = |router: &Router, id: ScreenId, (event, n): (EncoderEvent, usize)| {
-        router.on_event(id, event);
+        router.stream_event(&stream, event);
         if n.is_multiple_of(SHOWN_EVERY) {
-            for (session, &generation) in (1..).zip(&generations) {
-                router.frame_shown(session, id, generation, n as u32);
+            for (outbox, &generation) in outboxes.iter().zip(&generations) {
+                outbox.frame_shown(id.wire(), generation, n as u32);
             }
         }
     };

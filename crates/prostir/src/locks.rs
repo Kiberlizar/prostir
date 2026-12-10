@@ -4,11 +4,14 @@
 //! structures are shared between threads (ARCHITECTURE.md, section 3). Their locks are
 //! taken in one order, by [`Level`], from the top down:
 //!
-//! 1. [`Level::Router`]: the router's routes and delivery state (`Router::inner`).
-//! 2. [`Level::RouterNote`]: the router's small locks, each taken alone and only for a
-//!    moment: where a screenshot waits for a keyframe (`Router::snapshot`) and where
-//!    the router sends its events (`Router::events`).
-//! 3. [`Level::Outbox`]: one session's queues (`Outbox::state`).
+//! 1. [`Level::Router`]: the router's list of the streams, the route table it hands
+//!    them and the pointer (`Router::inner`). No frame takes it.
+//! 2. [`Level::Stream`]: one stream's sender (`StreamTx::slot`) or the sound's
+//!    (`SoundTx`): what its frames need, its copy of the route table. Its encoder takes
+//!    it for each frame; the control loop and the desktop's worker through the router.
+//!    Never two at once, so two encoders never wait for each other but at one outbox.
+//! 3. [`Level::Outbox`]: one session's queues and what its headset has of each stream
+//!    and of the sound (`Outbox::state`).
 //! 4. [`Level::Route`]: one session's input route (`input::route::Route`), taken alone
 //!    by the session's reader, which hands an event to the input thread's channel while
 //!    it holds it, and by the control loop to replace the snapshot.
@@ -20,17 +23,18 @@
 //!    (`session::Latest`), taken alone by its reader and by the control loop.
 //!
 //! A thread that holds a lock takes only locks of a lower level (a larger number), and
-//! never two of one level: never two outboxes at once, never the router while it holds
-//! an outbox.
+//! never two of one level: never two outboxes or two streams at once, never the router
+//! while it holds a stream or an outbox, never a stream while it holds an outbox.
 //!
 //! Above them all come GStreamer's locks and an encoder's own: the appsink's callback
 //! holds its sink pad's stream lock, and for a new size `last_size` (see `encoder.rs`),
-//! while it hands a frame or a size to the router, which takes `Router::inner`. So a
-//! thread holding any lock of these levels never calls into GStreamer and never takes
-//! an encoder's own locks (`last_size`, `tuning`, `probe`): the router asks an encoder
-//! for a keyframe (`Keyframer::ask`) or a faster preset (`Keyframer::slow_down`) only
-//! after letting go of `Router::inner`. Below them all come an encoder's pause and gate
-//! (`encoder::Pause`, `Gate`, which the router sets while it holds `Router::inner`, and
+//! while it hands a frame or a size to its stream's sender, which takes its own lock
+//! (and for a size `Router::inner`). So a thread holding any lock of these levels never
+//! calls into GStreamer and never takes an encoder's own locks (`last_size`, `tuning`,
+//! `probe`): the router asks an encoder for a keyframe (`Keyframer::ask`) or a faster
+//! preset (`Keyframer::slow_down`) only after letting go of the stream's lock. Below
+//! them all come an encoder's pause and gate (`encoder::Pause`, `Gate`, which the
+//! router sets while it holds a stream's lock, and
 //! the capture's wake-up they call) and the event channel: whoever holds those takes
 //! nothing of the above.
 //!
@@ -54,10 +58,10 @@ use std::time::Duration;
 /// Where a lock stands in the order: a thread holding one takes only larger ones.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord)]
 pub enum Level {
-    /// The router's routes and delivery state.
+    /// The router: its list of the streams, the route table, the pointer.
     Router = 1,
-    /// One of the router's small locks, taken alone and only for a moment.
-    RouterNote = 2,
+    /// One stream's sender (or the sound's): what its frames need.
+    Stream = 2,
     /// A session's outbox.
     Outbox = 3,
     /// A session's input route.
@@ -213,10 +217,10 @@ mod tests {
     #[test]
     fn locks_taken_down_the_order_pass() {
         let router = Ordered::new(Level::Router, 1);
-        let note = Ordered::new(Level::RouterNote, 2);
+        let stream = Ordered::new(Level::Stream, 2);
         let outbox = Ordered::new(Level::Outbox, 3);
         let r = router.lock();
-        let n = note.lock();
+        let n = stream.lock();
         drop(n);
         let o = outbox.lock();
         drop(r);
@@ -241,11 +245,21 @@ mod tests {
             return;
         };
         let router = Ordered::new(Level::Router, ());
+        let stream = Ordered::new(Level::Stream, ());
         let outbox = Ordered::new(Level::Outbox, ());
         match which.as_str() {
             "router-under-outbox" => {
                 let _o = outbox.lock();
                 let _r = router.lock();
+            }
+            "stream-under-outbox" => {
+                let _o = outbox.lock();
+                let _s = stream.lock();
+            }
+            "two-streams" => {
+                let other = Ordered::new(Level::Stream, ());
+                let _a = stream.lock();
+                let _b = other.lock();
             }
             "two-outboxes" => {
                 let other = Ordered::new(Level::Outbox, ());
@@ -329,6 +343,32 @@ mod tests {
             status,
             &stderr,
             "lock order: Outbox taken while Outbox is held",
+        );
+    }
+
+    /// A stream's sender taken while an outbox is held is out of order: an outbox is
+    /// taken under a stream, never the other way.
+    #[cfg(debug_assertions)]
+    #[test]
+    fn a_stream_under_an_outbox_aborts() {
+        let (status, stderr) = violation("stream-under-outbox");
+        assert_aborted(
+            status,
+            &stderr,
+            "lock order: Stream taken while Outbox is held",
+        );
+    }
+
+    /// Two streams' senders at once are out of order: no thread holds two encoders'
+    /// state, so two encoders never wait for each other there.
+    #[cfg(debug_assertions)]
+    #[test]
+    fn two_streams_at_once_abort() {
+        let (status, stderr) = violation("two-streams");
+        assert_aborted(
+            status,
+            &stderr,
+            "lock order: Stream taken while Stream is held",
         );
     }
 

@@ -97,7 +97,7 @@ pub enum Event {
     /// the headsets with the right to it.
     Input(crate::input::News),
     /// A keyframe was asked of stream `id` while its screen is still: its source is to
-    /// send a picture now (see `Router::on_event`).
+    /// send a picture now (see `StreamTx::frame`).
     StillPicture(crate::screen::ScreenId),
     /// The headset of a session began to wait for a keyframe of stream `id` at the
     /// time given (its queue dropped frames, it was put on again, the stream got a new

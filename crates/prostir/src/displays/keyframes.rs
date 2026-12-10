@@ -56,7 +56,7 @@ impl Displays {
 
     /// What the router says of stream `id`, and whether a keyframe of it still waits in
     /// the queue of each headset that waits for one, where others get it too (the only
-    /// time that counts). Each outbox is read alone, after the router's lock is let go.
+    /// time that counts). Each outbox is read alone, after the stream's lock is let go.
     fn keyframe_facts(&self, id: ScreenId) -> Option<Facts> {
         let (mut facts, outboxes) = self.router.keyframe_facts(id)?;
         if facts.takers.len() > 1 {
