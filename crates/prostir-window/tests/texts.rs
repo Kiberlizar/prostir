@@ -28,6 +28,7 @@ const SOURCES: &[(&str, &str)] = &[
         include_str!("../src/pages/first_run.rs"),
     ),
     ("map.rs", include_str!("../src/map.rs")),
+    ("map/flat.rs", include_str!("../src/map/flat.rs")),
     ("widgets.rs", include_str!("../src/widgets.rs")),
 ];
 
