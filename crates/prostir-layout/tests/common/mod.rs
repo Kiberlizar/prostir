@@ -10,8 +10,10 @@
 )]
 
 mod generator;
+mod pipeline;
 
 pub use generator::*;
+pub use pipeline::*;
 
 use std::collections::BTreeMap;
 use std::fmt::Write as _;
@@ -22,39 +24,6 @@ use prostir_layout::desk::{self, Desk, Size, Spot, View, need};
 use prostir_layout::m;
 use prostir_layout::rows::{KEEP, rows_of};
 use prostir_layout::space::{Frame, Monitor, PixelSize, Placement, Side};
-
-/// The headset's pipeline without history: rows from the view, the plan from the room.
-pub fn pipeline(scene: &Scene) -> (Vec<Vec<u8>>, Vec<Spot<u8>>) {
-    let room = scene.room();
-    let ids: Vec<u8> = scene.monitors.iter().map(|m| m.id).collect();
-    let rows = rows_of(&ids, &room, None);
-    let desk = Desk {
-        rows: rows.clone(),
-        main: scene.main,
-        ..Desk::default()
-    };
-    let plan = desk::plan(&desk, |k| scene.size(k), &room);
-    (rows, plan)
-}
-
-pub fn spot(plan: &[Spot<u8>], id: u8) -> Option<Spot<u8>> {
-    plan.iter().find(|s| s.id == id).copied()
-}
-
-/// Relative to `reference`, sorted by id.
-pub fn relative(plan: &[Spot<u8>], reference: u8) -> Vec<Spot<u8>> {
-    let r = spot(plan, reference).expect("reference placed");
-    let mut v: Vec<Spot<u8>> = plan
-        .iter()
-        .map(|s| Spot {
-            x: s.x - r.x,
-            y: s.y - r.y,
-            ..*s
-        })
-        .collect();
-    v.sort_by_key(|s| s.id);
-    v
-}
 
 // ---------------------------------------------------------------- the invariants
 
