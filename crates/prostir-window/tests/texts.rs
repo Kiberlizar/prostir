@@ -29,6 +29,7 @@ const SOURCES: &[(&str, &str)] = &[
     ),
     ("map.rs", include_str!("../src/map.rs")),
     ("map/flat.rs", include_str!("../src/map/flat.rs")),
+    ("map/around.rs", include_str!("../src/map/around.rs")),
     ("widgets.rs", include_str!("../src/widgets.rs")),
 ];
 
