@@ -37,13 +37,26 @@ const PR_REASONS = {
   'needs-decision': 'it still needs a decision.',
   parent: 'it is split into sub-issues; refer to one of those instead.',
   limit: `you already hold ${CLAIM_LIMIT} open issues, the limit for new contributors.`,
+  depends: 'it waits for issues that are still open.',
   failed: 'GitHub did not accept the assignment; a maintainer can assign it by hand.',
 };
 
 const texts = {
-  taken: (login, issue) =>
+  // `waitsFor` lists what the issue still waits for, when a maintainer takes it anyway.
+  taken: (login, issue, waitsFor = []) =>
     `${mention(login)}, this issue is yours now. ${keepRule(issue)} To give it back, ` +
-    `comment /drop.`,
+    `comment /drop.` +
+    (waitsFor.length > 0 ? ` Note that it still waits for ${waitsFor.join(', ')} to be closed.` : ''),
+
+  // `dependencies` are up to five open ones, `free` those of them nobody holds.
+  depends: (login, dependencies, more, free) =>
+    `${mention(login)}, this issue waits for ${dependencies.join(', ')}` +
+    (more > 0 ? ` and ${more} more` : '') +
+    ` to be closed, so it cannot be taken yet. Once ${dependencies.length + more > 1 ? 'they are' : 'it is'} ` +
+    `closed, comment /take again.` +
+    (free.length > 0
+      ? ` ${free.join(', ')} ${free.length > 1 ? 'are' : 'is'} free: you could take ${free.length > 1 ? 'one of those' : 'that one'} first.`
+      : ''),
 
   renewed: (login, issue) =>
     `${mention(login)}, your claim is renewed and the ${RELEASE_AFTER_DAYS} days start again ` +

@@ -7,6 +7,12 @@
 
 const { sameLogin, toMs } = require('./rules.js');
 
+// "owner/repo#N", lower case, from an issue of the REST API.
+function issueKey(issue) {
+  const repoPath = String(issue.repository_url || '').replace(/^.*\/repos\//, '');
+  return `${repoPath}#${issue.number}`.toLowerCase();
+}
+
 function makeApi({ github, owner, repo, log, dryRun }) {
   const base = { owner, repo };
   const maintainers = new Map();
@@ -104,6 +110,41 @@ function makeApi({ github, owner, repo, log, dryRun }) {
         return subs
           .filter((sub) => sub.state === 'open')
           .map((sub) => ({ number: sub.number, assignees: (sub.assignees || []).map((a) => a.login) }));
+      } catch (error) {
+        if (error.status === 404) return [];
+        throw error;
+      }
+    },
+
+    // The open issues that block this one through GitHub's own dependencies, as
+    // "owner/repo#N" keys (a blocker may be in another repository). The summary that
+    // comes with the issue saves a call for the many issues that have none.
+    async openBlockers(issue) {
+      const summary = issue.issue_dependencies_summary;
+      if (summary && !summary.total_blocked_by) return [];
+      try {
+        const blockers = await github.paginate('GET /repos/{owner}/{repo}/issues/{issue_number}/dependencies/blocked_by', {
+          ...base,
+          issue_number: issue.number,
+          per_page: 100,
+        });
+        return blockers.filter((b) => b.state === 'open').map((b) => issueKey(b));
+      } catch (error) {
+        if (error.status === 404) return [];
+        throw error;
+      }
+    },
+
+    // The numbers of the issues of this repository that this one blocks through GitHub's
+    // own dependencies.
+    async blocking(number) {
+      try {
+        const blocked = await github.paginate('GET /repos/{owner}/{repo}/issues/{issue_number}/dependencies/blocking', {
+          ...base,
+          issue_number: number,
+          per_page: 100,
+        });
+        return blocked.filter((b) => issueKey(b).startsWith(`${owner}/${repo}#`.toLowerCase())).map((b) => b.number);
       } catch (error) {
         if (error.status === 404) return [];
         throw error;

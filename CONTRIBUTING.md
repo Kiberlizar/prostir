@@ -84,6 +84,9 @@ To work on an issue, comment `/take` on it, on a line of its own. A bot assigns 
 and replies. If it cannot, it says why: someone else holds the issue, it still needs a
 decision (label `needs decision`), or it is split into sub-issues (the reply lists some
 to take instead). `/drop` gives the issue back; a maintainer can also drop it for you.
+An issue that waits for others (GitHub's "blocked by", or "Depends on: #N" and
+"After #N" under "## Dependencies" in its text) can be taken once they are closed, and
+until then stays out of Next; the reply names the open ones and which of them are free.
 
 - Without write access to the repository you hold at most 2 open issues at a time, taken
   with `/take` or by a pull request. Claims of people with write access never expire.
@@ -104,7 +107,7 @@ shows on its issue's card as linked.
 
 | Column | What it means |
 |---|---|
-| Backlog | Open, but not wanted soon, or not ready (it needs a decision, or its sub-issues are still open). |
+| Backlog | Open, but not wanted soon, or not ready (it needs a decision, or its sub-issues or the issues it waits for are still open). |
 | Next | Ready and wanted soon: a good place to start. An issue is here because it has the label `priority: high` or `priority: urgent`. |
 | In progress | Someone is assigned. |
 | In review | An open pull request by the person who holds the issue says it fixes it. |

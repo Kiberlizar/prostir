@@ -102,6 +102,25 @@ test('the status rule, in its order', () => {
 test('a prioritized issue that is not ready stays in Backlog', () => {
   assert.equal(status({ labels: ['priority: high', 'needs decision'] }), STATUS.BACKLOG);
   assert.equal(status({ labels: ['priority: urgent'], openSubIssueCount: 2 }), STATUS.BACKLOG);
+  assert.equal(status({ labels: ['priority: high'], openDependencyCount: 1 }), STATUS.BACKLOG);
+  // An assigned issue is In progress whatever it waits for.
+  assert.equal(status({ assignees: ['a'], openDependencyCount: 1 }), STATUS.IN_PROGRESS);
+});
+
+test('dependencies from the body', () => {
+  const deps = (body) => rules.parseDependencies(body, REPO);
+  assert.deepEqual(deps('## Dependencies\n\nPart of #54.\n\nDepends on: #421.\n'), [421]);
+  assert.deepEqual(deps('## Dependencies\n\nDepends on: #14, #369.\nAfter #633.'), [14, 369, 633]);
+  assert.deepEqual(deps('## Dependencies\n\nNone.'), []);
+  // Only before a parenthesis: the rest is an explanation.
+  assert.deepEqual(deps('## Dependencies\n\nAfter #12 (the reader thread, in #13).'), [12]);
+  assert.deepEqual(deps('## Dependencies\n\nDepends on: #1, #2 (for the Void page only).'), [1, 2]);
+  // Only in that section, only this repository, never quoted or fenced.
+  assert.deepEqual(deps('Depends on: #5.\n\n## Dependencies\n\nNone.\n\n## Where\n\nAfter #6.'), []);
+  assert.deepEqual(deps('## Dependencies\n\n- Depends on prostir-app/prostir#7 and other/repo#8'), [7]);
+  assert.deepEqual(deps('## Dependencies\n\n> Depends on: #9\n```\nAfter #10\n```'), []);
+  assert.deepEqual(deps('### dependencies\nafter #11'), [11]);
+  assert.deepEqual(deps(null), []);
 });
 
 function take(overrides) {
@@ -134,6 +153,11 @@ test('/take refusals and their reasons', () => {
   assert.deepEqual(take({ labels: ['needs decision'] }), { action: 'refuse', reason: 'needs-decision' });
   assert.deepEqual(take({ openSubIssues: [{ number: 3, assignees: [] }] }), { action: 'refuse', reason: 'parent' });
   assert.deepEqual(take({ openAssigned: [4, 5] }), { action: 'refuse', reason: 'limit', others: [4, 5] });
+});
+
+test('an issue that waits for open ones: refused, but a maintainer may take it', () => {
+  assert.deepEqual(take({ openDependencies: ['#2'] }), { action: 'refuse', reason: 'depends', dependencies: ['#2'] });
+  assert.deepEqual(take({ openDependencies: ['#2'], isMaintainer: true }), { action: 'assign', waitsFor: ['#2'] });
 });
 
 test('a maintainer has no limit', () => {

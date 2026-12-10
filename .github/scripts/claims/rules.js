@@ -115,24 +115,51 @@ function reviewingPrs(prs, assignees) {
   return prs.filter((pr) => assignees.some((a) => sameLogin(a, pr.author)));
 }
 
+// The issues of this repository that an issue says it waits for, from its
+// "## Dependencies" section: lines that start with "Depends on" or "After", such as
+// "Depends on: #14, #369." or "After #633." Only the part before a parenthesis counts,
+// so "After #12 (the reader thread, in #9)" waits for #12 alone. "Part of #N" names the
+// parent, not a dependency.
+function parseDependencies(body, repoFullName) {
+  const numbers = new Set();
+  let inSection = false;
+  for (const line of ownLines(body)) {
+    const heading = /^\s*#{1,6}\s+(.*?)\s*#*\s*$/.exec(line);
+    if (heading) {
+      inSection = /^dependencies$/i.test(heading[1]);
+      continue;
+    }
+    if (!inSection) continue;
+    const match = /^\s*(?:[-*]\s+)?(?:depends\s+on|after)\b:?(.*)$/i.exec(line);
+    if (!match) continue;
+    const text = match[1].split('(')[0];
+    for (const ref of text.matchAll(/(?<![\w/-])(?:([\w.-]+\/[\w.-]+))?#(\d+)(?!\w)/g)) {
+      if (ref[1] && ref[1].toLowerCase() !== String(repoFullName).toLowerCase()) continue;
+      const number = Number(ref[2]);
+      if (number > 0) numbers.add(number);
+    }
+  }
+  return [...numbers];
+}
+
 function hasLabel(labels, name) {
   return labels.some((label) => label.toLowerCase() === name);
 }
 
-// Ready to start: nothing left to decide, and not a parent whose parts are still open
-// (those parts are what gets taken).
-function isReady(labels, openSubIssueCount) {
-  return !hasLabel(labels, LABELS.NEEDS_DECISION) && openSubIssueCount === 0;
+// Ready to start: nothing left to decide, not a parent whose parts are still open
+// (those parts are what gets taken), and nothing it depends on still open.
+function isReady(labels, openSubIssueCount, openDependencyCount = 0) {
+  return !hasLabel(labels, LABELS.NEEDS_DECISION) && openSubIssueCount === 0 && openDependencyCount === 0;
 }
 
 // The one rule for the board's Status, used by every event and by the daily pass.
 // Next is set only by the priority labels: it is the list of what should be taken next.
-function computeStatus({ closed, hasOpenPr, assignees, labels, openSubIssueCount }) {
+function computeStatus({ closed, hasOpenPr, assignees, labels, openSubIssueCount, openDependencyCount = 0 }) {
   if (closed) return STATUS.DONE;
   if (hasOpenPr) return STATUS.IN_REVIEW;
   if (assignees.length > 0) return STATUS.IN_PROGRESS;
   const prioritized = hasLabel(labels, LABELS.URGENT) || hasLabel(labels, LABELS.HIGH);
-  if (prioritized && isReady(labels, openSubIssueCount)) return STATUS.NEXT;
+  if (prioritized && isReady(labels, openSubIssueCount, openDependencyCount)) return STATUS.NEXT;
   return STATUS.BACKLOG;
 }
 
@@ -143,14 +170,30 @@ function sameLogin(a, b) {
 // What a claim does, by "/take" or by a pull request. `openAssigned` lists the
 // claimant's other open issues; it is only looked at for people who are not
 // maintainers. `otherPrs` are the numbers of open pull requests by other people that
-// say they fix the issue: the first pull request wins.
-function decideTake({ login, closed, assignees, labels, openSubIssues, isMaintainer, openAssigned, otherPrs = [] }) {
+// say they fix the issue: the first pull request wins. `openDependencies` are the issues
+// it still waits for: others may take it once they are closed; a maintainer, who
+// decides the order, may take it now and is told what it waits for.
+function decideTake({
+  login,
+  closed,
+  assignees,
+  labels,
+  openSubIssues,
+  isMaintainer,
+  openAssigned,
+  otherPrs = [],
+  openDependencies = [],
+}) {
   if (closed) return { action: 'refuse', reason: 'closed' };
   if (assignees.some((a) => sameLogin(a, login))) return { action: 'renew' };
   if (assignees.length > 0) return { action: 'refuse', reason: 'taken', holders: assignees };
   if (otherPrs.length > 0) return { action: 'refuse', reason: 'pr-open', prs: otherPrs };
   if (hasLabel(labels, LABELS.NEEDS_DECISION)) return { action: 'refuse', reason: 'needs-decision' };
   if (openSubIssues.length > 0) return { action: 'refuse', reason: 'parent' };
+  if (openDependencies.length > 0) {
+    if (isMaintainer) return { action: 'assign', waitsFor: openDependencies };
+    return { action: 'refuse', reason: 'depends', dependencies: openDependencies };
+  }
   if (!isMaintainer && openAssigned.length >= CLAIM_LIMIT) {
     return { action: 'refuse', reason: 'limit', others: openAssigned };
   }
@@ -214,6 +257,7 @@ module.exports = {
   ownLines,
   parseCommand,
   parseRefs,
+  parseDependencies,
   prRefs,
   reviewingPrs,
   isReady,

@@ -28,7 +28,18 @@ function fakeRepo({
   const byNumber = new Map(
     issues.map((i) => [
       i.number,
-      { state: 'open', labels: [], assignees: [], subIssues: [], comments: [], node_id: `I_${i.number}`, ...i },
+      {
+        state: 'open',
+        body: '',
+        labels: [],
+        assignees: [],
+        subIssues: [],
+        comments: [],
+        // GitHub's own dependencies, by number in this repository.
+        blockedBy: [],
+        node_id: `I_${i.number}`,
+        ...i,
+      },
     ]),
   );
   const writes = [];
@@ -36,6 +47,7 @@ function fakeRepo({
     number: i.number,
     node_id: i.node_id,
     state: i.state,
+    body: i.body,
     labels: i.labels.map((name) => ({ name })),
     assignees: i.assignees.map((login) => ({ login })),
     comments: i.comments.length,
@@ -59,6 +71,15 @@ function fakeRepo({
         .subIssues.map((n) => byNumber.get(n))
         .filter((s) => s.state === 'open')
         .map((s) => ({ number: s.number, assignees: [...s.assignees] }));
+    },
+    async openBlockers(issue) {
+      return byNumber
+        .get(issue.number)
+        .blockedBy.filter((n) => byNumber.get(n).state === 'open')
+        .map((n) => `prostir-app/prostir#${n}`);
+    },
+    async blocking(number) {
+      return [...byNumber.values()].filter((i) => i.blockedBy.includes(number)).map((i) => i.number);
     },
     async isMaintainer(login) {
       return maintainers.includes(login);
@@ -348,6 +369,82 @@ test('two claims in the same moment: the later one steps back', async () => {
   await handlers.onComment(repo.ctx, commentEvent(1, 'ann', '/take'));
   assert.deepEqual(repo.issue(1).assignees, ['bob']);
   assert.match(comments(repo.writes)[0], /bob is already working/);
+});
+
+test('an issue that waits for an open one stays in Backlog, by body or by GitHub', async () => {
+  const issues = [
+    { number: 1, labels: ['priority: high'], body: '## Dependencies\n\nPart of #9.\n\nDepends on: #2, #3.\n' },
+    { number: 2, state: 'closed' },
+    { number: 3 },
+    { number: 4, labels: ['priority: urgent'], blockedBy: [3] },
+    { number: 5, labels: ['priority: high'], body: '## Dependencies\n\nAfter #2.\n' },
+    { number: 9 },
+  ];
+  const repo = fakeRepo({ issues });
+  for (const number of [1, 4, 5]) await handlers.onIssue(repo.ctx, { action: 'labeled', issue: { number } });
+  assert.deepEqual(repo.board.writes, [
+    [1, 'Backlog'],
+    [4, 'Backlog'],
+    [5, 'Next'],
+  ]);
+});
+
+test('closing a dependency moves its dependents at once', async () => {
+  const issues = [
+    { number: 1, labels: ['priority: high'], body: '## Dependencies\n\nDepends on: #3.\n' },
+    { number: 2, labels: ['priority: high'], blockedBy: [3] },
+    { number: 3, state: 'closed' },
+    { number: 4, labels: ['priority: high'] },
+  ];
+  const repo = fakeRepo({ issues });
+  await handlers.onIssue(repo.ctx, { action: 'closed', issue: { number: 3 } });
+  assert.deepEqual(repo.board.writes.sort(), [
+    [1, 'Next'],
+    [2, 'Next'],
+    [3, 'Done'],
+  ]);
+});
+
+test('the daily pass keeps an issue with open dependencies out of Next', async () => {
+  const issues = [
+    { number: 421, labels: ['priority: high'] },
+    { number: 422, labels: ['priority: high'], body: '## Dependencies\n\nPart of #54.\n\nDepends on: #421.\n' },
+  ];
+  const repo = fakeRepo({ issues });
+  await handlers.daily(repo.ctx, NOW);
+  assert.deepEqual(repo.board.writes, [
+    [421, 'Next'],
+    [422, 'Backlog'],
+  ]);
+});
+
+test('/take on an issue that waits for open ones is refused, with the free ones to take first', async () => {
+  const issues = [
+    { number: 1, body: '## Dependencies\n\nDepends on: #2, #3.\n' },
+    { number: 2, assignees: ['bob'] },
+    { number: 3 },
+  ];
+  const repo = fakeRepo({ issues });
+  await handlers.onComment(repo.ctx, commentEvent(1, 'ann', '/take'));
+  assert.deepEqual(repo.issue(1).assignees, []);
+  const reply = comments(repo.writes)[0];
+  assert.match(reply, /waits for #2, #3 to be closed/);
+  assert.match(reply, /#3 is free/);
+});
+
+test('a maintainer may take an issue that waits, and is told what it waits for', async () => {
+  const repo = fakeRepo({ issues: [{ number: 1, blockedBy: [2] }, { number: 2 }], maintainers: ['max'] });
+  await handlers.onComment(repo.ctx, commentEvent(1, 'max', '/take'));
+  assert.deepEqual(repo.issue(1).assignees, ['max']);
+  assert.match(comments(repo.writes)[0], /yours now.*still waits for #2 to be closed/s);
+});
+
+test('a pull request does not claim an issue that waits for open ones', async () => {
+  const repo = fakeRepo({ issues: [{ number: 1, body: '## Dependencies\n\nAfter #2.' }, { number: 2 }] });
+  await handlers.onPullRequest(repo.ctx, prEvent('opened', { body: 'Fixes #1' }));
+  assert.deepEqual(repo.issue(1).assignees, []);
+  assert.match(comments(repo.writes)[0], /- #1: it waits for issues that are still open/);
+  assert.deepEqual(repo.board.writes, [[1, 'Backlog']]);
 });
 
 test('a closed issue goes to Done', async () => {

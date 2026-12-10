@@ -53,6 +53,45 @@ function prsFor(byIssue, number, pr) {
   return prs;
 }
 
+// The issues this one still waits for, as "#N" (or "owner/repo#N" for another
+// repository): GitHub's own "blocked by" and the "## Dependencies" section of its body.
+// `openNumbers`, when given, is the set of open issue numbers of the repository, which
+// saves a call per dependency in the daily pass.
+async function openDependencies(api, issue, openNumbers) {
+  const open = new Set(await api.openBlockers(issue));
+  for (const number of rules.parseDependencies(issue.body, api.repoFullName)) {
+    const key = `${api.repoFullName}#${number}`.toLowerCase();
+    if (open.has(key)) continue;
+    let isOpen;
+    if (openNumbers) {
+      isOpen = openNumbers.has(number);
+    } else {
+      const dependency = await api.getIssue(number);
+      isOpen = Boolean(dependency && !dependency.pull_request && dependency.state === 'open');
+    }
+    if (isOpen) open.add(key);
+  }
+  const ours = `${api.repoFullName}#`.toLowerCase();
+  return [...open].map((key) => (key.startsWith(ours) ? `#${key.slice(ours.length)}` : key));
+}
+
+// The column the rule gives an issue. Sub-issues and dependencies are only looked up
+// when the rest of the rule would put the issue in Next, the one column they decide.
+async function statusOf(api, issue, { assignees, hasOpenPr, openNumbers }) {
+  const facts = {
+    closed: issue.state === 'closed',
+    hasOpenPr,
+    assignees,
+    labels: labelNames(issue),
+    openSubIssueCount: 0,
+    openDependencyCount: 0,
+  };
+  if (rules.computeStatus(facts) !== rules.STATUS.NEXT) return rules.computeStatus(facts);
+  facts.openSubIssueCount = (await api.openSubIssues(issue)).length;
+  facts.openDependencyCount = (await openDependencies(api, issue, openNumbers)).length;
+  return rules.computeStatus(facts);
+}
+
 // The board column of one issue, from its current state.
 async function updateStatus({ api, board }, number, pr) {
   if (!board.enabled) return;
@@ -60,16 +99,21 @@ async function updateStatus({ api, board }, number, pr) {
   if (!issue || issue.pull_request) return;
   const byIssue = await referencesByIssue(api);
   const assignees = logins(issue);
-  const closed = issue.state === 'closed';
-  const openSubIssueCount = closed ? 0 : (await api.openSubIssues(issue)).length;
-  const status = rules.computeStatus({
-    closed,
-    hasOpenPr: rules.reviewingPrs(prsFor(byIssue, number, pr), assignees).length > 0,
-    assignees,
-    labels: labelNames(issue),
-    openSubIssueCount,
-  });
-  await board.setStatus(issue, status);
+  const hasOpenPr = rules.reviewingPrs(prsFor(byIssue, number, pr), assignees).length > 0;
+  await board.setStatus(issue, await statusOf(api, issue, { assignees, hasOpenPr }));
+}
+
+// When an issue closes or reopens, the open issues that depend on it may move in or out
+// of Next. They are found at once, not left to the daily pass: by GitHub's own
+// "blocking" list and by the "## Dependencies" sections of the open issues.
+async function updateDependents(ctx, number) {
+  const { api, board } = ctx;
+  if (!board.enabled) return;
+  const dependents = new Set(await api.blocking(number));
+  for (const issue of await api.listOpenIssues()) {
+    if (rules.parseDependencies(issue.body, api.repoFullName).includes(number)) dependents.add(issue.number);
+  }
+  for (const dependent of dependents) await updateStatus(ctx, dependent);
 }
 
 // Whether `login` may claim the issue now: the same rule for "/take" and for a pull
@@ -96,6 +140,7 @@ async function decideClaim(api, issue, login, byIssue, { excludePr = null, claim
     isMaintainer,
     openAssigned,
     otherPrs,
+    openDependencies: await openDependencies(api, issue),
   });
   return { decision, subIssues };
 }
@@ -140,13 +185,27 @@ async function take(ctx, issue, login) {
       return api.comment(n, texts.renewed(login, n));
     case 'assign': {
       const result = await assign(ctx, n, login);
-      if (result.ok) return api.comment(n, texts.taken(login, n));
+      if (result.ok) return api.comment(n, texts.taken(login, n, decision.waitsFor));
       if (result.lostTo) return api.comment(n, texts.taken_by_other(login, result.lostTo));
       return api.comment(n, texts.assign_failed(login));
     }
     default:
+      if (decision.reason === 'depends') return api.comment(n, await dependsReply(api, login, decision.dependencies));
       return api.comment(n, refusal(login, decision, subIssues));
   }
+}
+
+// The refusal for an issue that waits for others: up to five of them, and which of
+// those (in this repository) nobody holds, to take first.
+async function dependsReply(api, login, dependencies) {
+  const listed = dependencies.slice(0, MAX_LISTED_SUB_ISSUES);
+  const free = [];
+  for (const label of listed) {
+    if (!label.startsWith('#')) continue;
+    const dependency = await api.getIssue(Number(label.slice(1)));
+    if (dependency && dependency.state === 'open' && logins(dependency).length === 0) free.push(label);
+  }
+  return texts.depends(login, listed, dependencies.length - listed.length, free);
 }
 
 function refusal(login, decision, subIssues) {
@@ -220,6 +279,7 @@ async function onComment(ctx, payload) {
 async function onIssue(ctx, payload) {
   if (!payload.issue || payload.issue.pull_request) return;
   await updateStatus(ctx, payload.issue.number);
+  if (payload.action === 'closed' || payload.action === 'reopened') await updateDependents(ctx, payload.issue.number);
 }
 
 // Closes an issue that a merged pull request fixed, with a comment that says which.
@@ -309,6 +369,7 @@ async function daily(ctx, now) {
   }
 
   const issues = await api.listOpenIssues();
+  const openNumbers = new Set(issues.map((issue) => issue.number));
   const byIssue = await referencesByIssue(api);
   const wanted = [];
   for (const issue of issues) {
@@ -349,15 +410,8 @@ async function daily(ctx, now) {
       }
     }
     if (!board.enabled) continue;
-    const openSubIssueCount = (await api.openSubIssues(issue)).length;
-    const status = rules.computeStatus({
-      closed: false,
-      hasOpenPr: rules.reviewingPrs(prs, assignees).length > 0,
-      assignees,
-      labels,
-      openSubIssueCount,
-    });
-    wanted.push({ issue, status });
+    const hasOpenPr = rules.reviewingPrs(prs, assignees).length > 0;
+    wanted.push({ issue, status: await statusOf(api, issue, { assignees, hasOpenPr, openNumbers }) });
   }
   await board.reconcile(wanted, api.repoFullName);
 }

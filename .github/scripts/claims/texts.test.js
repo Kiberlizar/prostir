@@ -10,6 +10,7 @@ const samples = {
   closed: texts.closed('ann'),
   taken_by_other: texts.taken_by_other('ann', ['bob']),
   pr_open: texts.pr_open('ann', [30]),
+  depends: texts.depends('ann', ['#2', '#3'], 0, ['#3']),
   pr_not_claimed: texts.pr_not_claimed('ann', [
     { number: 3, reason: 'limit' },
     { number: 4, reason: 'pr-open' },
@@ -61,6 +62,16 @@ test('the pull request note carries its marker and a reason per issue', () => {
   assert.ok(samples.pr_not_claimed.startsWith(PR_NOTE_MARKER));
   assert.match(samples.pr_not_claimed, /^- #3: you already hold 2 open issues/m);
   assert.match(samples.pr_not_claimed, /^- #4: another pull request/m);
+});
+
+test('the reply about open dependencies', () => {
+  assert.match(samples.depends, /waits for #2, #3 to be closed/);
+  assert.match(samples.depends, /Once they are closed, comment \/take again/);
+  assert.match(samples.depends, /#3 is free: you could take that one first/);
+  assert.match(texts.depends('ann', ['#2'], 4, []), /#2 and 4 more to be closed/);
+  assert.doesNotMatch(texts.depends('ann', ['#2'], 0, []), /free/);
+  assert.match(texts.taken('max', 1, ['#2']), /still waits for #2 to be closed/);
+  assert.doesNotMatch(samples.taken, /waits for/);
 });
 
 test('the wording of the merge comment', () => {
