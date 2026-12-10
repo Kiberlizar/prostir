@@ -230,6 +230,10 @@ pub struct Displays {
     pub router: Arc<Router>,
     /// The route table the router was last given (see [`Displays::set_routes`]).
     routes: Arc<Routes>,
+    /// Each headset that connected, and whether the router had its route by then
+    /// (see [`Displays::headset_connected`]), for tests.
+    #[cfg(test)]
+    connected_routed: Vec<(crate::events::SessionId, bool)>,
     cfg: EncoderConfig,
     /// Every headset with a session is connected over USB (see [`Displays::set_usb`]).
     usb: bool,
@@ -390,6 +394,8 @@ impl Displays {
             streamed_at: Instant::now(),
             router,
             routes: Arc::default(),
+            #[cfg(test)]
+            connected_routed: Vec::new(),
             cfg: EncoderConfig {
                 codec: settings.codec,
                 bitrate_kbps: settings.bitrate * 1000,
@@ -931,11 +937,16 @@ impl Displays {
         self.sync_audio();
     }
 
-    /// A headset just connected (the router has its route): every stream starts over
-    /// once, so each monitor sends its picture now, monitors kept from the last
-    /// session too (the other headsets get a keyframe of it). The encoders run from
-    /// here; [`Displays::worn`] pauses them again if no headset is worn.
-    pub fn headset_connected(&mut self) {
+    /// The headset of session `session` just connected, and the router has its route
+    /// (see [`Displays::set_routes`]): every stream starts over once, so each monitor
+    /// sends its picture now, monitors kept from the last session too (the other
+    /// headsets get a keyframe of it). The encoders run from here; [`Displays::worn`]
+    /// pauses them again if no headset is worn.
+    pub fn headset_connected(&mut self, session: crate::events::SessionId) {
+        #[cfg(test)]
+        self.connected_routed
+            .push((session, self.routes.get(session).is_some()));
+        log::debug!("session {session}: every stream starts over for its headset");
         // A new session tries every encoder again for each monitor.
         let monitors = self.monitors().map(|s| s.id).collect();
         self.desk.ask(Job::Forgive(monitors));
@@ -997,6 +1008,12 @@ impl Displays {
         for id in self.set_routes(routes) {
             self.fresh_picture(id);
         }
+    }
+
+    /// Each headset that connected, and whether the router had its route by then.
+    #[cfg(test)]
+    pub fn connected_routed(&self) -> &[(crate::events::SessionId, bool)] {
+        &self.connected_routed
     }
 
     /// The route table the router was last given.

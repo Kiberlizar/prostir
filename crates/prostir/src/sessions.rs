@@ -162,19 +162,7 @@ impl Brain {
                     self.wifi = look_at_wifi();
                 }
                 self.store.headset_seen(&key, unix_now(), Some(&app));
-                self.worn_told.insert(key, session.worn());
-                self.sessions.insert(key, session);
-                // The streams go to it from here, and every stream starts over once,
-                // for its picture.
-                if let Some(displays) = self.displays.as_mut() {
-                    let fresh = displays.set_routes(routes(self.sessions.values()));
-                    displays.headset_connected();
-                    for id in fresh {
-                        displays.fresh_picture(id);
-                    }
-                }
-                self.phase.session_opened(Instant::now());
-                self.headsets_changed();
+                self.session_opened(key, session);
                 self.api
                     .send(api::Note::Event(api::Event::HeadsetConnected {
                         headset: prostir_proto::secure::fingerprint(&key),
@@ -190,6 +178,24 @@ impl Brain {
                 self.sessions_ended(false);
             }
         }
+    }
+
+    /// Session `session` of headset `key` opened (see `Session::start`): it counts
+    /// from here, its headset gets its route, and only then every stream starts over
+    /// once, so the picture that gives reaches it too.
+    pub(super) fn session_opened(&mut self, key: [u8; 32], session: Session) {
+        self.worn_told.insert(key, session.worn());
+        let id = session.id;
+        self.sessions.insert(key, session);
+        if let Some(displays) = self.displays.as_mut() {
+            let fresh = displays.set_routes(routes(self.sessions.values()));
+            displays.headset_connected(id);
+            for id in fresh {
+                displays.fresh_picture(id);
+            }
+        }
+        self.phase.session_opened(Instant::now());
+        self.headsets_changed();
     }
 
     /// The keys of the headsets with a session and the rights of their lines, in the

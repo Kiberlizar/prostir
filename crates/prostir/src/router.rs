@@ -308,8 +308,9 @@ fn too_big(headset: &state::HeadsetCaps, slot: &StreamSlot) -> bool {
 }
 
 /// Each session's route with what its headset has of the streams, by the session's
-/// number. A session the router cut off (its queue full) has a route still, until the
-/// control loop's next table, but nothing more goes to it.
+/// number. A session the router cut off (its queue full) keeps its route until it
+/// ends, but nothing more goes to it: the control loop's later tables route it to the
+/// same outbox, and that brings no headset back (see [`Router::set_routes`]).
 fn joined<'a>(
     routes: &'a Routes,
     receivers: &'a mut BTreeMap<SessionId, Receiver>,

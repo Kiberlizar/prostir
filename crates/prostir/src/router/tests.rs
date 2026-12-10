@@ -515,6 +515,72 @@ fn a_problem_goes_to_every_headset() {
     assert_eq!(router.routes().iter().count(), 2);
 }
 
+/// The sessions the router delivers to now, by their numbers.
+fn delivered_to(router: &Router) -> Vec<SessionId> {
+    let counts = router.take_counts(Instant::now());
+    counts.sessions.iter().map(|d| d.session).collect()
+}
+
+/// A headset whose session is over (its outbox refuses the stream's start) is cut
+/// off, and stays so through the control loop's later tables, which route its
+/// session to the same outbox until the session ends; the other goes on.
+#[test]
+fn a_headset_cut_off_stays_cut_off_across_new_tables() {
+    let router = Router::new();
+    let s = id(3);
+    let over = attach(&router, 1, headset());
+    let other = attach(&router, 2, headset());
+    for session in [1, 2] {
+        router.list(session, &BTreeSet::from([s]));
+    }
+    router.add_stream(s, Codec::H264, "test".into());
+    over.close();
+    keyframe(&router, s);
+    assert_eq!(delivered_to(&router), [2], "cut off");
+    assert_eq!(frames(&sent(&other)).len(), 1);
+    // Taken off, put on, told of another display: the same outbox each time.
+    router.wear(1, false);
+    router.wear(1, true);
+    router.list(1, &BTreeSet::from([s, id(4)]));
+    assert!(router.routes().get(1).is_some(), "its route stays");
+    assert_eq!(delivered_to(&router), [2], "not brought back");
+    keyframe(&router, s);
+    assert_eq!(delivered_to(&router), [2], "still cut off");
+    assert_eq!(frames(&sent(&other)).len(), 1, "the other goes on");
+}
+
+/// A session routed to another outbox (its headset on a new connection) is a headset
+/// anew: the streams start for it again, though the one before was cut off.
+#[test]
+fn a_session_on_a_new_outbox_gets_the_streams_again() {
+    let router = Router::new();
+    let s = id(3);
+    let old = attach(&router, 1, headset());
+    router.list(1, &BTreeSet::from([s]));
+    router.add_stream(s, Codec::H264, "test".into());
+    old.close();
+    keyframe(&router, s);
+    assert!(delivered_to(&router).is_empty(), "cut off");
+    let new = Arc::new(Outbox::default());
+    router.change(|routes| {
+        let route = routes.get(1).expect("its route stays");
+        let tx = Arc::clone(&new);
+        routes.with(
+            1,
+            Route {
+                tx,
+                ..route.clone()
+            },
+        )
+    });
+    assert_eq!(delivered_to(&router), [1]);
+    keyframe(&router, s);
+    assert!(matches!(
+        sent(&new)[..],
+        [HostMsg::StreamStart { .. }, HostMsg::Frame { seq: 0, .. }]
+    ));
+}
+
 /// A headset that waits for a keyframe while its last one still sits in its queue
 /// does not ask the encoder for another, which the other headset would get too;
 /// once its queue drained, it asks.

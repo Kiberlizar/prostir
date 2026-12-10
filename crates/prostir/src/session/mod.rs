@@ -386,7 +386,7 @@ impl Session {
             _ => session.take_pc_volume(),
         }
         session.headset_changed(displays);
-        session.publish(displays, store, None);
+        let _ = session.publish(displays, store, None);
         crate::usage::headset_connected(store.wanted().count);
         Ok(session)
     }
@@ -833,8 +833,9 @@ impl Session {
         jobs
     }
 
-    /// Tells the headset what changed, then the replies.
-    pub fn publish(&mut self, displays: &Displays, store: &Store, focus: Option<ScreenId>) {
+    /// Tells the headset what changed, then the replies: whether anything changed (its
+    /// route may have, see [`Session::streams_route`]).
+    pub fn publish(&mut self, displays: &Displays, store: &Store, focus: Option<ScreenId>) -> bool {
         let arranged = self.arranged.answered(|mark| displays.desk().did(mark));
         let sources = publish::Sources {
             displays,
@@ -849,12 +850,15 @@ impl Session {
         // The streams of displays listed only now go to it once the control loop has
         // its route again (see `sessions::routes`): after the list, which their start
         // must not overtake.
-        for msg in self.publisher.changed(&sources) {
+        let changed = self.publisher.changed(&sources);
+        let told = !changed.is_empty();
+        for msg in changed {
             self.outbox.control(msg);
         }
         for reply in self.replies.drain(..) {
             self.outbox.control(reply);
         }
+        told
     }
 }
 

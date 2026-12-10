@@ -724,12 +724,15 @@ impl Brain {
             return;
         };
         let started = Instant::now();
+        let mut told = false;
         for s in self.sessions.values_mut() {
             s.volume_due();
-            s.publish(displays, &self.store, self.focus);
+            told |= s.publish(displays, &self.store, self.focus);
         }
         // What each headset was told it may get goes to the router once told.
-        displays.follow_routes(sessions::routes(self.sessions.values()));
+        if told {
+            displays.follow_routes(sessions::routes(self.sessions.values()));
+        }
         displays.still_keyframes();
         displays.restart_starved();
         // A monitor the gaze left a moment ago gets fewer frames once its time is up.
@@ -2135,35 +2138,120 @@ mod tests {
         assert!(first.get(1).is_some_and(|r| r.worn), "not changed in place");
     }
 
-    /// After every event of a sequence (a headset taken off and put on, a second
-    /// session that opens, the first that ends), the routes the router delivers by
-    /// are those the loop builds from its sessions now.
+    /// After every event of a sequence, the routes the router delivers by are those
+    /// the loop builds from its sessions now: a headset taken off and put on, a monitor
+    /// it is told of, a second session that opens (its route there before every stream
+    /// starts over for it), whose headset the monitor is too big for, that ends and
+    /// whose headset comes back in a session of its own, and the first that ends.
     #[test]
     fn the_routes_of_the_router_are_the_loops_after_every_event() {
+        use prostir_proto::state::{Decoder, HeadsetCaps};
+
+        use crate::platform::MonitorSpec;
+        use crate::screen::ScreenId;
+
         let mut the_loop = Loop::with_session("routes-follow", 0);
         let router = Arc::clone(&the_loop.brain.displays.as_ref().unwrap().router);
         let follows = |the_loop: &Loop, what: &str| {
             let now = crate::sessions::routes(the_loop.brain.sessions.values());
             assert!(now.same(&router.routes()), "{what}");
         };
-        for (worn, what) in [(false, "taken off"), (true, "put on"), (false, "off again")] {
+        let pass = |the_loop: &mut Loop| {
+            assert!(the_loop.brain.turn(None, &the_loop.received, None));
+        };
+        let told = |session, id| {
+            let routes = router.routes();
+            let route = routes.get(session).expect("a session of the test");
+            route.published.contains(&id)
+        };
+        for (worn, what) in [(false, "taken off"), (true, "put on"), (false, "off")] {
             the_loop.say(presence(worn));
             the_loop.settle();
             follows(&the_loop, what);
         }
+        the_loop.say(presence(true));
+        the_loop.settle();
 
-        // A second headset's session: the table has it once the loop looked.
+        // A monitor that streams 1920 pixels wide: the pass tells the headset of it,
+        // and it may get its stream.
+        let monitor = ScreenId::saved(5);
+        let spec = MonitorSpec {
+            width: 1920,
+            height: 1080,
+            scale: 1.0,
+        };
+        let displays = the_loop.brain.displays.as_mut().unwrap();
+        displays
+            .add(monitor, spec, crate::displays::MONITORS_MAX)
+            .unwrap();
+        router.add_stream(monitor, prostir_proto::Codec::H264, "Prostir-1".into());
+        router.on_event(
+            monitor,
+            crate::encoder::EncoderEvent::Size {
+                width: 1920,
+                height: 1080,
+                kbps: 30_000,
+                sharpens: false,
+            },
+        );
+        let encoding = crate::worker::Encoding {
+            encoder: "x264",
+            codec: prostir_proto::Codec::H264,
+            hardware: false,
+            copies: false,
+            note: None,
+        };
+        let started = crate::worker::Done::Started {
+            id: monitor,
+            attempt: 0,
+            encoding,
+        };
+        the_loop.events.send(Event::Desk(0, started));
+        the_loop.settle();
+        pass(&mut the_loop);
+        follows(&the_loop, "a monitor");
+        assert!(told(1, monitor));
+
+        // A second headset, which decodes no picture as wide, opens through the loop.
         let access = Access {
             role: role::GUEST,
             perms: 0,
         };
+        let narrow = HeadsetCaps {
+            decoders: vec![Decoder {
+                codec: 0,
+                max_w: 1280,
+                max_h: 1080,
+            }],
+            ..HeadsetCaps::default()
+        };
+        let second = [8; 32];
+        let session = Session::idle_as(2, access, narrow.clone());
+        the_loop.brain.session_opened(second, session);
+        follows(&the_loop, "a second session");
+        let connected = || {
+            let displays = the_loop.brain.displays.as_ref().unwrap();
+            displays.connected_routed().last().copied()
+        };
+        assert_eq!(connected(), Some((2, true)), "routed before it connected");
+        pass(&mut the_loop);
+        follows(&the_loop, "the second told");
+        assert!(!told(2, monitor), "too big for it");
+        assert!(told(1, monitor));
+
+        // It ends, and its headset comes back in a new session.
         the_loop
             .brain
-            .sessions
-            .insert([8; 32], Session::idle(2, access));
-        the_loop.brain.headsets_changed();
-        follows(&the_loop, "a second session");
-        assert!(router.routes().get(2).is_some());
+            .end_session(second, None, api::Reason::Other, Ok(()));
+        follows(&the_loop, "the second ended");
+        assert!(router.routes().get(2).is_none());
+        let session = Session::idle_as(3, access, narrow);
+        the_loop.brain.session_opened(second, session);
+        follows(&the_loop, "it came back");
+        let connected = the_loop.brain.displays.as_ref().unwrap().connected_routed();
+        assert_eq!(connected.last(), Some(&(3, true)));
+        pass(&mut the_loop);
+        follows(&the_loop, "the third told");
 
         // The first ends: nothing more goes to it.
         the_loop
