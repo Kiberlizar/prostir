@@ -1566,7 +1566,7 @@ impl HeadsetState {
 }
 
 #[cfg(test)]
-mod tests {
+pub(crate) mod tests {
     use super::*;
     use crate::wire::{decode, encode};
 
@@ -1777,13 +1777,16 @@ mod tests {
         assert!(guest.may(perms::INPUT) && !guest.may(perms::CHANGES));
     }
 
+    /// A part of tag 31 with three bytes (`a_part_is_a_tag_and_a_payload`).
+    pub(crate) const PART: [u8; 6] = [31, 3, 0, 1, 2, 3];
+
     #[test]
     fn a_part_is_a_tag_and_a_payload() {
         let part = Part {
             tag: 31,
             body: vec![1, 2, 3],
         };
-        assert_eq!(encode(&part).unwrap(), [31, 3, 0, 1, 2, 3]);
-        assert_eq!(decode::<Part>(&[31, 3, 0, 1, 2, 3]).unwrap(), part);
+        assert_eq!(encode(&part).unwrap(), PART);
+        assert_eq!(decode::<Part>(&PART).unwrap(), part);
     }
 }

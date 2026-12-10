@@ -141,10 +141,17 @@ fn check_skipped(skipped: usize) -> io::Result<()> {
 }
 
 #[cfg(test)]
-mod tests {
+pub(crate) mod tests {
     use super::*;
     use crate::link::{Class, memory};
     use crate::packet::{self, lane};
+
+    /// `Hello` of protocol 2 from app 0.2.0, as PROTOCOL.md shows it.
+    #[rustfmt::skip]
+    pub(crate) const HELLO: [u8; 18] = [
+        101, 13, 0, 0, 0, 2, 0, 0, 0, 2, 0, 0, 0,
+        b'0', b'.', b'2', b'.', b'0',
+    ];
 
     /// The hello and the welcome keep the bytes of protocol 1, each in its record, and
     /// the first packet comes right after them.
@@ -153,9 +160,7 @@ mod tests {
         let (mut headset, mut pc) = memory::pair(16);
         // The hello, byte for byte as protocol 1 wrote it, alone in its record.
         send_hello(&mut *headset.sender, "0.2.0").unwrap();
-        let mut expected = vec![101, 13, 0, 0, 0, 2, 0, 0, 0, 2, 0, 0, 0];
-        expected.extend_from_slice(b"0.2.0");
-        assert_eq!(pc.receiver.recv().unwrap(), expected);
+        assert_eq!(pc.receiver.recv().unwrap(), HELLO);
         send_hello(&mut *headset.sender, "0.2.0").unwrap();
         let open = ClientMsg::Open { parts: Vec::new() }.encode().unwrap();
         packet::send_whole(

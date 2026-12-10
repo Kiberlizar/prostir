@@ -785,10 +785,10 @@ impl RecordReceiver for TcpReceiver {
 }
 
 #[cfg(test)]
-mod suite_tests;
+pub(crate) mod suite_tests;
 
 #[cfg(test)]
-mod tests {
+pub(crate) mod tests {
     use super::*;
     use std::net::TcpListener;
 
@@ -969,6 +969,10 @@ mod tests {
         data.extend_from_slice(&tag);
     }
 
+    /// `REKEY` of 32 bytes of 7 (`the_key_change_is_noises_rekey`).
+    pub(crate) const REKEY_OF_7: &str =
+        "f590782fc76a17d3847d154b6418cbf8a061f73ed7fd25db47b2e9b0cfb4b7c3";
+
     /// Noise's `REKEY(k)` (specification, section 4.2): the first 32 bytes of 32 zero
     /// bytes encrypted under `k` with nonce 2^64-1.
     fn next_key(key: &[u8; 32]) -> [u8; 32] {
@@ -987,7 +991,7 @@ mod tests {
         let k1 = next_key(&k0);
         assert_eq!(
             crate::secure::to_hex(&k1),
-            "f590782fc76a17d3847d154b6418cbf8a061f73ed7fd25db47b2e9b0cfb4b7c3",
+            REKEY_OF_7,
             "REKEY of 32 bytes of 7 (as OpenSSL computes it too)"
         );
         let e = REKEY_EVERY;

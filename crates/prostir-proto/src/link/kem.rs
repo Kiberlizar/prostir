@@ -142,7 +142,7 @@ pub(crate) fn encapsulate_with(
 }
 
 #[cfg(test)]
-mod tests {
+pub(crate) mod tests {
     use super::*;
     use crate::secure::to_hex;
     use ml_kem::{Decapsulate, KeyExport, MlKem768};
@@ -210,6 +210,10 @@ mod tests {
         assert_eq!(kinds, [2, 2, 3, 2]);
     }
 
+    /// SHAKE-128 of everything `accumulated_known_answers` makes.
+    pub(crate) const ACCUMULATED: &str =
+        "8a518cc63da366322a8e7a818c7a0d63483cb3528d34a4cf42f35d5ad73f22fc";
+
     /// The accumulated vectors of C2SP/CCTV's author, for FIPS 203 as it was
     /// published (CCTV's own are of its draft), as Go's `crypto/mlkem` checks them:
     /// 10 000 key pairs, encapsulations, and decapsulations of a random ciphertext,
@@ -238,10 +242,7 @@ mod tests {
         }
         let mut hash = [0u8; 32];
         sum.finalize_xof().read(&mut hash);
-        assert_eq!(
-            to_hex(&hash),
-            "8a518cc63da366322a8e7a818c7a0d63483cb3528d34a4cf42f35d5ad73f22fc"
-        );
+        assert_eq!(to_hex(&hash), ACCUMULATED);
     }
 
     /// Another implementation (RustCrypto's `ml-kem`) reads what this one makes, and
