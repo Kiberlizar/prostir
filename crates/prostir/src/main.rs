@@ -573,8 +573,8 @@ impl Brain {
             Event::DeadlinesEnded { asked } => {
                 if !asked {
                     error!(
-                        "the timer of connection setups stopped: no new connection is set \
-                         up until Prostir starts again"
+                        "the timer of connection setups stopped: Prostir refuses every new \
+                         connection, trusted headsets too, until it is started again"
                     );
                 }
             }

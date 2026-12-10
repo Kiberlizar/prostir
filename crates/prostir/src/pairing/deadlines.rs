@@ -108,6 +108,12 @@ impl Deadlines {
         }
     }
 
+    /// Whether the timer's thread ended: from now on every connection watched is
+    /// closed at once.
+    pub fn ended(&self) -> bool {
+        lock(&self.shared.state).ended
+    }
+
     /// The connections watched now.
     #[cfg(test)]
     fn watched(&self) -> usize {
@@ -339,19 +345,35 @@ mod tests {
     }
 
     /// A timer whose thread panics (here in a connection's closer) tells its owner,
-    /// closes every connection it watched, and closes one watched after at once: no
-    /// setup is left without its deadline.
+    /// closes every connection it watched, those past their deadline that it was
+    /// closing too, and closes one watched after at once: no setup is left without its
+    /// deadline.
     #[test]
     fn a_timer_that_panics_tells_its_owner_and_closes_every_connection() {
         let (deadlines, told) = timer();
         let (later, later_closed) = closer();
-        let (due, due_closed) = closer();
         let later = deadlines.watch(later, Duration::from_secs(60));
+        // A closer that holds the timer's thread until the test lets it go, so that
+        // the next two connections are past their deadline when it looks again.
+        let hold = Arc::new(std::sync::Barrier::new(2));
+        let held = {
+            let hold = Arc::clone(&hold);
+            Closer::new(move || {
+                hold.wait();
+                hold.wait();
+            })
+        };
+        let held = deadlines.watch(held, Duration::ZERO);
+        hold.wait();
+        let (due, due_closed) = closer();
         let due = deadlines.watch(due, Duration::ZERO);
         let panics = deadlines.watch(
             Closer::new(|| panic!("a closer that panics")),
             Duration::ZERO,
         );
+        // Both are closed in one go, the last watched first: `due` waits in the
+        // thread's `closing` as `panics` panics.
+        hold.wait();
         match told.recv_timeout(Duration::from_secs(5)) {
             Ok(Event::DeadlinesEnded { asked }) => assert!(!asked, "it panicked"),
             Ok(_) => panic!("another event"),
@@ -365,6 +387,7 @@ mod tests {
         assert!(!later.done(), "it was closed");
         assert!(!due.done(), "it was closed");
         assert!(!panics.done(), "its closer was called");
+        assert!(!held.done(), "its closer was called");
         let (after, after_closed) = closer();
         let after = deadlines.watch(after, Duration::from_secs(60));
         assert!(

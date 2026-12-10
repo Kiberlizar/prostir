@@ -300,6 +300,13 @@ fn set_up(
                     events.send(Event::Accepted(Box::new(accepted)));
                 }
                 Err(e) if quiet(&e) => debug!("rejected connection from {from}: {e:#}"),
+                // Closed at once: the control loop said why, once.
+                Err(e) if deadlines.ended() => {
+                    debug!(
+                        "refused connection from {from}, the timer of connection setups \
+                         having stopped: {e:#}"
+                    );
+                }
                 Err(e) => warn!("rejected connection from {from}: {e:#}"),
             }
         });
