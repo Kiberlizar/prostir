@@ -563,3 +563,112 @@ fn the_pc_reproduces_the_headsets_plan() {
     eprintln!("nonsense boxes: planned again, the same in {same} of {n}");
     assert!(same * 100 >= n * 99, "{same} of {n}");
 }
+
+/// No seeded scene and no arrangement the product can make has a NaN anywhere: a NaN's
+/// sign bit is the CPU's, and `rows_of` would sort its row first on one CPU and last on
+/// the other. The scenes of every generator; then the presets and a new monitor, at any
+/// stream size the PC makes (up to 8192 pixels a side), any size setting, flat or
+/// curved, around any circle a saved file allows (more than 0.1 m).
+#[test]
+fn no_scene_and_no_arrangement_has_a_nan() {
+    use glam::Vec3;
+    use prostir_layout::place::{into_row, place_new};
+    use prostir_layout::size::{Size, Sizes};
+    use prostir_layout::space::Placement;
+
+    let finite =
+        |p: &Placement| p.position.is_finite() && p.rotation.is_finite() && p.width.is_finite();
+    let whole = |scene: &Scene| -> Result<(), String> {
+        if let Some(m) = scene.monitors.iter().find(|m| !finite(&m.placement)) {
+            return Err(format!("{} placed at {:?}", m.id, m.placement));
+        }
+        if let Some(s) = scene.seen().iter().find(|s| {
+            [s.left, s.right, s.bottom, s.top]
+                .iter()
+                .any(|v| v.is_nan())
+        }) {
+            return Err(format!("{} seen at {s:?}", s.id));
+        }
+        pipeline(scene);
+        Ok(())
+    };
+    run(
+        "preset",
+        0x1a7e_0702,
+        1000,
+        |r| preset_scene_curved(r).0,
+        whole,
+    );
+    run(
+        "rows",
+        0x1a7e_0703,
+        1000,
+        |r| rows_scene(r, true, 0.01, true),
+        whole,
+    );
+    run("hand", 0x1a7e_0704, 1000, hand_scene, whole);
+    run(
+        "symmetric",
+        0x1a7e_0705,
+        1000,
+        |r| symmetric_scene(r).0,
+        whole,
+    );
+    run("tidy", 0x1a7e_0706, 1000, tidy_row, whole);
+
+    let mut rng = Rng::new(0x1a7e_0707);
+    let any_px = |rng: &mut Rng| {
+        let side = |rng: &mut Rng| 64 + rng.below(8192 - 64 + 1) as u32;
+        PixelSize::new(side(rng), side(rng))
+    };
+    for i in 0..cases(1000) {
+        let size = match rng.below(3) {
+            0 => Size::STANDARD,
+            1 => Size::Seen {
+                ppd: rng.float(15.0, 30.0),
+                scale: rng.float(0.5, 1.5),
+            },
+            _ => Size::Bounded {
+                ppd: rng.float(15.0, 30.0),
+                scale: rng.float(0.5, 1.5),
+            },
+        };
+        let preset = rng.pick(&[Preset::Arc, Preset::Wall, Preset::Overhead]);
+        let n = 1 + rng.below(6);
+        let sizes: Vec<(u8, PixelSize)> = (0..n as u8).map(|k| (k, any_px(&mut rng))).collect();
+        let mirror = rng.chance(40).then(|| (MIRROR, any_px(&mut rng)));
+        let curve = rng.pick(&[None, Some(2.0), Some(1.0)]);
+        let other = rng.float(0.1001, 4.0);
+        let radius = rng.pick(&[RADIUS, other]);
+        let limits = Limits {
+            radius,
+            sizes: Sizes::all(size),
+            curve: curve.map(|c| c * radius),
+            ..Limits::default()
+        };
+        let placed = circle::arrange(preset, &sizes, Some(0), mirror, curve, &limits);
+        let case = format!("case {i}: {preset:?} {sizes:?} {mirror:?} {curve:?} {limits:?}");
+        assert!(placed.values().all(finite), "{case}: {placed:?}");
+        let monitors: Vec<Monitor<u8>> = sizes
+            .iter()
+            .chain(mirror.iter())
+            .filter_map(|&(id, px)| {
+                Some(Monitor {
+                    id,
+                    px,
+                    placement: *placed.get(&id)?,
+                })
+            })
+            .collect();
+        let frame = Frame::upright(Vec3::ZERO, 0.0);
+        let gaze = Vec3::new(rng.float(-1.0, 1.0), rng.float(-1.0, 1.0), -1.0);
+        let px = any_px(&mut rng);
+        let new = place_new(&monitors, &frame, gaze, px, None, &limits);
+        assert!(finite(&new), "{case}: new {px:?} at {new:?}");
+        let into = into_row(&monitors, &frame, gaze, px, None, true, size);
+        assert!(
+            into.is_none_or(|p| finite(&p)),
+            "{case}: into a row {px:?} at {into:?}"
+        );
+    }
+}

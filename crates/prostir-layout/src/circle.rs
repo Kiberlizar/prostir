@@ -98,10 +98,34 @@ impl Default for Limits {
 }
 
 /// The angle a flat monitor `width` wide takes with both edges on a cylinder of
-/// `radius` around the eye. Needs `radius >= width / 2`. The same operations as the
-/// headset's `angular_width` where that one does not clamp.
+/// `radius` around the eye. The same operations as the headset's `angular_width` where
+/// that one does not clamp. A monitor wider than the cylinder's diameter is taken where
+/// [`on_cylinder`] stands it (see [`standing_radius`]).
 pub fn angular_width(width: f32, radius: f32) -> f32 {
+    chord_angle(width, standing_radius(width, radius))
+}
+
+/// `2 asin(width / 2 radius)`: the angle of a chord `width` long on a circle of
+/// `radius`. Needs `radius >= width / 2`.
+fn chord_angle(width: f32, radius: f32) -> f32 {
     2.0 * m::asin(width / 2.0 / radius)
+}
+
+/// The radius a flat monitor `width` wide stands on when `radius` is asked for: that
+/// one, unless the monitor is wider than its diameter. Its edges cannot both be on
+/// that cylinder, and `asin` of more than 1 is NaN, whose sign bit is the CPU's (x86
+/// gives a negative one, ARM a positive one): the PC and the headset would sort such a
+/// monitor into different rows. It stands instead on [`least_radius`], where it takes
+/// [`MAX_ONE`], as [`fit_radius`] and `place` stand a monitor too wide for its circle,
+/// rather than at the eye or behind it. No arrangement asks for this today: every
+/// caller passes at least [`least_radius`] of the width. Only an input that gave NaN
+/// takes the other branch, so every arrangement keeps its bits.
+fn standing_radius(width: f32, radius: f32) -> f32 {
+    if width / 2.0 / radius > 1.0 {
+        least_radius(width)
+    } else {
+        radius
+    }
 }
 
 /// The angle a row of `widths` takes at `radius`, with `gap` between neighbours.
@@ -117,7 +141,9 @@ pub fn row_arc(widths: &[f32], radius: f32, gap: f32) -> f32 {
 /// The smallest radius at which the widest monitor takes no more than [`MAX_ONE`].
 pub fn least_radius(widest: f32) -> f32 {
     let mut r = widest / (2.0 * m::sin(MAX_ONE / 2.0));
-    while widest > 0.0 && angular_width(widest, r) > MAX_ONE {
+    // `r` is past `widest / 2` from the start: the chord's own angle, not
+    // `angular_width`, which would come back here for a monitor wider than its circle.
+    while widest > 0.0 && chord_angle(widest, r) > MAX_ONE {
         r = r.next_up();
     }
     r
@@ -519,8 +545,10 @@ fn row_level(preset: Preset) -> f32 {
 
 /// An upright monitor on the cylinder of `radius` around the eye, its edges on the
 /// cylinder, centred at azimuth `yaw` (0 straight ahead, positive right) and height
-/// `y`. The headset's `on_cylinder` with the radius as a parameter.
+/// `y`. The headset's `on_cylinder` with the radius as a parameter. A monitor wider
+/// than the cylinder's diameter stands on a wider one (see [`standing_radius`]).
 pub fn on_cylinder(yaw: f32, y: f32, width: f32, radius: f32) -> Placement {
+    let radius = standing_radius(width, radius);
     let half = m::asin(width / 2.0 / radius);
     let r = radius * m::cos(half);
     let position = Vec3::new(r * m::sin(yaw), y, -r * m::cos(yaw));
@@ -1615,5 +1643,77 @@ mod tests {
             p,
             arrange(Preset::Arc, &full_hd, None, None, None, &one)[&0]
         );
+    }
+
+    /// `on_cylinder` as it was before a monitor wider than its circle stood on a wider
+    /// one.
+    fn on_cylinder_before(yaw: f32, y: f32, width: f32, radius: f32) -> Placement {
+        let half = m::asin(width / 2.0 / radius);
+        let r = radius * m::cos(half);
+        let position = Vec3::new(r * m::sin(yaw), y, -r * m::cos(yaw));
+        Placement {
+            position,
+            rotation: facing(position, Vec3::new(0.0, y, 0.0)),
+            width,
+        }
+    }
+
+    /// The scene that once gave the PC and the headset different rows (issue 702): a
+    /// super ultrawide (5120 pixels, 2.5 m) on a circle of 1.2 m, narrower than it. It stands on the least radius, takes 120
+    /// degrees there, and no NaN comes of it.
+    #[test]
+    fn a_monitor_wider_than_its_circle_stands_on_the_least_radius() {
+        let w = 5120.0 * METRES_PER_PIXEL;
+        let least = least_radius(w);
+        for radius in [0.0, 0.11, 0.5, 1.0, 1.2, w / 2.0 * 0.999] {
+            assert!(on_cylinder_before(0.3, -0.08, w, radius).position.is_nan());
+            let p = on_cylinder(0.3, -0.08, w, radius);
+            assert_eq!(p, on_cylinder(0.3, -0.08, w, least), "{radius}");
+            assert!(p.position.is_finite() && p.rotation.is_finite());
+            let a = angular_width(w, radius);
+            assert_eq!(a, angular_width(w, least), "{radius}");
+            assert!(a <= MAX_ONE, "{radius}: {a}");
+        }
+        let one = row_arc(&[w, w], 1.0, 0.0);
+        assert!(one.is_finite() && one <= 2.0 * MAX_ONE, "{one}");
+    }
+
+    /// Every monitor whose edges fit on the circle gets the same bits as before, up to
+    /// one exactly as wide as its diameter and those whose `width / 2 / radius` rounds
+    /// to 1; only the ones that came out NaN move. Widths of 1 to 8192 pixels (the
+    /// widest stream the PC makes) at the standard size and three times it, on circles
+    /// from the least a saved file allows (0.1 m) to 4 m.
+    #[test]
+    fn every_monitor_that_fits_its_circle_keeps_its_bits() {
+        let mut moved = 0;
+        let mut radii: Vec<f32> = (1..=40).map(|i| i as f32 * 0.1).collect();
+        radii.push(RADIUS);
+        for px in (1..=8192u32)
+            .step_by(7)
+            .chain([2560, 3840, 5120, 7680, 8192])
+        {
+            for scale in [1.0, 3.0] {
+                let w = px as f32 * METRES_PER_PIXEL * scale;
+                let edge = [w / 2.0, (w / 2.0).next_up(), (w / 2.0).next_down()];
+                for &radius in radii.iter().chain(edge.iter()) {
+                    let before = on_cylinder_before(0.7, 0.1, w, radius);
+                    let now = on_cylinder(0.7, 0.1, w, radius);
+                    assert!(now.position.is_finite(), "{w} on {radius}");
+                    assert!(angular_width(w, radius).is_finite(), "{w} on {radius}");
+                    if before.position.is_nan() {
+                        moved += 1;
+                        assert!(w / 2.0 / radius > 1.0, "{w} on {radius}");
+                    } else {
+                        assert_eq!(before, now, "{w} on {radius}");
+                        assert_eq!(
+                            angular_width(w, radius).to_bits(),
+                            (2.0 * m::asin(w / 2.0 / radius)).to_bits(),
+                            "{w} on {radius}"
+                        );
+                    }
+                }
+            }
+        }
+        assert!(moved > 0);
     }
 }
