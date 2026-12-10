@@ -85,24 +85,29 @@ and replies. If it cannot, it says why: someone else holds the issue, it still n
 decision (label `needs decision`), or it is split into sub-issues (the reply lists some
 to take instead). `/drop` gives the issue back; a maintainer can also drop it for you.
 
-- Without write access to the repository you hold at most 2 open issues at a time.
-- A claim lasts while there is activity: a comment from you on the issue, or an open pull
-  request that says `Fixes #N` (a draft counts, and keeps the issue yours for as long as
-  it is open). After 10 days without activity the bot reminds you; after 14 days it
-  unassigns you and the issue is free again. `/take` again renews a claim.
+- Without write access to the repository you hold at most 2 open issues at a time, taken
+  with `/take` or by a pull request. Claims of people with write access never expire.
+- A claim lasts while there is activity: any comment from you on the issue resets the
+  count, and an open pull request that says `Fixes #N`, a draft too, keeps the issue yours
+  for as long as it is open. After 10 days without activity the bot reminds you; the
+  issue is released at 14 days at the earliest and at least 3 days after the reminder.
+  If you need more time, say so in a comment; for work known to take longer, a
+  maintainer adds the label `long claim`, which keeps the claim until it is removed.
 - For a small fix you do not need to take the issue first: open a pull request that says
-  `Fixes #N`. If the issue is free, that claims it; when the pull request is merged, the
-  bot closes the issue.
+  `Fixes #N`. If the issue is free, that claims it under the same rules as `/take` (a
+  pull request claims at most its first 5 issues); when it is merged, the bot closes
+  the issue.
 
 The [project board](https://github.com/orgs/prostir-app/projects/1) shows where each
-issue stands, and the bot keeps it up to date:
+issue stands, and the bot keeps it up to date. It holds issues only: a pull request
+shows on its issue's card as linked.
 
 | Column | What it means |
 |---|---|
 | Backlog | Open, but not wanted soon, or not ready (it needs a decision, or its sub-issues are still open). |
 | Next | Ready and wanted soon: a good place to start. An issue is here because it has the label `priority: high` or `priority: urgent`. |
 | In progress | Someone is assigned. |
-| In review | An open pull request says it fixes the issue. |
+| In review | An open pull request by the person who holds the issue says it fixes it. |
 | Done | Closed. |
 
 ## Sending a change

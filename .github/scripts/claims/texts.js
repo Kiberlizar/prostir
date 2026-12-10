@@ -14,6 +14,10 @@ function reminderMarker(login) {
   return `<!-- prostir-claims: reminder for ${login.toLowerCase()} -->`;
 }
 
+// The note on a pull request about the issues it did not claim, posted once per pull
+// request so that later edits do not repeat it.
+const PR_NOTE_MARKER = '<!-- prostir-claims: not claimed -->';
+
 function mention(login) {
   return `@${login}`;
 }
@@ -26,6 +30,15 @@ const keepRule = (issue) =>
   `If there is no activity from you here for ${RELEASE_AFTER_DAYS} days, it becomes free ` +
   `for others (you get a reminder after ${REMIND_AFTER_DAYS}). A comment here or an open ` +
   `pull request that says "Fixes #${issue}", even a draft, keeps it yours.`;
+
+const PR_REASONS = {
+  taken: 'someone else is working on it.',
+  'pr-open': 'another pull request already says it fixes it.',
+  'needs-decision': 'it still needs a decision.',
+  parent: 'it is split into sub-issues; refer to one of those instead.',
+  limit: `you already hold ${CLAIM_LIMIT} open issues, the limit for new contributors.`,
+  failed: 'GitHub did not accept the assignment; a maintainer can assign it by hand.',
+};
 
 const texts = {
   taken: (login, issue) =>
@@ -41,11 +54,18 @@ const texts = {
     `${mention(login)}, this issue is closed, so there is nothing to take or drop here. ` +
     `Open issues ready to start are in the Next column: ${BOARD_URL}`,
 
+  // The holders are named without "@", so a refused claim does not notify them.
   taken_by_other: (login, holders) =>
-    `${mention(login)}, ${list(holders)} ${holders.length > 1 ? 'are' : 'is'} already ` +
+    `${mention(login)}, ${holders.join(', ')} ${holders.length > 1 ? 'are' : 'is'} already ` +
     `working on this issue. If it becomes ` +
     `free, you can comment /take again. Other issues ready to start are in the Next ` +
     `column: ${BOARD_URL}`,
+
+  pr_open: (login, prs) =>
+    `${mention(login)}, pull request ${prs.map((n) => `#${n}`).join(', ')} already says it ` +
+    `fixes this issue, so it cannot be taken now. If that pull request is closed without ` +
+    `merging, comment /take again. Other issues ready to start are in the Next column: ` +
+    `${BOARD_URL}`,
 
   needs_decision: (login) =>
     `${mention(login)}, this issue still needs a decision before work can start ` +
@@ -91,9 +111,10 @@ const texts = {
   reminder: (login, issue) =>
     `${reminderMarker(login)}\n` +
     `${mention(login)}, there has been no activity from you on this issue for ` +
-    `${REMIND_AFTER_DAYS} days. If you are still on it, a comment here or an open pull ` +
-    `request that says "Fixes #${issue}", even a draft, keeps it yours. Otherwise it becomes ` +
-    `free for others in a few days. If you have stopped, comment /drop.`,
+    `${REMIND_AFTER_DAYS} days. If you are still on it, a short comment here is enough to ` +
+    `keep it yours, and so is an open pull request that says "Fixes #${issue}", even a ` +
+    `draft. Otherwise it becomes free for others in a few days. If you have stopped, ` +
+    `comment /drop.`,
 
   released: (login) =>
     `${mention(login)}, this issue had no activity for ${RELEASE_AFTER_DAYS} days, so it ` +
@@ -101,6 +122,13 @@ const texts = {
     `comment /take to claim it again.`,
 
   done_in: (pr) => `Done in #${pr}.`,
+
+  // `refused` is a list of { number, reason } from rules.decideTake.
+  pr_not_claimed: (login, refused) =>
+    `${PR_NOTE_MARKER}\n` +
+    `${mention(login)}, this pull request does not claim these issues:\n\n` +
+    refused.map(({ number, reason }) => `- #${number}: ${PR_REASONS[reason] || PR_REASONS.taken}`).join('\n') +
+    `\n\nThey stay where they are on the board, and merging still closes them.`,
 };
 
-module.exports = { texts, reminderMarker, BOARD_URL };
+module.exports = { texts, reminderMarker, PR_NOTE_MARKER, BOARD_URL };

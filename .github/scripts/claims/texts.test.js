@@ -2,13 +2,18 @@
 
 const test = require('node:test');
 const assert = require('node:assert/strict');
-const { texts, reminderMarker } = require('./texts.js');
+const { texts, reminderMarker, PR_NOTE_MARKER } = require('./texts.js');
 
 const samples = {
   taken: texts.taken('ann', 12),
   renewed: texts.renewed('ann', 12),
   closed: texts.closed('ann'),
   taken_by_other: texts.taken_by_other('ann', ['bob']),
+  pr_open: texts.pr_open('ann', [30]),
+  pr_not_claimed: texts.pr_not_claimed('ann', [
+    { number: 3, reason: 'limit' },
+    { number: 4, reason: 'pr-open' },
+  ]),
   needs_decision: texts.needs_decision('ann'),
   parent: texts.parent('ann', [3, 4], 2),
   limit: texts.limit('ann', [4, 5]),
@@ -48,13 +53,25 @@ test('the reminder carries its marker, whatever the login case', () => {
   assert.match(samples.reminder, /@Ann/);
 });
 
+test('the reminder says a short comment is enough', () => {
+  assert.match(samples.reminder, /a short comment here is enough/);
+});
+
+test('the pull request note carries its marker and a reason per issue', () => {
+  assert.ok(samples.pr_not_claimed.startsWith(PR_NOTE_MARKER));
+  assert.match(samples.pr_not_claimed, /^- #3: you already hold 2 open issues/m);
+  assert.match(samples.pr_not_claimed, /^- #4: another pull request/m);
+});
+
 test('the wording of the merge comment', () => {
   assert.equal(samples.done_in, 'Done in #30.');
 });
 
 test('one or several holders', () => {
-  assert.match(samples.taken_by_other, /@bob is already/);
-  assert.match(texts.taken_by_other('ann', ['bob', 'cid']), /@bob, @cid are already/);
+  // Named without "@", so a refused claim does not notify the holder.
+  assert.match(samples.taken_by_other, /^@ann, bob is already/);
+  assert.match(texts.taken_by_other('ann', ['bob', 'cid']), /bob, cid are already/);
+  assert.doesNotMatch(texts.taken_by_other('ann', ['bob', 'cid']), /@bob|@cid/);
 });
 
 test('the sub-issue list', () => {

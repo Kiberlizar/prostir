@@ -23,6 +23,17 @@ function makeApi({ github, owner, repo, log, dryRun }) {
     }
   }
 
+  async function latestEvent(number, matches) {
+    const events = await github.paginate(github.rest.issues.listEvents, { ...base, issue_number: number, per_page: 100 });
+    let latest = null;
+    for (const event of events) {
+      if (!matches(event)) continue;
+      const at = toMs(event.created_at);
+      if (at !== null && (latest === null || at > latest)) latest = at;
+    }
+    return latest;
+  }
+
   return {
     repoFullName: `${owner}/${repo}`,
 
@@ -50,10 +61,28 @@ function makeApi({ github, owner, repo, log, dryRun }) {
           number: pr.number,
           body: pr.body || '',
           author: pr.user ? pr.user.login : '',
+          isBot: Boolean(pr.user && pr.user.type === 'Bot'),
           updatedAt: pr.updated_at,
         }));
       }
       return openPulls;
+    },
+
+    // Pull requests merged since the given time, as { number, body, mergedAt }. Closed
+    // pull requests come newest first by update, so the listing stops at the first
+    // page that reaches back past that time.
+    async listMergedPullsSince(sinceMs) {
+      const all = await github.paginate(
+        github.rest.pulls.list,
+        { ...base, state: 'closed', sort: 'updated', direction: 'desc', per_page: 100 },
+        (response, done) => {
+          if (response.data.some((pr) => Date.parse(pr.updated_at) < sinceMs)) done();
+          return response.data;
+        },
+      );
+      return all
+        .filter((pr) => pr.merged_at && Date.parse(pr.merged_at) >= sinceMs)
+        .map((pr) => ({ number: pr.number, body: pr.body || '', mergedAt: Date.parse(pr.merged_at) }));
     },
 
     // The open sub-issues of an issue, as { number, assignees }. The summary that comes
@@ -158,14 +187,12 @@ function makeApi({ github, owner, repo, log, dryRun }) {
 
     // When this person was last assigned to the issue, in milliseconds, or null.
     async assignedAt(number, login) {
-      const events = await github.paginate(github.rest.issues.listEvents, { ...base, issue_number: number, per_page: 100 });
-      let latest = null;
-      for (const event of events) {
-        if (event.event !== 'assigned' || !event.assignee || !sameLogin(event.assignee.login, login)) continue;
-        const at = toMs(event.created_at);
-        if (at !== null && (latest === null || at > latest)) latest = at;
-      }
-      return latest;
+      return latestEvent(number, (e) => e.event === 'assigned' && e.assignee && sameLogin(e.assignee.login, login));
+    },
+
+    // When the issue was last reopened, in milliseconds, or null.
+    async reopenedAt(number) {
+      return latestEvent(number, (e) => e.event === 'reopened');
     },
   };
 }

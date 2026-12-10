@@ -9,9 +9,9 @@ name: Claims
 on:
   issue_comment:
     types: [created]
-  # A label, an assignee or a reopening can move an issue to another column.
+  # A label, an assignee, closing or reopening can move an issue to another column.
   issues:
-    types: [opened, reopened, assigned, unassigned, labeled, unlabeled]
+    types: [opened, reopened, closed, assigned, unassigned, labeled, unlabeled]
   # pull_request_target runs this workflow as it is on the base branch, with a token that
   # can write, also for pull requests from forks. That is safe only because nothing
   # from the pull request is checked out or run: its body is read as text, nothing more.
@@ -44,14 +44,17 @@ jobs:
     permissions:
       contents: read
       issues: write
-      pull-requests: read
-    # One run at a time per issue (or pull request), so two events cannot both see a
-    # free issue and both claim it. Commands get a group of their own: GitHub keeps only
-    # the newest waiting run of a group, and a burst of label changes must not cancel a
-    # "/take" that is waiting. The board state they both write is recomputed from
-    # scratch each time, and the daily pass corrects any leftover.
+      # Only for the one note on a pull request about issues it did not claim.
+      pull-requests: write
+    # GitHub keeps only the newest waiting run of a concurrency group and cancels the
+    # one waiting before it. So each command has a group of its own (keyed by the
+    # comment), and a merged pull request's run, which closes its issues, does not share
+    # a group with the edits of the same pull request. Two claims at the same moment
+    # are settled in the script: the one assigned later steps back. Other events of an
+    # issue share a group; each recomputes the column from scratch, so only the newest
+    # matters, and the daily pass corrects anything left over.
     concurrency:
-      group: claims-${{ github.event_name == 'issue_comment' && 'command' || 'state' }}-${{ github.event.issue.number || github.event.pull_request.number }}
+      group: claims-${{ github.event_name == 'issue_comment' && format('command-{0}', github.event.comment.id) || github.event_name == 'pull_request_target' && format('pr-{0}-{1}', github.event.pull_request.number, github.event.action == 'closed' && 'closed' || 'open') || format('issue-{0}', github.event.issue.number) }}
       cancel-in-progress: false
     steps:
       # The base branch's own scripts (for pull_request_target the default checkout is
@@ -69,12 +72,14 @@ jobs:
             const run = require('./.github/scripts/claims/main.js');
             await run({ github, context, core });
 
-  # Once a day: reminders and releases of quiet claims, then every open issue on the board
-  # with the column the rule gives. By hand with dry_run it only logs what it would do.
+  # Once a day: issues of merged pull requests still open, reminders and releases of
+  # quiet claims, then the whole board. By hand with dry_run it only logs what it would
+  # do. The board's writes are spaced a second apart, so the first pass over a few
+  # hundred issues takes a while.
   daily:
     if: github.event_name == 'schedule' || github.event_name == 'workflow_dispatch'
     runs-on: ubuntu-24.04
-    timeout-minutes: 30
+    timeout-minutes: 60
     permissions:
       contents: read
       issues: write

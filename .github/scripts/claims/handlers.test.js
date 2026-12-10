@@ -3,14 +3,28 @@
 const test = require('node:test');
 const assert = require('node:assert/strict');
 const handlers = require('./handlers.js');
-const { reminderMarker } = require('./texts.js');
+const { reminderMarker, PR_NOTE_MARKER } = require('./texts.js');
 const { DAY_MS } = require('./rules.js');
 
 const NOW = Date.parse('2026-12-10T06:00:00Z');
 const iso = (daysAgo) => new Date(NOW - daysAgo * DAY_MS).toISOString();
 
 // An in-memory repository with the same methods as api.js, recording every write.
-function fakeRepo({ issues = [], pulls = [], maintainers = [], assignable = null, claims = {} } = {}) {
+// `concurrent` simulates a claim by someone else in the same moment: { [number]: { login, at } }
+// is assigned too when the bot assigns that issue. `merged` lists merged pull requests
+// ({ number, body, mergedAt }) and `reopened` the time each issue was last reopened.
+function fakeRepo({
+  issues = [],
+  pulls = [],
+  maintainers = [],
+  assignable = null,
+  claims = {},
+  concurrent = {},
+  merged = [],
+  reopened = {},
+} = {}) {
+  pulls = pulls.map((p) => ({ isBot: false, ...p }));
+  const prComments = new Map();
   const byNumber = new Map(
     issues.map((i) => [
       i.number,
@@ -55,7 +69,13 @@ function fakeRepo({ issues = [], pulls = [], maintainers = [], assignable = null
     async addAssignee(n, login) {
       writes.push(['assign', n, login]);
       if (assignable && !assignable.includes(login)) return false;
-      byNumber.get(n).assignees.push(login);
+      const issue = byNumber.get(n);
+      if (concurrent[n]) {
+        issue.assignees.push(concurrent[n].login);
+        claims[`${n}:${concurrent[n].login}`] = concurrent[n].at;
+      }
+      issue.assignees.push(login);
+      claims[`${n}:${login}`] = new Date(NOW).toISOString();
       return true;
     },
     async removeAssignees(n, logins) {
@@ -66,13 +86,24 @@ function fakeRepo({ issues = [], pulls = [], maintainers = [], assignable = null
     },
     async comment(n, body) {
       writes.push(['comment', n, body]);
+      if (!byNumber.has(n)) {
+        // A comment on a pull request, kept so that a later run can see it.
+        if (!prComments.has(n)) prComments.set(n, []);
+        prComments.get(n).push({ author: 'github-actions[bot]', isBot: true, body, createdAt: iso(0), at: iso(0) });
+      }
     },
     async closeIssue(n) {
       writes.push(['close', n]);
       byNumber.get(n).state = 'closed';
     },
     async listComments(n) {
-      return byNumber.get(n).comments;
+      return byNumber.has(n) ? byNumber.get(n).comments : prComments.get(n) || [];
+    },
+    async listMergedPullsSince(since) {
+      return merged.filter((pr) => pr.mergedAt >= since);
+    },
+    async reopenedAt(n) {
+      return reopened[n] === undefined ? null : Date.parse(reopened[n]);
     },
     async assignedAt(n, login) {
       const at = claims[`${n}:${login}`];
@@ -85,7 +116,8 @@ function fakeRepo({ issues = [], pulls = [], maintainers = [], assignable = null
     async setStatus(issue, status) {
       this.writes.push([issue.number, status]);
     },
-    async reconcile(wanted) {
+    async reconcile(wanted, repoFullName) {
+      assert.equal(repoFullName, 'prostir-app/prostir');
       for (const { issue, status } of wanted) this.writes.push([issue.number, status]);
     },
   };
@@ -111,7 +143,7 @@ test('/take on a held issue is refused and changes nothing', async () => {
   const repo = fakeRepo({ issues: [{ number: 1, assignees: ['bob'] }] });
   await handlers.onComment(repo.ctx, commentEvent(1, 'ann', '/take'));
   assert.deepEqual(repo.issue(1).assignees, ['bob']);
-  assert.match(comments(repo.writes)[0], /@bob is already working/);
+  assert.match(comments(repo.writes)[0], /, bob is already working/);
 });
 
 test('/take by a newcomer with two open issues is refused; a maintainer is not', async () => {
@@ -190,15 +222,78 @@ function prEvent(action, { number = 30, body = 'Fixes #1', author = 'ann', state
 }
 
 test('an opened pull request claims a free issue and moves it to In review', async () => {
-  const repo = fakeRepo({ issues: [{ number: 1 }, { number: 2, assignees: ['bob'] }] });
-  await handlers.onPullRequest(repo.ctx, prEvent('opened', { body: 'Fixes #1\nCloses #2\nFixes #99' }));
+  const repo = fakeRepo({ issues: [{ number: 1 }] });
+  await handlers.onPullRequest(repo.ctx, prEvent('opened', { body: 'Fixes #1\nFixes #99' }));
   assert.deepEqual(repo.issue(1).assignees, ['ann']);
+  assert.deepEqual(repo.board.writes, [[1, 'In review']]);
+  assert.deepEqual(comments(repo.writes), []);
+});
+
+test('a pull request does not claim or review an issue someone else holds, and says so once', async () => {
+  const repo = fakeRepo({ issues: [{ number: 1 }, { number: 2, assignees: ['bob'] }] });
+  await handlers.onPullRequest(repo.ctx, prEvent('opened', { body: 'Fixes #1\nCloses #2' }));
   assert.deepEqual(repo.issue(2).assignees, ['bob']);
   assert.deepEqual(repo.board.writes, [
     [1, 'In review'],
-    [2, 'In review'],
+    [2, 'In progress'],
   ]);
-  assert.deepEqual(comments(repo.writes), []);
+  const notes = repo.writes.filter((w) => w[0] === 'comment');
+  assert.equal(notes.length, 1);
+  assert.equal(notes[0][1], 30);
+  assert.ok(notes[0][2].startsWith(PR_NOTE_MARKER));
+  assert.match(notes[0][2], /- #2: someone else/);
+  // An edit that changes the set again does not repeat the note.
+  await handlers.onPullRequest(repo.ctx, prEvent('edited', { body: 'Closes #2', from: 'Fixes #1\nCloses #2' }));
+  assert.equal(repo.writes.filter((w) => w[0] === 'comment').length, 1);
+});
+
+test('a pull request claim keeps the limit of new contributors', async () => {
+  const issues = [{ number: 1 }, { number: 2 }, { number: 3 }, { number: 4, assignees: ['ann'] }];
+  const repo = fakeRepo({ issues });
+  await handlers.onPullRequest(repo.ctx, prEvent('opened', { body: 'Fixes #1\nFixes #2\nFixes #3' }));
+  assert.deepEqual(repo.issue(1).assignees, ['ann']);
+  assert.deepEqual(repo.issue(2).assignees, []);
+  assert.deepEqual(repo.issue(3).assignees, []);
+  assert.deepEqual(repo.board.writes, [
+    [1, 'In review'],
+    [2, 'Backlog'],
+    [3, 'Backlog'],
+  ]);
+  const note = comments(repo.writes)[0];
+  assert.match(note, /- #2: you already hold 2/);
+  assert.match(note, /- #3: you already hold 2/);
+});
+
+test('a maintainer has no limit for pull request claims', async () => {
+  const issues = [{ number: 1 }, { number: 2 }, { number: 3 }];
+  const repo = fakeRepo({ issues, maintainers: ['ann'] });
+  await handlers.onPullRequest(repo.ctx, prEvent('opened', { body: 'Fixes #1, fixes #2, fixes #3' }));
+  assert.deepEqual([1, 2, 3].map((n) => repo.issue(n).assignees), [['ann'], ['ann'], ['ann']]);
+});
+
+test('a pull request does not claim an issue that needs a decision or has open parts', async () => {
+  const issues = [{ number: 1, labels: ['needs decision'] }, { number: 2, subIssues: [3] }, { number: 3 }];
+  const repo = fakeRepo({ issues });
+  await handlers.onPullRequest(repo.ctx, prEvent('opened', { body: 'Fixes #1\nFixes #2' }));
+  assert.deepEqual(repo.writes.filter((w) => w[0] === 'assign'), []);
+  assert.match(comments(repo.writes)[0], /- #1: it still needs a decision/);
+  assert.match(comments(repo.writes)[0], /- #2: it is split/);
+});
+
+test('a pull request claims at most five issues', async () => {
+  const issues = [1, 2, 3, 4, 5, 6].map((number) => ({ number }));
+  const repo = fakeRepo({ issues, maintainers: ['ann'] });
+  await handlers.onPullRequest(repo.ctx, prEvent('opened', { body: [6, 5, 4, 3, 2, 1].map((n) => `Fixes #${n}`).join('\n') }));
+  assert.deepEqual(repo.issue(1).assignees, []);
+  assert.equal(repo.writes.filter((w) => w[0] === 'assign').length, 5);
+});
+
+test('an edit that does not change the issues does nothing', async () => {
+  const repo = fakeRepo({ issues: [{ number: 1 }] });
+  await handlers.onPullRequest(repo.ctx, prEvent('edited', { body: 'Fixes #1 for real', from: 'Fixes #1' }));
+  await handlers.onPullRequest(repo.ctx, prEvent('edited', {}));
+  assert.deepEqual(repo.writes, []);
+  assert.deepEqual(repo.board.writes, []);
 });
 
 test('an edit that removes a reference moves that issue back', async () => {
@@ -208,6 +303,30 @@ test('an edit that removes a reference moves that issue back', async () => {
     [2, 'In review'],
     [1, 'In progress'],
   ]);
+});
+
+test('/take is refused when someone else has an open pull request for the issue', async () => {
+  const pulls = [{ number: 30, body: 'Fixes #1', author: 'bob', updatedAt: iso(0) }];
+  const repo = fakeRepo({ issues: [{ number: 1 }], pulls });
+  await handlers.onComment(repo.ctx, commentEvent(1, 'ann', '/take'));
+  assert.deepEqual(repo.issue(1).assignees, []);
+  assert.match(comments(repo.writes)[0], /pull request #30 already says it fixes this issue/);
+  // The author of that pull request may still take it.
+  await handlers.onComment(repo.ctx, commentEvent(1, 'bob', '/take'));
+  assert.deepEqual(repo.issue(1).assignees, ['bob']);
+});
+
+test('two claims in the same moment: the later one steps back', async () => {
+  const repo = fakeRepo({ issues: [{ number: 1 }], concurrent: { 1: { login: 'bob', at: iso(0.001) } } });
+  await handlers.onComment(repo.ctx, commentEvent(1, 'ann', '/take'));
+  assert.deepEqual(repo.issue(1).assignees, ['bob']);
+  assert.match(comments(repo.writes)[0], /bob is already working/);
+});
+
+test('a closed issue goes to Done', async () => {
+  const repo = fakeRepo({ issues: [{ number: 1, state: 'closed', assignees: ['ann'] }] });
+  await handlers.onIssue(repo.ctx, { issue: { number: 1 } });
+  assert.deepEqual(repo.board.writes, [[1, 'Done']]);
 });
 
 test('a merged pull request closes its issues with a comment', async () => {
@@ -287,6 +406,28 @@ test('a reminder is not repeated, and a forged marker does not count', async () 
     repo.writes.map((w) => w.slice(0, 2)),
     [['comment', 2]],
   );
+});
+
+test('the label long claim keeps a quiet claim', async () => {
+  const repo = fakeRepo({ issues: [{ number: 1, assignees: ['ann'], labels: ['long claim'] }], claims: { '1:ann': iso(40) } });
+  await handlers.daily(repo.ctx, NOW);
+  assert.deepEqual(repo.writes, []);
+  assert.deepEqual(repo.board.writes, [[1, 'In progress']]);
+});
+
+test('the daily pass closes issues of merged pull requests that are still open', async () => {
+  const merged = [
+    { number: 30, body: 'Fixes #1\nFixes #2\nFixes #3', mergedAt: NOW - 2 * DAY_MS },
+    { number: 31, body: 'Fixes #4', mergedAt: NOW - 20 * DAY_MS },
+  ];
+  const issues = [{ number: 1 }, { number: 2, state: 'closed' }, { number: 3 }, { number: 4 }];
+  // #3 was reopened after the merge, on purpose; #4's pull request is too old to look at.
+  const repo = fakeRepo({ issues, merged, reopened: { 3: iso(1) } });
+  await handlers.daily(repo.ctx, NOW);
+  assert.deepEqual(repo.writes, [
+    ['comment', 1, 'Done in #30.'],
+    ['close', 1],
+  ]);
 });
 
 test('without the board, the daily pass still handles claims', async () => {

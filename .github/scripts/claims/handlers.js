@@ -6,9 +6,13 @@
 'use strict';
 
 const rules = require('./rules.js');
-const { texts, reminderMarker } = require('./texts.js');
+const { texts, reminderMarker, PR_NOTE_MARKER } = require('./texts.js');
 
 const MAX_LISTED_SUB_ISSUES = 5;
+
+// How far back the daily pass looks for merged pull requests whose issues are still
+// open (the run for the merge failed or never came).
+const MERGED_LOOKBACK_DAYS = 7;
 
 function logins(issue) {
   return (issue.assignees || []).map((a) => a.login);
@@ -18,11 +22,11 @@ function labelNames(issue) {
   return (issue.labels || []).map((label) => (typeof label === 'string' ? label : label.name));
 }
 
-// Open pull requests by the issue numbers they say they fix: Map<number, pr[]>.
+// Open pull requests by the issue numbers they count for: Map<number, pr[]>.
 async function referencesByIssue(api) {
   const byIssue = new Map();
   for (const pr of await api.listOpenPulls()) {
-    for (const number of rules.parseRefs(pr.body, api.repoFullName)) {
+    for (const number of rules.prRefs(pr.body, api.repoFullName)) {
       if (!byIssue.has(number)) byIssue.set(number, []);
       byIssue.get(number).push(pr);
     }
@@ -30,60 +34,108 @@ async function referencesByIssue(api) {
   return byIssue;
 }
 
-// The board column of one issue, from its current state. `pr` ({ number, open, refs })
+// The open pull requests that count for an issue. `pr` ({ number, open, refs, author })
 // is the pull request of the event being handled: its state and body in the event are
 // newer than what the list of open pull requests may show yet.
+function prsFor(byIssue, number, pr) {
+  let prs = byIssue.get(number) || [];
+  if (pr) {
+    prs = prs.filter((p) => p.number !== pr.number);
+    if (pr.open && pr.refs.includes(number)) prs = [...prs, pr];
+  }
+  return prs;
+}
+
+// The board column of one issue, from its current state.
 async function updateStatus({ api, board }, number, pr) {
   if (!board.enabled) return;
   const issue = await api.getIssue(number);
   if (!issue || issue.pull_request) return;
   const byIssue = await referencesByIssue(api);
-  let prs = (byIssue.get(number) || []).map((p) => p.number);
-  if (pr) {
-    prs = prs.filter((n) => n !== pr.number);
-    if (pr.open && pr.refs.includes(number)) prs.push(pr.number);
-  }
+  const assignees = logins(issue);
   const closed = issue.state === 'closed';
   const openSubIssueCount = closed ? 0 : (await api.openSubIssues(issue)).length;
   const status = rules.computeStatus({
     closed,
-    hasOpenPr: prs.length > 0,
-    assignees: logins(issue),
+    hasOpenPr: rules.reviewingPrs(prsFor(byIssue, number, pr), assignees).length > 0,
+    assignees,
     labels: labelNames(issue),
     openSubIssueCount,
   });
   await board.setStatus(issue, status);
 }
 
-async function take(ctx, issue, login) {
-  const { api } = ctx;
+// Whether `login` may claim the issue now: the same rule for "/take" and for a pull
+// request. `claimedNow` are issues this run has just given the same person, which the
+// list of their assigned issues may not show yet.
+async function decideClaim(api, issue, login, byIssue, { excludePr = null, claimedNow = [] } = {}) {
   const assignees = logins(issue);
   const isMaintainer = await api.isMaintainer(login);
   const subIssues = await api.openSubIssues(issue);
-  const alreadyHolds = assignees.some((a) => rules.sameLogin(a, login));
+  const holds = assignees.some((a) => rules.sameLogin(a, login));
   const openAssigned =
-    isMaintainer || alreadyHolds ? [] : (await api.openAssignedIssues(login)).filter((n) => n !== issue.number);
+    isMaintainer || holds
+      ? []
+      : [...new Set([...(await api.openAssignedIssues(login)), ...claimedNow])].filter((n) => n !== issue.number);
+  const otherPrs = (byIssue.get(issue.number) || [])
+    .filter((p) => p.number !== excludePr && !p.isBot && !rules.sameLogin(p.author, login))
+    .map((p) => p.number);
   const decision = rules.decideTake({
     login,
-    closed: false,
+    closed: issue.state === 'closed',
     assignees,
     labels: labelNames(issue),
     openSubIssues: subIssues,
     isMaintainer,
     openAssigned,
+    otherPrs,
   });
+  return { decision, subIssues };
+}
+
+// Assigns and then checks that no one else was assigned in the same moment (two claims
+// run side by side, each in its own run). The one assigned later steps back. Returns
+// { ok } or { ok: false, lostTo }.
+async function assign(ctx, number, login) {
+  const { api, log } = ctx;
+  let ok = false;
+  try {
+    ok = await api.addAssignee(number, login);
+  } catch (error) {
+    log.warning(`Assigning @${login} to #${number} failed: ${error.message}`);
+  }
+  if (!ok) return { ok: false };
+  const after = await api.getIssue(number);
+  const others = after ? logins(after).filter((a) => !rules.sameLogin(a, login)) : [];
+  if (others.length === 0) return { ok: true };
+  const mine = await api.assignedAt(number, login);
+  for (const other of others) {
+    const theirs = await api.assignedAt(number, other);
+    const earlier =
+      theirs !== null &&
+      (mine === null || theirs < mine || (theirs === mine && other.toLowerCase() < login.toLowerCase()));
+    if (earlier) {
+      log.info(`@${other} claimed #${number} first; @${login} steps back.`);
+      await api.removeAssignees(number, [login]);
+      return { ok: false, lostTo: others };
+    }
+  }
+  return { ok: true };
+}
+
+async function take(ctx, issue, login) {
+  const { api } = ctx;
+  const byIssue = await referencesByIssue(api);
+  const { decision, subIssues } = await decideClaim(api, issue, login, byIssue);
   const n = issue.number;
   switch (decision.action) {
     case 'renew':
       return api.comment(n, texts.renewed(login, n));
     case 'assign': {
-      let assigned = false;
-      try {
-        assigned = await api.addAssignee(n, login);
-      } catch (error) {
-        ctx.log.warning(`Assigning @${login} to #${n} failed: ${error.message}`);
-      }
-      return api.comment(n, assigned ? texts.taken(login, n) : texts.assign_failed(login));
+      const result = await assign(ctx, n, login);
+      if (result.ok) return api.comment(n, texts.taken(login, n));
+      if (result.lostTo) return api.comment(n, texts.taken_by_other(login, result.lostTo));
+      return api.comment(n, texts.assign_failed(login));
     }
     default:
       return api.comment(n, refusal(login, decision, subIssues));
@@ -94,6 +146,8 @@ function refusal(login, decision, subIssues) {
   switch (decision.reason) {
     case 'taken':
       return texts.taken_by_other(login, decision.holders);
+    case 'pr-open':
+      return texts.pr_open(login, decision.prs);
     case 'needs-decision':
       return texts.needs_decision(login);
     case 'parent': {
@@ -154,10 +208,25 @@ async function onComment(ctx, payload) {
   await updateStatus(ctx, number);
 }
 
-// An issue was opened, reopened, assigned, unassigned or relabelled: its column may move.
+// An issue was opened, reopened, closed, assigned, unassigned or relabelled: its column
+// may move.
 async function onIssue(ctx, payload) {
   if (!payload.issue || payload.issue.pull_request) return;
   await updateStatus(ctx, payload.issue.number);
+}
+
+// Closes an issue that a merged pull request fixed, with a comment that says which.
+async function closeDone(ctx, number, prNumber) {
+  await ctx.api.comment(number, texts.done_in(prNumber));
+  await ctx.api.closeIssue(number);
+}
+
+// One note per pull request about the issues it did not claim; later edits do not
+// repeat it.
+async function noteNotClaimed(ctx, prNumber, login, refused) {
+  const comments = await ctx.api.listComments(prNumber);
+  if (comments.some((c) => c.isBot && c.body.includes(PR_NOTE_MARKER))) return;
+  await ctx.api.comment(prNumber, texts.pr_not_claimed(login, refused));
 }
 
 // A pull request was opened, edited, reopened or closed. Its code is never checked out
@@ -165,74 +234,94 @@ async function onIssue(ctx, payload) {
 async function onPullRequest(ctx, payload) {
   const { api, log } = ctx;
   const pr = payload.pull_request;
-  const refs = rules.parseRefs(pr.body, api.repoFullName);
-  const open = pr.state === 'open';
-  const event = { number: pr.number, open, refs };
+  const user = pr.user || {};
+  const refs = rules.prRefs(pr.body, api.repoFullName);
+  const event = { number: pr.number, open: pr.state === 'open', refs, author: user.login || '', isBot: user.type === 'Bot' };
 
   if (payload.action === 'closed') {
     for (const number of refs) {
       const issue = await api.getIssue(number);
       if (!issue || issue.pull_request) continue;
-      if (pr.merged && issue.state === 'open') {
-        await api.comment(number, texts.done_in(pr.number));
-        await api.closeIssue(number);
-      }
+      if (pr.merged && issue.state === 'open') await closeDone(ctx, number, pr.number);
     }
     for (const number of refs) await updateStatus(ctx, number, event);
     return;
   }
 
-  // An edit can also remove a reference: that issue's column is computed again.
-  const before =
-    payload.action === 'edited' && payload.changes && payload.changes.body
-      ? rules.parseRefs(payload.changes.body.from, api.repoFullName)
-      : [];
-  const removed = before.filter((n) => !refs.includes(n));
+  // An edit matters only when it changes which issues the pull request fixes; one that
+  // removes a reference moves that issue back.
+  let removed = [];
+  if (payload.action === 'edited') {
+    if (!payload.changes || !payload.changes.body) return;
+    const before = rules.prRefs(payload.changes.body.from, api.repoFullName);
+    if (before.length === refs.length && before.every((n) => refs.includes(n))) {
+      log.info('The edit did not change which issues the pull request fixes.');
+      return;
+    }
+    removed = before.filter((n) => !refs.includes(n));
+  }
 
-  if (open) {
-    const author = pr.user;
+  // A pull request claims each free issue it fixes, under the same rules as "/take".
+  // Bots do not claim.
+  if (event.open && !event.isBot) {
+    const byIssue = await referencesByIssue(api);
+    const refused = [];
+    const claimedNow = [];
     for (const number of refs) {
       const issue = await api.getIssue(number);
       if (!issue || issue.pull_request || issue.state !== 'open') continue;
-      // A pull request for a free issue is a claim by its author. Bots do not claim.
-      if (logins(issue).length === 0 && author && author.type !== 'Bot') {
-        let assigned = false;
-        try {
-          assigned = await api.addAssignee(number, author.login);
-        } catch (error) {
-          log.warning(`Assigning @${author.login} to #${number} failed: ${error.message}`);
-        }
-        if (!assigned) {
-          log.notice(`GitHub did not assign @${author.login} to #${number}; the pull request still moves it to In review.`);
-        }
+      const { decision } = await decideClaim(api, issue, event.author, byIssue, { excludePr: pr.number, claimedNow });
+      if (decision.action === 'assign') {
+        const result = await assign(ctx, number, event.author);
+        if (result.ok) claimedNow.push(number);
+        else refused.push({ number, reason: result.lostTo ? 'taken' : 'failed' });
+      } else if (decision.action === 'refuse') {
+        refused.push({ number, reason: decision.reason });
       }
     }
+    if (refused.length > 0) await noteNotClaimed(ctx, pr.number, event.author, refused);
   }
   for (const number of [...refs, ...removed]) await updateStatus(ctx, number, event);
 }
 
-// The daily pass: reminders and releases of idle claims, then the whole board.
+// The daily pass: issues of recently merged pull requests that are still open, then
+// reminders and releases of quiet claims, then the whole board.
 async function daily(ctx, now) {
   const { api, board, log } = ctx;
+
+  for (const pr of await api.listMergedPullsSince(now - MERGED_LOOKBACK_DAYS * rules.DAY_MS)) {
+    for (const number of rules.prRefs(pr.body, api.repoFullName)) {
+      const issue = await api.getIssue(number);
+      if (!issue || issue.pull_request || issue.state !== 'open') continue;
+      // Reopened after the merge: someone wants it open.
+      const reopened = await api.reopenedAt(number);
+      if (reopened !== null && reopened > pr.mergedAt) continue;
+      log.info(`#${number} is still open after #${pr.number} was merged: closing it.`);
+      await closeDone(ctx, number, pr.number);
+    }
+  }
+
   const issues = await api.listOpenIssues();
   const byIssue = await referencesByIssue(api);
   const wanted = [];
   for (const issue of issues) {
     const n = issue.number;
+    const labels = labelNames(issue);
     let assignees = logins(issue);
     const prs = byIssue.get(n) || [];
     for (const login of [...assignees]) {
       if (await api.isMaintainer(login)) continue;
-      const own = prs.filter((pr) => rules.sameLogin(pr.author, login));
-      let decision;
-      if (own.length > 0) {
-        decision = rules.decideExpiry({ now, hasOpenPr: true });
-      } else {
+      const own = prs.filter((pr) => !pr.isBot && rules.sameLogin(pr.author, login));
+      // The label `long claim` and an open pull request keep the claim before any
+      // dates are read, which saves the calls for them.
+      let decision = rules.decideExpiry({ now, labels, hasOpenPr: own.length > 0 });
+      if (decision.reason !== 'long-claim' && decision.reason !== 'open-pr') {
         const comments = issue.comments > 0 ? await api.listComments(n) : [];
         const marker = reminderMarker(login);
         const reminders = comments.filter((c) => c.isBot && c.body.includes(marker)).map((c) => Date.parse(c.createdAt));
         decision = rules.decideExpiry({
           now,
+          labels,
           claimedAt: await api.assignedAt(n, login),
           commentTimes: comments.filter((c) => !c.isBot && rules.sameLogin(c.author, login)).map((c) => c.at),
           hasOpenPr: false,
@@ -256,14 +345,14 @@ async function daily(ctx, now) {
     const openSubIssueCount = (await api.openSubIssues(issue)).length;
     const status = rules.computeStatus({
       closed: false,
-      hasOpenPr: prs.length > 0,
+      hasOpenPr: rules.reviewingPrs(prs, assignees).length > 0,
       assignees,
-      labels: labelNames(issue),
+      labels,
       openSubIssueCount,
     });
     wanted.push({ issue, status });
   }
-  await board.reconcile(wanted);
+  await board.reconcile(wanted, api.repoFullName);
 }
 
 module.exports = { onComment, onIssue, onPullRequest, daily, updateStatus };

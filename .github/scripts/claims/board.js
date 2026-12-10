@@ -7,6 +7,13 @@
 // The option ids of the Status field are looked up by name on each run, so renaming or
 // recreating an option does not silently write a stale id; a name that is missing
 // stops the run with an error.
+//
+// The board holds issues only. A pull request shows on its issue's card as linked, so
+// the bot never adds one, and the daily pass removes any it finds.
+//
+// GitHub limits how fast content may be created ("secondary rate limits"): mutations
+// are spaced a second apart, and a request that hits a limit waits as GitHub says and
+// is tried again, so the first pass over a few hundred issues finishes in one run.
 
 'use strict';
 
@@ -47,7 +54,11 @@ query($project: ID!, $after: String, $fieldName: String!) {
         pageInfo { hasNextPage endCursor }
         nodes {
           id
-          content { ... on Issue { id } }
+          content {
+            __typename
+            ... on Issue { id number state repository { nameWithOwner } }
+            ... on PullRequest { number }
+          }
           fieldValueByName(name: $fieldName) {
             ... on ProjectV2ItemFieldSingleSelectValue { optionId }
           }
@@ -61,6 +72,15 @@ const ADD_ITEM = `
 mutation($project: ID!, $content: ID!) {
   addProjectV2ItemById(input: { projectId: $project, contentId: $content }) { item { id } }
 }`;
+
+const DELETE_ITEM = `
+mutation($project: ID!, $item: ID!) {
+  deleteProjectV2Item(input: { projectId: $project, itemId: $item }) { deletedItemId }
+}`;
+
+const MUTATION_SPACING_MS = 1000;
+const MAX_ATTEMPTS = 6;
+const PROGRESS_EVERY = 50;
 
 const SET_STATUS = `
 mutation($project: ID!, $item: ID!, $field: ID!, $option: String!) {
@@ -77,29 +97,66 @@ function disabledBoard() {
   };
 }
 
-function makeBoard({ token, log, dryRun, fetchImpl = globalThis.fetch, url }) {
+function wait(ms) {
+  return new Promise((resolve) => setTimeout(resolve, ms));
+}
+
+// How long to wait before trying a request again, or null when it should not be tried
+// again. GitHub says "retry-after" for secondary limits and "x-ratelimit-reset" for
+// the hourly one; without either, the wait doubles from a minute.
+function retryDelay(response, json, attempt, nowMs) {
+  const header = (name) => (response.headers && response.headers.get ? response.headers.get(name) ?? null : null);
+  const messages = [json.message || '', ...(json.errors || []).map((e) => `${e.type || ''} ${e.message || ''}`)].join(' ');
+  const limited =
+    response.status === 429 ||
+    /RATE_LIMITED|rate limit/i.test(messages) ||
+    (response.status === 403 && (header('retry-after') !== null || header('x-ratelimit-remaining') === '0'));
+  if (!limited) return null;
+  const retryAfter = Number(header('retry-after'));
+  if (Number.isFinite(retryAfter) && retryAfter > 0) return retryAfter * 1000;
+  const reset = Number(header('x-ratelimit-reset'));
+  if (header('x-ratelimit-remaining') === '0' && Number.isFinite(reset) && reset > 0) {
+    return Math.max(reset * 1000 - nowMs, 0) + 1000;
+  }
+  return 60000 * 2 ** attempt;
+}
+
+function makeBoard({ token, log, dryRun, fetchImpl = globalThis.fetch, url, sleep = wait, clock = Date.now }) {
   if (!token) {
     log.notice('PROJECT_TOKEN is not set, so the project board is left as it is. Everything else still runs.');
     return disabledBoard();
   }
   const endpoint = url || process.env.GITHUB_GRAPHQL_URL || 'https://api.github.com/graphql';
 
+  let lastMutationAt = null;
+
   async function graphql(query, variables) {
-    const response = await fetchImpl(endpoint, {
-      method: 'POST',
-      headers: {
-        Authorization: `bearer ${token}`,
-        'Content-Type': 'application/json',
-        'User-Agent': 'prostir-claims',
-      },
-      body: JSON.stringify({ query, variables }),
-    });
-    const json = await response.json().catch(() => ({}));
-    if (!response.ok || json.errors) {
-      const detail = json.errors ? json.errors.map((e) => e.message).join('; ') : `HTTP ${response.status}`;
-      throw new Error(`Project board request failed: ${detail}`);
+    const mutation = query.trimStart().startsWith('mutation');
+    for (let attempt = 0; ; attempt += 1) {
+      if (mutation && lastMutationAt !== null) {
+        const gap = lastMutationAt + MUTATION_SPACING_MS - clock();
+        if (gap > 0) await sleep(gap);
+      }
+      const response = await fetchImpl(endpoint, {
+        method: 'POST',
+        headers: {
+          Authorization: `bearer ${token}`,
+          'Content-Type': 'application/json',
+          'User-Agent': 'prostir-claims',
+        },
+        body: JSON.stringify({ query, variables }),
+      });
+      if (mutation) lastMutationAt = clock();
+      const json = await response.json().catch(() => ({}));
+      if (response.ok && !json.errors) return json.data;
+      const delay = attempt + 1 < MAX_ATTEMPTS ? retryDelay(response, json, attempt, clock()) : null;
+      if (delay === null) {
+        const detail = json.errors ? json.errors.map((e) => e.message).join('; ') : `HTTP ${response.status}`;
+        throw new Error(`Project board request failed: ${detail}`);
+      }
+      log.info(`Project board rate limit: waiting ${Math.round(delay / 1000)} s before trying again.`);
+      await sleep(delay);
     }
-    return json.data;
   }
 
   let field = null;
@@ -159,26 +216,53 @@ function makeBoard({ token, log, dryRun, fetchImpl = globalThis.fetch, url }) {
       await apply(issue, status, item ? current(item) : null);
     },
 
-    // The daily pass: every open issue on the board, with the status the rule gives.
-    // `wanted` is a list of { issue, status }.
-    async reconcile(wanted) {
+    // The daily pass. `wanted` is every open issue of the repository with the status
+    // the rule gives ({ issue, status }). Closed issues of the repository that are on
+    // the board go to Done (closed by hand or as not planned too), and pull requests
+    // are taken off the board.
+    async reconcile(wanted, repoFullName) {
       const { name } = await statusField();
       const byContent = new Map();
+      const closed = [];
+      const pulls = [];
       let after = null;
       for (;;) {
         const data = await graphql(PROJECT_ITEMS_QUERY, { project: PROJECT_ID, after, fieldName: name });
         const items = data.node.items;
         for (const node of items.nodes) {
-          if (node.content && node.content.id) byContent.set(node.content.id, current(node));
+          const content = node.content || {};
+          if (content.__typename === 'PullRequest') {
+            pulls.push({ itemId: node.id, number: content.number });
+          } else if (content.__typename === 'Issue') {
+            byContent.set(content.id, current(node));
+            const ours = content.repository && content.repository.nameWithOwner.toLowerCase() === String(repoFullName).toLowerCase();
+            if (ours && content.state === 'CLOSED') {
+              closed.push({ issue: { number: content.number, node_id: content.id }, status: STATUS.DONE });
+            }
+          }
         }
         if (!items.pageInfo.hasNextPage) break;
         after = items.pageInfo.endCursor;
       }
-      let changed = 0;
-      for (const { issue, status } of wanted) {
-        if (await apply(issue, status, byContent.get(issue.node_id) || null)) changed += 1;
+      const verb = dryRun ? 'would change' : 'changed';
+      for (const pull of pulls) {
+        if (dryRun) {
+          log.info(`Dry run: would remove pull request #${pull.number} from the board.`);
+        } else {
+          await graphql(DELETE_ITEM, { project: PROJECT_ID, item: pull.itemId });
+          log.info(`Removed pull request #${pull.number} from the board.`);
+        }
       }
-      log.info(`Board: ${wanted.length} open issues checked, ${changed} ${dryRun ? 'would change' : 'changed'}.`);
+      const all = [...wanted, ...closed];
+      let changed = 0;
+      for (const [index, { issue, status }] of all.entries()) {
+        if (await apply(issue, status, byContent.get(issue.node_id) || null)) changed += 1;
+        if ((index + 1) % PROGRESS_EVERY === 0) log.info(`Board: ${index + 1} of ${all.length} checked, ${changed} ${verb}.`);
+      }
+      log.info(
+        `Board: ${wanted.length} open and ${closed.length} closed issues checked, ${changed} ${verb}; ` +
+          `${pulls.length} pull requests ${dryRun ? 'would be removed' : 'removed'}.`,
+      );
     },
   };
 }

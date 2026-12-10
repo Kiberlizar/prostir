@@ -158,7 +158,8 @@ every job of every workflow has passed, not the first one.
     addresses or device serials. Do not force-add anything `.gitignore` excludes.
 12. **Never push to `dev/0.2.0` or `main`.** Work on your own branch from `dev/0.2.0`.
     Do not push, open a pull request or comment on any issue (here or in another project)
-    unless the person told you to.
+    unless the person told you to. The one exception: `/take` and `/drop` on an issue of
+    this repository that the person asked you to work on (see How to work 13).
 13. **Protocol bytes.** A change to the wire format raises `PROTO_REVISION` by 1
     (`crates/prostir-proto/src/lib.rs`) and updates `PROTOCOL.md` and `CHANGELOG.md`. It
     needs an agreed design first: stop and ask.
@@ -269,11 +270,11 @@ The way of working that keeps this project reliable. Follow it even for small ch
     way in. A review only reads and files; it does not fix.
 12. **Report plainly.** Say what was done, what was checked and how, what failed and what
     you are unsure about. Do not present a guess as a fact.
-13. **Claim an issue before you start on it.** Check that nobody holds it (no assignee, no
-    open pull request that says it fixes it), then comment `/take` on it, on a line of its
-    own, as the person you work for. That comment is part of starting the task, so it needs
-    no separate permission under hard rule 12. If the bot refuses, pick another issue.
-    `/drop` gives one back. CONTRIBUTING.md, "Taking an issue", has the rules.
+13. **Claim the issue before you start.** When the person has asked you to work on an
+    issue here, claim it: check that nobody holds it (no assignee, no open pull request
+    that says it fixes it), then comment `/take` on it, on a line of its own, as the
+    person you work for. If the bot refuses, stop and tell the person. `/drop` gives an
+    issue back. CONTRIBUTING.md, "Taking an issue", has the rules.
 
 ## Stop and ask
 

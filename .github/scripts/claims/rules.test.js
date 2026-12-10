@@ -33,12 +33,30 @@ test('the first command wins', () => {
 
 test('closing references in a pull request body', () => {
   assert.deepEqual(rules.parseRefs('Fixes #12', REPO), [12]);
-  assert.deepEqual(rules.parseRefs('fixes #3\nCLOSES #1\nresolves #2', REPO), [1, 2, 3]);
+  assert.deepEqual(rules.parseRefs('fixes #3\nCLOSES #1\nresolves #2', REPO), [3, 1, 2]);
   assert.deepEqual(rules.parseRefs('Fixed: #7, closed #8, resolved #9', REPO), [7, 8, 9]);
   assert.deepEqual(rules.parseRefs('Fixes prostir-app/prostir#40', REPO), [40]);
   assert.deepEqual(rules.parseRefs('Fixes Prostir-App/Prostir#40', REPO), [40]);
   assert.deepEqual(rules.parseRefs('Fixes other/repo#40', REPO), []);
   assert.deepEqual(rules.parseRefs('Fixes #5 and fixes #5', REPO), [5]);
+});
+
+test('a pull request counts for its first five references only', () => {
+  const body = [9, 3, 7, 1, 5, 2, 8].map((n) => `Fixes #${n}`).join('\n');
+  assert.deepEqual(rules.prRefs(body, REPO), [9, 3, 7, 1, 5]);
+  assert.equal(rules.MAX_REFS_PER_PR, 5);
+});
+
+test('a pull request reviews an issue only when its author holds the issue', () => {
+  const prs = [
+    { number: 30, author: 'Ann' },
+    { number: 31, author: 'bob' },
+  ];
+  assert.deepEqual(
+    rules.reviewingPrs(prs, ['ann']).map((p) => p.number),
+    [30],
+  );
+  assert.deepEqual(rules.reviewingPrs(prs, []), []);
 });
 
 test('text that is not a closing reference', () => {
@@ -110,6 +128,7 @@ test('/take by the assignee renews, whatever else holds', () => {
 test('/take refusals and their reasons', () => {
   assert.deepEqual(take({ closed: true }), { action: 'refuse', reason: 'closed' });
   assert.deepEqual(take({ assignees: ['bob'] }), { action: 'refuse', reason: 'taken', holders: ['bob'] });
+  assert.deepEqual(take({ otherPrs: [30] }), { action: 'refuse', reason: 'pr-open', prs: [30] });
   assert.deepEqual(take({ labels: ['needs decision'] }), { action: 'refuse', reason: 'needs-decision' });
   assert.deepEqual(take({ openSubIssues: [{ number: 3, assignees: [] }] }), { action: 'refuse', reason: 'parent' });
   assert.deepEqual(take({ openAssigned: [4, 5] }), { action: 'refuse', reason: 'limit', others: [4, 5] });
@@ -177,6 +196,12 @@ test('the latest comment is the activity', () => {
 
 test('an open pull request keeps the claim, however old', () => {
   assert.equal(expiry({ claimedAt: daysAgo(100), hasOpenPr: true, lastReminderAt: daysAgo(50) }), 'keep');
+});
+
+test('the label long claim keeps the claim', () => {
+  assert.equal(expiry({ claimedAt: daysAgo(100), lastReminderAt: daysAgo(50), labels: ['long claim'] }), 'keep');
+  assert.equal(expiry({ claimedAt: daysAgo(100), labels: ['Long Claim'] }), 'keep');
+  assert.equal(expiry({ claimedAt: daysAgo(100), labels: ['priority: high'] }), 'remind');
 });
 
 test('a claim with no known time is kept', () => {

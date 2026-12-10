@@ -17,11 +17,16 @@ const LABELS = Object.freeze({
   URGENT: 'priority: urgent',
   HIGH: 'priority: high',
   NEEDS_DECISION: 'needs decision',
+  LONG_CLAIM: 'long claim',
 });
 
 // A person who is not a maintainer holds at most this many open issues at once, so
 // that one eager newcomer cannot lock up the issues meant for newcomers.
 const CLAIM_LIMIT = 2;
+
+// A pull request claims at most this many issues; the rest of its references are read
+// as mentions. One pull request cannot lock up a whole list of issues.
+const MAX_REFS_PER_PR = 5;
 
 const DAY_MS = 24 * 60 * 60 * 1000;
 const REMIND_AFTER_DAYS = 10;
@@ -79,8 +84,8 @@ function parseCommand(body) {
 const REFERENCE =
   /(?<![\w/-])(?:close[sd]?|fix(?:e[sd])?|resolve[sd]?)(?::\s*|\s+)(?:([\w.-]+\/[\w.-]+))?#(\d+)(?!\w)/gi;
 
-// The issue numbers of this repository that a pull request body says it fixes, in
-// ascending order, each once. References to other repositories are ignored.
+// The issue numbers of this repository that a pull request body says it fixes, in the
+// order they first appear, each once. References to other repositories are ignored.
 function parseRefs(body, repoFullName) {
   const text = ownLines(body)
     .join('\n')
@@ -91,7 +96,19 @@ function parseRefs(body, repoFullName) {
     const number = Number(match[2]);
     if (number > 0) numbers.add(number);
   }
-  return [...numbers].sort((a, b) => a - b);
+  return [...numbers];
+}
+
+// The issues a pull request counts for: the first few it says it fixes.
+function prRefs(body, repoFullName) {
+  return parseRefs(body, repoFullName).slice(0, MAX_REFS_PER_PR);
+}
+
+// The open pull requests that put an issue In review: those whose author holds the
+// issue. A pull request for an issue that someone else holds, or that its author may
+// not claim, does not move the issue.
+function reviewingPrs(prs, assignees) {
+  return prs.filter((pr) => assignees.some((a) => sameLogin(a, pr.author)));
 }
 
 function hasLabel(labels, name) {
@@ -119,12 +136,15 @@ function sameLogin(a, b) {
   return String(a).toLowerCase() === String(b).toLowerCase();
 }
 
-// What "/take" does. `openAssigned` lists the commenter's other open issues; it is
-// only looked at for people who are not maintainers.
-function decideTake({ login, closed, assignees, labels, openSubIssues, isMaintainer, openAssigned }) {
+// What a claim does, by "/take" or by a pull request. `openAssigned` lists the
+// claimant's other open issues; it is only looked at for people who are not
+// maintainers. `otherPrs` are the numbers of open pull requests by other people that
+// say they fix the issue: the first pull request wins.
+function decideTake({ login, closed, assignees, labels, openSubIssues, isMaintainer, openAssigned, otherPrs = [] }) {
   if (closed) return { action: 'refuse', reason: 'closed' };
   if (assignees.some((a) => sameLogin(a, login))) return { action: 'renew' };
   if (assignees.length > 0) return { action: 'refuse', reason: 'taken', holders: assignees };
+  if (otherPrs.length > 0) return { action: 'refuse', reason: 'pr-open', prs: otherPrs };
   if (hasLabel(labels, LABELS.NEEDS_DECISION)) return { action: 'refuse', reason: 'needs-decision' };
   if (openSubIssues.length > 0) return { action: 'refuse', reason: 'parent' };
   if (!isMaintainer && openAssigned.length >= CLAIM_LIMIT) {
@@ -160,8 +180,10 @@ function latest(values) {
 // keeps the claim however quiet it is (so its last update never needs comparing);
 // otherwise activity is the latest of the claim and their comments on the issue. A
 // reminder counts only when it came after the last activity, and a claim is released
-// only after a reminder, so nobody loses an issue without notice.
-function decideExpiry({ now, claimedAt, commentTimes, hasOpenPr, lastReminderAt }) {
+// only after a reminder, so nobody loses an issue without notice. A maintainer's label
+// `long claim` keeps the claim for work that is known to take longer.
+function decideExpiry({ now, claimedAt, commentTimes, hasOpenPr, lastReminderAt, labels = [] }) {
+  if (hasLabel(labels, LABELS.LONG_CLAIM)) return { action: 'keep', reason: 'long-claim' };
   if (hasOpenPr) return { action: 'keep', reason: 'open-pr' };
   const activity = latest([claimedAt, ...(commentTimes || [])]);
   if (activity === null) return { action: 'keep', reason: 'unknown' };
@@ -180,6 +202,7 @@ module.exports = {
   STATUS,
   LABELS,
   CLAIM_LIMIT,
+  MAX_REFS_PER_PR,
   REMIND_AFTER_DAYS,
   RELEASE_AFTER_DAYS,
   MIN_NOTICE_DAYS,
@@ -187,6 +210,8 @@ module.exports = {
   ownLines,
   parseCommand,
   parseRefs,
+  prRefs,
+  reviewingPrs,
   isReady,
   computeStatus,
   decideTake,
