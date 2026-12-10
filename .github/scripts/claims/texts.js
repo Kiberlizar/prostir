@@ -72,7 +72,7 @@ const PR_REASONS = {
   'pr-open': 'another pull request already says it fixes it.',
   'needs-decision': 'it still needs a decision.',
   parent: 'it is split into sub-issues; refer to one of those instead.',
-  limit: `you already hold ${CLAIM_LIMIT} open issues, the limit for new contributors.`,
+  limit: `you already hold ${CLAIM_LIMIT} open issues in this repository, the limit for new contributors.`,
   depends: 'it waits for issues that are still open.',
   failed: 'GitHub did not accept the assignment; a maintainer can assign it by hand.',
 };
@@ -149,7 +149,7 @@ const texts = {
     (more > 0 ? `\n\nand ${more} more in the list of sub-issues above.` : ''),
 
   limit: (login, others) =>
-    `${mention(login)}, you already have ${others.length} open issues assigned ` +
+    `${mention(login)}, you already have ${others.length} open issues assigned in this repository ` +
     `(${others.map((n) => `#${n}`).join(', ')}), and the limit is ${CLAIM_LIMIT} at a time ` +
     `for new contributors. Finish one or give it back with /drop there, then comment ` +
     `/take here again.`,

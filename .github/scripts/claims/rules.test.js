@@ -67,6 +67,9 @@ test('closing references in a pull request body', () => {
   assert.deepEqual(rules.parseRefs('Fixes Prostir-App/Prostir#40', REPO), [40]);
   assert.deepEqual(rules.parseRefs('Fixes other/repo#40', REPO), []);
   assert.deepEqual(rules.parseRefs('Fixes #5 and fixes #5', REPO), [5]);
+  // In another repository of the organisation, its own name counts and prostir's does not.
+  assert.deepEqual(rules.parseRefs('Fixes prostir-app/site#40', 'prostir-app/site'), [40]);
+  assert.deepEqual(rules.parseRefs('Fixes prostir-app/prostir#40', 'prostir-app/site'), []);
 });
 
 test('a pull request counts for its first five references only', () => {

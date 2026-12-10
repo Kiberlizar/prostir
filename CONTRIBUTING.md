@@ -117,6 +117,12 @@ until then stays out of Next; the reply names the open ones and which of them ar
   no time needed (a pull request claims at most its first 5 issues); when it is merged,
   the bot closes the issue.
 
+`/take` and `/drop` work the same way in the organisation's other repositories
+([windows-drivers](https://github.com/prostir-app/windows-drivers) and
+[site](https://github.com/prostir-app/site)), and their issues are on the same board.
+Each repository counts on its own: the limit of 2 open issues and write access are those
+of the repository the issue is in.
+
 The [project board](https://github.com/orgs/prostir-app/projects/1) shows where each
 issue stands, and the bot keeps it up to date. It holds issues only: a pull request
 shows on its issue's card as linked.
