@@ -397,17 +397,7 @@ fn line_up_rows<K: Copy + Ord>(
     curve: Option<f32>,
 ) -> BTreeMap<K, Placement> {
     let ids: Vec<K> = monitors.iter().map(|m| m.id).collect();
-    // The rows as seen, without the laptop screen (which is not lined up).
-    let rows: Vec<Vec<K>> = seen_rows
-        .iter()
-        .map(|r| {
-            r.iter()
-                .copied()
-                .filter(|k| ids.contains(k))
-                .collect::<Vec<K>>()
-        })
-        .filter(|r| !r.is_empty())
-        .collect();
+    let rows = rows_to_line_up(seen_rows, &ids);
     // In the frame: the eye at the origin.
     let local: BTreeMap<K, (Placement, PixelSize)> = monitors
         .iter()
@@ -415,30 +405,7 @@ fn line_up_rows<K: Copy + Ord>(
         .collect();
     let screen = screen.map(|m| (m.id, (frame.unplace(m.placement), m.px)));
     let pose = |k: K| Pose::of(&local[&k].0, local[&k].1);
-    let everyone: Vec<Pose> = ids.iter().map(|&k| pose(k)).collect();
-    let all_up = median_direction(&everyone.iter().map(|p| p.up).collect::<Vec<_>>());
-    // The axis of the whole: where rows of three or more fit their own, the median of
-    // those (they stand square to them once lined up, so it is the same the second
-    // time); else fitted to all monitors. Monitors all in one column (right edges
-    // parallel) say nothing about it by their edges: then their median up, which three
-    // or more keep from a crooked one.
-    let own_axes: Vec<Vec3> = rows
-        .iter()
-        .filter(|r| r.len() >= 3)
-        .filter_map(|r| {
-            let poses: Vec<Pose> = r.iter().map(|&k| pose(k)).collect();
-            if is_flat(&poses) {
-                return None;
-            }
-            let up = median_direction(&poses.iter().map(|p| p.up).collect::<Vec<_>>());
-            fit_axis(&poses, up)
-        })
-        .collect();
-    let all_axis = if own_axes.is_empty() {
-        fit_axis(&everyone, all_up).or_else(|| (everyone.len() >= 3).then_some(all_up))
-    } else {
-        Some(median_direction(&own_axes))
-    };
+    let all_axis = axis_of_whole(&rows, &ids, &pose);
 
     let mut out: BTreeMap<K, Placement> = BTreeMap::new();
     let mut axes: Vec<Vec3> = Vec::new();
@@ -447,57 +414,9 @@ fn line_up_rows<K: Copy + Ord>(
     for row in &rows {
         let poses: Vec<Pose> = row.iter().map(|&k| pose(k)).collect();
         let flat = is_flat(&poses);
-        let row_up = median_direction(&poses.iter().map(|p| p.up).collect::<Vec<_>>());
-        let own = if flat { None } else { fit_axis(&poses, row_up) };
-        // Three or more fit their own axis; fewer take the axis of the whole unless one
-        // of them leans more than OWN_TILT off it (a pair's own axis turns with either
-        // monitor's lean, magnified, so it is no measure of a deliberate tilt).
-        let whole = all_axis.filter(|b| poses.iter().all(|p| p.lean(*b).abs() < OWN_TILT));
-        let mut axis = match (own, whole) {
-            (Some(a), _) if poses.len() >= 3 => a,
-            (_, Some(b)) => b,
-            (Some(a), None) => a,
-            (None, None) => all_axis.filter(|_| flat).unwrap_or(row_up),
-        };
-        if flat {
-            // In the plane of the wall.
-            let face = median_direction(&poses.iter().map(|p| p.face).collect::<Vec<_>>());
-            axis = (axis - face * axis.dot(face)).normalize_or(row_up);
-        }
+        let axis = row_axis(&poses, flat, all_axis);
         axes.push(axis);
-        let turn = row_frame(axis);
-        let in_row: Vec<(K, Placement, PixelSize)> = row
-            .iter()
-            .map(|&k| {
-                let (p, px) = local[&k];
-                let p = Placement {
-                    position: turn.inverse() * p.position,
-                    rotation: (turn.inverse() * p.rotation).normalize(),
-                    width: p.width,
-                };
-                (k, p, px)
-            })
-            .collect();
-        kept.push(lined_up(&in_row, flat));
-        if kept[kept.len() - 1] {
-            for &k in row {
-                out.insert(k, local[&k].0);
-            }
-            continue;
-        }
-        let straight = if flat {
-            straighten_flat(&in_row)
-        } else {
-            straighten(&in_row)
-        };
-        for (k, p) in straight {
-            let p = Placement {
-                position: turn * p.position,
-                rotation: (turn * p.rotation).normalize(),
-                width: p.width,
-            };
-            out.insert(k, p);
-        }
+        kept.push(straighten_row(row, &local, axis, flat, &mut out));
     }
 
     // The rows outwards from the main one, moved along the axis of the whole (else the
@@ -507,6 +426,13 @@ fn line_up_rows<K: Copy + Ord>(
         .unwrap_or(0);
     let stack = all_axis.unwrap_or_else(|| axes.get(main_row).copied().unwrap_or(Vec3::Y));
     let turn = row_frame(stack);
+    let stacking = Stacking {
+        local: &local,
+        screen,
+        turn,
+        seen_rows,
+        curve,
+    };
     let height = |k: K, p: &Placement| p.width * local[&k].1.aspect();
     let mut inner: Vec<K> = rows.get(main_row).cloned().unwrap_or_default();
     // The glued pairs of the row being placed, the same buffer for every row.
@@ -522,147 +448,18 @@ fn line_up_rows<K: Copy + Ord>(
             .iter()
             .map(|&k| height(k, &out[&k]))
             .fold(0.0f32, f32::max);
-        let ok = |shift: f32| {
-            apart(
-                &rows[r],
-                &inner,
-                &out,
-                &local,
-                screen,
-                turn,
-                dir * shift,
-                seen_rows,
-                (true, curve),
-            )
-        };
-        // The least move, outwards or back (a row lined up over the next one from the
-        // other side goes back), up to four times its height: a row that cannot be kept
-        // apart nearer stays where lining it up put it, rather than far from everything.
-        let least = |way: f32| -> Option<f32> {
-            let step = tallest / 8.0;
-            let mut hi = step;
-            while !ok(way * hi) && hi < 4.0 * tallest {
-                hi += step;
-            }
-            if !ok(way * hi) {
-                return None;
-            }
-            let mut lo = hi - step;
-            while hi - lo > HALVED {
-                let mid = (lo + hi) / 2.0;
-                if ok(way * mid) {
-                    hi = mid;
-                } else {
-                    lo = mid;
-                }
-            }
-            Some(hi + CLEAR)
-        };
-        let pushed: f32 = if ok(0.0) {
-            0.0
-        } else {
-            match (least(1.0), least(-1.0)) {
-                (Some(out), Some(back)) if back < out => -back,
-                (Some(out), _) => out,
-                (None, Some(back)) => -back,
-                (None, None) => 0.0,
-            }
-        };
-        // A row glued to the rows before it stays glued (see the module's description).
         let over = sign > 0.0;
-        let stood = |k: K| local[&k].0;
-        let lined = |k: K| out[&k];
-        glued(&rows[r], &inner, &local, (turn, over, kept[r]), &mut pairs);
-        for &(p, u) in keep {
-            if inner.contains(&p) && rows[r].contains(&u) && !pairs.contains(&(p, u)) {
-                pairs.push((p, u));
-            }
-        }
-        let closing = |p: K, u: K| {
-            close(
-                &|s: f32| seam_gap(p, u, &lined, &local, turn, dir * s, over).map(|g| g.0),
-                tallest,
-            )
+        let outward = Outward {
+            row: &rows[r],
+            dir,
+            over,
+            tallest,
         };
-        // Each glued seam closes; so does each other seam of a glued monitor with the
-        // row it is glued to, along at least SHARES of the shorter edge, that needs the
-        // row at most TOUCH_GAP of its height nearer (the far end of a flat monitor glued
-        // over a curved row): as near as the seam that would open most needs.
-        let mut target: Option<f32> = None;
-        for &(p, u) in &pairs {
-            if let Some(s) = closing(p, u) {
-                target = Some(target.map_or(s, |t: f32| t.min(s)));
-            }
-        }
-        if let Some(at) = target {
-            let mut nearest = at;
-            for (i, &(_, u)) in pairs.iter().enumerate() {
-                if pairs[..i].iter().any(|q| q.1 == u) {
-                    continue;
-                }
-                let under = rows
-                    .iter()
-                    .filter(|row| pairs.iter().any(|(p, _)| row.contains(p)))
-                    .flatten();
-                for &p in under {
-                    let seam = !pairs.contains(&(p, u))
-                        && seam_gap(p, u, &lined, &local, turn, Vec3::ZERO, over)
-                            .is_some_and(|(_, share)| share >= SHARES);
-                    let near = |s: &f32| *s >= at - TOUCH_GAP as f32 * tallest;
-                    if let Some(s) = closing(p, u).filter(|_| seam).filter(near) {
-                        nearest = nearest.min(s);
-                    }
-                }
-            }
-            target = Some(nearest);
-        }
-        // Never into one row with the rows before it, and never deeper into a monitor
-        // of them than OVERLAP_MAX where it did not cover it as it stood.
-        let target = target.filter(|&s| {
-            let covered = |p: K, u: K| {
-                let (a, b) = (
-                    seen_in(p, &stood, &local, turn, Vec3::ZERO),
-                    seen_in(u, &stood, &local, turn, Vec3::ZERO),
-                );
-                covers(
-                    &a.placement.corners(a.height()),
-                    &b.placement.corners(b.height()),
-                    0.001,
-                )
-            };
-            // Seen within the bound, a monitor of the row may still go through one of
-            // the row before it in the room (one nearer the eye than the other).
-            let through = |p: K, u: K| {
-                let (a, b) = (
-                    seen_in(p, &lined, &local, turn, Vec3::ZERO),
-                    seen_in(u, &lined, &local, turn, dir * s),
-                );
-                cut(
-                    &Face::shown(a.placement, a.height(), curve),
-                    &Face::shown(b.placement, b.height(), curve),
-                )
-            };
-            let fits = || {
-                inner.iter().all(|&p| {
-                    rows[r].iter().all(|&u| {
-                        (overlap(p, u, &lined, &local, turn, dir * s, over) <= OVERLAP_MAX
-                            || covered(p, u))
-                            && !through(p, u)
-                    })
-                })
-            };
-            apart(
-                &rows[r],
-                &inner,
-                &out,
-                &local,
-                screen,
-                turn,
-                dir * s,
-                seen_rows,
-                (false, curve),
-            ) && fits()
-        });
+        let pushed = stacking.least_move_apart(&outward, &inner, &out);
+        // A row glued to the rows before it stays glued (see the module's description).
+        stacking.pairs_to_keep_glued(&outward, &inner, kept[r], keep, &mut pairs);
+        let target = stacking.where_seams_close(&outward, &rows, &pairs, &out);
+        let target = target.filter(|&s| stacking.may_close_at(&outward, &inner, &out, s));
         let shift = match target {
             Some(s) => {
                 if let Some(kept_glued) = glued_out.as_deref_mut() {
@@ -683,6 +480,121 @@ fn line_up_rows<K: Copy + Ord>(
         inner.extend(rows[r].iter().copied());
     }
     out.into_iter().map(|(k, p)| (k, frame.place(p))).collect()
+}
+
+/// The axis a row of `poses` is lined up on: three or more fit their own axis; fewer
+/// take the axis of the whole unless one of them leans more than [`OWN_TILT`] off it (a
+/// pair's own axis turns with either monitor's lean, magnified, so it is no measure of
+/// a deliberate tilt); a `flat` row (a wall) takes it in its own plane. How a row stands
+/// as a whole is the user's choice, so its axis comes from its own monitors wherever
+/// they say enough, and from the whole only where they do not.
+fn row_axis(poses: &[Pose], flat: bool, all_axis: Option<Vec3>) -> Vec3 {
+    let row_up = median_direction(&poses.iter().map(|p| p.up).collect::<Vec<_>>());
+    let own = if flat { None } else { fit_axis(poses, row_up) };
+    let whole = all_axis.filter(|b| poses.iter().all(|p| p.lean(*b).abs() < OWN_TILT));
+    let mut axis = match (own, whole) {
+        (Some(a), _) if poses.len() >= 3 => a,
+        (_, Some(b)) => b,
+        (Some(a), None) => a,
+        (None, None) => all_axis.filter(|_| flat).unwrap_or(row_up),
+    };
+    if flat {
+        // In the plane of the wall.
+        let face = median_direction(&poses.iter().map(|p| p.face).collect::<Vec<_>>());
+        axis = (axis - face * axis.dot(face)).normalize_or(row_up);
+    }
+    axis
+}
+
+/// The monitors of `row` lined up on `axis` into `out`, as they stood if the row is lined
+/// up already (then `true`), else straightened (see the module's description). A row
+/// lined up already is left to the last bit, so lining up twice changes nothing the
+/// second time on any machine.
+fn straighten_row<K: Copy + Ord>(
+    row: &[K],
+    local: &BTreeMap<K, (Placement, PixelSize)>,
+    axis: Vec3,
+    flat: bool,
+    out: &mut BTreeMap<K, Placement>,
+) -> bool {
+    let turn = row_frame(axis);
+    let in_row: Vec<(K, Placement, PixelSize)> = row
+        .iter()
+        .map(|&k| {
+            let (p, px) = local[&k];
+            let p = Placement {
+                position: turn.inverse() * p.position,
+                rotation: (turn.inverse() * p.rotation).normalize(),
+                width: p.width,
+            };
+            (k, p, px)
+        })
+        .collect();
+    if lined_up(&in_row, flat) {
+        for &k in row {
+            out.insert(k, local[&k].0);
+        }
+        return true;
+    }
+    let straight = if flat {
+        straighten_flat(&in_row)
+    } else {
+        straighten(&in_row)
+    };
+    for (k, p) in straight {
+        let p = Placement {
+            position: turn * p.position,
+            rotation: (turn * p.rotation).normalize(),
+            width: p.width,
+        };
+        out.insert(k, p);
+    }
+    false
+}
+
+/// The axis of the whole: where rows of three or more fit their own, the median of
+/// those (they stand square to them once lined up, so it is the same the second time);
+/// else fitted to all monitors `ids`. Monitors all in one column (right edges parallel)
+/// say nothing about it by their edges: then their median up, which three or more keep
+/// from a crooked one. `None` when nothing says. A row of one or two takes it rather
+/// than an axis of its own, and the rows are kept apart along it, so it is decided
+/// before any row.
+fn axis_of_whole<K: Copy>(rows: &[Vec<K>], ids: &[K], pose: &impl Fn(K) -> Pose) -> Option<Vec3> {
+    let everyone: Vec<Pose> = ids.iter().map(|&k| pose(k)).collect();
+    let all_up = median_direction(&everyone.iter().map(|p| p.up).collect::<Vec<_>>());
+    let own_axes: Vec<Vec3> = rows
+        .iter()
+        .filter(|r| r.len() >= 3)
+        .filter_map(|r| {
+            let poses: Vec<Pose> = r.iter().map(|&k| pose(k)).collect();
+            if is_flat(&poses) {
+                return None;
+            }
+            let up = median_direction(&poses.iter().map(|p| p.up).collect::<Vec<_>>());
+            fit_axis(&poses, up)
+        })
+        .collect();
+    if own_axes.is_empty() {
+        fit_axis(&everyone, all_up).or_else(|| (everyone.len() >= 3).then_some(all_up))
+    } else {
+        Some(median_direction(&own_axes))
+    }
+}
+
+/// The rows as seen of the monitors `ids`, in their order, those left empty dropped. The
+/// laptop screen is not among `ids`: it is not lined up, and a row of it alone is no
+/// row to line up.
+fn rows_to_line_up<K: Copy + Ord>(seen_rows: &[Vec<K>], ids: &[K]) -> Vec<Vec<K>> {
+    seen_rows
+        .iter()
+        .map(|r| {
+            r.iter()
+                .copied()
+                .filter(|k| ids.contains(k))
+                .collect::<Vec<K>>()
+        })
+        .filter(|r| !r.is_empty())
+        .collect()
 }
 
 /// The pairs of monitors [`line_up`] keeps glued, the one of the row nearer the main
@@ -1006,89 +918,285 @@ fn straighten_flat<K: Copy + Ord>(row: &[(K, Placement, PixelSize)]) -> Vec<(K, 
         .collect()
 }
 
-/// Whether `row` moved by `shift` keeps apart from the monitors `inner`: none covers
-/// one of them as seen, and, seen in the frame `turn` (the whole's) with the laptop
-/// `screen` where it stands and `rows` (as first seen) as what was, `row` is a row of its
-/// own, so it is taken for one row with none of them (only that, without
-/// `covering_counts`). Through one in the room as drawn, curved on the cylinder of
-/// `curve`. Corners and rows are taken in that frame: where two
-/// monitors are too far apart around the eye to be projected together, covering falls
-/// back to angles, which must be the whole's own.
-#[expect(
-    clippy::too_many_arguments,
-    reason = "the row and what it keeps apart from, the placements it is among, the laptop screen, the frame's turn, the row's shift and the rows as first seen: the parts of one test of a row's move"
-)]
-fn apart<K: Copy + Ord>(
-    row: &[K],
-    inner: &[K],
-    out: &BTreeMap<K, Placement>,
-    local: &BTreeMap<K, (Placement, PixelSize)>,
+/// What every step of keeping the rows apart shares: the monitors as they stood
+/// (`local`, in the frame), the laptop screen where it stands, the frame of the whole
+/// (`turn`), the rows as first seen and the curve the monitors are drawn on.
+struct Stacking<'a, K> {
+    local: &'a BTreeMap<K, (Placement, PixelSize)>,
     screen: Option<(K, (Placement, PixelSize))>,
     turn: Quat,
-    shift: Vec3,
-    rows: &[Vec<K>],
-    (covering_counts, curve): (bool, Option<f32>),
-) -> bool {
-    let size = |k: K| match screen {
-        Some((id, (_, px))) if id == k => px,
-        _ => local[&k].1,
-    };
-    let placed = |k: K| {
-        let mut p = match screen {
-            Some((id, (p, _))) if id == k => p,
-            _ => out[&k],
-        };
-        if row.contains(&k) {
-            p.position += shift;
+    seen_rows: &'a [Vec<K>],
+    curve: Option<f32>,
+}
+
+/// A row being kept apart from the rows before it (nearer the main one): its monitors,
+/// the way outwards along the axis of the whole, whether it is over them (else under),
+/// and the height of its tallest monitor, which sets how far it is looked for.
+struct Outward<'r, K> {
+    row: &'r [K],
+    dir: Vec3,
+    over: bool,
+    tallest: f32,
+}
+
+impl<K: Copy + Ord> Stacking<'_, K> {
+    /// The pairs of monitors, `(inner one, row one)`, that keep the row glued to `inner`,
+    /// into `pairs`: those glued as they stood (see [`glued`]; `lined_up_already` when
+    /// the row was left as it stood), then those of `keep` not among them. The magnet
+    /// joined these on purpose, so lining up closes their seams rather than pushing
+    /// the row clear of them.
+    fn pairs_to_keep_glued(
+        &self,
+        outward: &Outward<'_, K>,
+        inner: &[K],
+        lined_up_already: bool,
+        keep: &[(K, K)],
+        pairs: &mut Vec<(K, K)>,
+    ) {
+        let Outward { row, over, .. } = *outward;
+        glued(
+            row,
+            inner,
+            self.local,
+            (self.turn, over, lined_up_already),
+            pairs,
+        );
+        for &(p, u) in keep {
+            if inner.contains(&p) && row.contains(&u) && !pairs.contains(&(p, u)) {
+                pairs.push((p, u));
+            }
         }
-        Placement {
-            position: turn.inverse() * p.position,
-            rotation: (turn.inverse() * p.rotation).normalize(),
-            width: p.width,
-        }
-    };
-    let height = |k: K| placed(k).width * size(k).aspect();
-    let corners = |k: K| placed(k).corners(height(k));
-    // Seen over it, or through it in the room: the middle of a flat monitor far wider
-    // than the others bulges towards the eye beyond what its corners say.
-    let covering = || {
-        row.iter().any(|&u| {
-            inner.iter().any(|&p| {
-                covers(&corners(p), &corners(u), 0.001)
-                    || cut(
-                        &Face::shown(placed(p), height(p), curve),
-                        &Face::shown(placed(u), height(u), curve),
-                    )
-            })
-        })
-    };
-    if covering_counts && covering() {
-        return false;
     }
-    let ids: Vec<K> = inner
-        .iter()
-        .chain(row)
-        .copied()
-        .chain(screen.map(|s| s.0))
-        .collect();
-    let monitors: Vec<Monitor<K>> = ids
-        .iter()
-        .map(|&k| Monitor {
-            id: k,
-            px: size(k),
-            placement: placed(k),
+
+    /// Whether the row may stay glued `s` outwards (see [`Self::where_seams_close`]):
+    /// never into one row with `inner`, never through one of its monitors in the room,
+    /// and never deeper into one of them than [`OVERLAP_MAX`] where it did not cover it as
+    /// it stood. Else it is pushed clear as a row not glued is: a seam kept closed is
+    /// worth a little overlap as seen, not a row merged into another.
+    fn may_close_at(
+        &self,
+        outward: &Outward<'_, K>,
+        inner: &[K],
+        out: &BTreeMap<K, Placement>,
+        s: f32,
+    ) -> bool {
+        let Outward { row, dir, over, .. } = *outward;
+        let stood = |k: K| self.local[&k].0;
+        let lined = |k: K| out[&k];
+        let covered = |p: K, u: K| {
+            let (a, b) = (
+                seen_in(p, &stood, self.local, self.turn, Vec3::ZERO),
+                seen_in(u, &stood, self.local, self.turn, Vec3::ZERO),
+            );
+            covers(
+                &a.placement.corners(a.height()),
+                &b.placement.corners(b.height()),
+                0.001,
+            )
+        };
+        // Seen within the bound, a monitor of the row may still go through one of
+        // the row before it in the room (one nearer the eye than the other).
+        let through = |p: K, u: K| {
+            let (a, b) = (
+                seen_in(p, &lined, self.local, self.turn, Vec3::ZERO),
+                seen_in(u, &lined, self.local, self.turn, dir * s),
+            );
+            cut(
+                &Face::shown(a.placement, a.height(), self.curve),
+                &Face::shown(b.placement, b.height(), self.curve),
+            )
+        };
+        let fits = || {
+            inner.iter().all(|&p| {
+                row.iter().all(|&u| {
+                    (overlap(p, u, &lined, self.local, self.turn, dir * s, over) <= OVERLAP_MAX
+                        || covered(p, u))
+                        && !through(p, u)
+                })
+            })
+        };
+        self.apart(row, inner, out, dir * s, false) && fits()
+    }
+
+    /// How far the row moves outwards (negative: back) for its glued seams to close
+    /// (see the module's description): each seam of `pairs` closes; so does each other
+    /// seam of a glued monitor with the row it is glued to, along at least [`SHARES`] of
+    /// the shorter edge, that needs the row at most [`TOUCH_GAP`] of its height nearer
+    /// (the far end of a flat monitor glued over a curved row): as near as the seam that
+    /// would open most needs. `None` when no glued seam closes within its height. A seam
+    /// the magnet closed should still look closed once the row is lined up.
+    fn where_seams_close(
+        &self,
+        outward: &Outward<'_, K>,
+        rows: &[Vec<K>],
+        pairs: &[(K, K)],
+        out: &BTreeMap<K, Placement>,
+    ) -> Option<f32> {
+        let Outward {
+            dir, over, tallest, ..
+        } = *outward;
+        let lined = |k: K| out[&k];
+        let closing = |p: K, u: K| {
+            close(
+                &|s: f32| seam_gap(p, u, &lined, self.local, self.turn, dir * s, over).map(|g| g.0),
+                tallest,
+            )
+        };
+        let mut target: Option<f32> = None;
+        for &(p, u) in pairs {
+            if let Some(s) = closing(p, u) {
+                target = Some(target.map_or(s, |t: f32| t.min(s)));
+            }
+        }
+        if let Some(at) = target {
+            let mut nearest = at;
+            for (i, &(_, u)) in pairs.iter().enumerate() {
+                if pairs[..i].iter().any(|q| q.1 == u) {
+                    continue;
+                }
+                let under = rows
+                    .iter()
+                    .filter(|row| pairs.iter().any(|(p, _)| row.contains(p)))
+                    .flatten();
+                for &p in under {
+                    let seam = !pairs.contains(&(p, u))
+                        && seam_gap(p, u, &lined, self.local, self.turn, Vec3::ZERO, over)
+                            .is_some_and(|(_, share)| share >= SHARES);
+                    let near = |s: &f32| *s >= at - TOUCH_GAP as f32 * tallest;
+                    if let Some(s) = closing(p, u).filter(|_| seam).filter(near) {
+                        nearest = nearest.min(s);
+                    }
+                }
+            }
+            target = Some(nearest);
+        }
+        target
+    }
+
+    /// How far the row moves outwards (negative: back) to keep apart from `inner`: the
+    /// least move either way, up to four times its height, and [`CLEAR`] more; 0 when
+    /// it is apart already or cannot be kept apart that near. A row lined up over the
+    /// next one from the other side goes back, and one that cannot be kept apart nearer
+    /// stays where lining it up put it, rather than far from everything.
+    fn least_move_apart(
+        &self,
+        outward: &Outward<'_, K>,
+        inner: &[K],
+        out: &BTreeMap<K, Placement>,
+    ) -> f32 {
+        let Outward {
+            row, dir, tallest, ..
+        } = *outward;
+        let ok = |shift: f32| self.apart(row, inner, out, dir * shift, true);
+        let least = |way: f32| -> Option<f32> {
+            let step = tallest / 8.0;
+            let mut hi = step;
+            while !ok(way * hi) && hi < 4.0 * tallest {
+                hi += step;
+            }
+            if !ok(way * hi) {
+                return None;
+            }
+            let mut lo = hi - step;
+            while hi - lo > HALVED {
+                let mid = (lo + hi) / 2.0;
+                if ok(way * mid) {
+                    hi = mid;
+                } else {
+                    lo = mid;
+                }
+            }
+            Some(hi + CLEAR)
+        };
+        if ok(0.0) {
+            0.0
+        } else {
+            match (least(1.0), least(-1.0)) {
+                (Some(out), Some(back)) if back < out => -back,
+                (Some(out), _) => out,
+                (None, Some(back)) => -back,
+                (None, None) => 0.0,
+            }
+        }
+    }
+
+    /// Whether `row` moved by `shift` keeps apart from the monitors `inner`: none covers
+    /// one of them as seen, and, seen in the frame of the whole with the laptop screen
+    /// where it stands and the rows as first seen as what was, `row` is a row of its
+    /// own, so it is taken for one row with none of them (only that, without
+    /// `covering_counts`). Through one in the room as drawn, curved on the cylinder of
+    /// the curve. Corners and rows are taken in that frame: where two monitors are too
+    /// far apart around the eye to be projected together, covering falls back to
+    /// angles, which must be the whole's own.
+    fn apart(
+        &self,
+        row: &[K],
+        inner: &[K],
+        out: &BTreeMap<K, Placement>,
+        shift: Vec3,
+        covering_counts: bool,
+    ) -> bool {
+        let size = |k: K| match self.screen {
+            Some((id, (_, px))) if id == k => px,
+            _ => self.local[&k].1,
+        };
+        let placed = |k: K| {
+            let mut p = match self.screen {
+                Some((id, (p, _))) if id == k => p,
+                _ => out[&k],
+            };
+            if row.contains(&k) {
+                p.position += shift;
+            }
+            Placement {
+                position: self.turn.inverse() * p.position,
+                rotation: (self.turn.inverse() * p.rotation).normalize(),
+                width: p.width,
+            }
+        };
+        let height = |k: K| placed(k).width * size(k).aspect();
+        let corners = |k: K| placed(k).corners(height(k));
+        // Seen over it, or through it in the room: the middle of a flat monitor far wider
+        // than the others bulges towards the eye beyond what its corners say.
+        let covering = || {
+            row.iter().any(|&u| {
+                inner.iter().any(|&p| {
+                    covers(&corners(p), &corners(u), 0.001)
+                        || cut(
+                            &Face::shown(placed(p), height(p), self.curve),
+                            &Face::shown(placed(u), height(u), self.curve),
+                        )
+                })
+            })
+        };
+        if covering_counts && covering() {
+            return false;
+        }
+        let ids: Vec<K> = inner
+            .iter()
+            .chain(row)
+            .copied()
+            .chain(self.screen.map(|s| s.0))
+            .collect();
+        let monitors: Vec<Monitor<K>> = ids
+            .iter()
+            .map(|&k| Monitor {
+                id: k,
+                px: size(k),
+                placement: placed(k),
+            })
+            .collect();
+        let room = Room::new(&Frame::upright(Vec3::ZERO, 0.0), &monitors);
+        let now = rows_of(&ids, &room, Some(self.seen_rows));
+        // Its monitors make one row there, with nobody else in it.
+        let mut mine: Vec<K> = row.to_vec();
+        mine.sort();
+        now.iter().any(|r| {
+            let mut r = r.clone();
+            r.sort();
+            r == mine
         })
-        .collect();
-    let room = Room::new(&Frame::upright(Vec3::ZERO, 0.0), &monitors);
-    let now = rows_of(&ids, &room, Some(rows));
-    // Its monitors make one row there, with nobody else in it.
-    let mut mine: Vec<K> = row.to_vec();
-    mine.sort();
-    now.iter().any(|r| {
-        let mut r = r.clone();
-        r.sort();
-        r == mine
-    })
+    }
 }
 
 /// How far the edge `a0`..`a1` is from lying along the edge `b0`..`b1` where they run

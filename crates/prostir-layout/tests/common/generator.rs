@@ -629,6 +629,16 @@ pub fn symmetric_scene(rng: &mut Rng) -> (Scene, Vec<(u8, u8)>, f32) {
     }
     px.extend(right_half.iter().copied());
     let n = px.len();
+    // The circle wide enough for its widest monitor (half of it within 0.95 of the
+    // radius, as `angle` takes it): a monitor wider than the circle's diameter has no
+    // place on it, and `on_cylinder` would give it a NaN position, whose sign differs
+    // from one CPU to another. The radius drawn above stays for every choice that draws
+    // from `rng`, so the scenes that fit already are the same as before.
+    let drawn = radius;
+    let widest = px.iter().map(|p| p.w).max().unwrap_or(0) as f32 * METRES_PER_PIXEL;
+    let radius = radius.max(widest / 2.0 / 0.95);
+    let angle =
+        |px: PixelSize| 2.0 * m::asin((px.w as f32 * METRES_PER_PIXEL / 2.0 / radius).min(0.95));
     let mut monitors: Vec<(u8, PixelSize)> =
         px.iter().enumerate().map(|(i, &p)| (i as u8, p)).collect();
     let y = -0.08;
@@ -651,7 +661,7 @@ pub fn symmetric_scene(rng: &mut Rng) -> (Scene, Vec<(u8, u8)>, f32) {
     }
     let mut pairs = Vec::new();
     let over_px = random_px(rng);
-    if middle && rng.chance(40) && (over_px.w as f32 * METRES_PER_PIXEL) < radius {
+    if middle && rng.chance(40) && (over_px.w as f32 * METRES_PER_PIXEL) < drawn {
         // One more over the middle one, on the plane.
         let px = over_px;
         let w = px.w as f32 * METRES_PER_PIXEL;

@@ -285,7 +285,7 @@ pub(super) fn put<K: Copy + Ord, V: View<K>>(
 /// its right), as near across to where it is seen (or to `target`) as it can be while
 /// the mouse can cross into it.
 ///
-/// Across: what every pair that faces each other as seen says (the weighted median),
+/// Across: what every pair that faces each other as seen says (the weighted mean),
 /// snapped to lining up with an edge or a centre when within noise. The candidates are
 /// that, and every offset that lines an edge or a centre of the piece's monitors up with
 /// one of a placed output's (or leaves exactly what the mouse needs). The winner shares
@@ -303,18 +303,77 @@ pub(super) fn place_piece<K: Copy + Ord, V: View<K>>(
     view: &V,
     target: Option<i32>,
 ) -> Vec<Spot<K>> {
+    let fallback = if target.is_some() {
+        Lining::Top
+    } else {
+        Lining::Middle
+    };
+    let shape = shape_as_seen(piece, view, fallback);
+    let seen = seen_against_placed(piece, &shape.ix, dir, placed, adjacent, view, fallback);
+    let window = reach_window(adjacent, shape.width);
+    let wanted = wanted_across(target, &seen.votes, &window, shape.width);
+    let candidates = candidates_across(piece, &shape, dir, placed, bounds, &window);
+    let goal = snapped_goal(&candidates, wanted);
+    let xs = places_to_try(&candidates, goal, &window);
+    let layouts = layouts_at(piece, &shape, dir, placed, &seen.touching, &xs);
+    let (left, right) = bounds;
+    let rank = |x: i32, spots: &[Spot<K>]| {
+        let contact = contact_of(spots, dir, placed, adjacent, &seen.touching);
+        Fit {
+            free: left.is_none_or(|l| x >= l.right())
+                && right.is_none_or(|r| x + shape.width <= r.x),
+            usable: contact.usable,
+            kept: contact.kept,
+            misfit: std::cmp::Reverse(contact.misfit),
+            with_adjacent: contact.with_adjacent,
+            in_window: (window.lo..=window.hi).contains(&x),
+            off_goal: std::cmp::Reverse((i64::from(x) - i64::from(goal)).abs()),
+            shared: contact.shared,
+            leftmost: std::cmp::Reverse(x),
+        }
+    };
+    match best_layout(layouts, rank) {
+        Some((
+            Fit {
+                free: true,
+                usable: true,
+                ..
+            },
+            spots,
+        )) => spots,
+        best => match beside_its_row(piece, &shape, dir, placed, bounds, view, fallback) {
+            Some(spots) => spots,
+            None => best.map_or_else(
+                || chain_spots(piece, &shape.ix, &shape.down, goal, 0),
+                |(_, s)| s,
+            ),
+        },
+    }
+}
+
+/// How a piece's monitors stand against each other, whatever place it takes: side by
+/// side left to right, each offset up or down from its neighbour as seen.
+struct Shape {
+    /// Each monitor's left edge from the piece's.
+    ix: Vec<i32>,
+    /// Each monitor's top from its left neighbour's (0 for the first).
+    down: Vec<i32>,
+    /// Each monitor's top from the first one's.
+    rel_y: Vec<i32>,
+    /// The whole piece's width.
+    width: i32,
+}
+
+/// The piece's shape as seen (see [`side_offset`]). Decided once, before any place is
+/// tried: every place across moves the piece as a whole, so the monitors of a piece
+/// keep the offsets the user sees between them wherever it goes.
+fn shape_as_seen<K: Copy, V: View<K>>(piece: &[Member<K>], view: &V, fallback: Lining) -> Shape {
     let n = piece.len();
     let mut ix = vec![0; n];
     for i in 1..n {
         ix[i] = ix[i - 1] + piece[i - 1].size.w;
     }
     let width = ix[n - 1] + piece[n - 1].size.w;
-    let fallback = if target.is_some() {
-        Lining::Top
-    } else {
-        Lining::Middle
-    };
-    // Offsets between neighbours as seen.
     let down: Vec<i32> = (0..n)
         .map(|i| {
             if i == 0 {
@@ -330,15 +389,48 @@ pub(super) fn place_piece<K: Copy + Ord, V: View<K>>(
             }
         })
         .collect();
-    // How each monitor is seen against what is placed: touching (as a fraction of the
-    // output it touches), and votes for where the piece goes across.
-    // Votes for where the piece goes across, from every pair facing each other as seen,
-    // and which monitors are seen touching what is placed through an edge the mouse
-    // could cross (overlapping as seen counts: on the desktop they can only touch).
-    // The placed outputs each monitor is seen touching: member, output, the side the
-    // output is on, and the offset along the edge they share as seen (lined up when
-    // within noise): the member's x minus the output's for one over the other, its y
-    // minus the output's for one beside the other.
+    let rel_y: Vec<i32> = down
+        .iter()
+        .scan(0, |y, d| {
+            *y += d;
+            Some(*y)
+        })
+        .collect();
+    Shape {
+        ix,
+        down,
+        rel_y,
+        width,
+    }
+}
+
+/// How a piece is seen against what is placed, wherever it goes across.
+struct Seen<K> {
+    /// Where pairs facing each other as seen put the piece's left edge, each with how
+    /// much of their edges they share as its weight.
+    votes: Vec<(f64, f64)>,
+    /// The placed outputs each monitor is seen touching: member, output, the side the
+    /// output is on, and the offset along the edge they share as seen (lined up when
+    /// within noise): the member's x minus the output's for one over the other, its y
+    /// minus the output's for one beside the other.
+    touching: Vec<(usize, K, Side, i32)>,
+}
+
+/// The votes for where the piece goes across, from every pair facing each other as
+/// seen, and which monitors are seen touching what is placed through an edge the mouse
+/// could cross (overlapping as seen counts: on the desktop they can only touch). Only
+/// what is seen decides these, so they are the same for every place the piece is
+/// tried at; the places are then judged by how many of these touches they keep.
+fn seen_against_placed<K: Copy + Ord, V: View<K>>(
+    piece: &[Member<K>],
+    ix: &[i32],
+    dir: Dir,
+    placed: &[Spot<K>],
+    adjacent: &[Spot<K>],
+    view: &V,
+    fallback: Lining,
+) -> Seen<K> {
+    let n = piece.len();
     let mut seen_touching: Vec<(usize, K, Side, i32)> = Vec::new();
     let onto_side = match dir {
         Dir::Up => Side::Below,
@@ -388,19 +480,71 @@ pub(super) fn place_piece<K: Copy + Ord, V: View<K>>(
             }
         }
     }
+    Seen {
+        votes,
+        touching: seen_touching,
+    }
+}
 
+/// Where across the piece can go and still share at least [`REACH`] with the row next
+/// to it.
+struct Window {
+    /// The left edge of the row next to it (0 without one).
+    a0: i32,
+    /// Its right edge (0 without one).
+    a1: i32,
+    /// The leftmost place of the piece's left edge within reach of that row.
+    lo: i32,
+    /// The rightmost (never left of `lo`).
+    hi: i32,
+}
+
+/// The window across within which a piece `width` wide shares [`REACH`] (or the whole
+/// of the narrower) with the row `adjacent`. A place inside it is preferred, so the
+/// mouse has room to cross between the rows wherever the votes put the piece.
+fn reach_window<K>(adjacent: &[Spot<K>], width: i32) -> Window {
     let a0 = adjacent.iter().map(|s| s.x).min().unwrap_or(0);
     let a1 = adjacent.iter().map(Spot::right).max().unwrap_or(0);
     let k = REACH.min(width).min(a1 - a0).max(1);
     let (lo, hi) = (a0 + k - width, (a1 - k).max(a0 + k - width));
-    let seen_x = mean(&votes);
-    let wanted = match (target, seen_x) {
+    Window { a0, a1, lo, hi }
+}
+
+/// Where the piece's left edge wants to be across, before snapping: `target` when the
+/// caller gives one (the laptop screen centred under the main monitor, or the other
+/// displays at the bottom from its left edge when there is no laptop screen), else the
+/// weighted mean of the votes as seen, else centred on the row next to it. The goal
+/// follows the user's hand, so it comes from what is seen and not from what is placed.
+fn wanted_across(target: Option<i32>, votes: &[(f64, f64)], window: &Window, width: i32) -> f64 {
+    let Window { a0, a1, .. } = *window;
+    let seen_x = mean(votes);
+    match (target, seen_x) {
         (Some(t), _) => f64::from(t),
         (None, Some(x)) => x,
         (None, None) => f64::from(a0 + (a1 - a0 - width).div_euclid(2)),
-    };
+    }
+}
 
-    // Candidates across, each with how close a goal must be to snap onto it.
+/// The places across the piece is tried at (its left edge), each with how close the
+/// goal must be to snap onto it: the ends of the reach window; every place that lines
+/// an edge or a centre of one of its monitors up with one of a placed output's, or
+/// leaves exactly what the mouse needs; the one that always works (see
+/// `plans/layout-math.md`); and touching the pieces of its own row placed already. A
+/// desktop looks tidy and the mouse crosses where expected only at such places, so the
+/// goal snaps to one of them when it is within noise.
+fn candidates_across<K: Copy>(
+    piece: &[Member<K>],
+    shape: &Shape,
+    dir: Dir,
+    placed: &[Spot<K>],
+    bounds: (Option<Spot<K>>, Option<Spot<K>>),
+    window: &Window,
+) -> Vec<(i32, i32)> {
+    let n = piece.len();
+    let Shape {
+        ix, rel_y, width, ..
+    } = shape;
+    let (lo, hi) = (window.lo, window.hi);
     let narrowest = piece.iter().map(|m| m.size.w).min().unwrap_or(1);
     let mut candidates: Vec<(i32, i32)> = vec![(lo, noise(narrowest)), (hi, noise(narrowest))];
     for (i, m) in piece.iter().enumerate() {
@@ -429,13 +573,6 @@ pub(super) fn place_piece<K: Copy + Ord, V: View<K>>(
     });
     // The piece's deepest monitor (the one reaching furthest down, going up; up, going
     // down) as the chain stands.
-    let rel_y: Vec<i32> = down
-        .iter()
-        .scan(0, |y, d| {
-            *y += d;
-            Some(*y)
-        })
-        .collect();
     let Some(deepest) = (0..n).max_by_key(|&i| match dir {
         Dir::Up => (rel_y[i] + piece[i].size.h, std::cmp::Reverse(i)),
         Dir::Down => (-rel_y[i], std::cmp::Reverse(i)),
@@ -454,53 +591,67 @@ pub(super) fn place_piece<K: Copy + Ord, V: View<K>>(
     if let Some(r) = right {
         candidates.push((r.x - width, noise(narrowest)));
     }
-    let free =
-        |x: i32| left.is_none_or(|l| x >= l.right()) && right.is_none_or(|r| x + width <= r.x);
-    let goal = {
-        let options: Vec<i32> = candidates.iter().map(|c| c.0).collect();
-        let tolerance = |o: i32| {
-            candidates
-                .iter()
-                .filter(|c| c.0 == o)
-                .map(|c| c.1)
-                .max()
-                .unwrap_or(0)
-        };
-        options
+    candidates
+}
+
+/// The goal across: the nearest of the `candidates` within its snapping distance of
+/// `wanted` (the lower of two as near), else `wanted` rounded. A goal a pixel or two off
+/// an edge lined up would leave a step the user did not mean, so within noise it is
+/// the edge.
+fn snapped_goal(candidates: &[(i32, i32)], wanted: f64) -> i32 {
+    let options: Vec<i32> = candidates.iter().map(|c| c.0).collect();
+    let tolerance = |o: i32| {
+        candidates
             .iter()
-            .copied()
-            .map(|o| (o, (wanted - f64::from(o)).abs()))
-            .filter(|(o, d)| *d <= f64::from(tolerance(*o)) + 0.5)
-            .min_by(|a, b| a.1.total_cmp(&b.1).then(a.0.cmp(&b.0)))
-            .map_or_else(|| wanted.clamp(-1.0e9, 1.0e9).round() as i32, |(o, _)| o)
+            .filter(|c| c.0 == o)
+            .map(|c| c.1)
+            .max()
+            .unwrap_or(0)
     };
+    options
+        .iter()
+        .copied()
+        .map(|o| (o, (wanted - f64::from(o)).abs()))
+        .filter(|(o, d)| *d <= f64::from(tolerance(*o)) + 0.5)
+        .min_by(|a, b| a.1.total_cmp(&b.1).then(a.0.cmp(&b.0)))
+        .map_or_else(|| wanted.clamp(-1.0e9, 1.0e9).round() as i32, |(o, _)| o)
+}
+
+/// Every place across a layout is tried at: the candidates, the goal and the goal
+/// within the reach window, each once, left to right. The goal may be none of the
+/// candidates when nothing was near enough to snap to, and it is tried all the same.
+fn places_to_try(candidates: &[(i32, i32)], goal: i32, window: &Window) -> Vec<i32> {
+    let (lo, hi) = (window.lo, window.hi);
     let mut xs: Vec<i32> = candidates.iter().map(|c| c.0).collect();
     xs.push(goal);
     xs.push(goal.clamp(lo, hi));
     xs.sort_unstable();
     xs.dedup();
+    xs
+}
 
-    let adjacent_ids: Vec<K> = adjacent.iter().map(|s| s.id).collect();
-    type Key = (
-        bool,
-        bool,
-        usize,
-        std::cmp::Reverse<i64>,
-        bool,
-        bool,
-        std::cmp::Reverse<i64>,
-        i64,
-        std::cmp::Reverse<i32>,
-    );
-    let mut best: Option<(Key, Vec<Spot<K>>)> = None;
-    // At each place across: resting on what is under it, and held by the side of an
-    // output seen touching its end, as seen there (when that goes into nothing).
+/// Every way the piece can stand at each place across in `xs`: resting on what is under
+/// it (hanging under what is over it, going down), and held by the side of an output
+/// seen touching one of its monitors on the left or right, as seen there, when that
+/// goes into nothing placed. The second keeps a monitor seen beside an output at the
+/// offset it is seen at there, which resting on what is under it alone would lose.
+fn layouts_at<K: Copy + PartialEq>(
+    piece: &[Member<K>],
+    shape: &Shape,
+    dir: Dir,
+    placed: &[Spot<K>],
+    touching: &[(usize, K, Side, i32)],
+    xs: &[i32],
+) -> Vec<(i32, Vec<Spot<K>>)> {
+    let Shape {
+        ix, down, rel_y, ..
+    } = shape;
     let mut layouts: Vec<(i32, Vec<Spot<K>>)> = Vec::new();
-    for &x in &xs {
-        if let Some(spots) = settle(piece, &ix, &down, dir, placed, x) {
+    for &x in xs {
+        if let Some(spots) = settle(piece, ix, down, dir, placed, x) {
             layouts.push((x, spots));
         }
-        for &(i, pid, side, offset) in &seen_touching {
+        for &(i, pid, side, offset) in touching {
             if !matches!(side, Side::Left | Side::Right) {
                 continue;
             }
@@ -515,15 +666,8 @@ pub(super) fn place_piece<K: Copy + Ord, V: View<K>>(
             if !beside {
                 continue;
             }
-            let rel_y: Vec<i32> = down
-                .iter()
-                .scan(0, |y, d| {
-                    *y += d;
-                    Some(*y)
-                })
-                .collect();
             let top = p.y + offset - rel_y[i];
-            let spots = chain_spots(piece, &ix, &down, x, top);
+            let spots = chain_spots(piece, ix, down, x, top);
             // Above everything under it (below everything over it, going down).
             let clear = spots.iter().all(|s| {
                 placed
@@ -539,105 +683,175 @@ pub(super) fn place_piece<K: Copy + Ord, V: View<K>>(
             }
         }
     }
-    for (x, spots) in layouts {
-        let mut usable = false;
-        let mut with_adjacent = false;
-        let mut shared: i64 = 0;
-        // Pairs seen touching that the mouse crosses between here, on the right side, and
-        // how far each is from standing against the other as seen.
-        let mut kept = 0usize;
-        let mut misfit: i64 = 0;
-        for (i, s) in spots.iter().enumerate() {
-            for p in placed {
-                let Some(side) = s.crossing(p) else { continue };
-                usable = true;
-                let len = match side {
-                    Side::Left | Side::Right => s.along(p),
-                    Side::Above | Side::Below => s.across(p),
-                };
-                shared += i64::from(len);
-                let onto = matches!(
-                    (dir, side),
-                    (Dir::Up, Side::Below) | (Dir::Down, Side::Above)
-                );
-                if onto && adjacent_ids.contains(&p.id) {
-                    with_adjacent = true;
-                }
-                let seen = seen_touching
-                    .iter()
-                    .find(|t| t.0 == i && t.1 == p.id && t.2 == side);
-                if let Some(&(_, _, _, offset)) = seen {
-                    kept += 1;
-                    let actual = match side {
-                        Side::Left | Side::Right => s.y - p.y,
-                        Side::Above | Side::Below => s.x - p.x,
-                    };
-                    misfit += i64::from((actual - offset).abs());
-                }
-            }
-        }
-        let key = (
-            free(x),
-            usable,
-            kept,
-            std::cmp::Reverse(misfit),
-            with_adjacent,
-            (lo..=hi).contains(&x),
-            std::cmp::Reverse((i64::from(x) - i64::from(goal)).abs()),
-            shared,
-            std::cmp::Reverse(x),
-        );
-        if best.as_ref().is_none_or(|(k, _)| key > *k) {
-            best = Some((key, spots));
-        }
-    }
-    match best {
-        Some(((true, true, ..), spots)) => spots,
-        best => {
-            // No place between the row's other pieces rests on anything with an edge the
-            // mouse can cross: right beside the one on its left (or on its right), offset
-            // from it as seen, never into anything placed.
-            let beside = match (left, right) {
-                (Some(l), _) => {
-                    let first = piece[0];
-                    let rel = view.relate(l.id, first.id, Side::Right);
-                    Some((
-                        l.right(),
-                        l.y + side_offset(rel, l.h, first.size.h, fallback),
-                    ))
-                }
-                (None, Some(r)) => {
-                    let last = piece[n - 1];
-                    let rel = view.relate(last.id, r.id, Side::Right);
-                    let y_last = r.y - side_offset(rel, last.size.h, r.h, fallback);
-                    Some((r.x - width, y_last - rel_y[n - 1]))
-                }
-                (None, None) => None,
+    layouts
+}
+
+/// How a layout of the piece meets what is placed.
+struct Contact {
+    /// Whether the mouse can cross from it to anything placed at all.
+    usable: bool,
+    /// How many of the touches seen (see [`Seen`]) the mouse crosses here, on the side
+    /// they are seen on.
+    kept: usize,
+    /// How far, summed, the touches kept stand from where they are seen along their
+    /// edges.
+    misfit: i64,
+    /// Whether it rests on (hangs under) the row next to it.
+    with_adjacent: bool,
+    /// How much edge, in all, it shares with what is placed.
+    shared: i64,
+}
+
+/// How the layout `spots` meets what is `placed` (see [`Contact`]). A layout is judged by
+/// what the mouse can do from it and how much of what is seen it keeps, so these come
+/// from the spots as they would stand on the desktop.
+fn contact_of<K: Copy + PartialEq>(
+    spots: &[Spot<K>],
+    dir: Dir,
+    placed: &[Spot<K>],
+    adjacent: &[Spot<K>],
+    touching: &[(usize, K, Side, i32)],
+) -> Contact {
+    let mut usable = false;
+    let mut with_adjacent = false;
+    let mut shared: i64 = 0;
+    // Pairs seen touching that the mouse crosses between here, on the right side, and
+    // how far each is from standing against the other as seen.
+    let mut kept = 0usize;
+    let mut misfit: i64 = 0;
+    for (i, s) in spots.iter().enumerate() {
+        for p in placed {
+            let Some(side) = s.crossing(p) else { continue };
+            usable = true;
+            let len = match side {
+                Side::Left | Side::Right => s.along(p),
+                Side::Above | Side::Below => s.across(p),
             };
-            match beside {
-                Some((x, y)) => {
-                    let mut spots = chain_spots(piece, &ix, &down, x, y);
-                    for s in &mut spots {
-                        let under = placed.iter().filter(|p| s.x < p.right() && p.x < s.right());
-                        match dir {
-                            Dir::Up => {
-                                if let Some(top) = under.map(|p| p.y).min() {
-                                    s.y = s.y.min(top - s.h);
-                                }
-                            }
-                            Dir::Down => {
-                                if let Some(bottom) = under.map(Spot::bottom).max() {
-                                    s.y = s.y.max(bottom);
-                                }
-                            }
-                        }
-                    }
-                    spots
-                }
-                None => best.map_or_else(|| chain_spots(piece, &ix, &down, goal, 0), |(_, s)| s),
+            shared += i64::from(len);
+            let onto = matches!(
+                (dir, side),
+                (Dir::Up, Side::Below) | (Dir::Down, Side::Above)
+            );
+            if onto && adjacent.iter().any(|a| a.id == p.id) {
+                with_adjacent = true;
+            }
+            let seen = touching
+                .iter()
+                .find(|t| t.0 == i && t.1 == p.id && t.2 == side);
+            if let Some(&(_, _, _, offset)) = seen {
+                kept += 1;
+                let actual = match side {
+                    Side::Left | Side::Right => s.y - p.y,
+                    Side::Above | Side::Below => s.x - p.x,
+                };
+                misfit += i64::from((actual - offset).abs());
             }
         }
     }
+    Contact {
+        usable,
+        kept,
+        misfit,
+        with_adjacent,
+        shared,
+    }
+}
+
+/// How good a layout of the piece is, best greatest: compared field by field, in the
+/// order they are listed, the first that differs deciding.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord)]
+struct Fit {
+    /// Between the pieces of its own row placed already, into neither.
+    free: bool,
+    /// The mouse can cross from it to something placed (see [`Contact`]).
+    usable: bool,
+    /// The touches seen that it keeps.
+    kept: usize,
+    /// How far those stand from where they are seen (nearer is better).
+    misfit: std::cmp::Reverse<i64>,
+    /// It rests on (hangs under) the row next to it.
+    with_adjacent: bool,
+    /// Within the window where it shares [`REACH`] with the row next to it.
+    in_window: bool,
+    /// How far from the goal across (nearer is better).
+    off_goal: std::cmp::Reverse<i64>,
+    /// How much edge it shares with what is placed.
+    shared: i64,
+    /// The leftmost of the rest, so a tie always ends the same way.
+    leftmost: std::cmp::Reverse<i32>,
+}
+
+/// The first of the best `layouts` as `rank` judges them, with its fit; `None` without
+/// layouts. The first wins a tie, so the order the places were tried in decides it on
+/// the PC and the headset alike.
+fn best_layout<K>(
+    layouts: Vec<(i32, Vec<Spot<K>>)>,
+    rank: impl Fn(i32, &[Spot<K>]) -> Fit,
+) -> Option<(Fit, Vec<Spot<K>>)> {
+    let mut best: Option<(Fit, Vec<Spot<K>>)> = None;
+    for (x, spots) in layouts {
+        let fit = rank(x, &spots);
+        if best.as_ref().is_none_or(|(f, _)| fit > *f) {
+            best = Some((fit, spots));
+        }
+    }
+    best
+}
+
+/// Where the piece goes when no place between its row's other pieces rests on
+/// anything with an edge the mouse can cross: right beside the piece on its left (or on
+/// its right), offset from it as seen, never into anything placed. Its row stays
+/// together where nothing else can hold it. `None` with no piece of its row placed.
+fn beside_its_row<K: Copy, V: View<K>>(
+    piece: &[Member<K>],
+    shape: &Shape,
+    dir: Dir,
+    placed: &[Spot<K>],
+    (left, right): (Option<Spot<K>>, Option<Spot<K>>),
+    view: &V,
+    fallback: Lining,
+) -> Option<Vec<Spot<K>>> {
+    let n = piece.len();
+    let Shape {
+        ix,
+        down,
+        rel_y,
+        width,
+    } = shape;
+    let (x, y) = match (left, right) {
+        (Some(l), _) => {
+            let first = piece[0];
+            let rel = view.relate(l.id, first.id, Side::Right);
+            (
+                l.right(),
+                l.y + side_offset(rel, l.h, first.size.h, fallback),
+            )
+        }
+        (None, Some(r)) => {
+            let last = piece[n - 1];
+            let rel = view.relate(last.id, r.id, Side::Right);
+            let y_last = r.y - side_offset(rel, last.size.h, r.h, fallback);
+            (r.x - width, y_last - rel_y[n - 1])
+        }
+        (None, None) => return None,
+    };
+    let mut spots = chain_spots(piece, ix, down, x, y);
+    for s in &mut spots {
+        let under = placed.iter().filter(|p| s.x < p.right() && p.x < s.right());
+        match dir {
+            Dir::Up => {
+                if let Some(top) = under.map(|p| p.y).min() {
+                    s.y = s.y.min(top - s.h);
+                }
+            }
+            Dir::Down => {
+                if let Some(bottom) = under.map(Spot::bottom).max() {
+                    s.y = s.y.max(bottom);
+                }
+            }
+        }
+    }
+    Some(spots)
 }
 
 /// Weighted mean of `(value, weight)`; `None` without weight. A mean, not a median: it

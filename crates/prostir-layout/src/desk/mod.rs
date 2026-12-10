@@ -19,7 +19,7 @@
 //! - The row with the main monitor starts at `0,0`. Every other row, outwards from it,
 //!   is cut where another row's monitor stands between two of its monitors as seen (a
 //!   portrait one reaching up from the row below), and each piece is put across where
-//!   it is seen against what is placed (a weighted median of what every pair that
+//!   it is seen against what is placed (a weighted mean of what every pair that
 //!   faces each other as seen says, snapped to lining up when within [`NOISE`]). Its
 //!   monitor seen nearest the rows below rests on them; the others follow their
 //!   neighbours as seen, and rest on what is under them too where they are seen
@@ -573,6 +573,33 @@ mod tests {
                 )]);
                 assert_eq!(boxes.exact(0, Size { w, h }), Some((x, y)));
             }
+        }
+    }
+
+    /// A piece with nothing placed to rest on, no piece of its row placed and a target
+    /// across goes at the target, its top at 0: the last fallback of `place_piece`. With
+    /// anything placed, the place centred on the highest placed output rests on it and
+    /// the mouse crosses there, so `plan` never comes here; this keeps the fallback
+    /// from going anywhere else all the same.
+    #[test]
+    fn a_piece_with_nothing_to_rest_on_goes_at_its_target() {
+        let piece = [Member {
+            id: 1u8,
+            size: Size { w: 1920, h: 1080 },
+        }];
+        for dir in [Dir::Up, Dir::Down] {
+            let spots = place_piece(&piece, dir, &[], &[], (None, None), &Unseen, Some(500));
+            assert_eq!(
+                spots,
+                vec![Spot {
+                    id: 1,
+                    x: 500,
+                    y: 0,
+                    w: 1920,
+                    h: 1080,
+                }],
+                "{dir:?}"
+            );
         }
     }
 }
