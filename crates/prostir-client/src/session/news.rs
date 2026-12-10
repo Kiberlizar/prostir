@@ -10,9 +10,10 @@ use std::time::{Duration, Instant};
 
 use prostir_proto::state::PcState;
 
+use super::search::{Plan, Round};
 use super::{
-    Attempt, Dest, FOUND_MAX, FoundHost, LAST_EVERY, Link, LinkEnded, NetCmd, PairedPc, Pc, Plan,
-    REFUSED_PAUSE, REFUSED_WITHIN, Round, Session, StepId, UNREACHABLE_AFTER, is_usb, link_addr,
+    Attempt, Dest, FOUND_MAX, FoundHost, LAST_EVERY, Link, LinkEnded, NetCmd, PairedPc, Pc,
+    REFUSED_PAUSE, REFUSED_WITHIN, Session, StepId, UNREACHABLE_AFTER, is_usb, link_addr,
     offer_label, shown_ip,
 };
 use crate::connecting::{Ended, RETRY_PAUSE};
