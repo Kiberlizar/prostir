@@ -4000,3 +4000,29 @@ fn the_map_shows_an_arrangement_held_back() {
         "raised: {shown:?}"
     );
 }
+
+/// A monitor that comes back (its PC's session begins again) is drawn at its place from
+/// the first frame, also where that place changed while it was away. Before, the spot
+/// where it was drawn was kept while it was away and eased toward its place unseen, so
+/// one back soon after its place changed eased in from that stale spot, and one back
+/// later did not.
+#[test]
+fn a_monitor_that_comes_back_is_drawn_at_its_place() {
+    for away_a_while in [false, true] {
+        let mut sim = Sim::at_desk();
+        sim.world.disconnected(PC);
+        let mut p = sim.place(k(1));
+        p.position += Vec3::new(0.0, 0.3, 0.0);
+        sim.world.placements.insert(k(1), p);
+        if away_a_while {
+            sim.after(1000);
+        }
+        sim.connect(PC);
+        sim.list(three());
+        sim.stream(1, QHD);
+        assert!(
+            near(&sim.drawn(k(1)), &sim.place(k(1))),
+            "away a while: {away_a_while}"
+        );
+    }
+}
