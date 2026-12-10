@@ -304,32 +304,17 @@ pub(super) fn place_piece<K: Copy + Ord, V: View<K>>(
     target: Option<i32>,
 ) -> Vec<Spot<K>> {
     let n = piece.len();
-    let mut ix = vec![0; n];
-    for i in 1..n {
-        ix[i] = ix[i - 1] + piece[i - 1].size.w;
-    }
-    let width = ix[n - 1] + piece[n - 1].size.w;
     let fallback = if target.is_some() {
         Lining::Top
     } else {
         Lining::Middle
     };
-    // Offsets between neighbours as seen.
-    let down: Vec<i32> = (0..n)
-        .map(|i| {
-            if i == 0 {
-                0
-            } else {
-                let (a, b) = (piece[i - 1], piece[i]);
-                side_offset(
-                    view.relate(a.id, b.id, Side::Right),
-                    a.size.h,
-                    b.size.h,
-                    fallback,
-                )
-            }
-        })
-        .collect();
+    let Shape {
+        ix,
+        down,
+        rel_y,
+        width,
+    } = shape_as_seen(piece, view, fallback);
     // How each monitor is seen against what is placed: touching (as a fraction of the
     // output it touches), and votes for where the piece goes across.
     // Votes for where the piece goes across, from every pair facing each other as seen,
@@ -429,13 +414,6 @@ pub(super) fn place_piece<K: Copy + Ord, V: View<K>>(
     });
     // The piece's deepest monitor (the one reaching furthest down, going up; up, going
     // down) as the chain stands.
-    let rel_y: Vec<i32> = down
-        .iter()
-        .scan(0, |y, d| {
-            *y += d;
-            Some(*y)
-        })
-        .collect();
     let Some(deepest) = (0..n).max_by_key(|&i| match dir {
         Dir::Up => (rel_y[i] + piece[i].size.h, std::cmp::Reverse(i)),
         Dir::Down => (-rel_y[i], std::cmp::Reverse(i)),
@@ -515,13 +493,6 @@ pub(super) fn place_piece<K: Copy + Ord, V: View<K>>(
             if !beside {
                 continue;
             }
-            let rel_y: Vec<i32> = down
-                .iter()
-                .scan(0, |y, d| {
-                    *y += d;
-                    Some(*y)
-                })
-                .collect();
             let top = p.y + offset - rel_y[i];
             let spots = chain_spots(piece, &ix, &down, x, top);
             // Above everything under it (below everything over it, going down).
@@ -637,6 +608,59 @@ pub(super) fn place_piece<K: Copy + Ord, V: View<K>>(
                 None => best.map_or_else(|| chain_spots(piece, &ix, &down, goal, 0), |(_, s)| s),
             }
         }
+    }
+}
+
+/// How a piece's monitors stand against each other, whatever place it takes: side by
+/// side left to right, each offset up or down from its neighbour as seen.
+struct Shape {
+    /// Each monitor's left edge from the piece's.
+    ix: Vec<i32>,
+    /// Each monitor's top from its left neighbour's (0 for the first).
+    down: Vec<i32>,
+    /// Each monitor's top from the first one's.
+    rel_y: Vec<i32>,
+    /// The whole piece's width.
+    width: i32,
+}
+
+/// The piece's shape as seen (see [`side_offset`]). Decided once, before any place is
+/// tried: every place across moves the piece as a whole, so the monitors of a piece
+/// keep the offsets the user sees between them wherever it goes.
+fn shape_as_seen<K: Copy, V: View<K>>(piece: &[Member<K>], view: &V, fallback: Lining) -> Shape {
+    let n = piece.len();
+    let mut ix = vec![0; n];
+    for i in 1..n {
+        ix[i] = ix[i - 1] + piece[i - 1].size.w;
+    }
+    let width = ix[n - 1] + piece[n - 1].size.w;
+    let down: Vec<i32> = (0..n)
+        .map(|i| {
+            if i == 0 {
+                0
+            } else {
+                let (a, b) = (piece[i - 1], piece[i]);
+                side_offset(
+                    view.relate(a.id, b.id, Side::Right),
+                    a.size.h,
+                    b.size.h,
+                    fallback,
+                )
+            }
+        })
+        .collect();
+    let rel_y: Vec<i32> = down
+        .iter()
+        .scan(0, |y, d| {
+            *y += d;
+            Some(*y)
+        })
+        .collect();
+    Shape {
+        ix,
+        down,
+        rel_y,
+        width,
     }
 }
 
