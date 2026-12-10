@@ -416,39 +416,7 @@ fn line_up_rows<K: Copy + Ord>(
         let flat = is_flat(&poses);
         let axis = row_axis(&poses, flat, all_axis);
         axes.push(axis);
-        let turn = row_frame(axis);
-        let in_row: Vec<(K, Placement, PixelSize)> = row
-            .iter()
-            .map(|&k| {
-                let (p, px) = local[&k];
-                let p = Placement {
-                    position: turn.inverse() * p.position,
-                    rotation: (turn.inverse() * p.rotation).normalize(),
-                    width: p.width,
-                };
-                (k, p, px)
-            })
-            .collect();
-        kept.push(lined_up(&in_row, flat));
-        if kept[kept.len() - 1] {
-            for &k in row {
-                out.insert(k, local[&k].0);
-            }
-            continue;
-        }
-        let straight = if flat {
-            straighten_flat(&in_row)
-        } else {
-            straighten(&in_row)
-        };
-        for (k, p) in straight {
-            let p = Placement {
-                position: turn * p.position,
-                rotation: (turn * p.rotation).normalize(),
-                width: p.width,
-            };
-            out.insert(k, p);
-        }
+        kept.push(straighten_row(row, &local, axis, flat, &mut out));
     }
 
     // The rows outwards from the main one, moved along the axis of the whole (else the
@@ -658,6 +626,52 @@ fn row_axis(poses: &[Pose], flat: bool, all_axis: Option<Vec3>) -> Vec3 {
         axis = (axis - face * axis.dot(face)).normalize_or(row_up);
     }
     axis
+}
+
+/// The monitors of `row` lined up on `axis` into `out`, as they stood if the row is lined
+/// up already (then `true`), else straightened (see the module's description). A row
+/// lined up already is left to the last bit, so lining up twice changes nothing the
+/// second time on any machine.
+fn straighten_row<K: Copy + Ord>(
+    row: &[K],
+    local: &BTreeMap<K, (Placement, PixelSize)>,
+    axis: Vec3,
+    flat: bool,
+    out: &mut BTreeMap<K, Placement>,
+) -> bool {
+    let turn = row_frame(axis);
+    let in_row: Vec<(K, Placement, PixelSize)> = row
+        .iter()
+        .map(|&k| {
+            let (p, px) = local[&k];
+            let p = Placement {
+                position: turn.inverse() * p.position,
+                rotation: (turn.inverse() * p.rotation).normalize(),
+                width: p.width,
+            };
+            (k, p, px)
+        })
+        .collect();
+    if lined_up(&in_row, flat) {
+        for &k in row {
+            out.insert(k, local[&k].0);
+        }
+        return true;
+    }
+    let straight = if flat {
+        straighten_flat(&in_row)
+    } else {
+        straighten(&in_row)
+    };
+    for (k, p) in straight {
+        let p = Placement {
+            position: turn * p.position,
+            rotation: (turn * p.rotation).normalize(),
+            width: p.width,
+        };
+        out.insert(k, p);
+    }
+    false
 }
 
 /// The axis of the whole: where rows of three or more fit their own, the median of
