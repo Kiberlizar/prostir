@@ -13,6 +13,7 @@ const iso = (daysAgo) => new Date(NOW - daysAgo * DAY_MS).toISOString();
 // `concurrent` simulates a claim by someone else in the same moment: { [number]: { login, at } }
 // is assigned too when the bot assigns that issue. `merged` lists merged pull requests
 // ({ number, body, mergedAt }) and `reopened` the time each issue was last reopened.
+// `byHand` lists the claims ("1:ann") that a maintainer assigned by hand.
 function fakeRepo({
   issues = [],
   pulls = [],
@@ -22,6 +23,7 @@ function fakeRepo({
   concurrent = {},
   merged = [],
   reopened = {},
+  byHand = [],
 } = {}) {
   pulls = pulls.map((p) => ({ isBot: false, ...p }));
   const prComments = new Map();
@@ -132,6 +134,10 @@ function fakeRepo({
     async assignedAt(n, login) {
       const at = claims[`${n}:${login}`];
       return at === undefined ? null : Date.parse(at);
+    },
+    async lastAssignment(n, login) {
+      const at = claims[`${n}:${login}`];
+      return at === undefined ? null : { at: Date.parse(at), byHand: byHand.includes(`${n}:${login}`) };
     },
   };
   const board = {
@@ -555,19 +561,31 @@ test('the /take reply names the plan and the day the issue becomes free', async 
   await handlers.onComment(repo.ctx, commentEvent(4, 'ann', '/take 1d'), now);
   assert.equal(
     comments(repo.writes)[0].split('\n')[1],
-    '@ann, this issue is yours now, planned for about 1 day (until 2026-12-11). If there is no ' +
-      'word from you by 2026-12-14, it becomes free for others. A comment here keeps it 3 more ' +
-      'days, and `/take` with a new time sets a new plan; an open pull request that says ' +
-      '"Fixes #4", even a draft, keeps it while it is open. To give it back, comment /drop.',
+    '@ann, this issue is yours now, planned for about 1 day (until 2026-12-11). It becomes free ' +
+      'on 2026-12-14; a comment here moves that to 3 days after the comment, and `/take` with a ' +
+      'new time sets a new plan. An open pull request that says "Fixes #4", even a draft, keeps ' +
+      'it while it is open. To give it back, comment /drop.',
   );
   await handlers.onComment(repo.ctx, commentEvent(4, 'ann', '/take 1w'), now);
-  assert.match(comments(repo.writes)[1], /now planned for about 1 week \(until 2026-12-17\)\. If there is no word from you by 2026-12-20/);
+  assert.match(comments(repo.writes)[1], /now planned for about 1 week \(until 2026-12-17\)\. It becomes free on 2026-12-20/);
+});
+
+test('a renewal without a new time names the plan that stays, or says there is none', async () => {
+  const issues = [
+    { number: 1, assignees: ['ann'], comments: [planned('ann', 5, 2)] },
+    { number: 2, assignees: ['ann'], comments: [person('ann', 1)] },
+  ];
+  const repo = fakeRepo({ issues, claims: { '1:ann': iso(2), '2:ann': iso(20) } });
+  await handlers.onComment(repo.ctx, commentEvent(1, 'ann', '/take'));
+  await handlers.onComment(repo.ctx, commentEvent(2, 'ann', '/take'));
+  assert.match(comments(repo.writes)[0], /The plan stays as it was, until 2026-12-13\./);
+  assert.match(comments(repo.writes)[1], /It has no plan\./);
 });
 
 test('a maintainer\'s reply names no day, as their claims never expire', async () => {
   const repo = fakeRepo({ issues: [{ number: 1 }], maintainers: ['max'] });
   await handlers.onComment(repo.ctx, commentEvent(1, 'max', '/take 2w'));
-  assert.doesNotMatch(comments(repo.writes)[0], /no word from you/);
+  assert.doesNotMatch(comments(repo.writes)[0], /becomes free/);
   assert.match(comments(repo.writes)[0], /planned for about 2 weeks/);
 });
 
@@ -662,8 +680,8 @@ test('the daily pass reminds on the plan date, releases 3 days after, and keeps'
   ]);
   const reminder = comments(repo.writes)[0];
   assert.ok(reminder.startsWith(reminderMarker('ann')));
-  assert.match(reminder, /about 1 day until 2026-12-10, is up/);
-  assert.match(reminder, /no word from you by 2026-12-13/);
+  assert.match(reminder, /@ann, today is the planned date for this issue \(about 1 day\)\./);
+  assert.match(reminder, /It becomes free on 2026-12-13; a comment here moves that/);
   assert.deepEqual(repo.board.writes, [
     [1, 'In progress'],
     [2, 'Backlog'],
@@ -704,7 +722,7 @@ test('/take with a new time moves the plan, and its date gets a new reminder', a
   assert.deepEqual(repo.writes, []);
   await handlers.daily(repo.ctx, NOW + DAY_MS);
   assert.deepEqual(summary(repo.writes), [['comment', 1, 'reminder']]);
-  assert.match(comments(repo.writes)[0], /about 3 days until 2026-12-11, is up/);
+  assert.match(comments(repo.writes)[0], /today is the planned date for this issue \(about 3 days\)/);
 });
 
 test('a claim by a pull request closed without a merge: reminder at once, release 3 days later', async () => {
@@ -722,8 +740,9 @@ test('a claim by a pull request closed without a merge: reminder at once, releas
     ['unassign', 3, 'cid'],
     ['comment', 3, 'released'],
   ]);
-  assert.match(comments(repo.writes)[0], /@ann, this issue is assigned to you, and no open pull request says it fixes it\./);
-  assert.match(comments(repo.writes)[0], /no word from you by 2026-12-13/);
+  assert.match(comments(repo.writes)[0], /@ann, this issue is assigned to you, and no open pull request says it fixes it now\./);
+  assert.match(comments(repo.writes)[1], /free again: no open pull request says it fixes it, and/);
+  assert.match(comments(repo.writes)[0], /It becomes free on 2026-12-13/);
 });
 
 test('a claim taken under the old rules gets a reminder first, never a release by surprise', async () => {
@@ -734,7 +753,7 @@ test('a claim taken under the old rules gets a reminder first, never a release b
   const repo = fakeRepo({ issues, claims: { '1:ann': iso(40) } });
   await handlers.daily(repo.ctx, NOW);
   assert.deepEqual(summary(repo.writes), [['comment', 1, 'reminder']]);
-  assert.match(comments(repo.writes)[0], /no word from you by 2026-12-13/);
+  assert.match(comments(repo.writes)[0], /It becomes free on 2026-12-13/);
   // The fake keeps no comments of the bot on issues: add the reminder it posted.
   repo.issue(1).comments.push(bot(reminderMarker('ann'), 0));
   await handlers.daily(repo.ctx, NOW + 2 * DAY_MS);
@@ -804,4 +823,38 @@ test('without the board, the daily pass still handles claims', async () => {
   repo.ctx.board.enabled = false;
   await handlers.daily(repo.ctx, NOW);
   assert.equal(comments(repo.writes).length, 1);
+});
+
+test('a claim assigned by hand is planned for 2 weeks from the assignment', async () => {
+  // A maintainer assigned ann 13 days ago and bob 14 days ago, with no plan.
+  const issues = [{ number: 1, assignees: ['ann'] }, { number: 2, assignees: ['bob'] }];
+  const repo = fakeRepo({ issues, claims: { '1:ann': iso(13), '2:bob': iso(14) }, byHand: ['1:ann', '2:bob'] });
+  await handlers.daily(repo.ctx, NOW);
+  assert.deepEqual(summary(repo.writes), [['comment', 2, 'reminder']]);
+  assert.match(comments(repo.writes)[0], /@bob, today is the planned date for this issue \(2 weeks from the assignment\)/);
+  assert.match(comments(repo.writes)[0], /It becomes free on 2026-12-13/);
+  // Three days on, with no word: released, under its plan.
+  repo.issue(2).comments.push(bot(reminderMarker('bob'), 0));
+  await handlers.daily(repo.ctx, NOW + 3 * DAY_MS);
+  assert.deepEqual(summary(repo.writes).slice(1), [
+    ['comment', 1, 'reminder'],
+    ['unassign', 2, 'bob'],
+    ['comment', 2, 'released'],
+  ]);
+  assert.match(comments(repo.writes)[1], /@ann, the planned date for this issue, 2026-12-11 \(2 weeks from the assignment\), has passed/);
+  assert.match(comments(repo.writes)[2], /its planned date has passed/);
+});
+
+test('comments by the bot or by other people are no sign of life', async () => {
+  // Due and reminded 3 days ago; since then only others have written.
+  const other = { ...bot('Looks like a good first issue.', 1), author: 'renovate[bot]' };
+  const issues = [
+    { number: 1, assignees: ['ann'], comments: [planned('ann', 1, 4), bot(reminderMarker('ann'), 3), person('eve', 1), other] },
+  ];
+  const repo = fakeRepo({ issues, claims: { '1:ann': iso(4) } });
+  await handlers.daily(repo.ctx, NOW);
+  assert.deepEqual(summary(repo.writes), [
+    ['unassign', 1, 'ann'],
+    ['comment', 1, 'released'],
+  ]);
 });

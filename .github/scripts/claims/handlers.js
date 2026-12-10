@@ -205,9 +205,12 @@ async function take(ctx, issue, login, estimate, now) {
   // Claims of people with write access never expire, so their replies name no day.
   const releaseBy = plan && !isMaintainer ? rules.releaseDate(now + plan.days * rules.DAY_MS) : '';
   switch (decision.action) {
-    case 'renew':
-      await api.comment(n, texts.renewed(login, n, plan, until, releaseBy, !isMaintainer));
+    case 'renew': {
+      // Without a new time the plan stays, and the reply names it.
+      const current = !plan && !isMaintainer ? await currentPlan(api, issue, login, now) : null;
+      await api.comment(n, texts.renewed(login, n, { estimate: plan, until, releaseOn: releaseBy, current, expires: !isMaintainer }));
       return plan ? label : undefined;
+    }
     case 'assign': {
       const result = await assign(ctx, n, login);
       if (result.ok) {
@@ -406,6 +409,40 @@ function latestPlan(comments, login, claimedAt) {
   return plan;
 }
 
+// What the daily pass reads about one person's claim that no open pull request keeps:
+// the facts rules.decideExpiry takes, and the plan from "/take" (or null).
+async function claimFacts(api, issue, login) {
+  const n = issue.number;
+  const comments = issue.comments > 0 ? await api.listComments(n) : [];
+  const reminders = comments
+    .filter((c) => c.isBot && c.body.includes(reminderMarker(login)))
+    .map((c) => Date.parse(c.createdAt));
+  const assignment = await api.lastAssignment(n, login);
+  const claimedAt = assignment ? assignment.at : null;
+  const plan = latestPlan(comments, login, claimedAt);
+  return {
+    plan,
+    facts: {
+      claimedAt,
+      assignedByHand: Boolean(assignment && assignment.byHand),
+      planUntil: plan ? plan.at + plan.days * rules.DAY_MS : null,
+      // Only the person's own comments are a sign of life: not the bot's, not others'.
+      commentTimes: comments.filter((c) => !c.isBot && rules.sameLogin(c.author, login)).map((c) => c.at),
+      lastReminderAt: reminders.length ? Math.max(...reminders) : null,
+    },
+  };
+}
+
+// The plan that stays when its holder renews without a new time: { planned, until }.
+async function currentPlan(api, issue, login, now) {
+  const { facts } = await claimFacts(api, issue, login);
+  const decision = rules.decideExpiry({ now, hasOpenPr: false, ...facts });
+  return {
+    planned: decision.planned === true,
+    until: decision.dueDay === undefined ? '' : rules.dayString(decision.dueDay),
+  };
+}
+
 // The daily pass: issues of recently merged pull requests that are still open, then
 // reminders and releases of claims past their plan, then the whole board.
 async function daily(ctx, now) {
@@ -439,30 +476,25 @@ async function daily(ctx, now) {
       let decision = rules.decideExpiry({ now, labels, hasOpenPr: own.length > 0 });
       let plan = null;
       if (decision.reason !== 'long-claim' && decision.reason !== 'open-pr') {
-        const comments = issue.comments > 0 ? await api.listComments(n) : [];
-        const reminders = comments
-          .filter((c) => c.isBot && c.body.includes(reminderMarker(login)))
-          .map((c) => Date.parse(c.createdAt));
-        const claimedAt = await api.assignedAt(n, login);
-        plan = latestPlan(comments, login, claimedAt);
-        decision = rules.decideExpiry({
-          now,
-          labels,
-          hasOpenPr: false,
-          claimedAt,
-          planUntil: plan ? plan.at + plan.days * rules.DAY_MS : null,
-          commentTimes: comments.filter((c) => !c.isBot && rules.sameLogin(c.author, login)).map((c) => c.at),
-          lastReminderAt: reminders.length ? Math.max(...reminders) : null,
-        });
+        const read = await claimFacts(api, issue, login);
+        plan = read.plan;
+        decision = rules.decideExpiry({ now, labels, hasOpenPr: false, ...read.facts });
       }
       const due = decision.dueDay === undefined ? '' : `, due ${rules.dayString(decision.dueDay)}`;
       log.info(`#${n} @${login}: ${decision.action}${decision.reason ? ` (${decision.reason})` : ''}${due}.`);
       if (decision.action === 'remind') {
-        const until = plan ? rules.dayString(rules.utcDay(plan.at + plan.days * rules.DAY_MS)) : '';
-        await api.comment(n, texts.reminder(login, n, plan, until, rules.dayString(decision.releaseDay)));
+        await api.comment(
+          n,
+          texts.reminder(login, n, {
+            estimate: plan,
+            until: decision.planned ? rules.dayString(decision.dueDay) : '',
+            today: rules.dayString(rules.utcDay(now)),
+            releaseOn: rules.dayString(decision.releaseDay),
+          }),
+        );
       } else if (decision.action === 'release') {
         if (await api.removeAssignees(n, [login])) {
-          await api.comment(n, texts.released(login));
+          await api.comment(n, texts.released(login, decision.planned));
           assignees = assignees.filter((a) => !rules.sameLogin(a, login));
         } else {
           log.warning(`GitHub did not unassign @${login} from #${n}.`);

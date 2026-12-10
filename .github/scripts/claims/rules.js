@@ -46,6 +46,9 @@ const GRACE_DAYS = 3;
 // whose plan's date is long past. Days are counted as calendar days (UTC), so a
 // schedule that runs a few minutes earlier or later does not shorten them.
 const MIN_NOTICE_DAYS = 3;
+// A maintainer who assigns someone by hand gives no plan; the claim is planned for this
+// long from the assignment.
+const HAND_PLAN_DAYS = 14;
 
 // The lines of a Markdown text that a person wrote as their own words: HTML comments,
 // fenced code blocks and quoted lines (a reply that quotes "/take" or "Fixes #3") are
@@ -291,9 +294,11 @@ function releaseDate(untilMs) {
 // What the daily pass does with one assignee who is not a maintainer: "keep", "remind"
 // or "release". The label `long claim` and an open pull request of theirs for the issue,
 // a draft too, keep the claim with no dates read. Otherwise the claim is due on its
-// plan's date (`planUntil`); a claim without a plan (one made by a pull request that was
-// then closed without a merge, or an assignment by hand) is due from its assignment
-// (`claimedAt`), which the open pull request no longer covers. From the day it is due,
+// plan's date (`planUntil`). A claim without one is planned for HAND_PLAN_DAYS from its
+// assignment (`claimedAt`) when someone else assigned the person by hand
+// (`assignedByHand`); otherwise (a claim by a pull request that was then closed without
+// a merge) it is due from its assignment, which the open pull request no longer covers.
+// `planned` in the answer is false only in that last case. From the day it is due,
 // the pass reminds once; a reminder counts only when it was posted on or after that day
 // and during this claim, so a new plan gets a new reminder. The release comes
 // MIN_NOTICE_DAYS after the reminder at the earliest, and GRACE_DAYS after the person's
@@ -305,6 +310,7 @@ function decideExpiry({
   hasOpenPr,
   claimedAt = null,
   planUntil = null,
+  assignedByHand = false,
   commentTimes = [],
   lastReminderAt = null,
 }) {
@@ -312,21 +318,22 @@ function decideExpiry({
   if (hasOpenPr) return { action: 'keep', reason: 'open-pr' };
   const plan = toMs(planUntil);
   const claimed = toMs(claimedAt);
-  const due = plan !== null ? plan : claimed;
+  const planned = plan !== null || (claimed !== null && assignedByHand);
+  const due = plan !== null ? plan : claimed !== null && assignedByHand ? claimed + HAND_PLAN_DAYS * DAY_MS : claimed;
   if (due === null) return { action: 'keep', reason: 'unknown' };
   const today = utcDay(toMs(now));
   const dueDay = utcDay(due);
-  if (today < dueDay) return { action: 'keep', reason: 'planned', dueDay };
+  if (today < dueDay) return { action: 'keep', reason: 'planned', dueDay, planned };
   const life = latest(commentTimes || []);
   const lifeEnd = life === null ? -Infinity : utcDay(life) + GRACE_DAYS;
   const reminder = toMs(lastReminderAt);
   const reminded = reminder !== null && utcDay(reminder) >= dueDay && (claimed === null || reminder >= claimed);
   if (!reminded) {
-    return { action: 'remind', dueDay, releaseDay: Math.max(today + MIN_NOTICE_DAYS, lifeEnd) };
+    return { action: 'remind', dueDay, planned, releaseDay: Math.max(today + MIN_NOTICE_DAYS, lifeEnd) };
   }
   const releaseDay = Math.max(utcDay(reminder) + MIN_NOTICE_DAYS, lifeEnd);
-  if (today >= releaseDay) return { action: 'release', dueDay };
-  return { action: 'keep', reason: 'reminded', dueDay, releaseDay };
+  if (today >= releaseDay) return { action: 'release', dueDay, planned };
+  return { action: 'keep', reason: 'reminded', dueDay, planned, releaseDay };
 }
 
 module.exports = {
@@ -341,6 +348,7 @@ module.exports = {
   estimateUntil,
   GRACE_DAYS,
   MIN_NOTICE_DAYS,
+  HAND_PLAN_DAYS,
   DAY_MS,
   ownLines,
   parseCommand,

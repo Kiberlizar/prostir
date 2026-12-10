@@ -302,6 +302,20 @@ test('a claim by a pull request closed without a merge is due at once', () => {
   assert.equal(expiry({ claimedAt: daysAgo(0.1), lastReminderAt: daysAgo(0.2) }), 'remind');
 });
 
+test('a claim assigned by hand is planned for 2 weeks from the assignment', () => {
+  const hand = { claimedAt: daysAgo(13), assignedByHand: true };
+  assert.equal(expiry(hand), 'keep');
+  const due = decide({ ...hand, claimedAt: daysAgo(14) });
+  assert.equal(due.action, 'remind');
+  assert.equal(due.planned, true);
+  assert.equal(expiry({ ...hand, claimedAt: daysAgo(17), lastReminderAt: daysAgo(3) }), 'release');
+  // A plan from "/take" after the assignment counts instead.
+  assert.equal(expiry({ claimedAt: daysAgo(20), assignedByHand: true, planUntil: daysAgo(-2) }), 'keep');
+  // Not by hand (by the bot for a pull request): due from the assignment, no plan.
+  assert.equal(decide({ claimedAt: daysAgo(13) }).action, 'remind');
+  assert.equal(decide({ claimedAt: daysAgo(13) }).planned, false);
+});
+
 test('the label long claim keeps the claim', () => {
   assert.equal(expiry({ claimedAt: daysAgo(100), lastReminderAt: daysAgo(50), labels: ['long claim'] }), 'keep');
   assert.equal(expiry({ claimedAt: daysAgo(100), planUntil: daysAgo(90), labels: ['Long Claim'] }), 'keep');

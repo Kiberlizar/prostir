@@ -103,15 +103,17 @@ until then stays out of Next; the reply names the open ones and which of them ar
 
 - Without write access to the repository you hold at most 2 open issues at a time, taken
   with `/take` or by a pull request. Claims of people with write access never expire.
-- A claim lasts until the date of its plan. On that day the bot asks how it is going.
-  If there is no word from you in the next 3 days, the issue is released and is free
-  for others. Any comment from you on the issue keeps it 3 more days from that comment.
-  `/take` with a new time sets a new plan, and the bot asks again on its date. The bot
-  replies to `/take` with both dates. There are always at least 3 days between the
-  question and the release.
+- A claim lasts until the date of its plan. On that day the bot asks how it is going,
+  and the issue becomes free 3 days later. A comment from you on the issue moves that to
+  3 days after the comment. `/take` with a new time sets a new plan, and the bot asks
+  again on its date. The reply to `/take` names both dates. There are always at least 3
+  days between the question and the release.
+- When a maintainer assigns you by hand, with no plan, the plan is 2 weeks from the
+  assignment.
 - An open pull request that says `Fixes #N`, a draft too, keeps the issue yours for as
   long as it is open. If it is closed without a merge and you have no plan, the bot asks
-  on its next daily pass, and the issue is released 3 days later without word from you.
+  on its next daily pass, and the issue becomes free 3 days later, or 3 days after your
+  latest comment.
 - For work known to take longer, a maintainer adds the label `long claim`, which keeps
   the claim until it is removed.
 - People with write access may leave out the time and plan for longer.
