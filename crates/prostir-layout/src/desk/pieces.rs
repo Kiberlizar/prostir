@@ -346,45 +346,7 @@ pub(super) fn place_piece<K: Copy + Ord, V: View<K>>(
         std::cmp::Reverse<i32>,
     );
     let mut best: Option<(Key, Vec<Spot<K>>)> = None;
-    // At each place across: resting on what is under it, and held by the side of an
-    // output seen touching its end, as seen there (when that goes into nothing).
-    let mut layouts: Vec<(i32, Vec<Spot<K>>)> = Vec::new();
-    for &x in &xs {
-        if let Some(spots) = settle(piece, ix, down, dir, placed, x) {
-            layouts.push((x, spots));
-        }
-        for &(i, pid, side, offset) in &seen_touching {
-            if !matches!(side, Side::Left | Side::Right) {
-                continue;
-            }
-            let Some(p) = placed.iter().find(|p| p.id == pid) else {
-                continue;
-            };
-            let at = x + ix[i];
-            let beside = match side {
-                Side::Left => at == p.right(),
-                _ => at + piece[i].size.w == p.x,
-            };
-            if !beside {
-                continue;
-            }
-            let top = p.y + offset - rel_y[i];
-            let spots = chain_spots(piece, ix, down, x, top);
-            // Above everything under it (below everything over it, going down).
-            let clear = spots.iter().all(|s| {
-                placed
-                    .iter()
-                    .filter(|q| s.across(q) > 0)
-                    .all(|q| match dir {
-                        Dir::Up => s.bottom() <= q.y,
-                        Dir::Down => s.y >= q.bottom(),
-                    })
-            });
-            if clear {
-                layouts.push((x, spots));
-            }
-        }
-    }
+    let layouts = layouts_at(piece, &shape, dir, placed, &seen_touching, &xs);
     for (x, spots) in layouts {
         let mut usable = false;
         let mut with_adjacent = false;
@@ -762,6 +724,62 @@ fn places_to_try(candidates: &[(i32, i32)], goal: i32, window: &Window) -> Vec<i
     xs.sort_unstable();
     xs.dedup();
     xs
+}
+
+/// Every way the piece can stand at each place across in `xs`: resting on what is under
+/// it (hanging under what is over it, going down), and held by the side of an output
+/// seen touching one of its monitors on the left or right, as seen there, when that
+/// goes into nothing placed. The second keeps a monitor seen beside an output at the
+/// offset it is seen at there, which resting on what is under it alone would lose.
+fn layouts_at<K: Copy + PartialEq>(
+    piece: &[Member<K>],
+    shape: &Shape,
+    dir: Dir,
+    placed: &[Spot<K>],
+    touching: &[(usize, K, Side, i32)],
+    xs: &[i32],
+) -> Vec<(i32, Vec<Spot<K>>)> {
+    let Shape {
+        ix, down, rel_y, ..
+    } = shape;
+    let mut layouts: Vec<(i32, Vec<Spot<K>>)> = Vec::new();
+    for &x in xs {
+        if let Some(spots) = settle(piece, ix, down, dir, placed, x) {
+            layouts.push((x, spots));
+        }
+        for &(i, pid, side, offset) in touching {
+            if !matches!(side, Side::Left | Side::Right) {
+                continue;
+            }
+            let Some(p) = placed.iter().find(|p| p.id == pid) else {
+                continue;
+            };
+            let at = x + ix[i];
+            let beside = match side {
+                Side::Left => at == p.right(),
+                _ => at + piece[i].size.w == p.x,
+            };
+            if !beside {
+                continue;
+            }
+            let top = p.y + offset - rel_y[i];
+            let spots = chain_spots(piece, ix, down, x, top);
+            // Above everything under it (below everything over it, going down).
+            let clear = spots.iter().all(|s| {
+                placed
+                    .iter()
+                    .filter(|q| s.across(q) > 0)
+                    .all(|q| match dir {
+                        Dir::Up => s.bottom() <= q.y,
+                        Dir::Down => s.y >= q.bottom(),
+                    })
+            });
+            if clear {
+                layouts.push((x, spots));
+            }
+        }
+    }
+    layouts
 }
 
 /// Weighted mean of `(value, weight)`; `None` without weight. A mean, not a median: it
