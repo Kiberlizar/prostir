@@ -73,8 +73,16 @@ pub const ID_BLOCK: u32 = 16;
 /// (monitors from 0, window panels 10 to 12, the laptop screen 100), so a new screen
 /// never takes a place the headset kept for an old one.
 const FIRST_ID: u32 = 101;
-/// How long quitting waits for the files to be written.
+/// How long quitting waits for the files to be written, and a change the person must
+/// hear of for its file.
+#[cfg(not(test))]
 const CLOSE_WAIT: Duration = Duration::from_secs(2);
+/// The tests wait longer, as they check what is written, not how soon: on a disk that
+/// many tests write to at once (Windows CI's), one flush can take over a second, and a
+/// file is flushed twice, so the writer can still be at work after two seconds and a
+/// test would read the file before it is written.
+#[cfg(test)]
+const CLOSE_WAIT: Duration = Duration::from_secs(30);
 /// A write that failed is tried again after this, then after twice as long each time
 /// up to [`RETRY_LONGEST`], until it is on disk: a full disk made room, a folder put
 /// right, without anything else changing.

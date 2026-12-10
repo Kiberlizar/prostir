@@ -1192,3 +1192,24 @@ fn a_failed_write_is_tried_again_on_its_own() {
     store.close();
     let _ = std::fs::remove_dir_all(dir);
 }
+
+/// The tests' wait for the writer outlasts the 2 s that quitting waits: a write held
+/// for 2.2 s (a busy disk; on Windows CI one flush can take over a second) is still
+/// said saved, and what the test reads is what the writer wrote. The program itself
+/// still gives up after 2 s.
+#[test]
+fn tests_wait_past_the_quit_wait() {
+    let dir = with_samples("slow-disk");
+    let mut store = Store::open(Some(dir.clone()), Run::default()).unwrap();
+    let held = store.hold_writer();
+    let slow = std::thread::spawn(move || {
+        std::thread::sleep(Duration::from_millis(2200));
+        drop(held);
+    });
+    assert!(store.forget(&[0x5c; 32], |_| false).is_some());
+    assert!(store.headsets_saved(), "on disk once written");
+    assert!(!read(&dir, "headsets.txt").contains(&"5c".repeat(32)));
+    slow.join().unwrap();
+    store.close();
+    let _ = std::fs::remove_dir_all(dir);
+}
