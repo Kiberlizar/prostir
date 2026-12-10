@@ -205,6 +205,8 @@ struct HandGrab {
     /// [`CARRY_TURN`] from there with no other size asked for, it moves as any monitor
     /// does (see [`World::carry_on`]); none then, and before it is resized.
     sized_at: Option<(Vec3, Placement)>,
+    /// It is carried on that far from there now.
+    carrying: bool,
 }
 
 impl HandGrab {
@@ -216,11 +218,13 @@ impl HandGrab {
             group,
             taken,
             sized_at,
+            carrying,
         } = self;
         *held = None;
         group.clear();
         *taken = None;
         *sized_at = None;
+        *carrying = false;
     }
 }
 
@@ -450,10 +454,8 @@ pub struct World {
     /// scaled. Lent to `unbent` for each look (it reads the rest of the world), and
     /// cleared when a hold begins and when the hands drop everything.
     unbent_first: FirstCuts,
-    /// Whether the monitor each hand holds is carried on that far now (see
-    /// `HandGrab::sized_at`), and for how long it has been (seconds, counted by the
-    /// frames).
-    carrying: [bool; 2],
+    /// For how long the monitor each hand holds has been carried on that far (see
+    /// `HandGrab::carrying`), in seconds counted by the frames.
     carried_for: [f32; 2],
     /// Carried on so after a resize: the resize waits, the others' homes kept, until
     /// the hand resizes it again or lets go (see [`World::in_resize`]).
@@ -614,7 +616,6 @@ impl World {
             wrist: None,
             grabs: Default::default(),
             unbent_first: FirstCuts::new(),
-            carrying: [false, false],
             carried_for: [0.0, 0.0],
             paused: [false, false],
             same_size: [Vec::new(), Vec::new()],
