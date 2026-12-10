@@ -75,7 +75,7 @@ pub struct Stage {
     /// The numbers played with (the recording's).
     feel: Feel,
     wrist: Option<Placement>,
-    held: Vec<Thing>,
+    held: [Option<Thing>; 2],
     resizing: Option<DisplayKey>,
     start: Option<Instant>,
     now: Option<Instant>,
@@ -104,7 +104,7 @@ impl Stage {
             pieces,
             feel: Feel::DEFAULT,
             wrist: None,
-            held: Vec::new(),
+            held: [None; 2],
             resizing: None,
             start: None,
             now: None,
@@ -381,8 +381,8 @@ impl Scene for Stage {
             _ => self.piece(thing).map(|p| p.place),
         }
     }
-    fn holds(&self, thing: Thing) -> bool {
-        self.held.contains(&thing)
+    fn held(&self, hand: usize) -> Option<Thing> {
+        self.held.get(hand).copied().flatten()
     }
     fn resizing(&self) -> Option<DisplayKey> {
         self.resizing
@@ -451,9 +451,9 @@ impl Scene for Stage {
         self.menu.rotation = facing(position, head);
         self.note("move-menu".to_owned(), at(position));
     }
-    fn hold(&mut self, thing: Thing) -> Option<Placement> {
+    fn hold(&mut self, hand: usize, thing: Thing) -> Option<Placement> {
         let at = self.place(thing)?;
-        self.held.push(thing);
+        *self.held.get_mut(hand)? = Some(thing);
         self.note(format!("take {}", name(thing)), String::new());
         Some(at)
     }
@@ -468,8 +468,10 @@ impl Scene for Stage {
         }
         self.note(format!("drag {}", name(thing)), at(place.position));
     }
-    fn let_go(&mut self, _now: Instant, thing: Thing) -> bool {
-        self.held.retain(|t| *t != thing);
+    fn let_go(&mut self, _now: Instant, hand: usize) -> bool {
+        let Some(thing) = self.held.get_mut(hand).and_then(Option::take) else {
+            return false;
+        };
         if self.resizing.is_some_and(|id| Thing::Display(id) == thing) {
             self.resizing = None;
         }
@@ -498,7 +500,7 @@ impl Scene for Stage {
         self.note("resize-end".to_owned(), String::new());
     }
     fn cancel_holds(&mut self) {
-        self.held.clear();
+        self.held = [None; 2];
         self.resizing = None;
         self.note("cancel-holds".to_owned(), String::new());
     }
@@ -844,7 +846,7 @@ impl Recorder {
 pub fn replay(rec: &Recording, start: Instant) -> Vec<String> {
     let mut hands = super::Hands::new();
     let mut stage = rec.stage.clone();
-    stage.held.clear();
+    stage.held = [None; 2];
     stage.journal.clear();
     stage.feel = rec.feel;
     let mut menus = StageMenus;

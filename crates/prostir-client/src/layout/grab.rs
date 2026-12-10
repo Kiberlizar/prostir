@@ -5,14 +5,12 @@ use glam::{Quat, Vec2, Vec3};
 use prostir_layout::m;
 
 use super::{Placement, Ray, facing};
-use crate::ids::Thing;
 use crate::interaction::Feel;
 
-/// A thing held by one controller or hand: a display, the menu or the keyboard
-/// window.
+/// How one controller or hand moves what it holds (a display, the menu or the
+/// keyboard window; which one is the room's record, `World::held`).
 #[derive(Debug, Clone, Copy)]
 pub struct Grab {
-    pub id: Thing,
     /// Distance from the controller to the grabbed point.
     pub distance: f32,
     /// Grabbed point relative to the monitor centre, in the monitor's plane, as a
@@ -124,9 +122,8 @@ fn soft_clamp(d: f32, (lo, knee_lo): (f32, f32), (hi, knee_hi): (f32, f32)) -> f
 }
 
 impl Grab {
-    pub fn start(id: Thing, distance: f32, local_hit: Vec2, placement: &Placement) -> Self {
+    pub fn start(distance: f32, local_hit: Vec2, placement: &Placement) -> Self {
         Self {
-            id,
             distance,
             anchor: local_hit / placement.width,
             reach: None,
@@ -308,7 +305,7 @@ mod tests {
         };
         let hand = Vec3::new(0.05, 1.35, -0.4);
         let f = Feel::DEFAULT;
-        let mut g = Grab::start(Thing::Menu, 0.2, Vec2::ZERO, &p).with_reach(hand, head, &f);
+        let mut g = Grab::start(0.2, Vec2::ZERO, &p).with_reach(hand, head, &f);
         let ray = |o: Vec3| Ray {
             origin: o,
             dir: -Vec3::Z,
@@ -345,8 +342,8 @@ mod tests {
             origin: hand,
             dir: (at - hand).normalize(),
         };
-        let mut g = Grab::start(Thing::Menu, at.distance(hand), Vec2::ZERO, &p)
-            .on_sphere(ray, eye, shoulder, 1.0, &f);
+        let mut g =
+            Grab::start(at.distance(hand), Vec2::ZERO, &p).on_sphere(ray, eye, shoulder, 1.0, &f);
         let turned = Ray {
             origin: hand,
             dir: Quat::from_rotation_y(0.4) * ray.dir,
@@ -400,8 +397,8 @@ mod tests {
             origin: hand,
             dir: (at - hand).normalize(),
         };
-        let g = Grab::start(Thing::Menu, at.distance(hand), Vec2::ZERO, &p)
-            .on_sphere(ray, eye, shoulder, 1.0, &f);
+        let g =
+            Grab::start(at.distance(hand), Vec2::ZERO, &p).on_sphere(ray, eye, shoulder, 1.0, &f);
         (g, p, eye, shoulder, hand, ray)
     }
 
@@ -510,8 +507,8 @@ mod tests {
             origin: controller,
             dir: (at - controller).normalize(),
         };
-        let mut g = Grab::start(Thing::Menu, at.distance(controller), Vec2::ZERO, &p)
-            .on_sphere_by_ray(ray, eye, &f);
+        let mut g =
+            Grab::start(at.distance(controller), Vec2::ZERO, &p).on_sphere_by_ray(ray, eye, &f);
         let turned = Ray {
             dir: Quat::from_rotation_y(0.5) * ray.dir,
             ..ray
@@ -561,8 +558,8 @@ mod tests {
             dir: (at - controller).normalize(),
         };
         let mut p = p0;
-        let mut g = Grab::start(Thing::Menu, at.distance(controller), Vec2::ZERO, &p)
-            .on_sphere_by_ray(ray, eye, &f);
+        let mut g =
+            Grab::start(at.distance(controller), Vec2::ZERO, &p).on_sphere_by_ray(ray, eye, &f);
         g.update(&mut p, ray, eye, Vec2::ZERO, 0.01, &f);
         assert!(
             p.position.distance(at) < 1e-3,
@@ -581,8 +578,8 @@ mod tests {
             dir: (at - hand).normalize(),
         };
         let mut p = p0;
-        let mut g = Grab::start(Thing::Menu, at.distance(hand), Vec2::ZERO, &p)
-            .on_sphere(ray, eye, shoulder, 1.0, &f);
+        let mut g =
+            Grab::start(at.distance(hand), Vec2::ZERO, &p).on_sphere(ray, eye, shoulder, 1.0, &f);
         g.update(&mut p, ray, eye, Vec2::ZERO, 0.01, &f);
         assert!(
             p.position.distance(at) < 1e-3,

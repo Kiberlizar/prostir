@@ -97,6 +97,24 @@ struct Sim {
     told: Vec<PcId>,
 }
 
+impl World {
+    /// The first hand that holds nothing takes `thing` (see [`World::hold`]); `None`
+    /// also while both hands hold something.
+    fn hold_any(&mut self, thing: Thing, s: &Settings) -> Option<Placement> {
+        let hand = (0..2).find(|&h| self.held(h).is_none())?;
+        self.hold(hand, thing, s)
+    }
+
+    /// The hand that holds `thing` lets go of it (see [`World::let_go`]); false when no
+    /// hand holds it.
+    fn let_go_of(&mut self, thing: Thing, s: &Settings, now: Instant) -> bool {
+        match (0..2).find(|&h| self.held(h) == Some(thing)) {
+            Some(hand) => self.let_go(hand, s, now),
+            None => false,
+        }
+    }
+}
+
 impl Sim {
     /// Started with `layout.txt` holding `text` (none: no file).
     fn new(text: Option<&str>) -> Self {
@@ -287,7 +305,7 @@ fn connecting_puts_monitors_where_the_file_says() {
 
     // In a hand, a monitor goes up and down for two seconds: nothing is told.
     sim.arranged.clear();
-    let start = sim.world.hold(Thing::Display(k(2)), &sim.s).unwrap();
+    let start = sim.world.hold_any(Thing::Display(k(2)), &sim.s).unwrap();
     for i in 0..200 {
         let mut p = sim.world.place(Thing::Display(k(2))).unwrap();
         p.position.y = start.position.y + 0.6 * m::sin((i as f32) * 0.05);
@@ -299,7 +317,7 @@ fn connecting_puts_monitors_where_the_file_says() {
     let mut p = sim.world.place(Thing::Display(k(2))).unwrap();
     p.position.y = start.position.y + 0.9;
     sim.world.drag(&sim.s, Thing::Display(k(2)), p, sim.head.0);
-    sim.world.let_go(Thing::Display(k(2)), &sim.s, sim.now);
+    sim.world.let_go_of(Thing::Display(k(2)), &sim.s, sim.now);
     sim.after(700);
     assert!(sim.arranged.is_empty());
     sim.after(200);
@@ -390,9 +408,9 @@ fn cinema_leaves_the_desk_as_it_was() {
     // Arranged by hand before cinema.
     let mut p = sim.place(k(3));
     p.position += Vec3::new(0.1, 0.2, 0.0);
-    sim.world.hold(Thing::Display(k(3)), &sim.s);
+    sim.world.hold_any(Thing::Display(k(3)), &sim.s);
     sim.world.drag(&sim.s, Thing::Display(k(3)), p, sim.head.0);
-    sim.world.let_go(Thing::Display(k(3)), &sim.s, sim.now);
+    sim.world.let_go_of(Thing::Display(k(3)), &sim.s, sim.now);
     sim.settled();
     let desk = sim.places();
     let profile_at_desk = sim.world.profile(Vec::new(), |_| 100);
@@ -402,17 +420,17 @@ fn cinema_leaves_the_desk_as_it_was() {
     assert_eq!(sim.world.placements.len(), 1, "one screen");
     let (&screen, _) = sim.world.placements.iter().next().unwrap();
     // Moved by hand, through the system menu, and resized with both hands.
-    sim.world.hold(Thing::Display(screen), &sim.s);
+    sim.world.hold_any(Thing::Display(screen), &sim.s);
     let mut p = sim.place(screen);
     p.position += Vec3::new(0.4, 0.3, 0.5);
     sim.world
         .drag(&sim.s, Thing::Display(screen), p, sim.head.0);
     sim.world.cancel_holds(&sim.s);
-    sim.world.hold(Thing::Display(screen), &sim.s);
+    sim.world.hold_any(Thing::Display(screen), &sim.s);
     sim.world.resize_start(screen);
     sim.world.resize(&sim.s, 1.0, sim.head.0);
     sim.world.resize_end();
-    sim.world.let_go(Thing::Display(screen), &sim.s, sim.now);
+    sim.world.let_go_of(Thing::Display(screen), &sim.s, sim.now);
     sim.settled();
     // Saved as a profile in cinema: the desk.
     let profile_in_cinema = sim.world.profile(Vec::new(), |_| 100);
@@ -426,12 +444,12 @@ fn cinema_leaves_the_desk_as_it_was() {
     // All in one pass: on, moved, off.
     cinema(&mut sim, true);
     let (&screen, _) = sim.world.placements.iter().next().unwrap();
-    sim.world.hold(Thing::Display(screen), &sim.s);
+    sim.world.hold_any(Thing::Display(screen), &sim.s);
     let mut p = sim.place(screen);
     p.position.x -= 0.7;
     sim.world
         .drag(&sim.s, Thing::Display(screen), p, sim.head.0);
-    sim.world.let_go(Thing::Display(screen), &sim.s, sim.now);
+    sim.world.let_go_of(Thing::Display(screen), &sim.s, sim.now);
     cinema(&mut sim, false);
     assert!(same_places(&sim.places(), &desk), "in one pass too");
     assert!(same_places(
@@ -446,7 +464,7 @@ fn cinema_leaves_the_desk_as_it_was() {
 fn the_system_menu_lets_a_drag_go() {
     let mut sim = Sim::at_desk();
     sim.world.take_saves();
-    sim.world.hold(Thing::Display(k(1)), &sim.s);
+    sim.world.hold_any(Thing::Display(k(1)), &sim.s);
     for _ in 0..10 {
         let mut p = sim.place(k(1));
         p.position.y += 0.01;
@@ -532,9 +550,9 @@ fn a_profile_places_its_monitors_by_their_numbers() {
     // Two of them moved about, and the setup saved.
     let mut p = sim.place(k(1));
     p.position += Vec3::new(-0.2, 0.3, 0.1);
-    sim.world.hold(Thing::Display(k(1)), &sim.s);
+    sim.world.hold_any(Thing::Display(k(1)), &sim.s);
     sim.world.drag(&sim.s, Thing::Display(k(1)), p, sim.head.0);
-    sim.world.let_go(Thing::Display(k(1)), &sim.s, sim.now);
+    sim.world.let_go_of(Thing::Display(k(1)), &sim.s, sim.now);
     sim.settled();
     let saved = sim.world.profile(Vec::new(), |_| 100);
     let at_save = sim.places();
@@ -849,10 +867,10 @@ fn two_pcs_with_one_number_have_two_places() {
     assert!(near(&sim.place(k(1)), &first), "the first PC's kept");
     let mut p = sim.place(theirs);
     p.position.x += 0.8;
-    sim.world.hold(Thing::Display(theirs), &sim.s);
+    sim.world.hold_any(Thing::Display(theirs), &sim.s);
     sim.world
         .drag(&sim.s, Thing::Display(theirs), p, sim.head.0);
-    sim.world.let_go(Thing::Display(theirs), &sim.s, sim.now);
+    sim.world.let_go_of(Thing::Display(theirs), &sim.s, sim.now);
     assert!(near(&sim.place(theirs), &p));
     assert!(near(&sim.place(k(1)), &first), "not moved with it");
     let kept = &sim.world.desk().arrangement().placements;
@@ -974,7 +992,7 @@ fn the_desktop_is_told_without_frames() {
 #[test]
 fn a_drag_is_drawn_in_the_same_pass() {
     let mut sim = Sim::at_desk();
-    sim.world.hold(Thing::Display(k(2)), &sim.s);
+    sim.world.hold_any(Thing::Display(k(2)), &sim.s);
     let mut p = sim.place(k(2));
     p.position += Vec3::new(0.0, 0.25, 0.1);
     p.rotation = layout::facing(p.position, sim.head.0);
@@ -986,7 +1004,7 @@ fn a_drag_is_drawn_in_the_same_pass() {
     );
     let order = sim.world.order_drawing(sim.head.0, |_| false);
     assert_eq!(order.last().map(|o| o.1), Some(k(2)), "over the others");
-    sim.world.let_go(Thing::Display(k(2)), &sim.s, sim.now);
+    sim.world.let_go_of(Thing::Display(k(2)), &sim.s, sim.now);
 
     // Swapped, and taken on the way.
     sim.settled();
@@ -994,7 +1012,7 @@ fn a_drag_is_drawn_in_the_same_pass() {
     sim.after(30);
     let drawn = sim.drawn(k(1));
     assert!(!near(&drawn, &sim.place(k(1))), "still on its way");
-    let at = sim.world.hold(Thing::Display(k(1)), &sim.s).unwrap();
+    let at = sim.world.hold_any(Thing::Display(k(1)), &sim.s).unwrap();
     assert!(near(&at, &drawn), "taken where it is drawn");
     assert!(near(&sim.place(k(1)), &drawn), "and goes on from there");
     sim.after(11);
@@ -1017,7 +1035,7 @@ fn moving_all_from_the_way_nothing_jumps() {
         .map(|m| (m.0, sim.drawn(m.0)))
         .collect();
     assert!(!near(&drawn[&other], &sim.place(other)), "on its way too");
-    sim.world.hold(Thing::Display(one), &sim.s);
+    sim.world.hold_any(Thing::Display(one), &sim.s);
     for (k, p) in &drawn {
         assert!(
             near(&sim.place(*k), p),
@@ -1069,9 +1087,9 @@ fn following_the_head() {
     // Let go with the head turned away: it waits for the head to come back first.
     sim.head = looking(1.0);
     let id = sim.world.monitors()[0].0;
-    sim.world.hold(Thing::Display(id), &sim.s);
+    sim.world.hold_any(Thing::Display(id), &sim.s);
     sim.head = looking(2.0);
-    sim.world.let_go(Thing::Display(id), &sim.s, sim.now);
+    sim.world.let_go_of(Thing::Display(id), &sim.s, sim.now);
     let stays = facing(&sim);
     sim.settled();
     assert!((facing(&sim) - stays).abs() < 1e-4, "waits for the head");
@@ -1115,9 +1133,9 @@ fn a_profile_switched_to_in_cinema() {
     let mut sim = Sim::at_desk();
     let mut p = sim.place(k(1));
     p.position += Vec3::new(0.0, 0.3, 0.0);
-    sim.world.hold(Thing::Display(k(1)), &sim.s);
+    sim.world.hold_any(Thing::Display(k(1)), &sim.s);
     sim.world.drag(&sim.s, Thing::Display(k(1)), p, sim.head.0);
-    sim.world.let_go(Thing::Display(k(1)), &sim.s, sim.now);
+    sim.world.let_go_of(Thing::Display(k(1)), &sim.s, sim.now);
     sim.settled();
     let saved = sim.world.profile(Vec::new(), |_| 100);
     let at_save = sim.places();
@@ -1195,9 +1213,9 @@ fn the_magnet_on_letting_go() {
         let was = sim.place(id);
         let mut p = was;
         p.position += p.rotation * Vec3::new(0.04, 0.0, 0.0);
-        sim.world.hold(Thing::Display(id), &sim.s);
+        sim.world.hold_any(Thing::Display(id), &sim.s);
         sim.world.drag(&sim.s, Thing::Display(id), p, sim.head.0);
-        let stuck = sim.world.let_go(Thing::Display(id), &sim.s, sim.now);
+        let stuck = sim.world.let_go_of(Thing::Display(id), &sim.s, sim.now);
         assert_eq!(stuck, magnet);
         let now = sim.place(id);
         if magnet {
@@ -1252,13 +1270,14 @@ fn the_anchor_carries_its_group() {
     // The main display, else the one nearest the middle.
     let primary = sim.world.anchor_of(&all).expect("an anchor");
     sim.world
-        .hold(Thing::Display(primary), &sim.s)
+        .hold_any(Thing::Display(primary), &sim.s)
         .expect("taken");
     for step in 1..=10 {
         let to = turned(&was[&primary], eye, 0.03 * step as f32);
         sim.world.drag(&sim.s, Thing::Display(primary), to, eye);
     }
-    sim.world.let_go(Thing::Display(primary), &sim.s, sim.now);
+    sim.world
+        .let_go_of(Thing::Display(primary), &sim.s, sim.now);
     for (id, p) in &was {
         let want = turned(p, eye, 0.3);
         let now = sim.place(*id);
@@ -1273,7 +1292,7 @@ fn the_anchor_carries_its_group() {
     let other = *all.iter().find(|id| **id != primary).unwrap();
     let before = sim.places();
     sim.world
-        .hold(Thing::Display(other), &sim.s)
+        .hold_any(Thing::Display(other), &sim.s)
         .expect("taken");
     let mut away = before[&other];
     away.position.y += 1.2;
@@ -1283,19 +1302,19 @@ fn the_anchor_carries_its_group() {
             assert!(near(&sim.place(*id), p), "{id:?} stays");
         }
     }
-    sim.world.let_go(Thing::Display(other), &sim.s, sim.now);
+    sim.world.let_go_of(Thing::Display(other), &sim.s, sim.now);
     assert!(
         !group_of(&mut sim, primary).contains(&other),
         "out of the group"
     );
     // Back almost where it was: it sticks again.
     sim.world
-        .hold(Thing::Display(other), &sim.s)
+        .hold_any(Thing::Display(other), &sim.s)
         .expect("taken");
     let mut back = before[&other];
     back.position += back.rotation * Vec3::new(0.03, 0.01, 0.0);
     sim.world.drag(&sim.s, Thing::Display(other), back, eye);
-    assert!(sim.world.let_go(Thing::Display(other), &sim.s, sim.now));
+    assert!(sim.world.let_go_of(Thing::Display(other), &sim.s, sim.now));
     assert!(group_of(&mut sim, primary).contains(&other), "glued again");
 }
 
@@ -1311,9 +1330,9 @@ fn the_other_hand_pulls_one_out_of_the_group() {
     let all = group_of(&mut sim, k(1));
     let primary = sim.world.anchor_of(&all).unwrap();
     let was = sim.places();
-    sim.world.hold(Thing::Display(primary), &sim.s).unwrap();
+    sim.world.hold_any(Thing::Display(primary), &sim.s).unwrap();
     let other = *was.keys().find(|id| **id != primary).unwrap();
-    sim.world.hold(Thing::Display(other), &sim.s).unwrap();
+    sim.world.hold_any(Thing::Display(other), &sim.s).unwrap();
     let to = turned(&was[&primary], eye, 0.2);
     sim.world.drag(&sim.s, Thing::Display(primary), to, eye);
     assert!(near(&sim.place(other), &was[&other]), "in the other hand");
@@ -1337,7 +1356,7 @@ fn the_other_hand_pulls_one_out_of_the_group() {
         let mut sim = Sim::at_desk();
         sim.s.drag = drag;
         sim.s.magnet = magnet;
-        sim.world.hold(Thing::Display(primary), &sim.s).unwrap();
+        sim.world.hold_any(Thing::Display(primary), &sim.s).unwrap();
         assert!(sim.world.grabs.iter().all(|g| g.group.is_empty()));
     }
 }
@@ -1355,8 +1374,8 @@ fn hands_that_let_go_keep_nothing_of_the_hold() {
         let all = group_of(&mut sim, k(1));
         let anchor = sim.world.anchor_of(&all).unwrap();
         let other = *all.iter().find(|id| **id != anchor).unwrap();
-        sim.world.hold(Thing::Display(anchor), &sim.s).unwrap();
-        let from = sim.world.hold(Thing::Display(other), &sim.s).unwrap();
+        sim.world.hold_any(Thing::Display(anchor), &sim.s).unwrap();
+        let from = sim.world.hold_any(Thing::Display(other), &sim.s).unwrap();
         let wider = Placement {
             width: from.width * 1.2,
             ..from
@@ -1380,8 +1399,8 @@ fn hands_that_let_go_keep_nothing_of_the_hold() {
         if cancel {
             sim.world.cancel_holds(&sim.s);
         } else {
-            sim.world.let_go(Thing::Display(other), &sim.s, sim.now);
-            sim.world.let_go(Thing::Display(anchor), &sim.s, sim.now);
+            sim.world.let_go_of(Thing::Display(other), &sim.s, sim.now);
+            sim.world.let_go_of(Thing::Display(anchor), &sim.s, sim.now);
         }
         for grab in &sim.world.grabs {
             assert_eq!(*grab, HandGrab::default(), "cancel {cancel}");
@@ -1401,18 +1420,18 @@ fn the_magnet_resizes_only_a_monitor_moved_to_its_neighbour() {
     let id = *all.iter().find(|id| **id != anchor).unwrap();
     let standard = sim.place(id).width;
     // Resized with both hands, 8 % wider (its neighbours' size is within 15 %).
-    sim.world.hold(Thing::Display(id), &sim.s).unwrap();
+    sim.world.hold_any(Thing::Display(id), &sim.s).unwrap();
     sim.world.resize_start(id).unwrap();
     sim.world.resize(&sim.s, standard * 1.08, eye);
     sim.world.resize_end();
-    sim.world.let_go(Thing::Display(id), &sim.s, sim.now);
+    sim.world.let_go_of(Thing::Display(id), &sim.s, sim.now);
     sim.settled();
     let wider = sim.place(id).width;
     assert!((wider - standard * 1.08).abs() < 1e-4, "kept: {wider}");
     // Taken and let go where it stands, again and again: as it is.
     for _ in 0..3 {
-        sim.world.hold(Thing::Display(id), &sim.s).unwrap();
-        sim.world.let_go(Thing::Display(id), &sim.s, sim.now);
+        sim.world.hold_any(Thing::Display(id), &sim.s).unwrap();
+        sim.world.let_go_of(Thing::Display(id), &sim.s, sim.now);
         sim.settled();
         assert!((sim.place(id).width - wider).abs() < 1e-4, "in place");
     }
@@ -1426,21 +1445,21 @@ fn the_magnet_resizes_only_a_monitor_moved_to_its_neighbour() {
     let home = sim.place(id);
     let mut p = home;
     p.position.y += 0.03;
-    sim.world.hold(Thing::Display(id), &sim.s).unwrap();
+    sim.world.hold_any(Thing::Display(id), &sim.s).unwrap();
     sim.world.drag(&sim.s, Thing::Display(id), p, eye);
-    sim.world.let_go(Thing::Display(id), &sim.s, sim.now);
+    sim.world.let_go_of(Thing::Display(id), &sim.s, sim.now);
     sim.settled();
     assert!((sim.place(id).width - wider).abs() < 1e-4, "glued already");
     // Taken away from the row, then back next to it: their size.
     p.position.y += 1.2;
-    sim.world.hold(Thing::Display(id), &sim.s).unwrap();
+    sim.world.hold_any(Thing::Display(id), &sim.s).unwrap();
     sim.world.drag(&sim.s, Thing::Display(id), p, eye);
-    sim.world.let_go(Thing::Display(id), &sim.s, sim.now);
+    sim.world.let_go_of(Thing::Display(id), &sim.s, sim.now);
     sim.settled();
-    sim.world.hold(Thing::Display(id), &sim.s).unwrap();
+    sim.world.hold_any(Thing::Display(id), &sim.s).unwrap();
     p.position.y = home.position.y + 0.02;
     sim.world.drag(&sim.s, Thing::Display(id), p, eye);
-    assert!(sim.world.let_go(Thing::Display(id), &sim.s, sim.now));
+    assert!(sim.world.let_go_of(Thing::Display(id), &sim.s, sim.now));
     assert!(
         (sim.place(id).width - standard).abs() < 1e-3,
         "their size: {}",
@@ -1467,7 +1486,7 @@ fn a_group_carried_goes_into_no_other_monitor() {
     sim.world.placements.insert(out, lifted);
     sim.settled();
     let was = sim.places();
-    sim.world.hold(Thing::Display(anchor), &sim.s).unwrap();
+    sim.world.hold_any(Thing::Display(anchor), &sim.s).unwrap();
     let carried: Vec<DisplayKey> = sim
         .world
         .grabs
@@ -1481,7 +1500,7 @@ fn a_group_carried_goes_into_no_other_monitor() {
         p.position.y += 0.05;
         sim.world.drag(&sim.s, Thing::Display(anchor), p, eye);
     }
-    sim.world.let_go(Thing::Display(anchor), &sim.s, sim.now);
+    sim.world.let_go_of(Thing::Display(anchor), &sim.s, sim.now);
     let o = sim.place(out);
     let h = |p: &Placement| p.width * 1440.0 / 2560.0;
     for f in &carried {
@@ -1497,14 +1516,14 @@ fn locked_takes_no_monitor() {
     let mut sim = Sim::at_desk();
     sim.s.locked = true;
     for n in 1..=3 {
-        assert_eq!(sim.world.hold(Thing::Display(k(n)), &sim.s), None);
+        assert_eq!(sim.world.hold_any(Thing::Display(k(n)), &sim.s), None);
     }
     assert!(!sim.world.holding());
-    assert!(sim.world.hold(Thing::Menu, &sim.s).is_some());
-    sim.world.let_go(Thing::Menu, &sim.s, sim.now);
+    assert!(sim.world.hold_any(Thing::Menu, &sim.s).is_some());
+    sim.world.let_go_of(Thing::Menu, &sim.s, sim.now);
     sim.world.keyboard_here(sim.head);
-    assert!(sim.world.hold(Thing::Keyboard, &sim.s).is_some());
-    sim.world.let_go(Thing::Keyboard, &sim.s, sim.now);
+    assert!(sim.world.hold_any(Thing::Keyboard, &sim.s).is_some());
+    sim.world.let_go_of(Thing::Keyboard, &sim.s, sim.now);
     let mut p = sim.place(k(2));
     p.position.y += 0.2;
     sim.world.placements.insert(k(2), p);
@@ -1524,9 +1543,9 @@ fn the_chosen_layout_again_lays_out_anew() {
     let laid = sim.places();
     let mut p = sim.place(k(1));
     p.position += Vec3::new(0.2, 0.4, 0.1);
-    sim.world.hold(Thing::Display(k(1)), &sim.s);
+    sim.world.hold_any(Thing::Display(k(1)), &sim.s);
     sim.world.drag(&sim.s, Thing::Display(k(1)), p, sim.head.0);
-    sim.world.let_go(Thing::Display(k(1)), &sim.s, sim.now);
+    sim.world.let_go_of(Thing::Display(k(1)), &sim.s, sim.now);
     assert!(!same_places(&sim.places(), &laid));
     sim.world.preset_chosen(&sim.s, sim.now);
     assert!(same_places(&sim.places(), &laid), "laid out anew");
@@ -1536,16 +1555,16 @@ fn the_chosen_layout_again_lays_out_anew() {
 #[test]
 fn laying_out_lets_go() {
     let mut sim = Sim::at_desk();
-    sim.world.hold(Thing::Display(k(1)), &sim.s);
-    sim.world.hold(Thing::Menu, &sim.s);
+    sim.world.hold_any(Thing::Display(k(1)), &sim.s);
+    sim.world.hold_any(Thing::Menu, &sim.s);
     sim.world.tidy_up(&sim.s, sim.now);
     assert!(!sim.world.holding());
-    sim.world.hold(Thing::Display(k(3)), &sim.s);
+    sim.world.hold_any(Thing::Display(k(3)), &sim.s);
     sim.world.arrange_all(&sim.s, sim.now);
     assert!(!sim.world.holding());
     // A monitor gone from the list is let go; the other hand keeps the menu.
-    sim.world.hold(Thing::Display(k(3)), &sim.s);
-    sim.world.hold(Thing::Menu, &sim.s);
+    sim.world.hold_any(Thing::Display(k(3)), &sim.s);
+    sim.world.hold_any(Thing::Menu, &sim.s);
     sim.list(vec![monitor(1, QHD), monitor(2, QHD)]);
     assert!(!sim.world.holds(Thing::Display(k(3))));
     assert!(sim.world.holds(Thing::Menu));
@@ -1558,7 +1577,7 @@ fn dragging_keeps_the_rules() {
     let mut sim = Sim::at_desk();
     let head = sim.head.0;
     let keyboard = sim.world.keyboard_here(sim.head);
-    sim.world.hold(Thing::Keyboard, &sim.s);
+    sim.world.hold_any(Thing::Keyboard, &sim.s);
     let mut p = keyboard;
     p.position += Vec3::new(0.2, 0.1, 0.0);
     p.rotation = Quat::IDENTITY;
@@ -1566,18 +1585,18 @@ fn dragging_keeps_the_rules() {
     let now = sim.world.keyboard().unwrap();
     assert!(now.rotation.dot(lying_flat(now.position, head)).abs() > 1.0 - 1e-6);
     sim.world.take_saves();
-    sim.world.let_go(Thing::Keyboard, &sim.s, sim.now);
+    sim.world.let_go_of(Thing::Keyboard, &sim.s, sim.now);
     assert!(sim.world.take_saves().has(File::Keyboard));
 
     sim.s.drag = Drag::All;
     let others = (sim.place(k(1)), sim.place(k(3)));
     let mut p = sim.place(k(2));
     p.position.y += 0.3;
-    sim.world.hold(Thing::Display(k(2)), &sim.s);
+    sim.world.hold_any(Thing::Display(k(2)), &sim.s);
     sim.world.drag(&sim.s, Thing::Display(k(2)), p, head);
     assert!((sim.place(k(1)).position.y - others.0.position.y - 0.3).abs() < 1e-5);
     assert!((sim.place(k(3)).position.y - others.1.position.y - 0.3).abs() < 1e-5);
-    sim.world.let_go(Thing::Display(k(2)), &sim.s, sim.now);
+    sim.world.let_go_of(Thing::Display(k(2)), &sim.s, sim.now);
 }
 
 /// A display of the PC itself, shown, where `desk` (x, y, width, height) says it is on
@@ -1821,9 +1840,9 @@ fn a_failed_monitor_never_placed_does_not_hold_the_desktop_up() {
     // Monitor 2 put well above monitor 1, by hand.
     let mut p = sim.place(k(1));
     p.position.y += 1.0;
-    sim.world.hold(Thing::Display(k(2)), &sim.s);
+    sim.world.hold_any(Thing::Display(k(2)), &sim.s);
     sim.world.drag(&sim.s, Thing::Display(k(2)), p, sim.head.0);
-    sim.world.let_go(Thing::Display(k(2)), &sim.s, sim.now);
+    sim.world.let_go_of(Thing::Display(k(2)), &sim.s, sim.now);
     sim.settled();
     assert!(sim.world.placement(k(3)).is_none(), "never placed");
     let told = sim.arranged.last().map(|r| row_ids(r));
@@ -1909,9 +1928,9 @@ fn raised_beside() -> (Sim, Vec<Vec<u32>>) {
     for _ in 0..13 {
         let mut p = sim.place(k(2));
         p.position.y += h * 0.05;
-        sim.world.hold(Thing::Display(k(2)), &sim.s);
+        sim.world.hold_any(Thing::Display(k(2)), &sim.s);
         sim.world.drag(&sim.s, Thing::Display(k(2)), p, sim.head.0);
-        sim.world.let_go(Thing::Display(k(2)), &sim.s, sim.now);
+        sim.world.let_go_of(Thing::Display(k(2)), &sim.s, sim.now);
         sim.settled();
     }
     let rows = row_ids(sim.arranged.last().expect("told"));
@@ -2538,7 +2557,7 @@ fn a_hand_keeps_monitors_within_the_bounds() {
     for step in 0..300 {
         let id = k(1 + (f() * 3.0) as u32 % 3);
         let thing = Thing::Display(id);
-        if sim.world.hold(thing, &sim.s).is_none() {
+        if sim.world.hold_any(thing, &sim.s).is_none() {
             continue;
         }
         let was = sim.place(id);
@@ -2565,7 +2584,7 @@ fn a_hand_keeps_monitors_within_the_bounds() {
             assert_eq!(resized.position, now.position, "where it stood");
             sim.world.resize_end();
         }
-        sim.world.let_go(thing, &sim.s, sim.now);
+        sim.world.let_go_of(thing, &sim.s, sim.now);
         sim.after(20);
     }
     assert!(kept < 150, "mostly moved: {kept} kept");
@@ -2579,7 +2598,7 @@ fn carried_in_front_of_another_it_stops_at_the_bound() {
     let mut sim = Sim::at_desk();
     let head = sim.head.0;
     let thing = Thing::Display(k(2));
-    sim.world.hold(thing, &sim.s).expect("taken");
+    sim.world.hold_any(thing, &sim.s).expect("taken");
     let one = sim.place(k(1));
     let toward = (one.position - head).normalize();
     let at = |d: f32| Placement {
@@ -2911,13 +2930,13 @@ fn desk_with_the_first_as_primary() -> Sim {
 /// `id` taken, moved up by `by` metres in steps, and let go.
 fn lifted_by_hand(sim: &mut Sim, id: DisplayKey, by: f32) {
     let thing = Thing::Display(id);
-    let from = sim.world.hold(thing, &sim.s).expect("taken");
+    let from = sim.world.hold_any(thing, &sim.s).expect("taken");
     for step in 1..=10 {
         let mut p = from;
         p.position.y += by * step as f32 / 10.0;
         sim.world.drag(&sim.s, thing, p, sim.head.0);
     }
-    sim.world.let_go(thing, &sim.s, sim.now);
+    sim.world.let_go_of(thing, &sim.s, sim.now);
     sim.settled();
 }
 
@@ -2943,7 +2962,7 @@ fn each_way_of_dragging_moves_what_it_says() {
         let was = sim.places();
         let moved = |sim: &Sim, n: u32| !near(&sim.place(k(n)), &was[&k(n)]);
         if locked {
-            assert!(sim.world.hold(Thing::Display(k(1)), &sim.s).is_none());
+            assert!(sim.world.hold_any(Thing::Display(k(1)), &sim.s).is_none());
             assert!(sim.places() == was, "nothing moved");
             continue;
         }
@@ -2990,7 +3009,7 @@ fn a_row_carries_all_the_pcs_displays_or_none() {
         sim.s.magnet = true;
         let was = sim.places();
         let thing = Thing::Display(k(m));
-        sim.world.hold(thing, &sim.s).expect("taken");
+        sim.world.hold_any(thing, &sim.s).expect("taken");
         let group = sim
             .world
             .grabs
@@ -3006,7 +3025,7 @@ fn a_row_carries_all_the_pcs_displays_or_none() {
             p.position.y += 0.02 * step as f32;
             sim.world.drag(&sim.s, thing, p, sim.head.0);
         }
-        sim.world.let_go(thing, &sim.s, sim.now);
+        sim.world.let_go_of(thing, &sim.s, sim.now);
         sim.settled();
         // Each as it stood to 101, in 101's own frame.
         let to_first = |places: &BTreeMap<DisplayKey, Placement>, n: u32| {
@@ -3047,7 +3066,7 @@ fn a_row_takes_the_pcs_displays_out_of_reach_or_away() {
         let m = (1..=3)
             .find(|m| {
                 let thing = Thing::Display(k(*m));
-                sim.world.hold(thing, &sim.s).expect("taken");
+                sim.world.hold_any(thing, &sim.s).expect("taken");
                 let carries = sim
                     .world
                     .grabs
@@ -3060,7 +3079,7 @@ fn a_row_takes_the_pcs_displays_out_of_reach_or_away() {
             .expect("one carries them");
         assert!(sim.places() == was, "{away}: nothing moved yet");
         let thing = Thing::Display(k(m));
-        sim.world.hold(thing, &sim.s).expect("taken");
+        sim.world.hold_any(thing, &sim.s).expect("taken");
         for step in 1..=10 {
             let mut p = was[&k(m)];
             p.position.y += 0.02 * step as f32;
@@ -3068,7 +3087,7 @@ fn a_row_takes_the_pcs_displays_out_of_reach_or_away() {
         }
         let lifted = sim.place(k(m)).position.y - was[&k(m)].position.y;
         assert!((lifted - 0.2).abs() < 1e-3, "{away}: lifted {lifted}");
-        sim.world.let_go(thing, &sim.s, sim.now);
+        sim.world.let_go_of(thing, &sim.s, sim.now);
         if away {
             sim.stream(103, (1920, 1080));
         }
@@ -3102,13 +3121,13 @@ fn a_monitor_taken_out_of_a_row_leaves_the_rest_in_place() {
         sim.s.magnet = magnet;
         let was = sim.places();
         let thing = Thing::Display(k(2));
-        let from = sim.world.hold(thing, &sim.s).expect("taken");
+        let from = sim.world.hold_any(thing, &sim.s).expect("taken");
         assert!(sim.world.grabs.iter().all(|g| g.group.is_empty()), "alone");
         // Up and away from the row.
         let mut away = from;
         away.position.y += 0.9;
         sim.world.drag(&sim.s, thing, away, sim.head.0);
-        sim.world.let_go(thing, &sim.s, sim.now);
+        sim.world.let_go_of(thing, &sim.s, sim.now);
         sim.settled();
         for n in [1, 3] {
             assert!(
@@ -3119,12 +3138,12 @@ fn a_monitor_taken_out_of_a_row_leaves_the_rest_in_place() {
         assert!(!near(&sim.place(k(2)), &was[&k(2)]), "it is out");
         none_cut(&sim, &sizes);
         // Put back: it is in the row again, as wide as it was.
-        let again = sim.world.hold(thing, &sim.s).expect("taken");
+        let again = sim.world.hold_any(thing, &sim.s).expect("taken");
         let mut home = again;
         home.position = was[&k(2)].position;
         home.rotation = was[&k(2)].rotation;
         sim.world.drag(&sim.s, thing, home, sim.head.0);
-        sim.world.let_go(thing, &sim.s, sim.now);
+        sim.world.let_go_of(thing, &sim.s, sim.now);
         sim.settled();
         assert!(
             (sim.place(k(2)).width - was[&k(2)].width).abs() < 1e-5,
@@ -3182,12 +3201,12 @@ fn carried_into_a_neighbour_and_let_go_it_cuts_into_nothing() {
             sim.s.magnet = true;
             let (eye, was) = (sim.head.0, sim.places());
             let thing = Thing::Display(k(3));
-            sim.world.hold(thing, &sim.s).expect("taken");
+            sim.world.hold_any(thing, &sim.s).expect("taken");
             for step in 1..=10 {
                 let to = turned(&was[&k(3)], eye, into * step as f32 / 10.0);
                 sim.world.drag(&sim.s, thing, to, eye);
             }
-            sim.world.let_go(thing, &sim.s, sim.now);
+            sim.world.let_go_of(thing, &sim.s, sim.now);
             sim.settled();
             none_cut(&sim, &sizes);
             // The others where they were.
@@ -3213,12 +3232,12 @@ fn let_go_deep_in_another_it_goes_back_rather_than_move_the_others() {
         sim.s.magnet = true;
         let (eye, was) = (sim.head.0, sim.places());
         let thing = Thing::Display(k(3));
-        sim.world.hold(thing, &sim.s).expect("taken");
+        sim.world.hold_any(thing, &sim.s).expect("taken");
         for step in 1..=10 {
             let to = turned(&was[&k(3)], eye, into * step as f32 / 10.0);
             sim.world.drag(&sim.s, thing, to, eye);
         }
-        sim.world.let_go(thing, &sim.s, sim.now);
+        sim.world.let_go_of(thing, &sim.s, sim.now);
         sim.settled();
         none_cut(&sim, &sizes);
         for n in [1, 2, 101, 102, 103] {
@@ -3261,7 +3280,7 @@ fn a_row_let_go_into_another_cuts_into_nothing() {
         let anchor = (1..=3)
             .find(|m| {
                 let thing = Thing::Display(k(*m));
-                sim.world.hold(thing, &sim.s).expect("taken");
+                sim.world.hold_any(thing, &sim.s).expect("taken");
                 let carries = sim.world.grabs.iter().flat_map(|g| &g.group).count() >= 2;
                 sim.world.cancel_holds(&sim.s);
                 carries
@@ -3269,14 +3288,14 @@ fn a_row_let_go_into_another_cuts_into_nothing() {
             .expect("the row's anchor");
         let was = sim.places();
         let thing = Thing::Display(k(anchor));
-        sim.world.hold(thing, &sim.s).expect("taken");
+        sim.world.hold_any(thing, &sim.s).expect("taken");
         for step in 1..=10 {
             let t = step as f32 / 10.0;
             let mut p = turned(&was[&k(anchor)], sim.head.0, yaw * t);
             p.position.y += up * t;
             sim.world.drag(&sim.s, thing, p, sim.head.0);
         }
-        sim.world.let_go(thing, &sim.s, sim.now);
+        sim.world.let_go_of(thing, &sim.s, sim.now);
         sim.settled();
         none_cut(&sim, &sizes);
     }
@@ -3294,7 +3313,7 @@ fn a_row_takes_the_pcs_displays_no_lower_than_the_bounds() {
     let m = (1..=3)
         .find(|m| {
             let thing = Thing::Display(k(*m));
-            sim.world.hold(thing, &sim.s).expect("taken");
+            sim.world.hold_any(thing, &sim.s).expect("taken");
             let carries = sim
                 .world
                 .grabs
@@ -3306,7 +3325,7 @@ fn a_row_takes_the_pcs_displays_no_lower_than_the_bounds() {
         })
         .expect("one carries them");
     let thing = Thing::Display(k(m));
-    sim.world.hold(thing, &sim.s).expect("taken");
+    sim.world.hold_any(thing, &sim.s).expect("taken");
     for step in 1..=30 {
         let mut p = was[&k(m)];
         p.position.y -= 0.05 * step as f32;
@@ -3329,7 +3348,7 @@ fn a_row_takes_the_pcs_displays_no_lower_than_the_bounds() {
             );
         }
     }
-    sim.world.let_go(thing, &sim.s, sim.now);
+    sim.world.let_go_of(thing, &sim.s, sim.now);
     sim.settled();
     none_cut(&sim, &sizes);
 }
@@ -3548,7 +3567,7 @@ fn the_pcs_displays_wait_for_the_hands_and_move_once() {
         })
         .expect("three");
     let thing = Thing::Display(k(ahead));
-    let from = sim.world.hold(thing, &sim.s).expect("taken");
+    let from = sim.world.hold_any(thing, &sim.s).expect("taken");
     for step in 1..=10 {
         let mut p = from;
         p.position.y -= 0.03 * step as f32;
@@ -3562,7 +3581,7 @@ fn the_pcs_displays_wait_for_the_hands_and_move_once() {
             );
         }
     }
-    sim.world.let_go(thing, &sim.s, sim.now);
+    sim.world.let_go_of(thing, &sim.s, sim.now);
     sim.settled();
     let moved = sim.places();
     assert!(
@@ -3980,10 +3999,10 @@ fn the_map_shows_the_pcs_desktop_once_it_answers() {
     // sent...
     sim.s.magnet = false;
     let thing = Thing::Display(k(3));
-    let mut p = sim.world.hold(thing, &sim.s).expect("taken");
+    let mut p = sim.world.hold_any(thing, &sim.s).expect("taken");
     p.position.y += 0.25;
     sim.world.drag(&sim.s, thing, p, sim.head.0);
-    sim.world.let_go(thing, &sim.s, sim.now);
+    sim.world.let_go_of(thing, &sim.s, sim.now);
     sim.after(100);
     assert!(sim.seqs.len() == 1, "not told yet");
     let raised = on_the_map(&sim, 3).expect("on the map");

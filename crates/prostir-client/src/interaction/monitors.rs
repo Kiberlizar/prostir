@@ -850,11 +850,11 @@ impl Hands {
             let slop = f.hold_slop_deg.min(f.freeze_deg);
             if take == Take::Hold && held >= ms(f.hold_take_ms) && turned <= slop {
                 self.hands[h].phase = Phase::Idle;
-                if let Some(grab) = start_grab(scene, p.id, ray) {
+                if let Some(grab) = start_grab(scene, h, p.id, ray) {
                     scene.haptic(h);
                     self.took(now, ray.origin + ray.dir * grab.distance);
-                    self.hands[h].phase =
-                        Phase::Carry(Carry::by_ray(self.reach(grab, ray, head, h, hs.is_hand)));
+                    let grab = self.reach(grab, ray, head, h, hs.is_hand, true);
+                    self.hands[h].phase = Phase::Carry(Carry::by_ray(grab));
                 }
                 return;
             }
@@ -942,11 +942,11 @@ impl Hands {
                 origin: palm.origin,
                 dir: toward,
             };
-            if let Some(grab) = start_grab(scene, id, ray) {
+            if let Some(grab) = start_grab(scene, h, id, ray) {
                 scene.haptic(h);
                 self.took(now, at);
                 self.hands[h].phase = Phase::Carry(Carry {
-                    grab: self.reach(grab, ray, head, h, true),
+                    grab: self.reach(grab, ray, head, h, true, true),
                     palm: Some(gesture),
                     turn: Quat::from_rotation_arc(palm.dir, toward),
                     lost: None,
@@ -1074,16 +1074,18 @@ impl Hands {
         c.lost = None;
         let (true, Some(ray), false) = (still, ray, switched) else {
             self.hands[h].phase = Phase::Idle;
-            if scene.let_go(now, c.grab.id) {
+            if scene.let_go(now, h) {
                 scene.haptic(h);
             }
-            self.sync(scene);
+            self.read_holds(scene);
             return;
         };
-        if let Some(mut p) = scene.place(c.grab.id) {
+        if let Some(thing) = scene.held(h)
+            && let Some(mut p) = scene.place(thing)
+        {
             c.grab
                 .update(&mut p, ray, head.position, Vec2::ZERO, input.dt, &f);
-            scene.drag(c.grab.id, p, head.position);
+            scene.drag(thing, p, head.position);
         }
         self.hands[h].phase = Phase::Carry(c);
     }
@@ -1136,13 +1138,13 @@ impl Hands {
                 && c.palm.is_some()
             {
                 self.hands[h].phase = Phase::Idle;
-                scene.let_go(now, c.grab.id);
+                scene.let_go(now, h);
             }
             self.hands[h].m.touch_mode = false;
             self.hands[h].m.last_z = None;
         }
         self.m.mouse_hand = None;
-        self.sync(scene);
+        self.read_holds(scene);
     }
 
     /// The one pointer: where the hand that pressed last points (else the other),
@@ -1214,17 +1216,25 @@ impl Hands {
 }
 
 impl Hands {
-    /// A monitor taken by hand `h` along `ray` (`is_hand`: a hand, not a controller):
-    /// moved on a sphere where the modes say so (step 8.3), else as before step 8 (a
-    /// hand's by its reach, a controller's along its ray). The menu and the keyboard
-    /// window move as before.
-    pub(super) fn reach(&self, grab: Grab, ray: Ray, head: Head, h: usize, is_hand: bool) -> Grab {
+    /// A monitor (`monitor`) taken by hand `h` along `ray` (`is_hand`: a hand, not a
+    /// controller): moved on a sphere where the modes say so (step 8.3), else as before
+    /// step 8 (a hand's by its reach, a controller's along its ray). The menu and the
+    /// keyboard window move as before.
+    pub(super) fn reach(
+        &self,
+        grab: Grab,
+        ray: Ray,
+        head: Head,
+        h: usize,
+        is_hand: bool,
+        monitor: bool,
+    ) -> Grab {
         let f = &self.feel;
         match self.m.modes.movement {
-            Movement::Sphere(_) if grab.id.display().is_some() && !is_hand => {
+            Movement::Sphere(_) if monitor && !is_hand => {
                 grab.on_sphere_by_ray(ray, head.position, f)
             }
-            Movement::Sphere(p) if grab.id.display().is_some() => {
+            Movement::Sphere(p) if monitor => {
                 let shoulder = signals::shoulder(head.position, head.forward, h == 0, f);
                 grab.on_sphere(ray, head.position, shoulder, f32::from(p), f)
             }
@@ -1236,10 +1246,10 @@ impl Hands {
     }
 }
 
-/// Takes monitor `id` along `ray`, where the ray meets its plane (so it does not jump).
-fn start_grab(scene: &mut impl Scene, id: DisplayKey, ray: Ray) -> Option<Grab> {
-    let thing = Thing::Display(id);
-    let at = scene.hold(thing)?;
+/// Hand `hand` takes monitor `id` along `ray`, where the ray meets its plane (so it
+/// does not jump).
+fn start_grab(scene: &mut impl Scene, hand: usize, id: DisplayKey, ray: Ray) -> Option<Grab> {
+    let at = scene.hold(hand, Thing::Display(id))?;
     let n = at.rotation * Vec3::Z;
     let denom = ray.dir.dot(n);
     let t = if denom.abs() > 1e-3 {
@@ -1248,7 +1258,7 @@ fn start_grab(scene: &mut impl Scene, id: DisplayKey, ray: Ray) -> Option<Grab> 
         ray.origin.distance(at.position)
     };
     let local = at.rotation.inverse() * (ray.origin + ray.dir * t - at.position);
-    Some(Grab::start(thing, t, Vec2::new(local.x, local.y), &at))
+    Some(Grab::start(t, Vec2::new(local.x, local.y), &at))
 }
 
 #[cfg(test)]

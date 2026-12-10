@@ -715,6 +715,12 @@ impl World {
         self.grabs.iter().any(|g| g.held == Some(thing))
     }
 
+    /// What hand `hand` (0 the left, 1 the right) holds: the room's record of it, which
+    /// the hands read and keep no copy of.
+    pub fn held(&self, hand: usize) -> Option<Thing> {
+        self.grabs.get(hand)?.held
+    }
+
     /// A hand holds something.
     pub fn holding(&self) -> bool {
         self.grabs.iter().any(|g| g.held.is_some())

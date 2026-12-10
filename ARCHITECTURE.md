@@ -327,6 +327,7 @@ error, a goodbye, a panic). The core is tested without sockets
 **Interaction.** `interaction::Hands` runs one `Phase` machine per hand; every number of
 how it feels is in `interaction::Feel` (units in the names: `_m`, `_ms`, `_deg`). What a
 press on a menu means is asked of `interaction::Menus`, which only the shell has.
+A hand's `Phase` keeps only how it moves what it holds; what it holds is `World::held`.
 `Hands::cancel_all` is the only thing done to it from outside.
 
 **Capabilities as data.** `caps::Caps` is what this headset can do, found at start from
