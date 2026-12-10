@@ -4,6 +4,7 @@
 //! ray hits, the rows for the PC and the files to write.
 
 use prostir_layout::m;
+use prostir_layout::space;
 use std::collections::BTreeMap;
 use std::time::{Duration, Instant};
 
