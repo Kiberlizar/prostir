@@ -744,8 +744,13 @@ mod tests {
             ..HeadsetCaps::default()
         };
         let gets = Arc::new(outbox::Outbox::default());
-        router.attach(7, Arc::clone(&gets), caps, true);
-        let _ = router.publish(7, &std::collections::BTreeSet::from([display]));
+        let route = crate::router::Route {
+            tx: Arc::clone(&gets),
+            headset: caps,
+            worn: true,
+            published: [display].into(),
+        };
+        router.set_routes(Arc::new(crate::router::Routes::new([(7, route)].into())));
         router.add_stream(display, Codec::H264, "test".into());
         router.on_event(
             display,

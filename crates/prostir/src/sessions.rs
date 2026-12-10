@@ -2,6 +2,7 @@
 //! away), and sessions end, with what happens after the last one.
 
 use super::*;
+use crate::router::Routes;
 
 /// The PC's Wi-Fi, when it reaches its network over Wi-Fi, written in the log: with
 /// power saving on, how to turn it off (Prostir changes nothing of the network).
@@ -30,6 +31,18 @@ fn look_at_wifi() -> Option<api::Wifi> {
         freq_mhz: link.freq_mhz.unwrap_or(0),
         width_mhz: link.width_mhz.unwrap_or(0),
     })
+}
+
+/// The route table of `sessions` as they stand now: which headset gets what (see
+/// `router::Routes`). Built here only, whole, from the sessions' own state; the
+/// router gets it when it changed (see [`Displays::set_routes`]).
+pub(super) fn routes<'a>(sessions: impl IntoIterator<Item = &'a Session>) -> Routes {
+    Routes::new(
+        sessions
+            .into_iter()
+            .map(|s| (s.id, s.streams_route()))
+            .collect(),
+    )
 }
 
 impl Brain {
@@ -79,6 +92,8 @@ impl Brain {
                         self.closing.push(closing);
                     }
                     displays.cursor_follow(self.sessions.values().map(Session::caps));
+                    // Nothing more goes to it.
+                    displays.follow_routes(routes(self.sessions.values()));
                     self.headset_left(&key, api::Reason::Other);
                 }
             }
@@ -147,10 +162,7 @@ impl Brain {
                     self.wifi = look_at_wifi();
                 }
                 self.store.headset_seen(&key, unix_now(), Some(&app));
-                self.worn_told.insert(key, session.worn());
-                self.sessions.insert(key, session);
-                self.phase.session_opened(Instant::now());
-                self.headsets_changed();
+                self.session_opened(key, session);
                 self.api
                     .send(api::Note::Event(api::Event::HeadsetConnected {
                         headset: prostir_proto::secure::fingerprint(&key),
@@ -166,6 +178,24 @@ impl Brain {
                 self.sessions_ended(false);
             }
         }
+    }
+
+    /// Session `session` of headset `key` opened (see `Session::start`): it counts
+    /// from here, its headset gets its route, and only then every stream starts over
+    /// once, so the picture that gives reaches it too.
+    pub(super) fn session_opened(&mut self, key: [u8; 32], session: Session) {
+        self.worn_told.insert(key, session.worn());
+        let id = session.id;
+        self.sessions.insert(key, session);
+        if let Some(displays) = self.displays.as_mut() {
+            let fresh = displays.set_routes(routes(self.sessions.values()));
+            displays.headset_connected(id);
+            for id in fresh {
+                displays.fresh_picture(id);
+            }
+        }
+        self.phase.session_opened(Instant::now());
+        self.headsets_changed();
     }
 
     /// The keys of the headsets with a session and the rights of their lines, in the
@@ -217,7 +247,6 @@ impl Brain {
         let Some(displays) = self.displays.as_mut() else {
             return;
         };
-        let mut fresh = Vec::new();
         for (key, s) in &mut self.sessions {
             s.set_standing(Standing {
                 main: roles.main == Some(*key),
@@ -229,8 +258,10 @@ impl Brain {
                 // Without the right (any more), nothing it pressed stays pressed.
                 displays.input(input::Ev::Release { from: s.id });
             }
-            fresh.extend(s.take_fresh());
         }
+        // Who is on the head, as the sessions stand now: one put on again needs a fresh
+        // picture of what went meanwhile.
+        let fresh = displays.set_routes(routes(self.sessions.values()));
         let worn = self.sessions.values().any(Session::worn);
         displays.worn(worn, &fresh);
         let usb = !self.sessions.is_empty() && self.sessions.values().all(Session::by_usb);
@@ -347,6 +378,8 @@ impl Brain {
         }
         // The pointer may go apart from the pictures without it.
         displays.cursor_follow(self.sessions.values().map(Session::caps));
+        // Nothing more goes to it.
+        displays.follow_routes(routes(self.sessions.values()));
         match result {
             Ok(()) => info!("headset disconnected"),
             Err(e) => warn!("session ended: {e:#}"),
@@ -362,7 +395,7 @@ impl Brain {
             && let Some(displays) = self.displays.as_mut()
         {
             // The headsets left may all decode the codec chosen again.
-            let headsets = displays.router.headsets();
+            let headsets = displays.headsets();
             displays.fit_codec(&headsets);
         }
         self.headsets_changed();

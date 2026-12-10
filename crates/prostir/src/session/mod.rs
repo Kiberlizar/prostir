@@ -146,8 +146,6 @@ pub struct Session {
     taken_off_at: Option<Instant>,
     /// Off the head and asleep (it said `Asleep`), until it says it is worn again.
     asleep: bool,
-    /// Streams the headset needs a fresh picture of, put on again.
-    fresh: Vec<ScreenId>,
     /// The PC's volume is shared with this headset.
     shares_volume: bool,
     /// PC notifications passed to the headset, while it asks for them.
@@ -331,23 +329,18 @@ impl Session {
 
         let worn = worn(&publisher.headset);
         // Whether the pointer goes apart from the pictures, with this headset counted:
-        // decided before it is attached, so a headset that does not draw the pointer
+        // decided before it has a route, so a headset that does not draw the pointer
         // is never told where it is.
         displays.cursor_follow(&headsets);
         // Until it says where it looks, every stream gets every frame.
         displays.levels_attach(id, publisher.caps(), worn);
         // The first headset: the report counts from now.
         displays.reports_attach();
-        displays
-            .router
-            .attach(id, outbox.clone(), publisher.caps().clone(), worn);
         // Streams too big for every headset stand failed in the first `Displays` after
-        // the snapshot, before anything of them could go.
+        // the snapshot, before anything of them could go. The streams go to it once
+        // the control loop has its route (see `sessions::routes`), and every stream
+        // starts over for it then (`Displays::headset_connected`).
         displays.fits_attach(id, publisher.caps());
-        // The streams the snapshot listed may start (each starts over just below).
-        let listed = publisher.streamable().map(ScreenId::from_wire).collect();
-        displays.router.publish(id, &listed);
-        displays.headset_connected();
         let mut session = Session {
             id,
             publisher,
@@ -359,7 +352,6 @@ impl Session {
             via,
             taken_off_at: (!worn).then(Instant::now),
             asleep: false,
-            fresh: Vec::new(),
             shares_volume,
             notifications: None,
             sound_source: None,
@@ -394,7 +386,7 @@ impl Session {
             _ => session.take_pc_volume(),
         }
         session.headset_changed(displays);
-        session.publish(displays, store, None);
+        let _ = session.publish(displays, store, None);
         crate::usage::headset_connected(store.wanted().count);
         Ok(session)
     }
@@ -471,10 +463,20 @@ impl Session {
         self.taken_off_at
     }
 
-    /// The streams this headset needs a fresh picture of since the last call (it was
-    /// put on again).
-    pub fn take_fresh(&mut self) -> Vec<ScreenId> {
-        std::mem::take(&mut self.fresh)
+    /// Where what the PC makes goes for this headset, as the session stands now: its
+    /// outbox, what it decodes, whether it is on the head, and the displays it was told
+    /// of (see `sessions::routes`).
+    pub fn streams_route(&self) -> crate::router::Route {
+        crate::router::Route {
+            tx: Arc::clone(&self.outbox),
+            headset: self.publisher.caps().clone(),
+            worn: self.worn(),
+            published: self
+                .publisher
+                .streamable()
+                .map(ScreenId::from_wire)
+                .collect(),
+        }
     }
 
     /// Where the answers to commands go: they wait for the end of the control loop's
@@ -671,7 +673,6 @@ impl Session {
         self.route.close();
         self.quota.close();
         self.input_quota.close();
-        displays.router.detach(self.id);
         displays.fits_detach(self.id);
         displays.levels_detach(self.id);
         displays.keyframes_detach(self.id);
@@ -832,8 +833,9 @@ impl Session {
         jobs
     }
 
-    /// Tells the headset what changed, then the replies.
-    pub fn publish(&mut self, displays: &mut Displays, store: &Store, focus: Option<ScreenId>) {
+    /// Tells the headset what changed, then the replies: whether anything changed (its
+    /// route may have, see [`Session::streams_route`]).
+    pub fn publish(&mut self, displays: &Displays, store: &Store, focus: Option<ScreenId>) -> bool {
         let arranged = self.arranged.answered(|mark| displays.desk().did(mark));
         let sources = publish::Sources {
             displays,
@@ -845,20 +847,18 @@ impl Session {
             no_limits: self.standing.no_limits,
             arranged,
         };
-        for msg in self.publisher.changed(&sources) {
+        // The streams of displays listed only now go to it once the control loop has
+        // its route again (see `sessions::routes`): after the list, which their start
+        // must not overtake.
+        let changed = self.publisher.changed(&sources);
+        let told = !changed.is_empty();
+        for msg in changed {
             self.outbox.control(msg);
-        }
-        let listed = self
-            .publisher
-            .streamable()
-            .map(ScreenId::from_wire)
-            .collect();
-        for id in displays.router.publish(self.id, &listed) {
-            displays.fresh_picture(id);
         }
         for reply in self.replies.drain(..) {
             self.outbox.control(reply);
         }
+        told
     }
 }
 
@@ -879,7 +879,6 @@ impl Session {
             via: "test",
             taken_off_at: None,
             asleep: false,
-            fresh: Vec::new(),
             shares_volume: false,
             notifications: None,
             sound_source: None,

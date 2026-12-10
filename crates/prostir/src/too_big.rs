@@ -33,6 +33,16 @@ impl Fits {
         self.headsets.remove(&session);
     }
 
+    /// What the headset of each session decodes, in the order of their numbers.
+    pub fn headsets(&self) -> impl Iterator<Item = &HeadsetCaps> {
+        self.headsets.values()
+    }
+
+    /// How many headsets have a session.
+    pub fn len(&self) -> usize {
+        self.headsets.len()
+    }
+
     /// Whether no headset has a session.
     pub fn is_empty(&self) -> bool {
         self.headsets.is_empty()

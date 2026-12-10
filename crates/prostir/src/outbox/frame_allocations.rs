@@ -52,7 +52,8 @@ use prostir_proto::{AUDIO_CHANNELS, AUDIO_RATE, Codec, HostMsg};
 use super::{Lanes, Outbox};
 use crate::alloc_count::Tally;
 use crate::encoder::{EncoderEvent, FrameTiming};
-use crate::router::Router;
+use crate::events::SessionId;
+use crate::router::{Route, Router, Routes};
 use crate::screen::ScreenId;
 
 /// The size of an encoded frame in these tests: about what 2560x1440 at 60 frames a
@@ -160,31 +161,51 @@ impl Rig {
                 sharpens: false,
             },
         );
-        let sessions = (1..=sessions)
-            .map(|session| {
-                let outbox = Arc::new(Outbox::default());
-                let caps = HeadsetCaps {
-                    decoders: vec![Decoder {
-                        codec: 0,
-                        max_w: 7680,
-                        max_h: 4320,
-                    }],
-                    ..HeadsetCaps::default()
-                };
-                router.attach(session, Arc::clone(&outbox), caps, true);
-                let _ = router.publish(session, &BTreeSet::from([id]));
-                Session {
-                    outbox,
-                    lanes: Lanes::default(),
-                    socket: Socket::default(),
-                }
+        let sessions: Vec<Session> = (1..=sessions)
+            .map(|_| Session {
+                outbox: Arc::new(Outbox::default()),
+                lanes: Lanes::default(),
+                socket: Socket::default(),
             })
             .collect();
-        Self {
+        let rig = Self {
             router,
             id,
             sessions,
-        }
+        };
+        rig.route(|_| false);
+        rig
+    }
+
+    /// The control loop's route table for the sessions, each headset on the head and
+    /// told of the stream's display, and of another that does not stream where `more`
+    /// says (by the session's number, from 1).
+    fn route(&self, more: impl Fn(SessionId) -> bool) {
+        let caps = HeadsetCaps {
+            decoders: vec![Decoder {
+                codec: 0,
+                max_w: 7680,
+                max_h: 4320,
+            }],
+            ..HeadsetCaps::default()
+        };
+        let routes = (1..)
+            .zip(&self.sessions)
+            .map(|(session, s)| {
+                let mut published = BTreeSet::from([self.id]);
+                if more(session) {
+                    published.insert(ScreenId::saved(2));
+                }
+                let route = Route {
+                    tx: Arc::clone(&s.outbox),
+                    headset: caps.clone(),
+                    worn: true,
+                    published,
+                };
+                (session, route)
+            })
+            .collect();
+        let _ = self.router.set_routes(Arc::new(Routes::new(routes)));
     }
 
     /// Frame `n` of the stream, as the encoder's callback gives it to the router.
@@ -340,8 +361,10 @@ fn assert_delivered(what: &str, sent: &[(u64, u64)], count: usize, bytes: usize)
 /// Frames pushed to the sessions of `rig`: the warm-up first (its first frame is a
 /// keyframe, which starts the stream in each headset), then the frames that count.
 /// Every [`SHOWN_EVERY`] frames each headset reports the frame just pushed shown, so
-/// what a report takes counts too.
-fn push_video(rig: &mut Rig) {
+/// what a report takes counts too. With `retable`, the control loop hands the router
+/// new route tables in the warm-up: the last headset is told of a display more (one
+/// that does not stream) and then no more, so its frames go on numbered as before.
+fn push_video(rig: &mut Rig, retable: bool) {
     let sessions = rig.sessions.len() as u64;
     // The first frame starts the stream: each session's generation is in its
     // `StreamStart`. Those messages are read here, not sent to the socket.
@@ -369,7 +392,17 @@ fn push_video(rig: &mut Rig) {
             }
         }
     };
-    let _ = counted(rig, WARM_UP - 1, |rig, n| (rig.frame(1 + n), 1 + n), push);
+    let last = sessions;
+    let warm_up = |rig: &Rig, n: usize| {
+        if retable && n == WARM_UP / 2 {
+            rig.route(|session| session == last);
+        }
+        if retable && n == WARM_UP / 2 + 5 {
+            rig.route(|_| false);
+        }
+        (rig.frame(1 + n), 1 + n)
+    };
+    let _ = counted(rig, WARM_UP - 1, warm_up, push);
     // The numbering goes on, so a keyframe still comes every 60th frame.
     let (taken, sent) = counted(
         rig,
@@ -386,7 +419,7 @@ fn push_video(rig: &mut Rig) {
 }
 
 fn video(sessions: u64) {
-    push_video(&mut Rig::new(sessions));
+    push_video(&mut Rig::new(sessions), false);
 }
 
 /// A slice of sound that is not silence (silence is held back after 200 ms of it).
@@ -419,6 +452,12 @@ fn video_to_one_session() {
 #[test]
 fn video_to_two_sessions() {
     video(2);
+}
+
+/// New route tables in the warm-up change nothing of what a frame costs after.
+#[test]
+fn video_to_two_sessions_after_new_route_tables() {
+    push_video(&mut Rig::new(2), true);
 }
 
 #[test]
@@ -468,7 +507,7 @@ fn video_through_the_encrypting_socket() {
 
     let mut rig = Rig::new(1);
     rig.sessions[0].socket.to = Some(link.sender);
-    push_video(&mut rig);
+    push_video(&mut rig, false);
 
     // The writer sends no more: the headset's end reads the end after the last record.
     let socket = &mut rig.sessions[0].socket;

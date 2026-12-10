@@ -1,5 +1,11 @@
+use std::collections::BTreeSet;
+
+use prostir_proto::MAX_SOUND_PIECE;
+
 use super::*;
+use crate::encoder::FrameTiming;
 use crate::keyframes::{HEADSET_KEYFRAMES, KEYFRAME_EVERY, Keyframes};
+use crate::stats::StreamStats;
 
 /// A headset that decodes H.264 and H.265 up to 8K.
 fn headset() -> state::HeadsetCaps {
@@ -74,10 +80,80 @@ fn keyframe(router: &Router, id: ScreenId) {
     frame(router, id, true);
 }
 
-/// A session's outbox, attached to `router` as session `session` and worn.
+/// What the control loop changes of its sessions, each as a new route table made
+/// from the router's last one and handed over whole, only when it changed (as
+/// `Displays::set_routes` does): the streams a headset needs a fresh picture of.
+trait Sessions {
+    /// Session `session` opens on `tx`, its headset decoding `caps`, worn, with no
+    /// display listed yet.
+    fn open(&self, session: SessionId, tx: Arc<Outbox>, caps: state::HeadsetCaps);
+    /// The session of `session` ends.
+    fn close(&self, session: SessionId);
+    /// The headset of `session` is put on (`worn`) or taken off.
+    fn wear(&self, session: SessionId, worn: bool) -> Vec<ScreenId>;
+    /// The headset of `session` was told of the displays `ids`.
+    fn list(&self, session: SessionId, ids: &BTreeSet<ScreenId>) -> Vec<ScreenId>;
+}
+
+impl Router {
+    /// The table `change` makes of the router's last one, handed over if it changed.
+    fn change(&self, change: impl FnOnce(&Routes) -> Routes) -> Vec<ScreenId> {
+        let before = self.routes();
+        let after = change(&before);
+        if after.same(&before) {
+            return Vec::new();
+        }
+        self.set_routes(Arc::new(after))
+    }
+}
+
+impl Sessions for Router {
+    fn open(&self, session: SessionId, tx: Arc<Outbox>, caps: state::HeadsetCaps) {
+        let route = Route {
+            tx,
+            headset: caps,
+            worn: true,
+            published: BTreeSet::new(),
+        };
+        self.change(|routes| routes.with(session, route));
+    }
+
+    fn close(&self, session: SessionId) {
+        self.change(|routes| routes.without(session));
+    }
+
+    fn wear(&self, session: SessionId, worn: bool) -> Vec<ScreenId> {
+        self.change(|routes| {
+            let route = routes.get(session).expect("a session of the test");
+            routes.with(
+                session,
+                Route {
+                    worn,
+                    ..route.clone()
+                },
+            )
+        })
+    }
+
+    fn list(&self, session: SessionId, ids: &BTreeSet<ScreenId>) -> Vec<ScreenId> {
+        self.change(|routes| {
+            let route = routes.get(session).expect("a session of the test");
+            let published = ids.clone();
+            routes.with(
+                session,
+                Route {
+                    published,
+                    ..route.clone()
+                },
+            )
+        })
+    }
+}
+
+/// A session's outbox, opened on `router` as session `session` and worn.
 fn attach(router: &Router, session: SessionId, caps: state::HeadsetCaps) -> Arc<Outbox> {
     let outbox = Arc::new(Outbox::default());
-    router.attach(session, outbox.clone(), caps, true);
+    router.open(session, outbox.clone(), caps);
     outbox
 }
 
@@ -192,7 +268,7 @@ fn a_restarted_stream_is_announced_and_ended() {
     let router = Router::new();
     let outbox = attach(&router, 1, headset());
     let (s0, s1) = (id(0), id(1));
-    router.publish(1, &BTreeSet::from([s0, s1]));
+    router.list(1, &BTreeSet::from([s0, s1]));
     router.add_stream(s0, Codec::H265, "test".into());
     keyframe(&router, s0);
     let [
@@ -250,7 +326,7 @@ fn a_shown_frame_is_timed_from_when_it_was_sent() {
     let router = Router::new();
     let outbox = attach(&router, 1, headset());
     let s = id(3);
-    router.publish(1, &BTreeSet::from([s]));
+    router.list(1, &BTreeSet::from([s]));
     router.add_stream(s, Codec::H264, "test".into());
     keyframe(&router, s);
     for _ in 0..3 {
@@ -288,7 +364,7 @@ fn a_stream_too_big_for_the_headset_never_starts() {
     let (router, events) = telling();
     let outbox = attach(&router, 1, small());
     let s = id(5);
-    router.publish(1, &BTreeSet::from([s]));
+    router.list(1, &BTreeSet::from([s]));
     router.add_stream(s, Codec::H264, "test".into());
     assert!(router.stream_formats().is_empty(), "no size yet");
     keyframe(&router, s);
@@ -299,9 +375,9 @@ fn a_stream_too_big_for_the_headset_never_starts() {
     router.add_stream(s, Codec::H264, "test".into());
     assert!(router.stream_formats().is_empty());
     // The same stream fits another headset.
-    router.detach(1);
+    router.close(1);
     let outbox_3 = attach(&router, 3, headset());
-    router.publish(3, &BTreeSet::from([s]));
+    router.list(3, &BTreeSet::from([s]));
     keyframe(&router, s);
     assert!(matches!(sent(&outbox_3)[0], HostMsg::StreamStart { .. }));
     assert_eq!(told_sized(&events), [s]);
@@ -318,19 +394,15 @@ fn a_stream_waits_for_its_display_in_the_list() {
     router.add_stream(s, Codec::H264, "test".into());
     keyframe(&router, s);
     assert!(sent(&outbox).is_empty(), "not listed yet");
-    assert_eq!(
-        router.publish(1, &BTreeSet::from([s])),
-        [s],
-        "a picture now"
-    );
-    assert!(router.publish(1, &BTreeSet::from([s])).is_empty());
+    assert_eq!(router.list(1, &BTreeSet::from([s])), [s], "a picture now");
+    assert!(router.list(1, &BTreeSet::from([s])).is_empty());
     keyframe(&router, s);
     assert!(matches!(
         sent(&outbox)[..],
         [HostMsg::StreamStart { .. }, HostMsg::Frame { seq: 0, .. }]
     ));
     // A new session lists everything anew.
-    router.detach(1);
+    router.close(1);
     let outbox = attach(&router, 2, headset());
     keyframe(&router, s);
     assert!(sent(&outbox).is_empty());
@@ -344,13 +416,13 @@ fn a_stream_fans_out_to_every_headset() {
     let mut rig = Asking::new();
     let s = id(1);
     let a = attach(&rig.router, 1, headset());
-    rig.router.publish(1, &BTreeSet::from([s]));
+    rig.router.list(1, &BTreeSet::from([s]));
     rig.router.add_stream(s, Codec::H264, "test".into());
     keyframe(&rig.router, s);
     rig.frame(s, false);
     assert_eq!(frames(&sent(&a)).len(), 2);
     let b = attach(&rig.router, 2, headset());
-    rig.router.publish(2, &BTreeSet::from([s]));
+    rig.router.list(2, &BTreeSet::from([s]));
     // Not a keyframe: the new one waits for one, and the encoder is asked.
     assert!(rig.frame(s, false));
     assert!(matches!(sent(&b)[..], [HostMsg::StreamStart { .. }]));
@@ -361,7 +433,7 @@ fn a_stream_fans_out_to_every_headset() {
     assert_eq!(gb[0].1, 0, "numbered from 0 for the new one");
     assert_ne!(ga[0].0, gb[0].0, "a generation each");
     assert_eq!(ga[0].1, 3, "the first one counts on");
-    rig.router.detach(1);
+    rig.router.close(1);
     rig.frame(s, false);
     assert_eq!(frames(&sent(&b)).len(), 1, "the other one goes on");
     assert!(sent(&a).is_empty());
@@ -376,7 +448,7 @@ fn a_stream_too_big_for_one_headset_goes_to_the_other() {
     let big = attach(&router, 1, headset());
     let little = attach(&router, 2, small());
     for session in [1, 2] {
-        router.publish(session, &BTreeSet::from([s]));
+        router.list(session, &BTreeSet::from([s]));
     }
     router.add_stream(s, Codec::H264, "test".into());
     keyframe(&router, s);
@@ -389,7 +461,7 @@ fn a_stream_too_big_for_one_headset_goes_to_the_other() {
     fits.attach(2, small());
     let streams = router.stream_formats();
     assert!(fits.too_big_of(&streams).is_empty(), "not failed for all");
-    router.detach(1);
+    router.close(1);
     fits.detach(1);
     let streams = router.stream_formats();
     assert_eq!(
@@ -408,18 +480,18 @@ fn a_headset_taken_off_gets_nothing_and_a_fresh_picture_after() {
     let on = attach(&router, 1, headset());
     let off = attach(&router, 2, headset());
     for session in [1, 2] {
-        router.publish(session, &BTreeSet::from([s]));
+        router.list(session, &BTreeSet::from([s]));
     }
     router.add_stream(s, Codec::H264, "test".into());
     keyframe(&router, s);
-    assert!(router.set_worn(2, false).is_empty());
+    assert!(router.wear(2, false).is_empty());
     let _ = (sent(&on), sent(&off));
     frame(&router, s, true);
     router.send_audio(vec![1, 2, 3, 4]);
     assert_eq!(sent(&on).len(), 2, "a frame and sound");
     assert!(sent(&off).is_empty());
-    assert_eq!(router.set_worn(2, true), [s], "a fresh picture");
-    assert!(router.set_worn(2, true).is_empty(), "once");
+    assert_eq!(router.wear(2, true), [s], "a fresh picture");
+    assert!(router.wear(2, true).is_empty(), "once");
     // Waits for that keyframe.
     frame(&router, s, false);
     assert!(sent(&off).is_empty());
@@ -440,7 +512,73 @@ fn a_problem_goes_to_every_headset() {
     router.send_all(&problem);
     assert_eq!(sent(&a), std::slice::from_ref(&problem));
     assert_eq!(sent(&b), [problem]);
-    assert_eq!(router.headsets().len(), 2);
+    assert_eq!(router.routes().iter().count(), 2);
+}
+
+/// The sessions the router delivers to now, by their numbers.
+fn delivered_to(router: &Router) -> Vec<SessionId> {
+    let counts = router.take_counts(Instant::now());
+    counts.sessions.iter().map(|d| d.session).collect()
+}
+
+/// A headset whose session is over (its outbox refuses the stream's start) is cut
+/// off, and stays so through the control loop's later tables, which route its
+/// session to the same outbox until the session ends; the other goes on.
+#[test]
+fn a_headset_cut_off_stays_cut_off_across_new_tables() {
+    let router = Router::new();
+    let s = id(3);
+    let over = attach(&router, 1, headset());
+    let other = attach(&router, 2, headset());
+    for session in [1, 2] {
+        router.list(session, &BTreeSet::from([s]));
+    }
+    router.add_stream(s, Codec::H264, "test".into());
+    over.close();
+    keyframe(&router, s);
+    assert_eq!(delivered_to(&router), [2], "cut off");
+    assert_eq!(frames(&sent(&other)).len(), 1);
+    // Taken off, put on, told of another display: the same outbox each time.
+    router.wear(1, false);
+    router.wear(1, true);
+    router.list(1, &BTreeSet::from([s, id(4)]));
+    assert!(router.routes().get(1).is_some(), "its route stays");
+    assert_eq!(delivered_to(&router), [2], "not brought back");
+    keyframe(&router, s);
+    assert_eq!(delivered_to(&router), [2], "still cut off");
+    assert_eq!(frames(&sent(&other)).len(), 1, "the other goes on");
+}
+
+/// A session routed to another outbox (its headset on a new connection) is a headset
+/// anew: the streams start for it again, though the one before was cut off.
+#[test]
+fn a_session_on_a_new_outbox_gets_the_streams_again() {
+    let router = Router::new();
+    let s = id(3);
+    let old = attach(&router, 1, headset());
+    router.list(1, &BTreeSet::from([s]));
+    router.add_stream(s, Codec::H264, "test".into());
+    old.close();
+    keyframe(&router, s);
+    assert!(delivered_to(&router).is_empty(), "cut off");
+    let new = Arc::new(Outbox::default());
+    router.change(|routes| {
+        let route = routes.get(1).expect("its route stays");
+        let tx = Arc::clone(&new);
+        routes.with(
+            1,
+            Route {
+                tx,
+                ..route.clone()
+            },
+        )
+    });
+    assert_eq!(delivered_to(&router), [1]);
+    keyframe(&router, s);
+    assert!(matches!(
+        sent(&new)[..],
+        [HostMsg::StreamStart { .. }, HostMsg::Frame { seq: 0, .. }]
+    ));
 }
 
 /// A headset that waits for a keyframe while its last one still sits in its queue
@@ -453,7 +591,7 @@ fn a_headset_behind_asks_no_keyframe_for_the_others() {
     let a = attach(&rig.router, 1, headset());
     let b = attach(&rig.router, 2, headset());
     for session in [1, 2] {
-        rig.router.publish(session, &BTreeSet::from([s]));
+        rig.router.list(session, &BTreeSet::from([s]));
     }
     rig.router.add_stream(s, Codec::H264, "test".into());
     keyframe(&rig.router, s);
@@ -494,7 +632,7 @@ fn a_still_stream_starves_a_headset_that_waits_for_its_picture() {
     assert!(router.fresh_waits().is_empty(), "nobody waits");
     let before = Instant::now();
     let a = attach(&router, 1, headset());
-    router.publish(1, &BTreeSet::from([s]));
+    router.list(1, &BTreeSet::from([s]));
     let after = Instant::now();
     let waits = router.fresh_waits();
     assert!(
@@ -514,14 +652,14 @@ fn a_still_stream_starves_a_headset_that_waits_for_its_picture() {
     assert_eq!(frames(&sent(&a)).len(), 1);
     assert!(router.fresh_waits().is_empty(), "nothing to wake for");
     // Taken off and put on again, it waits anew.
-    router.set_worn(1, false);
+    router.wear(1, false);
     assert!(router.fresh_waits().is_empty(), "not a headset taken off");
-    router.set_worn(1, true);
+    router.wear(1, true);
     assert_eq!(router.fresh_waits().len(), 1);
     keyframe(&router, s);
     frame(&router, s, false);
     assert!(router.live(s));
-    router.set_worn(1, false);
+    router.wear(1, false);
     assert!(!router.live(s), "not to a headset taken off");
 }
 
@@ -533,7 +671,7 @@ fn a_keyframe_asked_again_soon_comes_after_the_window() {
     let mut rig = Asking::new();
     let s = id(4);
     let _outbox = attach(&rig.router, 1, headset());
-    rig.router.publish(1, &BTreeSet::from([s]));
+    rig.router.list(1, &BTreeSet::from([s]));
     rig.router.add_stream(s, Codec::H264, "test".into());
     keyframe(&rig.router, s);
     assert!(!rig.frame(s, false), "a stream that flows asks nothing");
@@ -566,7 +704,7 @@ fn a_still_screen_gets_one_keyframe() {
     let router = Router::new();
     let s = id(5);
     let _outbox = attach(&router, 1, headset());
-    router.publish(1, &BTreeSet::from([s]));
+    router.list(1, &BTreeSet::from([s]));
     router.add_stream(s, Codec::H264, "test".into());
     keyframe(&router, s);
     let still = Duration::from_millis(50);
@@ -645,7 +783,7 @@ fn a_big_change_is_sharpened_early_once() {
     let router = Router::new();
     let s = id(5);
     let _outbox = attach(&router, 1, headset());
-    router.publish(1, &BTreeSet::from([s]));
+    router.list(1, &BTreeSet::from([s]));
     router.add_stream(s, Codec::H264, "test".into());
     keyframe(&router, s);
     sized(&router, s, false, false, BIG);
@@ -688,7 +826,7 @@ fn only_an_encoder_that_sharpens_is_asked_early() {
     let router = Router::new();
     let s = id(5);
     let _outbox = attach(&router, 1, headset());
-    router.publish(1, &BTreeSet::from([s]));
+    router.list(1, &BTreeSet::from([s]));
     router.add_stream(s, Codec::H265, "test".into());
     keyframe(&router, s);
     router.set_tuning(s, 30_000, false, false);
@@ -719,7 +857,7 @@ fn a_coarse_picture_is_sharpened_on_time() {
     let router = Router::new();
     let s = id(5);
     let _outbox = attach(&router, 1, headset());
-    router.publish(1, &BTreeSet::from([s]));
+    router.list(1, &BTreeSet::from([s]));
     router.add_stream(s, Codec::H265, "test".into());
     keyframe(&router, s);
     assert_eq!(router.still_due(STILL, EARLY), None, "settled");
@@ -758,7 +896,7 @@ fn typing_with_pauses_makes_no_extra_keyframes() {
     let router = Router::new();
     let s = id(6);
     let _outbox = attach(&router, 1, headset());
-    router.publish(1, &BTreeSet::from([s]));
+    router.list(1, &BTreeSet::from([s]));
     router.add_stream(s, Codec::H264, "test".into());
     keyframe(&router, s);
     counted(&router, s);
@@ -801,18 +939,18 @@ fn a_keyframe_the_router_needs_soon_after_another_is_not_lost() {
     let mut rig = Asking::new();
     let s = id(7);
     let _first = attach(&rig.router, 1, headset());
-    rig.router.publish(1, &BTreeSet::from([s]));
+    rig.router.list(1, &BTreeSet::from([s]));
     rig.router.add_stream(s, Codec::H264, "test".into());
     keyframe(&rig.router, s);
     // Taken off and put on again: the next frame asks for a keyframe for it.
-    rig.router.set_worn(1, false);
+    rig.router.wear(1, false);
     rig.frame(s, false);
-    rig.router.set_worn(1, true);
+    rig.router.wear(1, true);
     assert!(rig.frame(s, false), "asked at once");
     // Another headset comes within the 300 ms, and the screen goes still after one
     // more frame: that frame may not ask, the keyframe waits for the window.
     let _second = attach(&rig.router, 2, headset());
-    rig.router.publish(2, &BTreeSet::from([s]));
+    rig.router.list(2, &BTreeSet::from([s]));
     assert!(!rig.frame(s, false), "not within the 300 ms");
     assert_eq!(rig.pending_keyframes(), 0, "not yet");
     std::thread::sleep(KEYFRAME_EVERY + Duration::from_millis(20));
@@ -832,17 +970,17 @@ fn a_headset_put_on_again_while_it_waited_is_told_again() {
     let mut rig = Asking::new();
     let s = id(9);
     let _outbox = attach(&rig.router, 1, headset());
-    rig.router.publish(1, &BTreeSet::from([s]));
+    rig.router.list(1, &BTreeSet::from([s]));
     rig.router.add_stream(s, Codec::H264, "test".into());
     keyframe(&rig.router, s);
     rig.router.lose_frames(1, s);
     assert!(rig.frame(s, false), "asked at once");
     // Off the head: the loop's next look finds it waiting no more.
-    rig.router.set_worn(1, false);
+    rig.router.wear(1, false);
     std::thread::sleep(KEYFRAME_EVERY + Duration::from_millis(20));
     assert_eq!(rig.pending_keyframes(), 0, "nobody waits");
     // On again, and frames come: it waits, and says so.
-    rig.router.set_worn(1, true);
+    rig.router.wear(1, true);
     assert!(rig.frame(s, false), "asked again");
 }
 
@@ -852,7 +990,7 @@ fn a_keyframe_going_out_answers_a_waiting_request() {
     let mut rig = Asking::new();
     let s = id(6);
     let _outbox = attach(&rig.router, 1, headset());
-    rig.router.publish(1, &BTreeSet::from([s]));
+    rig.router.list(1, &BTreeSet::from([s]));
     rig.router.add_stream(s, Codec::H264, "test".into());
     keyframe(&rig.router, s);
     rig.keyframe_asked(s);
@@ -1022,7 +1160,7 @@ fn pointer(outbox: &Outbox) -> (Vec<u32>, Vec<At>) {
 }
 
 /// While the pointer is apart from the pictures (the control loop decides it before a
-/// headset is attached and after one is detached, see `Displays::cursor_follow`), each
+/// headset gets its route and after one lost it, see `Displays::cursor_follow`), each
 /// headset hears its look once and its place across the picture of a display it was
 /// told of; back into the pictures (a headset that does not draw it came), every one
 /// told where it was hears it is nowhere.
@@ -1035,7 +1173,7 @@ fn the_pointer_goes_to_headsets_that_all_draw_it() {
     size(&router, s);
     router.set_cursor_apart(true);
     let first = attach(&router, 1, drawing());
-    router.publish(1, &BTreeSet::from([s]));
+    router.list(1, &BTreeSet::from([s]));
     sent(&first);
     router.cursor(look(1));
     router.cursor(moved("Fake-1", 63, 0));
@@ -1072,7 +1210,7 @@ fn the_pointer_goes_to_headsets_that_all_draw_it() {
     router.cursor(moved("Fake-1", 0, 31));
     sent(&first);
     let second = attach(&router, 2, drawing());
-    router.publish(2, &BTreeSet::from([s]));
+    router.list(2, &BTreeSet::from([s]));
     let (looks, places) = pointer(&second);
     assert_eq!(looks.len(), 1);
     assert_eq!(
@@ -1093,7 +1231,7 @@ fn the_pointer_goes_to_headsets_that_all_draw_it() {
     assert_eq!(pointer(&first), (vec![], vec![]));
     assert_eq!(pointer(&old), (vec![], vec![]));
     // It leaves: apart again; what the desktop says next goes out, no look again.
-    router.detach(3);
+    router.close(3);
     router.set_cursor_apart(true);
     router.cursor(moved("Fake-1", 0, 0));
     let (looks, places) = pointer(&first);
@@ -1115,22 +1253,22 @@ fn the_pointer_goes_only_when_apart_and_the_headset_is_worn() {
     router.set_stream_output(s, OutputKey::new("Fake-1"), false);
     size(&router, s);
     let first = attach(&router, 1, drawing());
-    router.publish(1, &BTreeSet::from([s]));
+    router.list(1, &BTreeSet::from([s]));
     assert!(!router.cursor_apart(), "not said yet");
     router.cursor(look(1));
     router.cursor(moved("Fake-1", 1, 1));
     assert_eq!(pointer(&first), (vec![], vec![]));
     router.set_cursor_apart(true);
-    router.detach(1);
+    router.close(1);
     assert!(router.cursor_apart(), "kept: the router decides none of it");
     let first = attach(&router, 1, drawing());
-    router.publish(1, &BTreeSet::from([s]));
+    router.list(1, &BTreeSet::from([s]));
     sent(&first);
     // Off the head: nothing; on again: where it is now.
-    router.set_worn(1, false);
+    router.wear(1, false);
     router.cursor(moved("Fake-1", 2, 2));
     assert_eq!(pointer(&first), (vec![], vec![]));
-    router.set_worn(1, true);
+    router.wear(1, true);
     let (_, places) = pointer(&first);
     assert_eq!(places.last().map(|a| a.display), Some(Some(s.wire())));
 }
@@ -1149,7 +1287,7 @@ fn a_panel_keeps_the_pointer_and_a_scaled_picture_scales_it() {
     router.set_stream_output(big, OutputKey::new("Big-2"), false);
     size(&router, big);
     let first = attach(&router, 1, drawing());
-    router.publish(1, &BTreeSet::from([panel, big]));
+    router.list(1, &BTreeSet::from([panel, big]));
     sent(&first);
     router.cursor(look(1));
     router.cursor(moved("Panel-1", 3, 3));
@@ -1188,7 +1326,7 @@ fn the_counts_are_taken_and_start_anew() {
     let router = Router::new();
     let s = id(3);
     let outbox = attach(&router, 1, headset());
-    router.publish(1, &BTreeSet::from([s]));
+    router.list(1, &BTreeSet::from([s]));
     router.add_stream(s, Codec::H264, "test".into());
     keyframe(&router, s);
     frame(&router, s, false);
