@@ -452,18 +452,14 @@ fn line_up_rows<K: Copy + Ord>(
         let outward = Outward {
             row: &rows[r],
             dir,
+            over,
             tallest,
         };
         let pushed = stacking.least_move_apart(&outward, &inner, &out);
         // A row glued to the rows before it stays glued (see the module's description).
         let stood = |k: K| local[&k].0;
         let lined = |k: K| out[&k];
-        glued(&rows[r], &inner, &local, (turn, over, kept[r]), &mut pairs);
-        for &(p, u) in keep {
-            if inner.contains(&p) && rows[r].contains(&u) && !pairs.contains(&(p, u)) {
-                pairs.push((p, u));
-            }
-        }
+        stacking.pairs_to_keep_glued(&outward, &inner, kept[r], keep, &mut pairs);
         let closing = |p: K, u: K| {
             close(
                 &|s: f32| seam_gap(p, u, &lined, &local, turn, dir * s, over).map(|g| g.0),
@@ -1009,15 +1005,44 @@ struct Stacking<'a, K> {
 }
 
 /// A row being kept apart from the rows before it (nearer the main one): its monitors,
-/// the way outwards along the axis of the whole, and the height of its tallest monitor,
-/// which sets how far it is looked for.
+/// the way outwards along the axis of the whole, whether it is over them (else under),
+/// and the height of its tallest monitor, which sets how far it is looked for.
 struct Outward<'r, K> {
     row: &'r [K],
     dir: Vec3,
+    over: bool,
     tallest: f32,
 }
 
 impl<K: Copy + Ord> Stacking<'_, K> {
+    /// The pairs of monitors, `(inner one, row one)`, that keep the row glued to `inner`,
+    /// into `pairs`: those glued as they stood (see [`glued`]; `lined_up_already` when
+    /// the row was left as it stood), then those of `keep` not among them. The magnet
+    /// joined these on purpose, so lining up closes their seams rather than pushing
+    /// the row clear of them.
+    fn pairs_to_keep_glued(
+        &self,
+        outward: &Outward<'_, K>,
+        inner: &[K],
+        lined_up_already: bool,
+        keep: &[(K, K)],
+        pairs: &mut Vec<(K, K)>,
+    ) {
+        let Outward { row, over, .. } = *outward;
+        glued(
+            row,
+            inner,
+            self.local,
+            (self.turn, over, lined_up_already),
+            pairs,
+        );
+        for &(p, u) in keep {
+            if inner.contains(&p) && row.contains(&u) && !pairs.contains(&(p, u)) {
+                pairs.push((p, u));
+            }
+        }
+    }
+
     /// How far the row moves outwards (negative: back) to keep apart from `inner`: the
     /// least move either way, up to four times its height, and [`CLEAR`] more; 0 when
     /// it is apart already or cannot be kept apart that near. A row lined up over the
@@ -1029,7 +1054,9 @@ impl<K: Copy + Ord> Stacking<'_, K> {
         inner: &[K],
         out: &BTreeMap<K, Placement>,
     ) -> f32 {
-        let Outward { row, dir, tallest } = *outward;
+        let Outward {
+            row, dir, tallest, ..
+        } = *outward;
         let ok = |shift: f32| self.apart(row, inner, out, dir * shift, true);
         let least = |way: f32| -> Option<f32> {
             let step = tallest / 8.0;
