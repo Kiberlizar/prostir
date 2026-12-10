@@ -54,6 +54,8 @@ Contents:
 6. [Streams, sound and microphone](#6-streams-sound-and-microphone)
 7. [Layout](#7-layout)
 8. [What a headset decides for itself](#8-what-a-headset-decides-for-itself)
+9. [Security considerations](#9-security-considerations): threats, replay, denial of
+   service, what an observer learns, what is out of scope, residual risks
 
 ## 1. Overview
 
@@ -337,6 +339,9 @@ away with `Error` ("Another headset is already connected to this PC"), and the s
 headset connecting again takes over its own earlier session.
 
 ## 2. Security
+
+This section gives the rules. The threats they answer, and what they leave open, are
+collected in [Security considerations](#9-security-considerations).
 
 ### Noise handshake
 
@@ -2447,3 +2452,198 @@ only while shown smaller than the headset's pixels, never sharpened).
 runtime offers: the passthrough extension of its maker, then that of another maker, and
 last the compositor's alpha blend (with a black layer to dim it); glasses that add light
 always show the room and offer no such background. None of this is known to the host.
+
+## 9. Security considerations
+
+This section collects the security reasoning of sections 1 to 3 in one place: whom the
+protocol guards against, what does it, what someone who only listens still learns,
+what is left out on purpose, and the risks that remain. The rules are in the sections
+linked; each measure names the constant or the code of the current apps that
+implements it.
+
+### The threat model
+
+The network between a headset and its PC is a home or office LAN, a VPN, or a USB
+cable through `adb reverse`. The protocol assumes that anyone on that network can read,
+drop, delay, change, replay and inject packets, can send anything to the PC's ports
+(TCP `47830`, UDP `47831`) from any address of the network, and can answer a headset's
+queries and connections as if it were a PC. IPv4 addresses on a LAN are not
+authenticated, so one device can use many of them. The devices themselves, their key
+files, the person at the PC and the user wearing the headset are trusted (see
+[Out of scope](#out-of-scope)).
+
+### Threats on the local network
+
+- **Reading or changing a connection.** Everything after the Noise handshake travels in
+  records encrypted and authenticated with AES-256-GCM, under keys from both X25519 and
+  ML-KEM-768 (see [What is encrypted](#what-is-encrypted)); a record that does not
+  decrypt ends the connection. Code: the suite `NOISE` and `Open::open` in
+  `crates/prostir-proto/src/link/tcp.rs`.
+- **Recording now to decrypt later.** The ML-KEM-768 secret is mixed in as the Noise
+  pre-shared key, so breaking X25519 later is not enough to read a recording (see
+  [Noise handshake](#noise-handshake)). Code: `crates/prostir-proto/src/link/kem.rs`,
+  and `set_psk` in `connect_with` and `accept_with` (`link/tcp.rs`).
+- **A man in the middle.** Each side looks the other's static key from the handshake up
+  in its trust store, and a key not there gets no session ([Trust](#trust); the host's
+  check of `Open` in `pairing::accept`, `crates/prostir/src/pairing.rs`). While pairing,
+  the confirmation tags cover the Noise handshake hash and both static keys, so a man
+  in the middle who runs two handshakes cannot relay them
+  ([Pairing](#pairing-with-a-6-digit-code); `secure::confirmation`,
+  `secure::tags_match`).
+- **Guessing the pairing code.** SPAKE2 gives an attacker one guess per attempt, and a
+  recording gives nothing to test guesses against offline. Guesses online are bounded
+  ([Limits and timeouts](#limits-and-timeouts)): one attempt at a time on a PC
+  (`PairingDesk`, `crates/prostir/src/pairing/desk.rs`), 3 per connection
+  (`MAX_ATTEMPTS`), and after 3 free wrong codes a pause from 30 s up to 900 s before
+  each attempt, across all connections (`FREE_FAILURES`, `FIRST_PAUSE`,
+  `LONGEST_PAUSE`, `crates/prostir/src/pairing/limiter.rs`). At one attempt in 900 s,
+  96 a day, finding one of 1,000,000 codes takes about 14 years on average.
+- **Talking a connection down to a weaker suite.** The suite's byte is in the Noise
+  prologue (`prologue` in `link/tcp.rs`), a client never tries another suite after an
+  answer of an older host (`OlderPc`), and the classic suite never gets a session,
+  even for a trusted key (`LegacyLink::refuse`); see the suites and versions under
+  [Noise handshake](#noise-handshake).
+- **A malformed ML-KEM key.** The host checks the encapsulation key as FIPS 203
+  requires before it uses it (`encapsulate_with` in `link/kem.rs`, which calls
+  `validate_public_key`).
+- **A stranger who connects to a PC.** Before trust the host sends only the version
+  handshake's and pairing's messages and creates no monitors ([Trust](#trust),
+  `pairing::accept`). A stranger's messages are at most 64 KiB each, one at a time,
+  and checked before anything is allocated ([Packets](#packets); `HostMsg::limits`,
+  `ClientMsg::limits` in `crates/prostir-proto/src/lib.rs`, `Assembler::push` in
+  `packet.rs`).
+- **A PC the headset does not trust.** A headset sends `Open`, and with it its state,
+  only to a PC it trusts, and pairs with a new one only after its user agreed
+  ([Trust](#trust); `pair_if_approved` in `crates/prostir-client/src/net/link.rs`). Up
+  to the PC's `Welcome` it waits at most 10 s in all (`SETUP_WITHIN`) and skips at
+  most 4 messages (`handshake::MAX_BEFORE_ANSWER`).
+- **Forged discovery answers.** An answer is only a hint where to connect: it changes
+  nothing a headset keeps ([Asking](#asking)). Only answers with the nonce of the
+  headset's last query count, at most 8 from PCs that answer everyone (`ANSWERS_MAX`)
+  and 4 for each trusted PC (`ANSWERS_OF_ONE_PC`, both in
+  `crates/prostir-client/src/net/discovery.rs`). Someone who copies a real answer to
+  their own address gets a handshake that shows a key the headset does not trust,
+  which is offered to the user as a new PC, never taken for the trusted one.
+- **Finding and following devices through discovery.** A paired PC answers only a
+  query with a tag made from its find secret, which it gives only to its trusted
+  headsets (`discovery::find_tag`, `Responder::consider` in `crates/prostir/src/find.rs`).
+  Each query has a new nonce and at least 8 tags in a random order (`MIN_TAGS`,
+  `Query::renew`), and the current headset sends each from a new UDP port, so queries
+  do not tell headsets apart ([Asking](#asking)).
+
+### Replay
+
+- **Records.** A record's nonce is its number in its direction, counted at both ends
+  and never sent ([Records](#records)): a record sent again, left out or moved does not
+  decrypt, and the connection ends (`Count` and `Open::open` in `link/tcp.rs`).
+- **Handshakes.** Each connection has new ephemeral keys and a new ML-KEM key pair
+  (`KeyPair::generate` in `link/kem.rs`). A recorded first message sent again gets a
+  new answer, and the third message needs the client's private keys, so a recorded
+  handshake leads to no session.
+- **Pairing.** The confirmation tags cover the handshake hash, so tags recorded on one
+  connection pair no other (`secure::confirmation`).
+- **Discovery.** A query is not bound to a time. A host answers each nonce once within
+  10 s (`NONCES_KEPT_FOR` in `crates/prostir/src/find.rs`), so a query sent as a
+  broadcast and straight to it, or sent again at once, gets one answer. A query sent
+  again later gets the same PC's answer (see [Residual risks](#residual-risks)).
+
+### Denial of service on discovery
+
+Anyone can send queries, from any address. The current host drops what is not a whole
+query in the kernel (`platform::sockets::filter_queries`, on Linux), allocates nothing
+for a datagram, looks at 20 queries a second from one address and 200 in all, and
+answers 20 a second (`READ_PER_SOURCE`, `READ_PER_SECOND`, `ANSWERS_PER_SECOND`).
+Queries with its own tag have a budget of their own, 100 answers a second
+(`OWN_ANSWERS_PER_SECOND`), so a flood without the find secret cannot keep its own
+headsets out. An answer is always smaller than a query (`MAX_ANSWER` below
+`MIN_QUERY`, checked when the code is compiled, `crates/prostir-proto/src/discovery.rs`),
+so a PC cannot be used to send more traffic to a forged sender than it got. A
+stranger's query that gives a name brings at most one notice on the PC a minute. The
+rules are in [Asking](#asking).
+
+### Denial of service on connection setup
+
+How many connections a host sets up at once, in all and from one address, how long a
+setup may take and how long each read and write may wait are in
+[Limits and timeouts](#limits-and-timeouts) (`MAX_SETUPS`, `MAX_SETUPS_PER_ADDRESS` in
+`crates/prostir/src/listen.rs`; `SETUP_TIME`, `READ_TIME`, `PAIRING_TIME` in
+`crates/prostir/src/pairing.rs`, enforced by the timer in
+`crates/prostir/src/pairing/deadlines.rs`; `WRITE_LIMIT` in `link/tcp.rs`), together
+with why the limit per address does not stop a device with many addresses. They keep
+the host's threads and memory bounded whatever a peer does; what is left is under
+[Residual risks](#residual-risks).
+
+### What a passive observer learns
+
+Someone who only listens learns:
+
+- from discovery, which is not encrypted: that a headset asks, from which address, its
+  name while it looks for a PC to pair with, and each answering PC's address, port,
+  name and whether its pairing window is open (see [Asking](#asking));
+- from the handshake: the ephemeral keys and the ML-KEM encapsulation key, all public
+  and new for each connection; the static keys travel encrypted;
+- from the records: when a session runs, and the size and time of every record.
+  Records are not padded, so how much video flows (how much changes on the screen),
+  the sound, and the rhythm of the headset's input show, though nothing of what they
+  hold.
+
+Someone who takes part learns more. Anyone who connects to a PC gets its public key
+(Noise `XX` sends it to the initiator), and a headset sends its public key to every PC
+it finishes a handshake with, trusted or not, before it looks that PC's key up: the
+current headset does so with the PC at the end of its USB cable, and with the one PC
+that answers every query while it trusts none, to offer it to its user. The keys stay
+the same for as long as the devices keep them, so they tell devices apart across
+networks.
+
+### Out of scope
+
+- Code running on the PC or in the headset, and anyone who can read their key files
+  (the identity, the trust stores, the find secrets: see
+  [Static keys and identity](#static-keys-and-identity)) or run `adb` on them.
+- The person at the PC and the user of the headset: pairing needs both, and each of
+  them decides.
+- A paired headset: it is trusted within its rights (see [Rights](#rights)).
+- Programs on the PC that use the local API ([LOCAL-API.md](LOCAL-API.md)).
+- Jamming the radio or flooding the network: the protocol bounds only the host's own
+  threads, memory and work.
+- Traffic analysis beyond what is listed above: sizes and timing are not hidden.
+- An attacker able to break X25519 at the time of a connection: authentication (the
+  static keys, pairing) is classical.
+- Side channels in the libraries (`snow`, `libcrux-ml-kem`, `spake2`).
+
+### Residual risks
+
+- **Many addresses defeat the limit per address.** One device with enough addresses on
+  the LAN can hold all 16 places of connection setup, and so keep other headsets, the
+  owner's too, from connecting or pairing while it does; see
+  [Limits and timeouts](#limits-and-timeouts). That is a denial of service and no more.
+- **The one pairing attempt can be held for up to 300 s.** A stranger that sends
+  `PairBegin` holds the one attempt a PC runs at a time (`PairingDesk`) for up to 300 s
+  (`PAIRING_TIME`): when the PC shows its code, the host waits that long for the
+  stranger's `PairMsg`; when the headset is to show the code, the host waits that long
+  for the code typed in the settings window while the pairing window is open, and up
+  to 120 s for a dialog otherwise. Other headsets that ask to pair meanwhile are told
+  that another headset is pairing. A stranger can also make the PC show a dialog that
+  asks for a code; the person at the PC can cancel it.
+- **Wrong codes slow pairing down for everyone.** The pause after wrong codes is the
+  PC's, not the peer's (`Limiter`, `crates/prostir/src/pairing/limiter.rs`): a stranger
+  whose 4 attempts fail makes every headset wait 30 s before it may pair, and, failing
+  an attempt each time a pause ends, can keep pairing closed most of the time with
+  pauses of up to 900 s. Paired headsets connect as before; only pairing a new one
+  waits.
+- **Discovery for a new headset.** A flood of queries without the PC's tag, from many
+  addresses, uses up the 200 looked at and 20 answers a second, so a new headset may
+  get no answer. The PC's own headsets keep their budget, and typing the address or a
+  USB cable still work.
+- **Queries sent again.** A query captured and sent again after 10 s gets the same
+  PC's answer, which tells that this PC is still there with the same find secret, and
+  its name and port. A headset the PC forgot can get answers the same way while an
+  older secret it holds stays valid (`STALE_KEPT`, `crates/prostir/src/find.rs`),
+  though the PC no longer lets it connect.
+- **A future quantum attacker.** Someone who records connections today and can later
+  break X25519 learns which devices talked, and so which ones paired (the static keys
+  are encrypted under X25519 alone), but not what they said (ML-KEM-768). Authentication
+  stays classical: such an attacker active at the time of a connection could pose as a
+  device.
+- **IPv6.** The host listens on IPv4 only; should it listen on IPv6, a limit per
+  address would mean nothing there (see [Limits and timeouts](#limits-and-timeouts)).
