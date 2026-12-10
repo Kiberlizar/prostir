@@ -46,8 +46,8 @@ use std::io;
 use std::sync::Arc;
 
 use prostir_proto::link::{Class, LinkInfo, RecordSender};
-use prostir_proto::state::{Decoder, HeadsetCaps};
-use prostir_proto::{AUDIO_CHANNELS, AUDIO_RATE, Codec};
+use prostir_proto::state::{Decoder, Gen, HeadsetCaps};
+use prostir_proto::{AUDIO_CHANNELS, AUDIO_RATE, Codec, HostMsg};
 
 use super::{Lanes, Outbox};
 use crate::alloc_count::Tally;
@@ -68,6 +68,9 @@ const WARM_UP: usize = 600;
 const COUNTED: usize = 600;
 /// Every this many frames is a keyframe, as a stream of a desktop sends them.
 const KEYFRAME_EVERY: usize = 60;
+/// Every this many frames each headset reports one shown (`FrameShown`): about every
+/// 100 ms at 120 frames a second, as often as a headset reports.
+const SHOWN_EVERY: usize = 12;
 /// A slice of 10 ms of the PC's sound: 16-bit samples of both channels.
 const SLICE: usize = AUDIO_RATE as usize / 100 * 2 * AUDIO_CHANNELS as usize;
 
@@ -336,14 +339,44 @@ fn assert_delivered(what: &str, sent: &[(u64, u64)], count: usize, bytes: usize)
 
 /// Frames pushed to the sessions of `rig`: the warm-up first (its first frame is a
 /// keyframe, which starts the stream in each headset), then the frames that count.
+/// Every [`SHOWN_EVERY`] frames each headset reports the frame just pushed shown, so
+/// what a report takes counts too.
 fn push_video(rig: &mut Rig) {
     let sessions = rig.sessions.len() as u64;
-    let push = |router: &Router, id: ScreenId, event: EncoderEvent| {
+    // The first frame starts the stream: each session's generation is in its
+    // `StreamStart`. Those messages are read here, not sent to the socket.
+    rig.router.on_event(rig.id, rig.frame(0));
+    let generations: Vec<Gen> = rig
+        .sessions
+        .iter()
+        .map(|s| {
+            s.outbox
+                .sent()
+                .iter()
+                .find_map(|m| match m {
+                    HostMsg::StreamStart { generation, .. } => Some(*generation),
+                    _ => None,
+                })
+                .expect("the first frame starts the stream in every session")
+        })
+        .collect();
+    // Frame `n` of the run is frame `n` of each session's stream: none is dropped.
+    let push = |router: &Router, id: ScreenId, (event, n): (EncoderEvent, usize)| {
         router.on_event(id, event);
+        if n.is_multiple_of(SHOWN_EVERY) {
+            for (session, &generation) in (1..).zip(&generations) {
+                router.frame_shown(session, id, generation, n as u32);
+            }
+        }
     };
-    let _ = counted(rig, WARM_UP, Rig::frame, push);
+    let _ = counted(rig, WARM_UP - 1, |rig, n| (rig.frame(1 + n), 1 + n), push);
     // The numbering goes on, so a keyframe still comes every 60th frame.
-    let (taken, sent) = counted(rig, COUNTED, |rig, n| rig.frame(WARM_UP + n), push);
+    let (taken, sent) = counted(
+        rig,
+        COUNTED,
+        |rig, n| (rig.frame(WARM_UP + n), WARM_UP + n),
+        push,
+    );
     assert_delivered("video", &sent, COUNTED, COUNTED * FRAME);
     within(
         &format!("video to {sessions} session(s)"),

@@ -3,15 +3,15 @@
 //! headset says it showed one (`FrameShown`, for some frames only, and the frames
 //! before it are done too).
 //!
-//! Its room is taken once, when the headset gets the stream, and never grows: a frame
-//! sent takes no memory (AGENTS.md, code rule 5). Frame `seq` has the place
+//! Its room is taken when the headset gets the stream, and again when its encoder
+//! starts over, and never grows: a frame sent takes no memory (AGENTS.md, code rule 5). Frame `seq` has the place
 //! `seq % KEPT`, so a frame sent takes the place of the one [`KEPT`] frames older.
 
 use std::time::Instant;
 
 /// Frames kept: the newest this many. The headset reports a frame shown at most every
-/// 100 ms for each stream, and a frame waits at most 120 ms in the outbox (`MAX_AGE`)
-/// before it goes or is dropped, so the frame a report names was sent a fraction of a
+/// 100 ms for each stream, and a frame that is not a keyframe waits at most 120 ms in
+/// the outbox (`MAX_AGE`) before it goes or is dropped, so the frame a report names was sent a fraction of a
 /// second before; 256 frames are over 2 seconds even at 120 frames a second. When it
 /// is full, the newest frame takes the place of the one 256 frames older, which no
 /// report names any more; every newer frame stays.
