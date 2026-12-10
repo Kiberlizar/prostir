@@ -1,0 +1,34 @@
+# SHA-256 of every frozen sample and vector (see frozen.rs in this folder).
+# Written by `PROSTIR_BLESS=1 cargo test -p prostir-proto --lib tests::frozen`.
+66d0fb18d8517534b4badda9dd8ce711443441f07b49feefa529bcaaa20cf56d  PROTOCOL.md: the example of Hello
+5865eb00f29f915c82b6c64360fd862e061ad0d3ae4b7a9101bcf168979fc284  PROTOCOL.md: the example of Scene
+adf595e9e838519a4848bbfb904bcf7fab0cdeac0b260d067f7c7c673bafe6b0  PROTOCOL.md: the pairing's test vectors
+c8b16b6e1c1480bf76c7e7d4692c02382c18876900dc1b67a31fbd2d204c7ea5  crates/prostir-client/tests/samples/0.2.0/keyboard.txt
+7186109b0a2ac2eebbe237f6ab4c28082593bfdafe7e3d24deeccd3b304914d8  crates/prostir-client/tests/samples/0.2.0/layout.txt
+f50ec163221544473a2641279da8fd70893b054268e3a2f2339f69752c8c4104  crates/prostir-client/tests/samples/0.2.0/profiles.txt
+ee85c855e21644c5c85ef19e5d82c2c3acc6b794bb9136866f2a24042b796efb  crates/prostir-client/tests/samples/0.2.0/settings.txt
+6da6b8a36772f964b0352074fdf080dee697d34bab217bda4910a875c1ccf9d8  crates/prostir-proto/src/handshake.rs: HELLO
+ef6e8bd64e665ae14f185fcb5b2c88b368cf1bddd89d51616241adee3c7e426a  crates/prostir-proto/src/link/kem.rs: ACCUMULATED
+15626049900bd0cd39060777ff25f265ac07583c15c438a471d1280ef46dfb4d  crates/prostir-proto/src/link/ml-kem-768.txt
+0cf92c6a4a6ff9c973bb9dc6be5359235ab674430b2af07b42e021fd487732d5  crates/prostir-proto/src/link/tcp.rs: REKEY_OF_7
+a68e6f665e5611da6df18f1f9bbe6d3683470de921f6da0f9716eb1908256bf8  crates/prostir-proto/src/link/tcp/suite_tests.rs: PINNED_FIRST_RECORD
+06ae827e0ca951b20161ce2a4c2fc5ed13ea586704598bcdf5e25680b98bfb02  crates/prostir-proto/src/link/tcp/suite_tests.rs: PINNED_HANDSHAKE_HASH
+9e6f191e3822d57dab8a1fc6076b3880dc626cf09645631b194026cd856b29c2  crates/prostir-proto/src/link/tcp/suite_tests.rs: PINNED_MESSAGES_SHA256
+33b59eaf3f01397d483100ac9e35bb3f4f3c19162e72b1d280c8b85f4f611aca  crates/prostir-proto/src/secure.rs: CONFIRMATION
+2b367b287fd4fa01161537813bbf58d3a1c2c5b3a250413b904970bc1d7049a0  crates/prostir-proto/src/secure.rs: HEADSET_MSG
+3589081b7460ba00b5dfd6446f83e08f6acf7ba76413f33a9846aa5d0c17de28  crates/prostir-proto/src/secure.rs: HEADSET_TAG
+1fda99964a09136cd607b14ac6480631e617f09b600431f9419e81e1f60ca026  crates/prostir-proto/src/secure.rs: KEY
+1fccfb36da4e2b671a3f8606e8c6ba59b763e257c5b5d95cfad0687fa3029891  crates/prostir-proto/src/secure.rs: KEY_ID
+a1b86571acc84ab41ab5d4ffda0b75ef5e56d1755a2a8b3ebf99b274945a79b9  crates/prostir-proto/src/secure.rs: PC_MSG
+0629aede451a2a524630888b341df29789e147f933d01e4d0e8c7810d4168f7d  crates/prostir-proto/src/secure.rs: PC_TAG
+7cb8ff324119f6d2f2e7e577b9d3611e2365bb52270459a0be4c2c34509b95ba  crates/prostir-proto/src/state.rs: PART
+5fdf4332e153dd5d0c6892ec15d231bf30c869bc9e84b5b471aa2052e3e4ad78  crates/prostir-proto/src/tests.rs: ERROR
+e6d2d8bd457c49f1d9149ea5db7b360484ec1ef20218453d76b60435a2dc1e2c  crates/prostir-proto/src/tests.rs: HELLO_1
+e3c83626475af46c925d114ab15212aeae3d6e65dd33eca332f6d97ed987758e  crates/prostir-proto/src/tests.rs: INCOMPATIBLE
+33881ef835fd7855d9ac899c4436afe980a076c4a998e5485075f009c377581c  crates/prostir-proto/src/tests.rs: KEYFRAME
+52596926f13fea6d21310a73b1b2b207b740f27243b77e80943d91ef51c37c8c  crates/prostir-proto/src/tests.rs: PAIR_BEGIN_1
+b8702e347f25b197ddb69ca58b157628bf439fb334520332532da83c25150275  crates/prostir-proto/src/tests.rs: SCENE_EXAMPLE
+75e7a3982610d30aa4cd99955d906daec1601de0c29dd6e81694063fc0addcee  crates/prostir-proto/src/tests.rs: WELCOME
+e45d09af9d352360512d87afbbb817d2576d726ef946587cb509ce199a538e98  crates/prostir/tests/samples/0.2.0/headsets.txt
+77221d119d07e8b601ee625055113b58c3be0f704d1cf47ed3077afd3518641d  crates/prostir/tests/samples/0.2.0/screens.txt
+82840ef2cfe085d49ba38913e35af776b6b95ed0caa42ebd1b66f0ecce55cc3f  crates/prostir/tests/samples/0.2.0/settings.txt
