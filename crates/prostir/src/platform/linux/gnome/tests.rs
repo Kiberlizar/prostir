@@ -6,8 +6,10 @@ use std::sync::atomic::{AtomicBool, AtomicU32, Ordering};
 
 use super::bus::{Cast, CursorMode, Mutter};
 use super::config::{Config, Layout, Logical, Mode, Monitor, State, VIRTUAL_PRODUCT};
-use super::events::Events;
+use super::events::{Events, LOCK_WITHIN};
 use super::*;
+use crate::platform::linux::pipewire::StreamEnd;
+use crate::platform::{Cursor, OutputHealth};
 use crate::screen::ScreenId;
 
 /// Mutter as the tests have it: a display `DP-1` of 1920x1080, and the monitors made.

@@ -6,8 +6,8 @@
 use std::sync::atomic::{AtomicU32, Ordering};
 
 use super::*;
-use crate::encoder::{Backend, EncoderConfig, EncoderEvent};
-use crate::platform::{Sides, Spot};
+use crate::encoder::{Backend, Encoder, EncoderConfig, EncoderEvent};
+use crate::platform::{OutputHealth, Sides, Spot};
 use crate::screen::ScreenId;
 use prostir_proto::state::DeskRect;
 
