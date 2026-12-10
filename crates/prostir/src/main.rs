@@ -585,15 +585,20 @@ impl Brain {
                     );
                 }
             }
-            // Not started again (see `listen`): it may panic again with each connection.
-            Event::ListenEnded { asked } => {
-                if !asked {
-                    error!(
-                        "the thread accepting connections stopped: Prostir accepts no new \
-                         connection, trusted headsets too, until it is started again"
-                    );
-                }
-            }
+            // Started again once only (see `listen`): it may panic with each connection.
+            Event::ListenEnded { asked: true } => {}
+            Event::ListenEnded { asked: false } => match self.listening.restart() {
+                Ok(true) => warn!("the thread accepting connections stopped: started again"),
+                Ok(false) => error!(
+                    "the thread accepting connections stopped again: Prostir accepts no new \
+                     connection, trusted headsets too, until it is started again"
+                ),
+                Err(e) => error!(
+                    "the thread accepting connections stopped and cannot start again ({e}): \
+                     Prostir accepts no new connection, trusted headsets too, until it is \
+                     started again"
+                ),
+            },
             Event::Quit => {
                 self.quit = true;
                 self.quit_signaled = true;

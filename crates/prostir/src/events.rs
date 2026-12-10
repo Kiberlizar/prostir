@@ -114,8 +114,9 @@ pub enum Event {
     /// from now on one being set up is closed at once.
     DeadlinesEnded { asked: bool },
     /// The thread that accepts connections (`listen::Listening`) ended: as asked
-    /// (`Listening::stop`), or not (it panicked). One that ended on its own is not
-    /// started again: no connection is accepted until Prostir starts again.
+    /// (`Listening::stop`), or not (it panicked). One that ended on its own is started
+    /// again once (`Listening::restart`); after that, no connection is accepted until
+    /// Prostir starts again.
     ListenEnded { asked: bool },
     /// A signal asked the program to quit.
     Quit,

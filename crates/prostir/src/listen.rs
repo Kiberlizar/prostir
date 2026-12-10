@@ -4,10 +4,11 @@
 //! goes to the control loop as [`Event::Accepted`].
 //!
 //! However the listening thread ends, [`EndListen`] tells the control loop
-//! ([`Event::ListenEnded`]). One that ended on its own (a panic) is not started again:
-//! a thread that panicked may meet the same fault with the next connection, and the
-//! next, and the control loop says once in the log that no connection is accepted
-//! until Prostir starts again. A session already open goes on.
+//! ([`Event::ListenEnded`]). One that ended on its own (a panic) is started again once
+//! ([`Listening::restart`]): a PC that nobody starts again (one started by hand, or
+//! on Windows) can still be reached. Not a second time: a thread that panicked twice
+//! may do so with each connection, and the control loop says once in the log that no
+//! connection is accepted until Prostir starts again. A session already open goes on.
 
 use std::collections::HashMap;
 use std::net::{IpAddr, SocketAddr, TcpListener, TcpStream};
@@ -127,8 +128,10 @@ pub struct Listening {
     /// Wakes the thread to stop it, which then ends.
     stop: Option<(Waker, std::thread::JoinHandle<()>)>,
     /// The thread ended on its own (it panicked): [`Listening::resume`] does not start
-    /// it again.
+    /// it again, only [`Listening::restart`] does, once.
     broke: bool,
+    /// The thread was started again once after it ended on its own.
+    restarted: bool,
 }
 
 impl Listening {
@@ -164,6 +167,37 @@ impl Listening {
             )?);
         }
         Ok(())
+    }
+
+    /// The thread ended on its own ([`Event::ListenEnded`], not asked): started again
+    /// the first time, `Ok(true)`; not after that, `Ok(false)` (see the module).
+    pub fn restart(&mut self) -> Result<bool> {
+        let carry = setting_up(&self.security, &self.deadlines, &self.events);
+        self.restart_with(carry)
+    }
+
+    /// [`Listening::restart`], each connection going to `carry`.
+    fn restart_with(
+        &mut self,
+        carry: impl FnMut(TcpStream, SocketAddr, Setup) + Send + 'static,
+    ) -> Result<bool> {
+        if let Some((_, thread)) = self.stop.take() {
+            // It is ending, if not gone already: this only lets go of it.
+            let _ = thread.join();
+        }
+        self.broke = true;
+        if self.restarted {
+            return Ok(false);
+        }
+        self.restarted = true;
+        self.stop = Some(start(
+            self.listener.try_clone()?,
+            Arc::clone(&self.setups),
+            self.events.clone(),
+            carry,
+        )?);
+        self.broke = false;
+        Ok(true)
     }
 }
 
@@ -204,6 +238,7 @@ pub fn spawn(
         events,
         stop: Some(stop),
         broke: false,
+        restarted: false,
     })
 }
 
@@ -546,33 +581,67 @@ mod tests {
         nothing_more(&told);
     }
 
-    /// A listening thread that panicked is not started again when the program, about
-    /// to leave, stops and resumes it: it could panic again with each connection.
+    /// A directory removed when dropped, also when the test fails.
+    struct TempDir(std::path::PathBuf);
+
+    impl Drop for TempDir {
+        fn drop(&mut self) {
+            let _ = std::fs::remove_dir_all(&self.0);
+        }
+    }
+
+    /// What a listening thread with a bug does with each connection.
+    fn panics(_: TcpStream, _: SocketAddr, _: Setup) {
+        panic!("a bug with a connection");
+    }
+
+    /// A listening thread that panics is started again, once: the second time it
+    /// stays down, also when the program, about to leave, stops and resumes it.
     #[test]
-    fn a_listener_that_panicked_is_not_started_again() {
-        let dir = std::env::temp_dir().join(format!("prostir-listen-broke-{}", std::process::id()));
+    fn a_listener_that_panics_is_started_again_once() {
+        let dir = TempDir(
+            std::env::temp_dir().join(format!("prostir-listen-restart-{}", std::process::id())),
+        );
         let view = crate::store::TrustView::of(&crate::store::Peers::default(), [5; 32]);
         let security = Arc::new(pairing::Security {
-            identity: Arc::new(prostir_files::identity(&dir.join("key")).unwrap()),
+            identity: Arc::new(prostir_files::identity(&dir.0.join("key")).unwrap()),
             trust: Arc::new(crate::store::Trust::new(view)),
         });
-        let (events, _told) = crate::events::channel();
+        let (events, told) = crate::events::channel();
         let deadlines = Arc::new(pairing::Deadlines::start(events.clone()).unwrap());
-        let (addr, stop, thread, told) = listening(|_, _, _| panic!("a bug with a connection"));
+        let listener = TcpListener::bind("127.0.0.1:0").unwrap();
+        let addr = listener.local_addr().unwrap();
+        let setups = Arc::new(Setups::default());
+        let first = start(
+            listener.try_clone().unwrap(),
+            Arc::clone(&setups),
+            events.clone(),
+            panics,
+        )
+        .unwrap();
         let mut listening = Listening {
-            listener: TcpListener::bind("127.0.0.1:0").unwrap(),
-            setups: Arc::new(Setups::default()),
+            listener,
+            setups,
             security,
             deadlines,
             events,
-            stop: Some((stop, thread)),
+            stop: Some(first),
             broke: false,
+            restarted: false,
         };
-        let _peer = TcpStream::connect(addr).unwrap();
+        let _first = TcpStream::connect(addr).unwrap();
         assert!(!ended(&told), "it panicked");
+        assert!(listening.restart_with(panics).unwrap(), "started again");
+        // The thread started again takes the next connection, and panics with it too.
+        let _second = TcpStream::connect(addr).unwrap();
+        assert!(!ended(&told), "it panicked again");
+        assert!(
+            !listening.restart_with(panics).unwrap(),
+            "not a second time"
+        );
+        assert!(listening.stop.is_none(), "started a second time");
         listening.stop();
         listening.resume().unwrap();
-        assert!(listening.stop.is_none(), "started again");
-        let _ = std::fs::remove_dir_all(&dir);
+        assert!(listening.stop.is_none(), "resumed");
     }
 }
