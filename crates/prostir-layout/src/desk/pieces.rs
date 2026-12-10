@@ -309,68 +309,25 @@ pub(super) fn place_piece<K: Copy + Ord, V: View<K>>(
     } else {
         Lining::Middle
     };
+    let shape = shape_as_seen(piece, view, fallback);
     let Shape {
         ix,
         down,
         rel_y,
         width,
-    } = shape_as_seen(piece, view, fallback);
+    } = &shape;
+    let width = *width;
     let Seen {
         votes,
         touching: seen_touching,
-    } = seen_against_placed(piece, &ix, dir, placed, adjacent, view, fallback);
+    } = seen_against_placed(piece, ix, dir, placed, adjacent, view, fallback);
 
     let window = reach_window(adjacent, width);
     let (lo, hi) = (window.lo, window.hi);
     let wanted = wanted_across(target, &votes, &window, width);
 
-    // Candidates across, each with how close a goal must be to snap onto it.
-    let narrowest = piece.iter().map(|m| m.size.w).min().unwrap_or(1);
-    let mut candidates: Vec<(i32, i32)> = vec![(lo, noise(narrowest)), (hi, noise(narrowest))];
-    for (i, m) in piece.iter().enumerate() {
-        let (bx, w) = (ix[i], m.size.w);
-        for p in placed {
-            let (t, nd) = (noise(w.min(p.w)), need(w, p.w));
-            candidates.extend(
-                [
-                    p.x - bx,
-                    p.right() - (bx + w),
-                    p.x + (p.w - w).div_euclid(2) - bx,
-                    p.right() - bx,
-                    p.x - (bx + w),
-                    p.right() - nd - bx,
-                    p.x + nd - (bx + w),
-                ]
-                .map(|c| (c, t)),
-            );
-        }
-    }
-    // The one that always works: the deepest monitor centred on the highest placed
-    // output (the lowest, going down).
-    let highest = placed.iter().min_by_key(|p| match dir {
-        Dir::Up => (p.y, p.x),
-        Dir::Down => (-p.bottom(), p.x),
-    });
-    // The piece's deepest monitor (the one reaching furthest down, going up; up, going
-    // down) as the chain stands.
-    let Some(deepest) = (0..n).max_by_key(|&i| match dir {
-        Dir::Up => (rel_y[i] + piece[i].size.h, std::cmp::Reverse(i)),
-        Dir::Down => (-rel_y[i], std::cmp::Reverse(i)),
-    }) else {
-        unreachable!("a piece has monitors");
-    };
-    let sure = highest.map(|h| h.x + (h.w - piece[deepest].size.w).div_euclid(2) - ix[deepest]);
-    if let Some(s) = sure {
-        candidates.push((s, noise(narrowest)));
-    }
-    // Between the pieces of its own row placed already, touching them at the nearest.
+    let candidates = candidates_across(piece, &shape, dir, placed, bounds, &window);
     let (left, right) = bounds;
-    if let Some(l) = left {
-        candidates.push((l.right(), noise(narrowest)));
-    }
-    if let Some(r) = right {
-        candidates.push((r.x - width, noise(narrowest)));
-    }
     let free =
         |x: i32| left.is_none_or(|l| x >= l.right()) && right.is_none_or(|r| x + width <= r.x);
     let goal = {
@@ -414,7 +371,7 @@ pub(super) fn place_piece<K: Copy + Ord, V: View<K>>(
     // output seen touching its end, as seen there (when that goes into nothing).
     let mut layouts: Vec<(i32, Vec<Spot<K>>)> = Vec::new();
     for &x in &xs {
-        if let Some(spots) = settle(piece, &ix, &down, dir, placed, x) {
+        if let Some(spots) = settle(piece, ix, down, dir, placed, x) {
             layouts.push((x, spots));
         }
         for &(i, pid, side, offset) in &seen_touching {
@@ -433,7 +390,7 @@ pub(super) fn place_piece<K: Copy + Ord, V: View<K>>(
                 continue;
             }
             let top = p.y + offset - rel_y[i];
-            let spots = chain_spots(piece, &ix, &down, x, top);
+            let spots = chain_spots(piece, ix, down, x, top);
             // Above everything under it (below everything over it, going down).
             let clear = spots.iter().all(|s| {
                 placed
@@ -526,7 +483,7 @@ pub(super) fn place_piece<K: Copy + Ord, V: View<K>>(
             };
             match beside {
                 Some((x, y)) => {
-                    let mut spots = chain_spots(piece, &ix, &down, x, y);
+                    let mut spots = chain_spots(piece, ix, down, x, y);
                     for s in &mut spots {
                         let under = placed.iter().filter(|p| s.x < p.right() && p.x < s.right());
                         match dir {
@@ -544,7 +501,7 @@ pub(super) fn place_piece<K: Copy + Ord, V: View<K>>(
                     }
                     spots
                 }
-                None => best.map_or_else(|| chain_spots(piece, &ix, &down, goal, 0), |(_, s)| s),
+                None => best.map_or_else(|| chain_spots(piece, ix, down, goal, 0), |(_, s)| s),
             }
         }
     }
@@ -721,6 +678,75 @@ fn wanted_across(target: Option<i32>, votes: &[(f64, f64)], window: &Window, wid
         (None, Some(x)) => x,
         (None, None) => f64::from(a0 + (a1 - a0 - width).div_euclid(2)),
     }
+}
+
+/// The places across the piece is tried at (its left edge), each with how close the
+/// goal must be to snap onto it: the ends of the reach window; every place that lines
+/// an edge or a centre of one of its monitors up with one of a placed output's, or
+/// leaves exactly what the mouse needs; the one that always works (see
+/// `plans/layout-math.md`); and touching the pieces of its own row placed already. A
+/// desktop looks tidy and the mouse crosses where expected only at such places, so the
+/// goal snaps to one of them when it is within noise.
+fn candidates_across<K: Copy>(
+    piece: &[Member<K>],
+    shape: &Shape,
+    dir: Dir,
+    placed: &[Spot<K>],
+    bounds: (Option<Spot<K>>, Option<Spot<K>>),
+    window: &Window,
+) -> Vec<(i32, i32)> {
+    let n = piece.len();
+    let Shape {
+        ix, rel_y, width, ..
+    } = shape;
+    let (lo, hi) = (window.lo, window.hi);
+    let narrowest = piece.iter().map(|m| m.size.w).min().unwrap_or(1);
+    let mut candidates: Vec<(i32, i32)> = vec![(lo, noise(narrowest)), (hi, noise(narrowest))];
+    for (i, m) in piece.iter().enumerate() {
+        let (bx, w) = (ix[i], m.size.w);
+        for p in placed {
+            let (t, nd) = (noise(w.min(p.w)), need(w, p.w));
+            candidates.extend(
+                [
+                    p.x - bx,
+                    p.right() - (bx + w),
+                    p.x + (p.w - w).div_euclid(2) - bx,
+                    p.right() - bx,
+                    p.x - (bx + w),
+                    p.right() - nd - bx,
+                    p.x + nd - (bx + w),
+                ]
+                .map(|c| (c, t)),
+            );
+        }
+    }
+    // The one that always works: the deepest monitor centred on the highest placed
+    // output (the lowest, going down).
+    let highest = placed.iter().min_by_key(|p| match dir {
+        Dir::Up => (p.y, p.x),
+        Dir::Down => (-p.bottom(), p.x),
+    });
+    // The piece's deepest monitor (the one reaching furthest down, going up; up, going
+    // down) as the chain stands.
+    let Some(deepest) = (0..n).max_by_key(|&i| match dir {
+        Dir::Up => (rel_y[i] + piece[i].size.h, std::cmp::Reverse(i)),
+        Dir::Down => (-rel_y[i], std::cmp::Reverse(i)),
+    }) else {
+        unreachable!("a piece has monitors");
+    };
+    let sure = highest.map(|h| h.x + (h.w - piece[deepest].size.w).div_euclid(2) - ix[deepest]);
+    if let Some(s) = sure {
+        candidates.push((s, noise(narrowest)));
+    }
+    // Between the pieces of its own row placed already, touching them at the nearest.
+    let (left, right) = bounds;
+    if let Some(l) = left {
+        candidates.push((l.right(), noise(narrowest)));
+    }
+    if let Some(r) = right {
+        candidates.push((r.x - width, noise(narrowest)));
+    }
+    candidates
 }
 
 /// Weighted mean of `(value, weight)`; `None` without weight. A mean, not a median: it
