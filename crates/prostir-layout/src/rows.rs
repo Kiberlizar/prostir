@@ -36,6 +36,16 @@ pub fn rows_of<K: Copy + Ord, V: View<K>>(
     let mut all: Vec<K> = ids.to_vec();
     all.sort();
     all.dedup();
+    // The rows are sorted by how high they are seen with `total_cmp`, which puts a NaN
+    // first or last by its sign bit, and that is the CPU's: the PC and the headset
+    // would order the rows differently. The layout makes no NaN (see
+    // `circle::standing_radius`); this keeps it so.
+    debug_assert!(
+        all.iter()
+            .filter_map(|&k| view.middle(k))
+            .all(|(x, y)| !x.is_nan() && !y.is_nan()),
+        "a monitor is seen at NaN"
+    );
     let n = all.len();
     let was_pair = |a: K, b: K| {
         previous.is_some_and(|rows| {
