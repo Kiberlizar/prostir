@@ -283,13 +283,23 @@ pub(crate) mod tests {
         Unsupported(String),
     }
 
+    /// The service, built the way `local_api` builds the real one. zbus answers method
+    /// calls from a task it starts in the background, and drops any call that comes in
+    /// before that task listens. `object_server().at()` starts the task without waiting
+    /// for it, so with `request_name()` after it the name can appear, and the client's
+    /// first call arrive, while the task is not listening yet: the call is lost and the
+    /// client waits out its timeout. The builder waits until the task listens before it
+    /// asks for the name.
     fn serve(bus: &Bus) -> Connection {
-        let conn = connect(bus);
-        conn.object_server()
-            .at(OBJECT_PATH, Service { revision: 3 })
-            .unwrap();
-        conn.request_name(BUS_NAME).unwrap();
-        conn
+        zbus::blocking::connection::Builder::address(bus.address.as_str())
+            .unwrap()
+            .method_timeout(Duration::from_secs(5))
+            .serve_at(OBJECT_PATH, Service { revision: 3 })
+            .unwrap()
+            .name(BUS_NAME)
+            .unwrap()
+            .build()
+            .unwrap()
     }
 
     #[test]
