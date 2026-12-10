@@ -250,6 +250,29 @@ impl std::fmt::Display for KeyWithheld {
 
 impl std::error::Error for KeyWithheld {}
 
+/// The PC's side of [`KeyWithheld`]: the headset closed or reset the connection after
+/// the PC's message, before its last one. A headset that neither trusts this PC nor
+/// pairs with it does so (a USB dial meant for another PC, a last address this PC
+/// holds now, a pick in the menu): an ordinary end, not a fault.
+#[derive(Debug)]
+pub struct HungUpBeforeKey;
+
+impl HungUpBeforeKey {
+    /// Whether `e` is this.
+    pub fn is(e: &io::Error) -> bool {
+        e.get_ref()
+            .is_some_and(<dyn std::error::Error + Send + Sync>::is::<Self>)
+    }
+}
+
+impl std::fmt::Display for HungUpBeforeKey {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.write_str("the headset closed the connection before the handshake's last message")
+    }
+}
+
+impl std::error::Error for HungUpBeforeKey {}
+
 /// What a handshake draws at random, unless tests pin it.
 #[derive(Default)]
 struct Chance {
@@ -465,12 +488,10 @@ fn accept_with(
     // -> s, se, psk, payload()
     let len = read_frame(&stream, &mut buf).map_err(|e| match e.kind() {
         // What a headset does after the PC's message when it neither trusts this PC
-        // nor pairs with it: said so in the PC's log, rather than "failed to fill
-        // whole buffer".
-        io::ErrorKind::UnexpectedEof => io::Error::new(
-            io::ErrorKind::UnexpectedEof,
-            "the headset closed the connection before the handshake's last message",
-        ),
+        // nor pairs with it: told apart, so the PC logs it as the ordinary end it is.
+        kind @ (io::ErrorKind::UnexpectedEof
+        | io::ErrorKind::ConnectionReset
+        | io::ErrorKind::ConnectionAborted) => io::Error::new(kind, HungUpBeforeKey),
         _ => e,
     })?;
     let read = match len {
@@ -1016,11 +1037,7 @@ mod tests {
             panic!("the headset's last message came");
         };
         assert_eq!(e.kind(), io::ErrorKind::UnexpectedEof, "{e}");
-        assert!(
-            e.to_string()
-                .contains("closed the connection before the handshake's last message"),
-            "{e}"
-        );
+        assert!(HungUpBeforeKey::is(&e), "{e}");
         assert_eq!(h.join().unwrap(), (Some(pc_key), Some(pc_key)));
     }
 

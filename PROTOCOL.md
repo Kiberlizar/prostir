@@ -399,9 +399,10 @@ the one its user agreed to pair with, and offers any other to its user by the ke
 second message showed (`go_on` of `NoiseTcp::connect`, `KeyWithheld` in
 `crates/prostir-proto/src/link/tcp.rs`; `until_welcome` in
 `crates/prostir-client/src/net/link.rs`). A host takes a connection closed after its
-second message as any other closed connection; the current host logs it as a
-connection rejected because the headset closed it before the handshake's last message,
-and keeps nothing of it.
+second message (closed or reset) as any other closed connection; the current host
+keeps nothing of it and logs it at debug only, as it does a client that closes before
+`Hello` (`HungUpBeforeKey` in `link/tcp.rs`, `listen::quiet` in
+`crates/prostir/src/listen.rs`): a searching client does so every few seconds.
 
 Why this is hybrid: mixing the pre-shared key in sets the chaining key to
 `HKDF(ck, ss)`, where `ck` already holds `ee`, `es` and `se`, and the transport keys

@@ -23,5 +23,5 @@ fuzz_target!(|data: &[u8]| {
     let (mut pc, _) = l.accept().unwrap();
     pc.write_all(data).unwrap();
     pc.shutdown(Shutdown::Write).unwrap();
-    assert!(NoiseTcp::connect(headset, identity(), Arc::new(Plain)).is_err());
+    assert!(NoiseTcp::connect(headset, identity(), Arc::new(Plain), |_| true).is_err());
 });

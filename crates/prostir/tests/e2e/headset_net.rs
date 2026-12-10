@@ -494,8 +494,8 @@ fn the_headset_pairs_with_a_pc_set_up_anew() {
     pairs_with_a_new_pc("headset-net-pair-anew", true);
 }
 
-/// A new PC offered, without the headset's key (the PC's log says the handshake
-/// ended before its last message), then paired as the user agreed. `anew`: the
+/// A new PC offered, without the headset's key (the PC's log says, at debug, that the
+/// handshake ended before its last message), then paired as the user agreed. `anew`: the
 /// headset trusted the PC under the key it had before it was set up anew.
 fn pairs_with_a_new_pc(name: &str, anew: bool) {
     let dir = TestDir::new(name);
@@ -517,6 +517,8 @@ fn pairs_with_a_new_pc(name: &str, anew: bool) {
         &Options {
             pair: true,
             typed_code: Some(CODE.into()),
+            // The headset's early close is logged at debug.
+            env: vec![("RUST_LOG".into(), "info,prostir::listen=debug".into())],
             ..Options::default()
         },
     );
@@ -534,7 +536,11 @@ fn pairs_with_a_new_pc(name: &str, anew: bool) {
         _ => None,
     });
     assert_eq!(key, pc_key);
-    pc.wait_log(SOON, "before the handshake's last message");
+    let line = pc.wait_log(SOON, "before the handshake's last message");
+    assert!(
+        line.contains("DEBUG"),
+        "an ordinary end, not a warning: {line}"
+    );
     eprintln!(
         "{:?} offered, waiting for the first connection to end",
         started.elapsed()

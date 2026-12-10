@@ -270,6 +270,16 @@ fn start(
     Ok((stop, thread))
 }
 
+/// Whether a connection that ended in its setup with `e` is logged at debug only: a
+/// headset turned away for its version again, or one that let go before a word (a
+/// USB dial meant for another PC, a PC it neither trusts nor pairs with), which a
+/// headset searching does every few seconds.
+pub(crate) fn quiet(e: &anyhow::Error) -> bool {
+    e.is::<pairing::TurnedAwayAgain>()
+        || e.is::<pairing::HungUpBeforeHello>()
+        || pairing::hung_up_before_key(e)
+}
+
 /// Sets the connection `stream` from `from` up on a thread of its own, which holds
 /// `setup` until it is done.
 fn set_up(
@@ -289,12 +299,7 @@ fn set_up(
                     let accepted = Accepted { conn, open, from };
                     events.send(Event::Accepted(Box::new(accepted)));
                 }
-                Err(e)
-                    if e.is::<pairing::TurnedAwayAgain>()
-                        || e.is::<pairing::HungUpBeforeHello>() =>
-                {
-                    debug!("rejected connection from {from}: {e:#}");
-                }
+                Err(e) if quiet(&e) => debug!("rejected connection from {from}: {e:#}"),
                 Err(e) => warn!("rejected connection from {from}: {e:#}"),
             }
         });
