@@ -186,8 +186,9 @@ pub trait Scene {
     fn wrist(&self) -> Option<Placement>;
     /// Where `thing` goes now, for a hand to move it from.
     fn place(&self, thing: Thing) -> Option<Placement>;
-    /// `thing` is in a hand, as the room sees it.
-    fn holds(&self, thing: Thing) -> bool;
+    /// What hand `hand` (0 the left, 1 the right) holds: the room's record, the one
+    /// the hands go by.
+    fn held(&self, hand: usize) -> Option<Thing>;
     /// The monitor resized with both hands, as the room sees it.
     fn resizing(&self) -> Option<DisplayKey>;
     /// The numbers of how the hands feel.
@@ -228,12 +229,12 @@ pub trait Scene {
     fn align(&mut self, now: Instant);
     /// A fingertip drags the menu to `position`.
     fn move_menu(&mut self, position: Vec3, head: Vec3);
-    /// A hand takes `thing`: where it is taken at (`None`: it cannot be).
-    fn hold(&mut self, thing: Thing) -> Option<Placement>;
+    /// Hand `hand` takes `thing`: where it is taken at (`None`: it cannot be).
+    fn hold(&mut self, hand: usize, thing: Thing) -> Option<Placement>;
     /// `thing`, in a hand, is at `place` now.
     fn drag(&mut self, thing: Thing, place: Placement, head: Vec3);
-    /// A hand let go of `thing`: whether it stuck to a neighbour.
-    fn let_go(&mut self, now: Instant, thing: Thing) -> bool;
+    /// Hand `hand` let go of what it held: whether it stuck to a neighbour.
+    fn let_go(&mut self, now: Instant, hand: usize) -> bool;
     /// The other hand took hold of monitor `id` too: its width then (`None`: it
     /// cannot be resized).
     fn resize_start(&mut self, id: DisplayKey) -> Option<f32>;
@@ -248,10 +249,10 @@ pub trait Scene {
     fn pc(&mut self, _now: Instant, _input: PcInput) {}
 }
 
-/// A monitor held with both hands: the distance between them sets its width.
+/// A monitor held with both hands: the distance between them sets its width. Which
+/// monitor is the room's to say (`Scene::resizing`).
 #[derive(Debug, Clone, Copy)]
 struct Scaling {
-    id: DisplayKey,
     start_distance: f32,
     start_width: f32,
 }
@@ -416,21 +417,14 @@ impl Hands {
         Some((pick.hit.point, k))
     }
 
-    /// What hand `h` carries, and the point it holds it by (from its centre, as a
-    /// share of its width: see [`Grab::anchor`]).
-    pub fn carried(&self, h: usize) -> Option<(Thing, Vec2)> {
+    /// The point by which hand `h` holds what it carries (from its centre, as a share
+    /// of its width: see [`Grab::anchor`]). What it carries is the room's record
+    /// (`World::held`).
+    pub fn carried(&self, h: usize) -> Option<Vec2> {
         match self.hands.get(h)?.phase {
-            Phase::Carry(c) => Some((c.grab.id, c.grab.anchor)),
+            Phase::Carry(c) => Some(c.grab.anchor),
             _ => None,
         }
-    }
-
-    /// What the hands hold.
-    pub fn held(&self) -> impl Iterator<Item = Thing> + '_ {
-        self.hands.iter().filter_map(|h| match h.phase {
-            Phase::Carry(c) => Some(c.grab.id),
-            _ => None,
-        })
     }
 
     /// The detached window whose "Attach" button shows.
@@ -503,7 +497,7 @@ impl Hands {
         let ring = self.feel.touch_ring();
         self.rings
             .retain(|(_, at, _)| now.saturating_duration_since(*at) < ring);
-        self.sync(scene);
+        self.read_holds(scene);
         let menu_hand = usize::from(scene.left_handed());
         let wrist = palm_menu_place(
             input.joints.get(menu_hand).and_then(Option::as_ref),
@@ -524,7 +518,7 @@ impl Hands {
         }
         if input.align {
             scene.align(now);
-            self.sync(scene);
+            self.read_holds(scene);
         }
     }
 
@@ -542,7 +536,7 @@ impl Hands {
         let Some(head) = input.head else {
             return;
         };
-        self.sync(scene);
+        self.read_holds(scene);
         let modes = scene.modes();
         if modes != self.m.modes {
             self.m.modes = modes;
@@ -852,7 +846,7 @@ impl Hands {
             self.hands[hand].phase = Phase::Idle;
             scene.resize_end();
         }
-        if end_grab && let Phase::Carry(released) = self.hands[hand].phase {
+        if end_grab && matches!(self.hands[hand].phase, Phase::Carry(_)) {
             self.hands[hand].phase = Phase::Idle;
             // Letting go with the first hand ends resizing too.
             let other = &mut self.hands[1 - hand];
@@ -860,10 +854,10 @@ impl Hands {
                 other.phase = Phase::Idle;
             }
             // Let go next to another monitor: it sticks to it, edge to edge.
-            if scene.let_go(now, released.grab.id) {
+            if scene.let_go(now, hand) {
                 scene.haptic(hand);
             }
-            self.sync(scene);
+            self.read_holds(scene);
         }
         let Some(ray) = input.ray else {
             return;
@@ -872,25 +866,27 @@ impl Hands {
             // Moved from where it goes now; the room keeps the keyboard flat, a
             // monitor on a wall parallel to it, and moves the rest along with "move all
             // together".
-            if let Some(mut p) = scene.place(carry.grab.id) {
+            if let Some(thing) = scene.held(hand)
+                && let Some(mut p) = scene.place(thing)
+            {
                 carry
                     .grab
                     .update(&mut p, ray, head, input.stick, frame.dt, &f);
-                scene.drag(carry.grab.id, p, head);
+                scene.drag(thing, p, head);
                 self.hands[hand].phase = Phase::Carry(carry);
             }
         } else if start_grab {
             // Held on a button: the menu moves, the button is not pressed.
             self.hands[hand].phase = Phase::Idle;
             let other = match self.hands[1 - hand].phase {
-                Phase::Carry(c) => Some(c.grab.id),
+                Phase::Carry(_) => scene.held(1 - hand),
                 _ => None,
             };
             let grabbed = match self.picks[hand] {
                 Some(Target {
                     thing: thing @ (Thing::Menu | Thing::Keyboard),
                     hit,
-                }) if other != Some(thing) => take(scene, thing, hit),
+                }) if other != Some(thing) => take(scene, hand, thing, hit),
                 // The other hand already holds it: resize with both.
                 Some(Target {
                     thing: Thing::Display(id),
@@ -900,7 +896,6 @@ impl Hands {
                         && let Some(start_width) = scene.resize_start(id)
                     {
                         self.hands[hand].phase = Phase::Scale(Scaling {
-                            id,
                             start_distance: a.origin.distance(b.origin),
                             start_width,
                         });
@@ -911,11 +906,14 @@ impl Hands {
                 Some(Target {
                     thing: thing @ Thing::Display(_),
                     hit,
-                }) => take(scene, thing, hit),
+                }) => take(scene, hand, thing, hit),
                 _ => None,
             }
             .map(|g| match frame.head {
-                Some(full) => self.reach(g, ray, full, hand, input.is_hand),
+                Some(full) => {
+                    let monitor = scene.held(hand).is_some_and(|t| t.display().is_some());
+                    self.reach(g, ray, full, hand, input.is_hand, monitor)
+                }
                 None => g,
             });
             if let Some(grab) = grabbed {
@@ -1015,28 +1013,31 @@ impl Hands {
                 *click = None;
             }
         }
-        self.sync(scene);
+        self.read_holds(scene);
     }
 
-    /// A hand lets go of what the room no longer has it hold (laid out anew, or gone),
-    /// and resizing ends when the room ended it.
-    fn sync(&mut self, scene: &impl Scene) {
-        for hand in &mut self.hands {
+    /// Each hand reads what the room has it hold: one whose record the room emptied
+    /// (laid out anew, a monitor gone) carries nothing and is idle, and one resizing
+    /// is idle once the room ended the resize. The room's record is the one; the
+    /// hands keep no copy of it.
+    fn read_holds(&mut self, scene: &impl Scene) {
+        let resizing = scene.resizing().is_some();
+        for (h, hand) in self.hands.iter_mut().enumerate() {
             match hand.phase {
-                Phase::Carry(c) if !scene.holds(c.grab.id) => hand.phase = Phase::Idle,
-                Phase::Scale(s) if scene.resizing() != Some(s.id) => hand.phase = Phase::Idle,
+                Phase::Carry(_) if scene.held(h).is_none() => hand.phase = Phase::Idle,
+                Phase::Scale(_) if !resizing => hand.phase = Phase::Idle,
                 _ => {}
             }
         }
     }
 }
 
-/// A hand takes `thing`, pointed at with `hit`, where it is drawn: a monitor easing to
-/// its place goes on from there, under the hand.
-fn take(scene: &mut impl Scene, thing: Thing, hit: Hit) -> Option<Grab> {
+/// Hand `hand` takes `thing`, pointed at with `hit`, where it is drawn: a monitor
+/// easing to its place goes on from there, under the hand.
+fn take(scene: &mut impl Scene, hand: usize, thing: Thing, hit: Hit) -> Option<Grab> {
     scene
-        .hold(thing)
-        .map(|at| Grab::start(thing, hit.t, hit.local, &at))
+        .hold(hand, thing)
+        .map(|at| Grab::start(hit.t, hit.local, &at))
 }
 
 /// A point of the main menu's plane (from its centre, in metres) in its pixels.

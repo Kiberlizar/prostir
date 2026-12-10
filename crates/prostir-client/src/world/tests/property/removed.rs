@@ -306,19 +306,21 @@ fn a_removed_monitor_leaves_no_brightness_size_allowance_or_hold() {
     sim.s.magnet = true;
     let other = if gone == k(2) { k(1) } else { k(2) };
     sim.world
-        .hold(Thing::Display(other), &sim.s)
+        .hold_any(Thing::Display(other), &sim.s)
         .expect("taken");
     assert!(sim.world.grabs[0].same_size.contains(&gone), "glued to it");
-    sim.world.let_go(Thing::Display(other), &sim.s, sim.now);
+    sim.world.let_go_of(Thing::Display(other), &sim.s, sim.now);
     assert!(
         sim.world.grabs.iter().all(|g| g.same_size.is_empty()),
         "let go"
     );
     // Taken again and held, and the monitor itself in the other hand, resized.
     sim.world
-        .hold(Thing::Display(other), &sim.s)
+        .hold_any(Thing::Display(other), &sim.s)
         .expect("taken");
-    sim.world.hold(Thing::Display(gone), &sim.s).expect("taken");
+    sim.world
+        .hold_any(Thing::Display(gone), &sim.s)
+        .expect("taken");
     sim.world.resize_start(gone).expect("resized");
     // Focus mode on the third: the others ease towards dim (the ones held do not).
     sim.s.focus = true;

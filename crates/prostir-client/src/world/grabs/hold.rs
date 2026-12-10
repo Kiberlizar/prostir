@@ -641,20 +641,20 @@ impl World {
         }
     }
 
-    /// A hand takes `thing`, where it is drawn: a monitor still easing towards its
-    /// place goes on from there (its place becomes the drawn one), so it does not jump
-    /// under the hand. With "move all together" the same goes for every monitor that
-    /// goes along with it (see `moving_now`), or they would jump to where they were
-    /// going. The anchor of a group takes the group along (see [`World::take_group`]);
-    /// a monitor of the group the other hand carries comes out of it. Where it is
-    /// taken at; `None` for what cannot be taken, for what a hand holds already, while
-    /// both hands hold something, and for a monitor while the arrangement is locked
-    /// (`Settings::locked`: the menu and the keyboard window are taken still).
-    pub fn hold(&mut self, thing: Thing, s: &Settings) -> Option<Placement> {
-        if self.holds(thing) {
+    /// Hand `hand` (0 the left, 1 the right) takes `thing`, where it is drawn, and its
+    /// record says so: a monitor still easing towards its place goes on from there (its
+    /// place becomes the drawn one), so it does not jump under the hand. With "move all
+    /// together" the same goes for every monitor that goes along with it (see
+    /// `moving_now`), or they would jump to where they were going. The anchor of a
+    /// group takes the group along (see [`World::take_group`]); a monitor of the group
+    /// the other hand carries comes out of it. Where it is taken at; `None` for what
+    /// cannot be taken, for what a hand holds already, while that hand holds something,
+    /// and for a monitor while the arrangement is locked (`Settings::locked`: the menu
+    /// and the keyboard window are taken still).
+    pub fn hold(&mut self, hand: usize, thing: Thing, s: &Settings) -> Option<Placement> {
+        if self.holds(thing) || self.grabs.get(hand)?.held.is_some() {
             return None;
         }
-        let free = self.grabs.iter().position(|g| g.held.is_none())?;
         let at = match thing {
             Thing::Display(_) if s.locked => return None,
             Thing::Display(id) => {
@@ -663,8 +663,8 @@ impl World {
                 for grab in &mut self.grabs {
                     grab.group.retain(|f| *f != id);
                 }
-                self.take_group(s, id, free);
-                let (screens, group) = (&self.screens, &self.grabs[free].group);
+                self.take_group(s, id, hand);
+                let (screens, group) = (&self.screens, &self.grabs[hand].group);
                 for (other, p) in &mut self.placements {
                     if group.contains(other)
                         && let Some(drawn) = shown_at(screens, *other)
@@ -691,17 +691,17 @@ impl World {
             }
             _ => {
                 let at = self.place(thing)?;
-                self.grabs[free].group.clear();
+                self.grabs[hand].group.clear();
                 at
             }
         };
-        self.grabs[free].taken = thing.display().map(|_| (at, false));
+        self.grabs[hand].taken = thing.display().map(|_| (at, false));
         if !self.holding() {
             self.unbent_first.clear();
         }
-        (self.grabs[free].sized_at, self.grabs[free].paused) = (None, false);
-        (self.grabs[free].carrying, self.grabs[free].carried_for) = (false, 0.0);
-        self.grabs.get_mut(free)?.held = Some(thing);
+        (self.grabs[hand].sized_at, self.grabs[hand].paused) = (None, false);
+        (self.grabs[hand].carrying, self.grabs[hand].carried_for) = (false, 0.0);
+        self.grabs.get_mut(hand)?.held = Some(thing);
         Some(at)
     }
 

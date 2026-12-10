@@ -396,7 +396,7 @@ fn the_stick_lets_the_others_back_after_a_pause() {
         let desks = plain_desks(|case, mut desk, id| {
             let before = desk.every_display();
             let thing = Thing::Display(k(id));
-            let from = desk.sim.world.hold(thing, &desk.sim.s).expect("taken");
+            let from = desk.sim.world.hold_any(thing, &desk.sim.s).expect("taken");
             let steps = 30;
             // Up, down past its size, and back to it.
             let widths = (0..=steps)
@@ -451,7 +451,7 @@ fn carried_on_after_a_resize_it_moves_as_any() {
             let mut desk = plain_desk(preset, None, &[QHD, QHD, QHD], 0);
             let before = desk.every_display();
             let thing = Thing::Display(k(2));
-            let from = desk.sim.world.hold(thing, &desk.sim.s).expect("taken");
+            let from = desk.sim.world.hold_any(thing, &desk.sim.s).expect("taken");
             let eye = desk.sim.head.0;
             if !stick_only {
                 desk.sim.world.resize_start(k(2)).expect("resized");
@@ -497,7 +497,7 @@ fn carried_on_after_a_resize_it_moves_as_any() {
                 assert_eq!(home, Some(*p), "{preset:?} {stick_only}: home of {id}");
             }
             let sim = &mut desk.sim;
-            sim.world.let_go(thing, &sim.s, sim.now);
+            sim.world.let_go_of(thing, &sim.s, sim.now);
             sim.after(1000);
             assert_eq!(desk.cutting(), [], "{preset:?} stick only {stick_only}");
         }
@@ -516,7 +516,7 @@ fn a_monitor_let_go_of_by_line_up_stays_where_that_put_it() {
     for preset in [Preset::Arc, Preset::Wall] {
         let mut desk = plain_desk(preset, None, &[QHD, QHD, QHD], 0);
         let thing = Thing::Display(k(2));
-        let from = desk.sim.world.hold(thing, &desk.sim.s).expect("taken");
+        let from = desk.sim.world.hold_any(thing, &desk.sim.s).expect("taken");
         for i in 1..=4 {
             stick(
                 &mut desk,
@@ -534,7 +534,7 @@ fn a_monitor_let_go_of_by_line_up_stays_where_that_put_it() {
         }
         assert_eq!(desk.sim.place(k(2)), lined, "{preset:?}");
         let sim = &mut desk.sim;
-        sim.world.let_go(thing, &sim.s, sim.now);
+        sim.world.let_go_of(thing, &sim.s, sim.now);
         sim.after(1000);
         assert_eq!(desk.cutting(), [], "{preset:?}");
     }
@@ -550,7 +550,7 @@ fn resized_again_after_a_carry_the_others_come_home() {
         let mut desk = plain_desk(preset, None, &[QHD, QHD, QHD], 0);
         let before = desk.every_display();
         let thing = Thing::Display(k(2));
-        let from = desk.sim.world.hold(thing, &desk.sim.s).expect("taken");
+        let from = desk.sim.world.hold_any(thing, &desk.sim.s).expect("taken");
         for i in 1..=10 {
             stick(
                 &mut desk,
@@ -587,7 +587,7 @@ fn nothing_jumps_as_one_is_resized_by_small_steps() {
     let mut most = 0.0f32;
     let desks = plain_desks(|case, mut desk, id| {
         let thing = Thing::Display(k(id));
-        let from = desk.sim.world.hold(thing, &desk.sim.s).expect("taken");
+        let from = desk.sim.world.hold_any(thing, &desk.sim.s).expect("taken");
         desk.sim.world.resize_start(k(id)).expect("resized");
         let eye = desk.sim.head.0;
         let mut last = desk.every_display();
@@ -621,7 +621,7 @@ fn no_corner_is_seen_into_another() {
         let before = depths(&desk);
         let cut_before = desk.cutting();
         let thing = Thing::Display(k(id));
-        let from = desk.sim.world.hold(thing, &desk.sim.s).expect("taken");
+        let from = desk.sim.world.hold_any(thing, &desk.sim.s).expect("taken");
         desk.sim.world.resize_start(k(id)).expect("resized");
         let eye = desk.sim.head.0;
         let mut said = false;
@@ -667,8 +667,8 @@ fn a_neighbour_in_the_other_hand_is_not_gone_into() {
                 let (id, other) = (line[id - 1], line[other - 1]);
                 let before = depths(&desk);
                 let (mine, held) = (Thing::Display(k(id)), Thing::Display(k(other)));
-                let from = desk.sim.world.hold(mine, &desk.sim.s).expect("taken");
-                let at = desk.sim.world.hold(held, &desk.sim.s).expect("taken");
+                let from = desk.sim.world.hold_any(mine, &desk.sim.s).expect("taken");
+                let at = desk.sim.world.hold_any(held, &desk.sim.s).expect("taken");
                 for i in 1..=25 {
                     let wide = from.width * (1.0 + 0.02 * i as f32);
                     stick(&mut desk, &from, id, (0.0, 0.0), wide);
@@ -683,7 +683,7 @@ fn a_neighbour_in_the_other_hand_is_not_gone_into() {
                 } else {
                     [held, mine]
                 };
-                sim.world.let_go(order[0], &sim.s, sim.now);
+                sim.world.let_go_of(order[0], &sim.s, sim.now);
                 if moved {
                     // 10 cm towards the other, edge to edge with it.
                     let mut p = sim.place(k(other));
@@ -691,7 +691,7 @@ fn a_neighbour_in_the_other_hand_is_not_gone_into() {
                     p.position += to.normalize() * 0.1;
                     sim.world.drag(&sim.s, held, p, sim.head.0);
                 }
-                sim.world.let_go(order[1], &sim.s, sim.now);
+                sim.world.let_go_of(order[1], &sim.s, sim.now);
                 let deep = deeper(&desk, &before);
                 if deep.1 > SEEN_DEEPER || !desk.cutting().is_empty() {
                     let cut = desk.cutting();
@@ -725,7 +725,7 @@ fn a_neighbour_whose_stream_starts_over_is_not_gone_into() {
                 let (before, places) = (depths(&desk), desk.every_display());
                 let saved = desk.sim.world.desk().arrangement().placements.clone();
                 let thing = Thing::Display(k(id));
-                let from = desk.sim.world.hold(thing, &desk.sim.s).expect("taken");
+                let from = desk.sim.world.hold_any(thing, &desk.sim.s).expect("taken");
                 desk.sim.world.resize_start(k(id)).expect("resized");
                 let eye = desk.sim.head.0;
                 desk.sim.world.stream_ended(k(away));
@@ -751,7 +751,7 @@ fn a_neighbour_whose_stream_starts_over_is_not_gone_into() {
                 }
                 let sim = &mut desk.sim;
                 sim.world.resize_end();
-                sim.world.let_go(thing, &sim.s, sim.now);
+                sim.world.let_go_of(thing, &sim.s, sim.now);
                 if !during {
                     sim.stream(away, QHD);
                 }
@@ -813,7 +813,7 @@ fn longest_frame_on(curve: Curve) {
     let mut frames = Vec::new();
     for (case, mut desk, id) in crowded_on(curve) {
         let thing = Thing::Display(k(id));
-        let from = desk.sim.world.hold(thing, &desk.sim.s).expect("taken");
+        let from = desk.sim.world.hold_any(thing, &desk.sim.s).expect("taken");
         desk.sim.world.resize_start(k(id)).expect("resized");
         let eye = desk.sim.head.0;
         for i in 0..120 {
@@ -903,7 +903,7 @@ fn a_resize_with_no_room_on(curve: Curve) {
     let count = desks.len();
     for (case, mut desk, id) in desks {
         let thing = Thing::Display(k(id));
-        let from = desk.sim.world.hold(thing, &desk.sim.s).expect("taken");
+        let from = desk.sim.world.hold_any(thing, &desk.sim.s).expect("taken");
         desk.sim.world.resize_start(k(id)).expect("resized");
         let eye = desk.sim.head.0;
         for i in 0..60 {
@@ -1014,7 +1014,7 @@ fn a_display_hidden_meanwhile_comes_back_out_of_the_way() {
                 desk.sim.list(desk.list.clone());
                 desk.sim.world.stream_ended(k(101));
                 let thing = Thing::Display(k(id));
-                let from = desk.sim.world.hold(thing, &desk.sim.s).expect("taken");
+                let from = desk.sim.world.hold_any(thing, &desk.sim.s).expect("taken");
                 let eye = desk.sim.head.0;
                 desk.sim.world.resize_start(k(id)).expect("resized");
                 let up = (1..=20).map(|i| 1.0 + (wide - 1.0) * i as f32 / 20.0);
@@ -1025,7 +1025,7 @@ fn a_display_hidden_meanwhile_comes_back_out_of_the_way() {
                 }
                 let sim = &mut desk.sim;
                 sim.world.resize_end();
-                sim.world.let_go(thing, &sim.s, sim.now);
+                sim.world.let_go_of(thing, &sim.s, sim.now);
                 assert_eq!(sim.place(k(101)), stood, "{case}: hidden, it stays");
                 desk.list = shown;
                 desk.sim.list(desk.list.clone());
@@ -1124,7 +1124,7 @@ fn come_home_from(trip: &Trip, upright: bool) -> Option<Went> {
     let id = all[trip.which % all.len()].0;
     let thing = Thing::Display(k(id));
     let cut_before = desk.cutting();
-    let from = desk.sim.world.hold(thing, &desk.sim.s)?;
+    let from = desk.sim.world.hold_any(thing, &desk.sim.s)?;
     let from = if upright {
         face_the_eye(&mut desk, id, &from)
     } else {
@@ -1348,10 +1348,10 @@ fn by_the_pcs_displays_on_a_wall_the_magnet_sticks_clear_of_them() {
                 };
                 let to = Placement { position, ..m };
                 let thing = Thing::Display(k(1));
-                desk.sim.world.hold(thing, &desk.sim.s).unwrap();
+                desk.sim.world.hold_any(thing, &desk.sim.s).unwrap();
                 let sim = &mut desk.sim;
                 sim.world.drag(&sim.s, thing, to, eye);
-                let s1 = sim.world.let_go(thing, &sim.s, sim.now);
+                let s1 = sim.world.let_go_of(thing, &sim.s, sim.now);
                 runs += 1;
                 stuck += usize::from(s1);
                 let now = desk.sim.place(k(1));

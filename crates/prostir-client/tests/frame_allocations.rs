@@ -35,7 +35,7 @@ use std::time::{Duration, Instant};
 use glam::Vec3;
 use prostir::app::{By, Effect, Event, Model, PlatformEvent, Start};
 use prostir::caps::{self, Caps};
-use prostir::ids::{DisplayKey, PcId};
+use prostir::ids::{DisplayKey, PcId, Thing};
 use prostir::interaction::{Button, FrameInput, HandState, Hands, Head, Joints, Menu, Menus};
 use prostir::lang::{self, LangState};
 use prostir::layers::{self, Plan, Ready};
@@ -123,6 +123,11 @@ impl Menus for Pictures {
     fn press(&mut self, _: Menu, _: (f32, f32)) -> Option<Action> {
         None
     }
+}
+
+/// What the hands hold, as the room keeps it (one record per hand).
+fn held(m: &Model) -> impl Iterator<Item = Thing> + '_ {
+    (0..2).filter_map(|h| m.world().held(h))
 }
 
 /// The model, the hands and the menu's view, run as the shell runs them.
@@ -333,8 +338,8 @@ impl Loop {
                 self.builds += 1;
             }
         }
-        for thing in self.hands.held() {
-            if let Some(id) = thing.display() {
+        for h in 0..2 {
+            if let Some(id) = self.m.world().held(h).and_then(Thing::display) {
                 let _ = self.m.magnet(id);
             }
         }
@@ -592,7 +597,7 @@ fn a_frame_takes_no_memory() {
         }
     };
     let drag = move |i: u32| drag_at(target, i);
-    let monitor = |l: &Loop| l.hands.held().any(|t| t.display().is_some());
+    let monitor = |l: &Loop| held(&l.m).any(|t| t.display().is_some());
     let second = |l: &Loop| {
         l.m.world()
             .placement(DisplayKey::new(PC, DisplayId(2)))
@@ -895,7 +900,7 @@ fn a_drag_over_a_seam_takes_no_memory() {
     for i in 0..90 {
         l.frame(drag(i));
     }
-    let held = l.hands.held().find_map(prostir::ids::Thing::display);
+    let held = held(&l.m).find_map(Thing::display);
     assert_eq!(held, Some(key(3)), "the drag holds the third monitor");
     // Over the first, turned about its own middle to face the axis: no longer square
     // to the edge it hangs from.
@@ -948,7 +953,7 @@ fn a_resize_takes_no_memory() {
     for i in 0..60 {
         l.frame(sized(i));
     }
-    let held = l.hands.held().find_map(prostir::ids::Thing::display);
+    let held = held(&l.m).find_map(Thing::display);
     assert_eq!(held, Some(key(2)), "holds the second monitor");
     let mut most = 0.0f32;
     let before = allocations();
@@ -1056,7 +1061,7 @@ fn the_effects_take_no_memory() {
     // Held towards taking: a ring under the pinch, then one closing in.
     let before = allocations();
     let mut i = 30;
-    while l.hands.held().next().is_none() && i < 60 {
+    while held(&l.m).next().is_none() && i < 60 {
         if l.hands
             .pressing(1)
             .is_some_and(|(_, k)| k.is_some_and(|k| k > 0.9))
@@ -1070,12 +1075,12 @@ fn the_effects_take_no_memory() {
     assert!(l.hands.pressing(1).is_some(), "pressed");
     let most = l.most_effects;
     // Taken (not counted), then carried with its wave and the ring where it is held.
-    while l.hands.held().next().is_none() && i < 80 {
+    while held(&l.m).next().is_none() && i < 80 {
         l.frame(pinch(i));
         i += 1;
     }
     assert!(
-        l.hands.held().any(|t| t.display().is_some()),
+        held(&l.m).any(|t| t.display().is_some()),
         "the pinch holds the monitor"
     );
     let before = allocations();
@@ -1265,7 +1270,7 @@ fn step_8s_hands_take_no_memory() {
     };
     assert_eq!(l.measure_with(300, carry), 0, "a fist carrying a monitor");
     assert!(
-        l.hands.held().any(|t| t.display().is_some()),
+        held(&l.m).any(|t| t.display().is_some()),
         "the fist holds a monitor"
     );
 }

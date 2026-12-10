@@ -98,23 +98,23 @@ impl World {
         self.pc_clear_due = true;
     }
 
-    /// A hand let go of `thing`. A monitor put somewhere new stays there until the
-    /// head comes back near where it was (the menu and the keyboard do not count);
-    /// let go next to another monitor, it sticks to it, edge to edge (true then), and
-    /// the desktop's arrangement follows what the eyes see. Resizing ends too. In
-    /// cinema nothing is kept. The group it carries sticks with it, one piece.
-    pub fn let_go(&mut self, thing: Thing, s: &Settings, now: Instant) -> bool {
-        let slot = self.grabs.iter().position(|g| g.held == Some(thing));
-        let resized = slot.is_some_and(|i| self.resizes_in(i));
+    /// Hand `hand` let go of what it held (nothing happens when it holds nothing). A
+    /// monitor put somewhere new stays there until the head comes back near where it
+    /// was (the menu and the keyboard do not count); let go next to another monitor, it
+    /// sticks to it, edge to edge (true then), and the desktop's arrangement follows
+    /// what the eyes see. Resizing ends too. In cinema nothing is kept. The group it
+    /// carries sticks with it, one piece.
+    pub fn let_go(&mut self, hand: usize, s: &Settings, now: Instant) -> bool {
+        let Some(thing) = self.held(hand) else {
+            return false;
+        };
+        let slot = Some(hand);
+        let resized = self.resizes_in(hand);
         if self.apart.on() {
             // What the other hand resizes goes by where this one stood last.
             self.look_round(s, None);
         }
-        for g in &mut self.grabs {
-            if g.held == Some(thing) {
-                g.held = None;
-            }
-        }
+        self.grabs[hand].held = None;
         self.follow_hold = s.follow
             && thing
                 .display()
@@ -315,9 +315,9 @@ impl World {
     /// Every monitor the hands hold is let go (see [`World::let_go`]): the hands then
     /// hold none, as when locked.
     pub fn let_go_monitors(&mut self, s: &Settings, now: Instant) {
-        for thing in self.grabs.each_ref().map(|g| g.held) {
-            if let Some(thing @ Thing::Display(_)) = thing {
-                self.let_go(thing, s, now);
+        for hand in 0..self.grabs.len() {
+            if self.held(hand).is_some_and(|t| t.display().is_some()) {
+                self.let_go(hand, s, now);
             }
         }
     }

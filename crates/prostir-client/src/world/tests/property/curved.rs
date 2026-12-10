@@ -139,7 +139,7 @@ fn grow(
     let thing = Thing::Display(k(id));
     let sim = &mut desk.sim;
     (sim.s.magnet, sim.s.drag) = (false, drag);
-    let Some(from) = sim.world.hold(thing, &sim.s) else {
+    let Some(from) = sim.world.hold_any(thing, &sim.s) else {
         return (format!("{id} not taken"), Vec::new(), Vec::new());
     };
     if sim.world.resize_start(k(id)).is_none() {
@@ -156,7 +156,7 @@ fn grow(
     }
     let sim = &mut desk.sim;
     sim.world.resize_end();
-    sim.world.let_go(thing, &sim.s, sim.now);
+    sim.world.let_go_of(thing, &sim.s, sim.now);
     sim.after(1000);
     let on_way = met(desk);
     let mut cut = desk.cutting();
@@ -362,7 +362,7 @@ fn all_together_on_the_largest_desk_takes_little_work() {
         let thing = Thing::Display(k(1));
         let sim = &mut desk.sim;
         (sim.s.magnet, sim.s.drag) = (false, Drag::All);
-        let from = sim.world.hold(thing, &sim.s).expect("taken");
+        let from = sim.world.hold_any(thing, &sim.s).expect("taken");
         sim.world.resize_start(k(1)).expect("resized");
         let (head, mut most) = (sim.head.0, 0);
         for i in 1..=20 {
@@ -380,7 +380,7 @@ fn all_together_on_the_largest_desk_takes_little_work() {
         }
         let grown = sim.place(k(1)).width / from.width;
         sim.world.resize_end();
-        sim.world.let_go(thing, &sim.s, sim.now);
+        sim.world.let_go_of(thing, &sim.s, sim.now);
         sim.after(1000);
         let mut cut = desk.cutting();
         cut.retain(|c| !before.contains(c));
@@ -419,7 +419,7 @@ fn a_group_on_the_largest_desk_takes_little_work() {
     let thing = Thing::Display(k(1));
     let sim = &mut desk.sim;
     (sim.s.magnet, sim.s.drag) = (false, Drag::Row);
-    let from = sim.world.hold(thing, &sim.s).expect("taken");
+    let from = sim.world.hold_any(thing, &sim.s).expect("taken");
     sim.world.resize_start(k(1)).expect("resized");
     let slot = sim.world.slot_of(k(1)).expect("held");
     sim.world.grabs[slot].group = (2..=MAX_DISPLAYS as u32 / 2).map(k).collect();
@@ -437,7 +437,7 @@ fn a_group_on_the_largest_desk_takes_little_work() {
     }
     let grown = sim.place(k(1)).width / from.width;
     sim.world.resize_end();
-    sim.world.let_go(thing, &sim.s, sim.now);
+    sim.world.let_go_of(thing, &sim.s, sim.now);
     sim.after(1000);
     let mut cut = desk.cutting();
     cut.retain(|c| !before.contains(c));
@@ -546,7 +546,7 @@ fn all_together_made_smaller_cuts_no_deeper_than_it_did() {
     let sim = &mut desk.sim;
     (sim.s.drag, sim.s.magnet) = (Drag::All, false);
     let thing = Thing::Display(k(3));
-    sim.world.hold(thing, &sim.s).expect("taken");
+    sim.world.hold_any(thing, &sim.s).expect("taken");
     sim.world.resize_start(k(3)).expect("resized");
     sim.world.resize(&sim.s, 1.215_527_8, sim.head.0);
     // No deeper than the slack's half more (`cut_depth` finds it to a tenth of a
@@ -587,7 +587,7 @@ fn all_together_grows_with_two_in_each_other_as_deep_scaled() {
     let sim = &mut desk.sim;
     (sim.s.drag, sim.s.magnet) = (Drag::All, false);
     let thing = Thing::Display(k(1));
-    let from = sim.world.hold(thing, &sim.s).expect("taken");
+    let from = sim.world.hold_any(thing, &sim.s).expect("taken");
     sim.world.resize_start(k(1)).expect("resized");
     for i in 1..=10 {
         let sim = &mut desk.sim;

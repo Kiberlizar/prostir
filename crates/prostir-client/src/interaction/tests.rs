@@ -52,7 +52,7 @@ struct Fake {
     menu: Option<Placement>,
     wrist: Option<Placement>,
     places: BTreeMap<Thing, Placement>,
-    held: Vec<Thing>,
+    held: [Option<Thing>; 2],
     resizing: Option<DisplayKey>,
     windows: Vec<DisplayKey>,
     calls: Vec<Call>,
@@ -76,7 +76,7 @@ impl Fake {
             places: [(Thing::Menu, place), (Thing::Display(monitor(1)), place)]
                 .into_iter()
                 .collect(),
-            held: Vec::new(),
+            held: [None; 2],
             resizing: None,
             windows: Vec::new(),
             calls: Vec::new(),
@@ -113,8 +113,8 @@ impl Scene for Fake {
     fn place(&self, thing: Thing) -> Option<Placement> {
         self.places.get(&thing).copied()
     }
-    fn holds(&self, thing: Thing) -> bool {
-        self.held.contains(&thing)
+    fn held(&self, hand: usize) -> Option<Thing> {
+        self.held.get(hand).copied().flatten()
     }
     fn resizing(&self) -> Option<DisplayKey> {
         self.resizing
@@ -137,9 +137,9 @@ impl Scene for Fake {
     fn move_menu(&mut self, _position: Vec3, _head: Vec3) {
         self.calls.push(Call::MoveMenu);
     }
-    fn hold(&mut self, thing: Thing) -> Option<Placement> {
+    fn hold(&mut self, hand: usize, thing: Thing) -> Option<Placement> {
         let at = self.place(thing)?;
-        self.held.push(thing);
+        *self.held.get_mut(hand)? = Some(thing);
         self.calls.push(Call::Hold(thing));
         Some(at)
     }
@@ -147,8 +147,10 @@ impl Scene for Fake {
         self.places.insert(thing, place);
         self.calls.push(Call::Drag(thing));
     }
-    fn let_go(&mut self, _now: Instant, thing: Thing) -> bool {
-        self.held.retain(|t| *t != thing);
+    fn let_go(&mut self, _now: Instant, hand: usize) -> bool {
+        let Some(thing) = self.held.get_mut(hand).and_then(Option::take) else {
+            return false;
+        };
         self.resizing = None;
         self.calls.push(Call::LetGo(thing));
         false
@@ -166,7 +168,7 @@ impl Scene for Fake {
         self.calls.push(Call::ResizeEnd);
     }
     fn cancel_holds(&mut self) {
-        self.held.clear();
+        self.held = [None; 2];
         self.resizing = None;
         self.calls.push(Call::Cancel);
     }
@@ -273,6 +275,14 @@ impl Sim {
             .step(self.now, &input, &mut self.scene, &mut self.menus);
         self.scene.take()
     }
+
+    /// What the hands carry, as the room's record has it for each hand that carries.
+    fn held(&self) -> Vec<Thing> {
+        (0..2)
+            .filter(|&h| self.hands.carried(h).is_some())
+            .filter_map(|h| self.scene.held(h))
+            .collect()
+    }
 }
 
 /// A controller's trigger on a menu button clicks at once, with a vibration and a
@@ -330,10 +340,10 @@ fn a_grip_takes_moves_and_lets_go() {
         sim.frame(MS, 0.0, 1.0, false),
         [Call::Hold(k), Call::Haptic(1)]
     );
-    assert_eq!(sim.hands.held().collect::<Vec<_>>(), [k]);
+    assert_eq!(sim.held(), [k]);
     assert_eq!(sim.frame(11 * MS, 0.0, 1.0, false), [Call::Drag(k)]);
     assert_eq!(sim.frame(11 * MS, 0.0, 0.0, false), [Call::LetGo(k)]);
-    assert_eq!(sim.hands.held().count(), 0);
+    assert_eq!(sim.held().len(), 0);
 }
 
 /// What the room no longer holds (laid out anew, gone) the hand lets go of too: it
@@ -344,9 +354,23 @@ fn a_hand_lets_go_of_what_the_room_let_go_of() {
     let k = Thing::Display(monitor(1));
     sim.scene.pick_for[1] = on(k);
     sim.frame(MS, 0.0, 1.0, false);
-    sim.scene.held.clear();
+    sim.scene.held = [None; 2];
     assert_eq!(sim.frame(11 * MS, 0.0, 1.0, false), []);
-    assert_eq!(sim.hands.held().count(), 0);
+    assert_eq!(sim.held().len(), 0);
+    assert!(sim.hands.carried(1).is_none(), "the hand is idle");
+}
+
+/// What a hand takes goes in that hand's record: the right hand's while the left holds
+/// nothing, and letting go empties it.
+#[test]
+fn the_right_hand_takes_into_its_own_record() {
+    let mut sim = Sim::new();
+    let k = Thing::Display(monitor(1));
+    sim.scene.pick_for[1] = on(k);
+    sim.frame(MS, 0.0, 1.0, false);
+    assert_eq!(sim.scene.held, [None, Some(k)]);
+    assert_eq!(sim.frame(11 * MS, 0.0, 0.0, false), [Call::LetGo(k)]);
+    assert_eq!(sim.scene.held, [None, None]);
 }
 
 /// The system menu over the app: what the hands held is let go where it is, and a
@@ -386,17 +410,17 @@ fn controllers_to_hands_mid_drag_let_go() {
     // The runtime's input for the hand starts afresh: no grip, no pinch.
     sim.right = HandState::default();
     assert_eq!(sim.frame(11 * MS, 0.0, 0.0, true), [Call::LetGo(k)]);
-    assert_eq!(sim.hands.held().count(), 0);
+    assert_eq!(sim.held().len(), 0);
     assert_eq!(sim.frame(11 * MS, 0.0, 0.0, true), []);
 
     let mut sim = Sim::new();
     sim.scene.pick_for[1] = on(k);
     sim.frame(MS, 1.0, 0.0, true);
     sim.frame(HOLD_TO_DRAG + MS, 1.0, 0.0, true);
-    assert_eq!(sim.hands.held().collect::<Vec<_>>(), [k]);
+    assert_eq!(sim.held(), [k]);
     sim.right = HandState::default();
     assert_eq!(sim.frame(11 * MS, 0.0, 0.0, false), [Call::LetGo(k)]);
-    assert_eq!(sim.hands.held().count(), 0);
+    assert_eq!(sim.held().len(), 0);
 }
 
 /// A pinch on a menu button when the controller is picked up does not click when the
@@ -598,7 +622,7 @@ fn hands_no_longer_pointing_let_go() {
     sim.scene.pick_for[1] = on(k);
     sim.frame(MS, 1.0, 0.0, true);
     sim.frame(HOLD_TO_DRAG + MS, 1.0, 0.0, true);
-    assert_eq!(sim.hands.held().collect::<Vec<_>>(), [k]);
+    assert_eq!(sim.held(), [k]);
     // The hand's input as the shell gives it then: no ray, no pinch, nothing let go.
     sim.right = HandState {
         is_hand: true,
@@ -610,7 +634,7 @@ fn hands_no_longer_pointing_let_go() {
     sim.hands
         .step(sim.now, &input, &mut sim.scene, &mut sim.menus);
     assert!(sim.scene.take().contains(&Call::LetGo(k)));
-    assert_eq!(sim.hands.held().count(), 0);
+    assert_eq!(sim.held().len(), 0);
 
     // A pinch on a button, then the hands stop: it never clicks.
     let mut sim = Sim::new();

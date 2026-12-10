@@ -95,8 +95,8 @@ impl Scene for Model {
         self.world.place(thing)
     }
 
-    fn holds(&self, thing: Thing) -> bool {
-        self.world.holds(thing)
+    fn held(&self, hand: usize) -> Option<Thing> {
+        self.world.held(hand)
     }
 
     fn resizing(&self) -> Option<DisplayKey> {
@@ -198,11 +198,11 @@ impl Scene for Model {
         self.world.move_menu(position, head);
     }
 
-    fn hold(&mut self, thing: Thing) -> Option<Placement> {
+    fn hold(&mut self, hand: usize, thing: Thing) -> Option<Placement> {
         // Taken: the map waits for the hand to let go; where each monitor stands now is
         // what the drag is compared with.
         self.rev += 1;
-        let at = self.world.hold(thing, &self.settings);
+        let at = self.world.hold(hand, thing, &self.settings);
         // Locked: a monitor is not taken, and the user is told why.
         if at.is_none() && self.settings.locked && thing.display().is_some() {
             let text = self.texts().t("headset-note-locked").to_owned();
@@ -221,10 +221,10 @@ impl Scene for Model {
         }
     }
 
-    fn let_go(&mut self, now: Instant, thing: Thing) -> bool {
+    fn let_go(&mut self, now: Instant, hand: usize) -> bool {
         self.now = now;
         self.rev += 1;
-        let stuck = self.world.let_go(thing, &self.settings, now);
+        let stuck = self.world.let_go(hand, &self.settings, now);
         self.world_done();
         stuck
     }

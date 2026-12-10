@@ -195,7 +195,7 @@ impl Effects {
         d.menu_and_monitors(model, hands);
         d.presses(model, hands, now);
         d.mouse(model);
-        d.magnet(model, hands);
+        d.magnet(model);
         d.hands(model, hands, input, loaded);
         d.dots(model, hands);
     }
@@ -361,10 +361,10 @@ impl Draw<'_> {
 
     /// The magnet while dragging: the edge the monitor would stick to lights up, and
     /// where it takes its neighbour's size, the outline of that size where it goes.
-    fn magnet(&mut self, model: &mut Model, hands: &Hands) {
+    fn magnet(&mut self, model: &mut Model) {
         let (p, c) = (*self.p, *self.c);
         for h in 0..2 {
-            let Some(id) = hands.carried(h).and_then(|(thing, _)| thing.display()) else {
+            let Some(id) = model.world().held(h).and_then(Thing::display) else {
                 continue;
             };
             let Some(s) = model.magnet(id) else {
@@ -515,8 +515,9 @@ fn rgba(c: [f32; 3], a: f32) -> [f32; 4] {
 
 /// Where hand `h` holds what it carries, on its surface as drawn.
 fn carried_at(model: &Model, hands: &Hands, h: usize) -> Option<Vec3> {
-    let (thing, anchor) = hands.carried(h)?;
+    let anchor = hands.carried(h)?;
     let world = model.world();
+    let thing = world.held(h)?;
     let (place, height, curve) = match thing {
         Thing::Display(id) => (
             *world.shown(id)?,

@@ -478,7 +478,7 @@ impl Trial {
         let sim = &mut self.sim;
         sim.s.magnet = true;
         sim.s.drag = drag;
-        sim.world.hold(Thing::Display(k(m)), &sim.s)?;
+        sim.world.hold_any(Thing::Display(k(m)), &sim.s)?;
         let group: Vec<u32> = sim
             .world
             .grabs
@@ -529,7 +529,7 @@ impl Trial {
         self.dropped = std::iter::once(m).chain(group.iter().copied()).collect();
         let sim = &mut self.sim;
         sim.world.drag(&sim.s, Thing::Display(k(m)), p, sim.head.0);
-        let stuck = sim.world.let_go(Thing::Display(k(m)), &sim.s, sim.now);
+        let stuck = sim.world.let_go_of(Thing::Display(k(m)), &sim.s, sim.now);
         if drag == Drag::One {
             self.others_stayed(m, &before);
         }
@@ -673,7 +673,7 @@ impl Trial {
         let sim = &mut self.sim;
         sim.s.magnet = true;
         sim.s.drag = drag;
-        let from = sim.world.hold(Thing::Display(k(m)), &sim.s)?;
+        let from = sim.world.hold_any(Thing::Display(k(m)), &sim.s)?;
         // As taken (a monitor still easing goes on from where it is drawn).
         let held_at = sim.world.placements.clone();
         let group: Vec<u32> = sim
@@ -734,7 +734,7 @@ impl Trial {
         }
         self.dropped = moved;
         let sim = &mut self.sim;
-        let stuck = sim.world.let_go(Thing::Display(k(m)), &sim.s, sim.now);
+        let stuck = sim.world.let_go_of(Thing::Display(k(m)), &sim.s, sim.now);
         if drag == Drag::One {
             self.others_stayed(m, &before);
         }
@@ -803,7 +803,7 @@ impl Trial {
             _ => Drag::Row,
         };
         let (eye, thing) = (self.sim.head.0, Thing::Display(k(m)));
-        let from = self.sim.world.hold(thing, &self.sim.s)?;
+        let from = self.sim.world.hold_any(thing, &self.sim.s)?;
         let group: Vec<u32> = self
             .sim
             .world
@@ -1022,7 +1022,7 @@ impl Trial {
             sim.world.cancel_holds(&sim.s);
             false
         } else {
-            sim.world.let_go(thing, &sim.s, sim.now)
+            sim.world.let_go_of(thing, &sim.s, sim.now)
         };
         self.new_cuts(&cut_before, "let go");
         if stuck
@@ -2010,7 +2010,7 @@ fn enlarged_after_the_middle_one_is_gone_it_cuts_into_nothing() {
             desk.sim.s.magnet = magnet;
             let eye = desk.sim.head.0;
             let thing = Thing::Display(k(id));
-            let from = desk.sim.world.hold(thing, &desk.sim.s).expect("taken");
+            let from = desk.sim.world.hold_any(thing, &desk.sim.s).expect("taken");
             let start = desk.sim.world.resize_start(k(id)).expect("resized");
             for i in 1..=20 {
                 let t = i as f32 / 20.0;
@@ -2026,7 +2026,7 @@ fn enlarged_after_the_middle_one_is_gone_it_cuts_into_nothing() {
             }
             desk.sim.world.resize_end();
             assert_eq!(desk.cutting(), [], "{case}: ended");
-            desk.sim.world.let_go(thing, &desk.sim.s, desk.sim.now);
+            desk.sim.world.let_go_of(thing, &desk.sim.s, desk.sim.now);
             desk.sim.after(1000);
             assert_eq!(desk.cutting(), [], "{case}: let go");
             let now = desk.sim.place(k(id)).width;
@@ -2074,7 +2074,7 @@ fn a_resized_monitor_pushes_its_row_and_lets_it_back() {
             let sim = &mut desk.sim;
             let (eye, was) = (sim.head.0, sim.places());
             sim.world
-                .hold(Thing::Display(k(id)), &sim.s)
+                .hold_any(Thing::Display(k(id)), &sim.s)
                 .expect("taken");
             let start = sim.world.resize_start(k(id)).expect("resized");
             let steps = 100;
