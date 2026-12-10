@@ -646,7 +646,10 @@ Client (implementation-defined, `crates/prostir-client/src/net/link.rs`): read t
 (`SETUP_WITHIN`), or the connection is closed; each write at most 5 s; at most 3
 attempts per connection (`PAIR_ATTEMPTS`), after which it stops and asks the user
 again; it waits up to 300 s (`CODE_WITHIN`) for the user to type a code shown by the
-host, looking at the connection every half second meanwhile.
+host, looking at the connection every half second meanwhile; the whole pairing, from
+its first `PairBegin`, within 600 s (`PAIR_WITHIN`), or the connection is closed; at
+most 12 messages with a tag it does not know skipped while pairing (`PAIR_SKIPS`), and
+the connection ends at the next.
 
 For the timeouts in the session see [End of session](#end-of-session).
 
@@ -2620,9 +2623,9 @@ files, the person at the PC and the user wearing the headset are trusted (see
   only to a PC it trusts, and pairs with a new one only after its user agreed
   ([Trust](#trust); `pair_if_approved` in `crates/prostir-client/src/net/link.rs`). Up
   to the PC's `Welcome` it waits at most 10 s in all (`SETUP_WITHIN`) and skips at
-  most 4 messages (`handshake::MAX_BEFORE_ANSWER`). After the `Welcome` that deadline
-  is dropped, and pairing has no time limit in all (see
-  [Residual risks](#residual-risks)).
+  most 4 messages (`handshake::MAX_BEFORE_ANSWER`). After the `Welcome` pairing has a
+  deadline of its own, 600 s in all (`PAIR_WITHIN`), and skips at most 12 messages
+  (`PAIR_SKIPS`); see [Limits and timeouts](#limits-and-timeouts).
 - **Forged discovery answers.** An answer is only a hint where to connect: it changes
   nothing a headset keeps ([Asking](#asking)). Only answers with the nonce of the
   headset's last query count, at most 8 from PCs that answer everyone (`ANSWERS_MAX`)
@@ -2745,11 +2748,6 @@ networks.
   window is open, and opening it lifts the pause (the next wrong code pauses 30 s
   again, not longer), so a stranger can pause pairing only within a window the person
   opened, until they open it again. Paired headsets connect as before; only pairing a new one waits.
-- **A headset can be held while it pairs.** The headset drops its setup deadline at the
-  PC's `Welcome` (`before_trust` in `crates/prostir-client/src/net/link.rs`), and while
-  it pairs its 300 s (`CODE_WITHIN`) is a timeout for each read, not for the attempt:
-  a PC the user agreed to pair with that sends something every few minutes (a message
-  of a tag the headset does not know, say) holds the connection with no end (#660).
 - **A headset shows its key to the PCs it dials.** See
   [What a passive observer learns](#what-a-passive-observer-learns): an active attacker
   who answers as a PC learns the headset's public key, and with it can tell the

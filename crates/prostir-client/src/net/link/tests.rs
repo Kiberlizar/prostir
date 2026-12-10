@@ -100,6 +100,7 @@ impl Rig {
             receiver: ours.receiver,
             packets: HostMsg::assembler(),
             pending: VecDeque::new(),
+            skipped: 0,
             feedback: Feedback::start(ours.sender, ours.closer, &shared).unwrap(),
             peer: PeerInfo {
                 key: PC_KEY,
@@ -492,6 +493,34 @@ fn a_refusal_takes_a_few_texts_at_most() {
         });
         let said = pc_refused(&mut rig.conn, &mut rig.wire, true);
         assert_eq!(said.is_ok(), refused, "{texts} texts: {said:?}");
+    }
+}
+
+/// Pairing has a time in all, not only for each read: a PC that holds it (answering
+/// nothing here, each read being allowed minutes) is let go once that time passed,
+/// whichever side shows the code; the connection is closed.
+#[test]
+fn pairing_ends_when_its_time_passed() {
+    for pc_shows_code in [false, true] {
+        let mut rig = Rig::new(&format!("pair-within-{pc_shows_code}"));
+        rig.conn.d.pc_shows_code = pc_shows_code;
+        // Closing it ends the link, as a socket's closer does.
+        rig.conn.current = Arc::new(Current::new(rig.pc.closer.clone()));
+        let Rig {
+            mut conn,
+            mut wire,
+            pc: _link,
+            ..
+        } = rig;
+        let (done_tx, done) = mpsc::channel();
+        std::thread::spawn(move || {
+            let paired = pair_within(&mut conn, &mut wire, Duration::from_millis(300));
+            let _ = done_tx.send(paired.map_err(|e| e.kind()));
+        });
+        let paired = done
+            .recv_timeout(Duration::from_secs(5))
+            .expect("the pairing still waits");
+        assert_eq!(paired, Err(io::ErrorKind::TimedOut), "{pc_shows_code}");
     }
 }
 
