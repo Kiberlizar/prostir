@@ -45,6 +45,7 @@ use crate::events::SessionId;
 use crate::keyframes::{Facts, Taker};
 use crate::locks::{self, Ordered};
 use crate::outbox::Outbox;
+use crate::outbox::delivery::Delivery;
 use crate::platform::{CursorEvent, OutputKey};
 use crate::priority::Levels;
 use crate::screen::ScreenId;
@@ -52,12 +53,10 @@ use crate::stats::{Counts, Delivered, GateStats, Made, Shown};
 
 mod fanout;
 mod routes;
-mod sent;
 mod stats;
 
 use fanout::{Out, Quiet};
 pub use routes::{Route, Routes};
-use sent::SentFrames;
 use stats::Tally;
 
 /// A stream as its encoder makes it, the same for every headset.
@@ -152,59 +151,6 @@ impl StreamSlot {
         self.last_frames
             .iter()
             .all(|t| t.is_some_and(|t| now.duration_since(t) < FLOWING))
-    }
-}
-
-/// What one headset has of one stream.
-struct Delivery {
-    /// The current size and codec were announced to this headset.
-    announced: bool,
-    /// The headset has this stream (announced on this connection, perhaps by an
-    /// encoder since replaced), so it is told when the stream ends.
-    known: bool,
-    /// The generation announced last, and the number of its next frame.
-    generation: Gen,
-    seq: u32,
-    need_keyframe: bool,
-    /// The frames queued for sending and not reported shown yet, with when.
-    sent: SentFrames,
-    /// Encoded on the PC → handed to the headset's compositor, as the headset reports
-    /// back with `FrameShown` (for some frames only).
-    shown: Histogram,
-    /// Frames not queued because the stream waited for a keyframe.
-    skipped: u32,
-    /// The control loop was told that it waits for a keyframe (see
-    /// [`Router::fan_out`]): not again until a frame is queued for it, it stops or
-    /// starts taking the stream, or it needs a keyframe for another reason (frames
-    /// dropped, a new size).
-    waits_told: bool,
-    /// Frames came that this headset did not get (its display not in its list yet, or
-    /// the headset taken off), so it needs a fresh picture.
-    held: bool,
-    /// The picture is larger than this headset decodes in its codec: nothing of it
-    /// goes to it.
-    too_big: bool,
-    /// Since when this headset waits for a fresh picture (it just came, or was put on
-    /// again): until a keyframe is queued for it.
-    fresh_since: Option<Instant>,
-}
-
-impl Default for Delivery {
-    fn default() -> Self {
-        Self {
-            announced: false,
-            known: false,
-            generation: Gen(0),
-            seq: 0,
-            need_keyframe: true,
-            sent: SentFrames::default(),
-            shown: Histogram::default(),
-            skipped: 0,
-            waits_told: false,
-            held: false,
-            too_big: false,
-            fresh_since: None,
-        }
     }
 }
 

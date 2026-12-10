@@ -62,7 +62,7 @@ use crate::screen::ScreenId;
 const FRAME: usize = 40_000;
 /// Frames pushed before counting starts, so what grows to its size (the queues, the
 /// maps, the router's list of the streams' sessions) has grown. It is more than two
-/// turns of the router's room for sent frames (`router/sent.rs`, 256 of them), so
+/// turns of the room for sent frames (`outbox/sent.rs`, 256 of them), so
 /// counting starts with frames taking the place of older ones.
 const WARM_UP: usize = 600;
 /// Frames or slices counted.

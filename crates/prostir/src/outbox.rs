@@ -680,6 +680,9 @@ impl State {
     }
 }
 
+pub(crate) mod delivery;
+pub(crate) mod sent;
+
 #[cfg(test)]
 mod frame_allocations;
 #[cfg(test)]
