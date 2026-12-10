@@ -185,7 +185,7 @@ impl Gnome {
 
     /// Whether the person stopped Prostir's streams, or the screen is locked: no new
     /// monitor then. Mutter closed a stream of ours a moment ago: not yet
-    /// ([`NotYet`], until why is told apart, up to [`LOCK_WITHIN`]), as a session
+    /// ([`NotYet`], until why is told apart, up to [`events::LOCK_WITHIN`]), as a session
     /// started meanwhile would turn the person's Stop into each stream's end alone.
     /// Never waited for here: the core goes on with the other outputs meanwhile.
     fn refuse_new(&self) -> Result<()> {

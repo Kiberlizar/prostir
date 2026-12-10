@@ -1,7 +1,7 @@
 //! The pointer apart from the frames on wlroots desktops (Sway 1.11 and newer, and so
 //! Wayfire and labwc on wlroots 0.19; Hyprland once it gives the pointer's pictures,
 //! see `hyprland/mod.rs`): a pointer cursor session of `ext-image-copy-capture-v1` per
-//! output, told to the core as [`CursorEvent`]s (`CursorSource`), while the frames are
+//! output, told to the core as [`crate::platform::CursorEvent`]s (`CursorSource`), while the frames are
 //! captured without the pointer (`screencopy.rs`, `overlay_cursor` 0).
 //!
 //! A session says when the pointer's picture touches the output (`enter`, `leave`),
@@ -21,7 +21,7 @@
 //! did. A session the compositor stops (Sway stops one opened while the pointer is
 //! hidden) is opened again later and later, the pointer in the frames meanwhile.
 //!
-//! Hyprland differs from the protocol, which [`Units`] and [`CursorTap`] take in: it
+//! Hyprland differs from the protocol, which [`Units`] and [`picture::CursorTap`] take in: it
 //! says the place and the hotspot in logical pixels; it draws the pointer's picture at
 //! the highest scale of its outputs; and a picture captured while the pointer is off
 //! the output is black (not taken as the pointer's look: the session starts over once
