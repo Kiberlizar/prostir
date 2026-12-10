@@ -176,7 +176,7 @@ impl TestPc {
         Self {
             dir,
             security,
-            deadlines: Deadlines::start().unwrap(),
+            deadlines: Deadlines::start(events.clone()).unwrap(),
             events,
             desk,
             paired,

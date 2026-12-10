@@ -109,6 +109,10 @@ pub enum Event {
     /// loop looks whether every headset with a session finds it too big, and its
     /// display is to stand failed then (see `Displays::too_big`).
     StreamSized(crate::screen::ScreenId),
+    /// The timer of the setups' deadlines (`pairing::Deadlines`) ended: as asked, its
+    /// owner gone, or not (it panicked). The connections it watched are closed, and
+    /// from now on one being set up is closed at once.
+    DeadlinesEnded { asked: bool },
     /// A signal asked the program to quit.
     Quit,
 }
