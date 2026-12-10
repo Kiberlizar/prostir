@@ -237,65 +237,66 @@ woken.
 
 **Shared structures, all on the data path.** Frames and the pointer are too many for
 the event channel, so four things are shared, each with one writer of its decisions:
-the routes (`Arc`, replaced whole by the control loop when sessions or streams change),
-each stream's sender (its own small lock, taken by its encoder), each session's
-`Outbox` (encoders and readers queue, its writer takes), and each session's input route
-(an `Arc<InputRoute>` the control loop replaces when the displays, the session's rights
-or its headset's presence change, which its reader reads). They hold delivery state
-only. Which streams and sessions exist, who wears a headset, where it looks, and every
-policy (priorities, keyframe pacing, too-big decisions, the pointer) belong to the
-control loop. The code is most of the way there (issue #369): each stream's state
-(its size, its tally, its copy of the routes) is in its sender (`router::StreamTx`,
-and `SoundTx` for the sound), each under its own lock, which its encoder takes for a
-frame; what a headset has of each stream and of the sound (`outbox::delivery`) is in
-its session's `Outbox`, so a frame is numbered and queued for a headset under that
-outbox's lock alone. Two encoders take no lock in common but the outbox of a headset
-on the head that decodes both streams, one frame at a time (a headset off is marked
-once, then left alone, and one too small for a stream is never touched by it). The router's own lock (`Router::inner`) keeps the
-list of the streams, the routes it hands them and the pointer; no frame takes it. The
-routes are
-the control loop's already: it builds the table (`router::Routes`: each session's
-outbox, what its headset decodes, whether it is worn, which displays it was told
-about) from its sessions in one place (`sessions::routes`) after the events, and hands
-it to the router whole, a new `Arc`, only when it changed (`Displays::set_routes`,
-`Router::set_routes`). Whether the pointer goes apart from the pictures is the control
-loop's already: it decides it as headsets come and go and as the desktop connects
-(`Displays::cursor_follow`), and hands the router the result. So are the priority
-levels: the control loop keeps where the headsets look, their Focus and the active
-monitor (`priority.rs`, in `Displays`), and hands the router every stream's level
-(`Displays::levels_follow`), which it sets each encoder's gate to. So is when an
-encoder is asked for a keyframe for the headsets (`keyframes.rs`, in `Displays`): a
-headset's request comes as its message, and the router says only when a headset began
-to wait for one (`Event::KeyframeWait`) and, when asked, the facts (who still waits,
-when the last keyframe and frame came: `Router::keyframe_facts`); the loop asks the
-encoder as it takes the event, or at its deadline once the pacing lets it. Only a
-stream's first frame with no size yet still asks at once on the encoder's thread. So
-are the displays too big for every headset (`too_big.rs`, in `Displays`, which keeps
-what each session's headset decodes): the router says when an encoder said its size
-(`Event::StreamSized`) and each stream's size and codec when asked, and the loop looks
-again as headsets come and go. So is starting over a stream a headset waits for a
-fresh picture of in vain (`starved.rs`): the router says, when asked, since when a
-headset waits so (`Router::fresh_waits`). So is the report of what the streams sent
-(`stats.rs`): the router counts and hands the counts over (`Router::take_counts`); the
-loop logs them, says when an encoder falls behind, and moves one that keeps falling
-behind to the faster preset (`Router::slow_down`). Still in the router, for the next
-steps of #369: the pointer. What it found goes to its owner at once, though: an
-encoder's failure to the desktop's worker (see "One event channel"). Locks are taken
-in one order, written down in `locks.rs`: the router's list of the streams, routes and
-pointer (`Router::inner`), then one stream's sender (never two at once), then one
-session's `Outbox`, then one session's input route (its reader holds it while it
-hands an event to the input thread's channel), then one session's quota (taken by its
-reader and by whoever drops one of its events), then one session's newest gaze and
-battery (`session::Latest`); never two of one level, never upwards. GStreamer's locks
-and an encoder's own come above them all (the appsink's callback holds its stream lock
-while it hands its stream's sender a frame), so whoever holds one of these never calls
-into GStreamer: the router asks an encoder for a keyframe only after letting go of the
-stream's lock. An encoder's pause and gate come below them all. Each is a
-`locks::Ordered` mutex: in a debug build (the unit tests, `cargo e2e`) taking one out of
-order is said at once, naming both levels and the thread, and ends the program (an
-abort, since a panic on an encoder's thread would be caught and look like an encoder
-that broke); `cargo e2e` fails any test whose PC app said so. A release build checks
-nothing and pays nothing. They recover from poisoning.
+the routes (`Arc`, replaced whole by the control loop when sessions or streams
+change), each stream's sender (its own small lock, taken by its encoder), each
+session's `Outbox` (encoders and readers queue, its writer takes), and each session's
+input route (an `Arc<InputRoute>` the control loop replaces when the displays, the
+session's rights or its headset's presence change, which its reader reads). They hold
+delivery state only. Which streams and sessions exist, who wears a headset, where it
+looks, and every policy (priorities, keyframe pacing, too-big decisions, the pointer)
+belong to the control loop. The code is most of the way there (issue #369): each
+stream's state (its size, its tally, its copy of the routes) is in its sender
+(`router::StreamTx`, and `SoundTx` for the sound), each under its own lock, which its
+encoder takes for a frame; what a headset has of each stream and of the sound
+(`outbox::delivery`) is in its session's `Outbox`, so a frame is numbered and queued
+for a headset under that outbox's lock alone. Two encoders take no lock in common but
+the outbox of a headset on the head that decodes both streams, one frame at a time (a
+headset off is marked once, then left alone, and one too small for a stream is never
+touched by it). The router's own lock (`Router::inner`) keeps the list of the streams,
+the routes it hands them, the pointer, the gates' levels and the count of encoders
+started; no frame takes it. The routes are the control loop's already: it builds the
+table (`router::Routes`: each session's outbox, what its headset decodes, whether it
+is worn, which displays it was told about) from its sessions in one place
+(`sessions::routes`) after the events, and hands it to the router whole, a new `Arc`,
+only when it changed (`Displays::set_routes`, `Router::set_routes`). Whether the
+pointer goes apart from the pictures is the control loop's already: it decides it as
+headsets come and go and as the desktop connects (`Displays::cursor_follow`), and
+hands the router the result. So are the priority levels: the control loop keeps where
+the headsets look, their Focus and the active monitor (`priority.rs`, in `Displays`),
+and hands the router every stream's level (`Displays::levels_follow`), which it sets
+each encoder's gate to. So is when an encoder is asked for a keyframe for the headsets
+(`keyframes.rs`, in `Displays`): a headset's request comes as its message, and the
+router says only when a headset began to wait for one (`Event::KeyframeWait`) and,
+when asked, the facts (who still waits, when the last keyframe and frame came:
+`Router::keyframe_facts`); the loop asks the encoder as it takes the event, or at its
+deadline once the pacing lets it. Only a stream's first frame with no size yet still
+asks at once on the encoder's thread. So are the displays too big for every headset
+(`too_big.rs`, in `Displays`, which keeps what each session's headset decodes): the
+router says when an encoder said its size (`Event::StreamSized`) and each stream's
+size and codec when asked, and the loop looks again as headsets come and go. So is
+starting over a stream a headset waits for a fresh picture of in vain (`starved.rs`):
+the router says, when asked, since when a headset waits so (`Router::fresh_waits`). So
+is the report of what the streams sent (`stats.rs`): the router counts and hands the
+counts over (`Router::take_counts`); the loop logs them, says when an encoder falls
+behind, and moves one that keeps falling behind to the faster preset
+(`Router::slow_down`). Still in the router, for the next steps of #369: the pointer.
+What it found goes to its owner at once, though: an encoder's failure to the desktop's
+worker (see "One event channel"). Locks are taken in one order, written down in
+`locks.rs`: the router's list of the streams, routes and pointer (`Router::inner`),
+then one stream's sender (never two at once), then one session's `Outbox`, then one
+session's input route (its reader holds it while it hands an event to the input
+thread's channel), then one session's quota (taken by its reader and by whoever drops
+one of its events), then one session's newest gaze and battery (`session::Latest`);
+never two of one level, never upwards. GStreamer's locks and an encoder's own come
+above them all (the appsink's callback holds its stream lock while it hands its
+stream's sender a frame), so whoever holds one of these never calls into GStreamer:
+the router asks an encoder for a keyframe only after letting go of the stream's lock.
+An encoder's pause and gate come below them all. Each is a `locks::Ordered` mutex: in
+a debug build (the unit tests, `cargo e2e`) taking one out of order is said at once,
+naming both levels and the thread, and ends the program (an abort, since a panic on an
+encoder's thread would be caught and look like an encoder that broke); `cargo e2e`
+fails any test whose PC app said so. A release build checks nothing and pays nothing.
+They recover from poisoning.
 
 **How platform code plugs in.** The core reaches the OS only through
 `crate::platform`. Per desktop: the traits of `platform/contract.rs` (`Desktop`,
