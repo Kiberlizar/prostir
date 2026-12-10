@@ -1077,7 +1077,7 @@ exit 1
         static SET_UP: SetUp = Mutex::new(Some(BTreeSet::new()));
         let follow = Follow {
             adb: fake_adb(&dir),
-            devices: usb.clone(),
+            devices: usb,
             spec: "tcp:47830".into(),
             events: true,
             patience: PATIENCE,
