@@ -720,7 +720,7 @@ fn the_keyboard_window_covers_the_monitors() {
         ..m
     };
     sim.world.placements.insert(k(2), nearer);
-    sim.world.shown.insert(k(2), nearer);
+    sim.world.screens.get_mut(&k(2)).unwrap().shown = Some(nearer);
     let pick = |sim: &Sim, ray| {
         sim.world
             .pick(ray, &sim.s, Pickable::default(), |_| false)
@@ -761,7 +761,7 @@ fn of_monitors_the_one_on_top_is_hit() {
     };
     let stand = |sim: &mut Sim, n: u32, p: Placement| {
         sim.world.placements.insert(k(n), p);
-        sim.world.shown.insert(k(n), p);
+        sim.world.screens.get_mut(&k(n)).unwrap().shown = Some(p);
     };
     stand(&mut sim, 1, flat(0.0, -1.0));
     stand(&mut sim, 2, flat(0.5, -1.04));

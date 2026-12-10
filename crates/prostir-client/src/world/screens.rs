@@ -21,9 +21,9 @@ use prostir_proto::state::{Mode, ReqId};
 use std::collections::BTreeMap;
 use std::time::Instant;
 
-#[cfg(feature = "preview")]
-use super::BeforeDev;
 use super::{Adding, Kind, PLACEHOLDER_FOR, World, listed, stream, streams, window};
+#[cfg(feature = "preview")]
+use super::{BeforeDev, shown_at};
 
 impl World {
     // ---- Laying out ----
@@ -993,7 +993,7 @@ impl World {
         streams(&self.screens)
             .filter(|(id, _)| *id != except)
             .any(|(id, (w, h))| {
-                let Some(q) = self.shown.get(&id) else {
+                let Some(q) = shown_at(&self.screens, id) else {
                     return false;
                 };
                 let corners = q.corners(q.width * h as f32 / w.max(1) as f32);

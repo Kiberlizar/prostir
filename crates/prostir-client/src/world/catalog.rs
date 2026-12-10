@@ -16,7 +16,7 @@ use prostir_proto::state::{DisplayId, DisplayKind, DisplayState, Displays, Error
 use std::ops::Bound;
 use std::time::Instant;
 
-use super::{ARRANGE_AFTER, Kind, Listed, PcView, World, listed, stream, streams, window};
+use super::{ARRANGE_AFTER, Kind, Listed, PcView, World, here, listed, stream, streams, window};
 
 impl World {
     // ---- What there is ----
@@ -258,7 +258,7 @@ impl World {
                 _ => None,
             };
             let size = (d.mode.w, d.mode.h);
-            self.screens.entry(key(d.id)).or_default().listed = Some(Listed {
+            here(&mut self.screens, &self.placements, key(d.id)).listed = Some(Listed {
                 kind,
                 size,
                 failed,
@@ -393,7 +393,7 @@ impl World {
         head: (Vec3, Vec3),
         now: Instant,
     ) {
-        self.screens.entry(id).or_default().stream = Some(size);
+        here(&mut self.screens, &self.placements, id).stream = Some(size);
         self.relist();
         self.stream_shown(id, s, head, now);
     }

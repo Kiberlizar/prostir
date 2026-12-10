@@ -17,7 +17,7 @@ use prostir_layout::m;
 use std::collections::BTreeMap;
 use std::time::Instant;
 
-use super::{Clear, HIDDEN, World, stream, streams, window};
+use super::{Clear, HIDDEN, World, shown_at, stream, streams, window};
 
 /// Focus mode: how bright a monitor without the mouse is.
 const DIMMED: f32 = 0.4;
@@ -485,7 +485,11 @@ impl World {
         // About a quarter of a second to settle.
         let k = 1.0 - m::exp(-dt * 12.0);
         for (id, target) in &self.placements {
-            match self.shown.get_mut(id) {
+            // Only what is here is drawn: one that comes back starts where it goes.
+            let Some(screen) = self.screens.get_mut(id) else {
+                continue;
+            };
+            match &mut screen.shown {
                 Some(drawn) if !self.moving.contains(id) => {
                     drawn.position = drawn.position.lerp(target.position, k);
                     drawn.rotation = drawn.rotation.slerp(target.rotation, k);
@@ -495,13 +499,14 @@ impl World {
                     }
                 }
                 Some(drawn) => *drawn = *target,
-                None => {
-                    self.shown.insert(*id, *target);
-                }
+                None => screen.shown = Some(*target),
             }
         }
-        let placements = &self.placements;
-        self.shown.retain(|id, _| placements.contains_key(id));
+        for (id, screen) in &mut self.screens {
+            if !self.placements.contains_key(id) {
+                screen.shown = None;
+            }
+        }
         for (id, _) in streams(&self.screens) {
             let a = self.appear.entry(id).or_insert(0.0);
             *a = (*a + dt / 0.3).min(1.0);
@@ -588,7 +593,7 @@ impl World {
                 // Gone from view as soon as asked to go; back if the PC does not remove it.
                 .filter(|id| !hidden(*id))
                 .filter_map(|id| {
-                    let d = self.shown.get(&id)?.position.distance(head);
+                    let d = shown_at(&self.screens, id)?.position.distance(head);
                     let in_hand = held.contains(&Some(Thing::Display(id)));
                     Some((if in_hand { -1.0 } else { d }, id))
                 }),

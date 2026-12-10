@@ -129,6 +129,9 @@ struct Screen {
     listed: Option<Listed>,
     /// Its stream shows, this many pixels.
     stream: Option<PixelSize>,
+    /// Where it is drawn, while it has a place: follows `World::placements`, easing
+    /// into new spots.
+    shown: Option<Placement>,
 }
 
 impl Screen {
@@ -136,6 +139,19 @@ impl Screen {
     fn gone(&self) -> bool {
         self.listed.is_none() && self.stream.is_none()
     }
+}
+
+/// Display `id`'s `Screen`, made now if it is not here yet: drawn where it goes, if it
+/// has a place (one that comes back stands there at once, as it was drawn when it left).
+fn here<'a>(
+    screens: &'a mut BTreeMap<DisplayKey, Screen>,
+    placements: &BTreeMap<DisplayKey, Placement>,
+    id: DisplayKey,
+) -> &'a mut Screen {
+    screens.entry(id).or_insert_with(|| Screen {
+        shown: placements.get(&id).copied(),
+        ..Screen::default()
+    })
 }
 
 /// Display `id` as its PC's list says.
@@ -146,6 +162,11 @@ fn listed(screens: &BTreeMap<DisplayKey, Screen>, id: DisplayKey) -> Option<List
 /// The size of display `id`'s stream, while it shows.
 fn stream(screens: &BTreeMap<DisplayKey, Screen>, id: DisplayKey) -> Option<PixelSize> {
     screens.get(&id)?.stream
+}
+
+/// Where display `id` is drawn now.
+fn shown_at(screens: &BTreeMap<DisplayKey, Screen>, id: DisplayKey) -> Option<&Placement> {
+    screens.get(&id)?.shown.as_ref()
 }
 
 /// Every stream that shows, with its size, by key.
@@ -317,8 +338,6 @@ pub struct World {
 
     // The arrangement.
     placements: BTreeMap<DisplayKey, Placement>,
-    /// Where each display is drawn: follows `placements`, easing into new spots.
-    shown: BTreeMap<DisplayKey, Placement>,
     /// How far each monitor has faded in (0 to 1) since it appeared.
     appear: BTreeMap<DisplayKey, f32>,
     /// Current brightness of each monitor, easing towards 1 or the dimmed level.
@@ -534,7 +553,6 @@ impl World {
             lineup: Vec::new(),
             sizes: Vec::new(),
             placements: BTreeMap::new(),
-            shown: BTreeMap::new(),
             appear: BTreeMap::new(),
             brightness: BTreeMap::new(),
             center: (Vec3::ZERO, 0.0),
@@ -615,7 +633,7 @@ impl World {
 
     /// Where display `id` is drawn now.
     pub fn shown(&self, id: DisplayKey) -> Option<&Placement> {
-        self.shown.get(&id)
+        shown_at(&self.screens, id)
     }
 
     /// How far monitor `id` has faded in, 0 to 1.

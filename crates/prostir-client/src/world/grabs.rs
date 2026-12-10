@@ -19,8 +19,8 @@ use std::time::Instant;
 
 use super::{
     BUTTON_SIZE, FirstCuts, Full, KEYBOARD_ASPECT, Kind, Listed, Owed, Pickable, STEP_WORK, Seen,
-    World, anchor_at, attach_height, listed, lying_flat, moved_along, panel_height, stream, window,
-    wrist_menu_height,
+    World, anchor_at, attach_height, listed, lying_flat, moved_along, panel_height, shown_at,
+    stream, window, wrist_menu_height,
 };
 
 /// Two of a piece by their places in it, how deep they cut when first looked at, and
@@ -673,24 +673,24 @@ impl World {
                     group.retain(|f| *f != id);
                 }
                 self.take_group(s, id, free);
-                let (shown, group) = (&self.shown, &self.groups[free]);
+                let (screens, group) = (&self.screens, &self.groups[free]);
                 for (other, p) in &mut self.placements {
                     if group.contains(other)
-                        && let Some(drawn) = shown.get(other)
+                        && let Some(drawn) = shown_at(screens, *other)
                     {
                         *p = *drawn;
                     }
                 }
                 let target = self.placements.get_mut(&id)?;
-                if let Some(drawn) = self.shown.get(&id) {
+                if let Some(drawn) = shown_at(&self.screens, id) {
                     *target = *drawn;
                 }
                 let at = *target;
                 if carries {
-                    let (screens, shown) = (&self.screens, &self.shown);
+                    let screens = &self.screens;
                     for (other, p) in &mut self.placements {
                         if !window(screens, *other)
-                            && let Some(drawn) = shown.get(other)
+                            && let Some(drawn) = shown_at(screens, *other)
                         {
                             *p = *drawn;
                         }
@@ -1849,7 +1849,7 @@ impl World {
         if hidden(id) || !self.placements.contains_key(&id) {
             return None;
         }
-        let p = self.shown.get(&id)?;
+        let p = shown_at(&self.screens, id)?;
         Some((p, self.height_at(id, p)?))
     }
 

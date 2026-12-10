@@ -124,7 +124,7 @@ impl World {
     /// Where the "Attach" button under detached window `id` is (as drawn, while it
     /// glides).
     pub fn attach_place(&self, id: DisplayKey) -> Option<Placement> {
-        let p = self.shown.get(&id).or_else(|| self.placements.get(&id))?;
+        let p = self.shown(id).or_else(|| self.placements.get(&id))?;
         let down = self.height_at(id, p)? / 2.0 + ATTACH_GAP;
         Some(Placement {
             position: p.position + p.rotation * Vec3::new(0.0, -down, 0.005),
