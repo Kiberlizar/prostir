@@ -511,9 +511,10 @@ fn reach_window<K>(adjacent: &[Spot<K>], width: i32) -> Window {
 }
 
 /// Where the piece's left edge wants to be across, before snapping: `target` when the
-/// caller gives one (the laptop screen under the main monitor), else the weighted mean
-/// of the votes as seen, else centred on the row next to it. The goal follows the user's
-/// hand, so it comes from what is seen and not from what is placed.
+/// caller gives one (the laptop screen centred under the main monitor, or the other
+/// displays at the bottom from its left edge when there is no laptop screen), else the
+/// weighted mean of the votes as seen, else centred on the row next to it. The goal
+/// follows the user's hand, so it comes from what is seen and not from what is placed.
 fn wanted_across(target: Option<i32>, votes: &[(f64, f64)], window: &Window, width: i32) -> f64 {
     let Window { a0, a1, .. } = *window;
     let seen_x = mean(votes);

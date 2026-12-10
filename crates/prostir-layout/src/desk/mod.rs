@@ -19,7 +19,7 @@
 //! - The row with the main monitor starts at `0,0`. Every other row, outwards from it,
 //!   is cut where another row's monitor stands between two of its monitors as seen (a
 //!   portrait one reaching up from the row below), and each piece is put across where
-//!   it is seen against what is placed (a weighted median of what every pair that
+//!   it is seen against what is placed (a weighted mean of what every pair that
 //!   faces each other as seen says, snapped to lining up when within [`NOISE`]). Its
 //!   monitor seen nearest the rows below rests on them; the others follow their
 //!   neighbours as seen, and rest on what is under them too where they are seen
