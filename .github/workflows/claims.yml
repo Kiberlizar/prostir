@@ -2,8 +2,9 @@ name: Claims
 
 # Lets people and their agents claim an issue with "/take" and give it back with
 # "/drop" (a comment on a line of its own), counts a pull request that says "Fixes #N"
-# as a claim, closes the issue when that pull request is merged, releases claims that
-# have gone quiet, and keeps the organisation's project board in step with all of it.
+# as a claim, closes the issue when that pull request is merged, reminds and then
+# releases claims past their plan's date, and keeps the organisation's project board in
+# step with all of it.
 # The logic is in .github/scripts/claims; its tests run in scripts.yml. CONTRIBUTING.md,
 # "Taking an issue", is the description for people.
 #
@@ -103,9 +104,9 @@ jobs:
             await run({ github, context, core });
 
   # Once a day: issues of merged pull requests still open, reminders and releases of
-  # quiet claims, then the whole board. By hand with dry_run it only logs what it would
-  # do. The board's writes are spaced a second apart, so the first pass over a few
-  # hundred issues takes a while.
+  # claims past their plan's date, then the whole board. By hand with dry_run it only
+  # logs what it would do. The board's writes are spaced a second apart, so the first
+  # pass over a few hundred issues takes a while.
   daily:
     if: github.event_name == 'schedule' || github.event_name == 'workflow_dispatch'
     runs-on: ubuntu-24.04

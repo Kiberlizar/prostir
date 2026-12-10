@@ -103,14 +103,19 @@ until then stays out of Next; the reply names the open ones and which of them ar
 
 - Without write access to the repository you hold at most 2 open issues at a time, taken
   with `/take` or by a pull request. Claims of people with write access never expire.
-- A claim lasts while there is activity: any comment from you on the issue resets the
-  count, and an open pull request that says `Fixes #N`, a draft too, keeps the issue yours
-  for as long as it is open. After 10 days without activity the bot reminds you; the
-  issue is released at 14 days at the earliest and at least 3 days after the reminder.
-  If you need more time, say so in a comment; for work known to take longer, a
-  maintainer adds the label `long claim`, which keeps the claim until it is removed.
-  The plan itself never releases a claim: a few days after its date the bot only asks
-  how it is going.
+- A claim lasts until the date of its plan. On that day the bot asks how it is going,
+  and the issue becomes free 3 days later. A comment from you on the issue moves that to
+  3 days after the comment. `/take` with a new time sets a new plan, and the bot asks
+  again on its date. The reply to `/take` names both dates. There are always at least 3
+  days between the question and the release.
+- When a maintainer assigns you by hand, with no plan, the plan is 2 weeks from the
+  assignment.
+- An open pull request that says `Fixes #N`, a draft too, keeps the issue yours for as
+  long as it is open. If it is closed without a merge and you have no plan, the bot asks
+  on its next daily pass, and the issue becomes free 3 days later, or 3 days after your
+  latest comment.
+- For work known to take longer, a maintainer adds the label `long claim`, which keeps
+  the claim until it is removed.
 - People with write access may leave out the time and plan for longer.
 - For a small fix you do not need to take the issue first: open a pull request that says
   `Fixes #N`. If the issue is free, that claims it under the same rules as `/take`, with

@@ -31,3 +31,7 @@ body:
     attributes:
       label: Suggested text
       description: The text you propose, in the language above. For a new language, say whether you will send the file yourself or want help. The README's Translations section says how to add one.
+  - type: markdown
+    attributes:
+      value: |
+        To work on an issue yourself, comment `/take 3d` on it once it is open, with roughly how many days you expect to need. `/drop` gives it back. More in [Taking an issue](https://github.com/prostir-app/prostir/blob/HEAD/CONTRIBUTING.md#taking-an-issue).

@@ -4,14 +4,16 @@
 
 'use strict';
 
-const { CLAIM_LIMIT, REMIND_AFTER_DAYS, RELEASE_AFTER_DAYS, MAX_ESTIMATE_DAYS } = require('./rules.js');
+const { CLAIM_LIMIT, GRACE_DAYS, MAX_ESTIMATE_DAYS, HAND_PLAN_DAYS } = require('./rules.js');
 
 const BOARD_URL = 'https://github.com/orgs/prostir-app/projects/1';
 
-// A hidden marker in each reminder, so the daily pass can tell that one was already
-// posted for this assignee and not post it again until they are active once more.
+// A hidden marker in each reminder on a plan's date, so the daily pass can tell that one
+// was already posted for this assignee and this plan. The reminders of the earlier rule
+// (after 10 days without activity) carried "reminder for"; this marker differs, so they
+// do not count, and every claim gets a reminder of this kind before a release.
 function reminderMarker(login) {
-  return `<!-- prostir-claims: reminder for ${login.toLowerCase()} -->`;
+  return `<!-- prostir-claims: plan reminder for ${login.toLowerCase()} -->`;
 }
 
 // The note on a pull request about the issues it did not claim, posted once per pull
@@ -32,11 +34,6 @@ function readEstimate(body, login) {
     if (match[1] === login.toLowerCase()) found = { days: Number(match[2]), text: match[3] };
   }
   return found;
-}
-
-// The check-in after the planned time, once per plan.
-function checkinMarker(login) {
-  return `<!-- prostir-claims: check-in for ${login.toLowerCase()} -->`;
 }
 
 // "2 weeks", "1 day": the short form in words.
@@ -62,10 +59,14 @@ function list(logins) {
   return logins.map(mention).join(', ');
 }
 
-const keepRule = (issue) =>
-  `If there is no activity from you here for ${RELEASE_AFTER_DAYS} days, it becomes free ` +
-  `for others (you get a reminder after ${REMIND_AFTER_DAYS}). A comment here or an open ` +
-  `pull request that says "Fixes #${issue}", even a draft, keeps it yours.`;
+// What keeps a claim, for people whose claims can end. `free` says when it becomes free
+// ("on 2026-12-27"); `plan` is "a new plan", or "a plan" for a claim without one.
+const keepRule = (issue, free, plan = 'a new plan', example = '') =>
+  `It becomes free ${free}; a comment here moves that to ${GRACE_DAYS} days after the ` +
+  `comment, and \`/take\` with a new time${example} sets ${plan}. An open pull request that ` +
+  `says "Fixes #${issue}", even a draft, keeps it while it is open.`;
+
+const EXAMPLE = ', for example `/take 3d`,';
 
 const PR_REASONS = {
   taken: 'someone else is working on it.',
@@ -80,11 +81,13 @@ const PR_REASONS = {
 const texts = {
   // `waitsFor` lists what the issue still waits for, when a maintainer takes it anyway;
   // `estimate` and `until` ("2026-12-24") are the planned time, when one was given.
-  taken: (login, issue, waitsFor = [], estimate = null, until = '') =>
+  // `releaseOn` is the day the claim becomes free, or '' for a claim that does not
+  // expire (people with write access).
+  taken: (login, issue, waitsFor = [], estimate = null, until = '', releaseOn = '') =>
     marker(login, estimate) +
     `${mention(login)}, this issue is yours now` +
     (estimate ? `, planned for about ${estimateWords(estimate.text)} (until ${until})` : '') +
-    `. ${keepRule(issue)} To give it back, comment /drop.` +
+    `. ${releaseOn ? `${keepRule(issue, `on ${releaseOn}`)} ` : ''}To give it back, comment /drop.` +
     (waitsFor.length > 0 ? ` Note that it still waits for ${waitsFor.join(', ')} to be closed.` : ''),
 
   no_estimate: (login, unreadable) =>
@@ -96,12 +99,6 @@ const texts = {
     `the issue is not assigned. Take it for ${MAX_ESTIMATE_DAYS / 7} weeks or less, or ask a ` +
     `maintainer here: for work that needs longer, they can add the label "long claim".`,
 
-  checkin: (login, issue, estimate) =>
-    `${checkinMarker(login)}\n` +
-    `${mention(login)}, you planned about ${estimateWords(estimate.text)} for this issue, and ` +
-    `that time has passed. How is it going? A short comment here or a draft pull request ` +
-    `that says "Fixes #${issue}" keeps it yours. If you have stopped, comment /drop.`,
-
   // `dependencies` are up to five open ones, `free` those of them nobody holds.
   depends: (login, dependencies, more, free) =>
     `${mention(login)}, this issue waits for ${dependencies.join(', ')}` +
@@ -112,13 +109,22 @@ const texts = {
       ? ` ${free.join(', ')} ${free.length > 1 ? 'are' : 'is'} free: you could take ${free.length > 1 ? 'one of those' : 'that one'} first.`
       : ''),
 
-  renewed: (login, issue, estimate = null, until = '') =>
+  // With a new plan, `estimate`, `until` and `releaseOn` as for `taken`. Without one,
+  // `current` is the plan that stays: { planned, until }, `planned` false for a claim
+  // without a plan (a pull request's claim after that pull request was closed).
+  // `expires` is false for people with write access.
+  renewed: (login, issue, { estimate = null, until = '', releaseOn = '', current = null, expires = true } = {}) =>
     marker(login, estimate) +
     `${mention(login)}, your claim is renewed` +
-    (estimate ? `, now planned for about ${estimateWords(estimate.text)} (until ${until}). The ` : ' and the ') +
-    `${RELEASE_AFTER_DAYS} days start again ` +
-    `from now. An open pull request that says "Fixes #${issue}", even a draft, keeps it yours ` +
-    `without further comments.`,
+    (estimate ? `, now planned for about ${estimateWords(estimate.text)} (until ${until}).` : '.') +
+    (!expires
+      ? ''
+      : estimate
+        ? ` ${keepRule(issue, `on ${releaseOn}`)}`
+        : current && current.planned
+          ? ` The plan stays as it was, until ${current.until}. ` +
+            keepRule(issue, `${GRACE_DAYS} days after that date at the earliest`)
+          : ` It has no plan. ${keepRule(issue, `${GRACE_DAYS} days after the bot's reminder at the earliest`, 'a plan', EXAMPLE)}`),
 
   closed: (login) =>
     `${mention(login)}, this issue is closed, so there is nothing to take or drop here. ` +
@@ -178,18 +184,32 @@ const texts = {
     `${mention(login)}, only the person assigned or a maintainer can drop this issue, so ` +
     `nothing changed.`,
 
-  reminder: (login, issue) =>
-    `${reminderMarker(login)}\n` +
-    `${mention(login)}, there has been no activity from you on this issue for ` +
-    `${REMIND_AFTER_DAYS} days. If you are still on it, a short comment here is enough to ` +
-    `keep it yours, and so is an open pull request that says "Fixes #${issue}", even a ` +
-    `draft. Otherwise it becomes free for others in a few days. If you have stopped, ` +
-    `comment /drop.`,
+  // From the plan's date. `estimate` is the plan from "/take", null for one by hand
+  // (HAND_PLAN_DAYS from the assignment); `until` is the plan's date, or '' for a claim
+  // without a plan (a pull request's claim after that pull request was closed). `today`
+  // and `releaseOn` are dates as "2026-12-24".
+  reminder: (login, issue, { estimate = null, until = '', today = '', releaseOn }) => {
+    const length = estimate ? `about ${estimateWords(estimate.text)}` : `${HAND_PLAN_DAYS / 7} weeks from the assignment`;
+    const opening = !until
+      ? 'this issue is assigned to you, and no open pull request says it fixes it now.'
+      : until === today
+        ? `today is the planned date for this issue (${length}).`
+        : `the planned date for this issue, ${until} (${length}), has passed.`;
+    return (
+      `${reminderMarker(login)}\n` +
+      `${mention(login)}, ${opening} How is it going? ` +
+      keepRule(issue, `on ${releaseOn}`, until ? 'a new plan' : 'a plan', EXAMPLE) +
+      ' If you have stopped, comment /drop.'
+    );
+  },
 
-  released: (login) =>
-    `${mention(login)}, this issue had no activity for ${RELEASE_AFTER_DAYS} days, so it ` +
-    `is free again and anyone can take it with /take. If you are still working on it, ` +
-    `comment /take to claim it again.`,
+  // `planned` is false for a claim without a plan, as for `reminder`.
+  released: (login, planned = true) =>
+    `${mention(login)}, this issue is free again: ` +
+    (planned ? 'its planned date has passed' : 'no open pull request says it fixes it') +
+    `, and there has been no word from you here in the ${GRACE_DAYS} days since the ` +
+    `reminder or your last comment. Anyone can take it with /take. If you are still ` +
+    `working on it, comment /take with a time to claim it again.`,
 
   done_in: (pr) => `Done in #${pr}.`,
 
@@ -204,7 +224,6 @@ const texts = {
 module.exports = {
   texts,
   reminderMarker,
-  checkinMarker,
   estimateMarker,
   readEstimate,
   estimateWords,

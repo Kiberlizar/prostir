@@ -238,70 +238,103 @@ test('/drop', () => {
   assert.deepEqual(drop({ closed: true, assignees: ['ann'] }), { action: 'refuse', reason: 'closed' });
 });
 
-const NOW = Date.parse('2026-12-10T06:00:00Z');
+// The daily pass runs at about 07:05 UTC; NOW is a pass on 2026-12-10.
+const NOW = Date.parse('2026-12-10T07:05:00Z');
 const daysAgo = (d) => NOW - d * DAY_MS;
+const day = (date) => rules.utcDay(Date.parse(`${date}T12:00:00Z`));
 
-function expiry(overrides) {
-  return rules.decideExpiry({ now: NOW, claimedAt: null, commentTimes: [], hasOpenPr: false, lastReminderAt: null, ...overrides })
-    .action;
+function decide(overrides) {
+  return rules.decideExpiry({ now: NOW, claimedAt: null, commentTimes: [], hasOpenPr: false, lastReminderAt: null, ...overrides });
 }
+const expiry = (overrides) => decide(overrides).action;
 
-test('a fresh claim is kept', () => {
-  assert.equal(expiry({ claimedAt: daysAgo(1) }), 'keep');
-  assert.equal(expiry({ claimedAt: daysAgo(9.9) }), 'keep');
+test('a claim before its plan date is kept', () => {
+  assert.equal(expiry({ claimedAt: daysAgo(1), planUntil: Date.parse('2026-12-11T14:00:00Z') }), 'keep');
+  assert.equal(expiry({ claimedAt: daysAgo(30), planUntil: Date.parse('2026-12-20T00:00:00Z') }), 'keep');
 });
 
-test('a reminder at 10 days, once', () => {
-  assert.equal(expiry({ claimedAt: daysAgo(10) }), 'remind');
-  assert.equal(expiry({ claimedAt: daysAgo(11), lastReminderAt: daysAgo(1) }), 'keep');
+test('a reminder on the plan date, once', () => {
+  // Planned until the afternoon: the morning pass of that day reminds.
+  const plan = { claimedAt: daysAgo(1), planUntil: Date.parse('2026-12-10T14:00:00Z') };
+  const first = decide(plan);
+  assert.equal(first.action, 'remind');
+  assert.equal(rules.dayString(first.releaseDay), '2026-12-13');
+  assert.equal(expiry({ ...plan, now: NOW + DAY_MS, lastReminderAt: NOW }), 'keep');
 });
 
-test('a release at 14 days, after the reminder', () => {
-  assert.equal(expiry({ claimedAt: daysAgo(14), lastReminderAt: daysAgo(4) }), 'release');
+test('a release 3 days after the reminder, by calendar days', () => {
+  const plan = { claimedAt: daysAgo(4), planUntil: daysAgo(3), lastReminderAt: daysAgo(3) };
+  assert.equal(expiry(plan), 'release');
   // The daily run can come a few minutes early.
-  assert.equal(expiry({ claimedAt: daysAgo(14), lastReminderAt: daysAgo(3.99) }), 'release');
+  assert.equal(expiry({ ...plan, now: NOW - 10 * 60 * 1000 }), 'release');
+  assert.equal(expiry({ ...plan, lastReminderAt: daysAgo(2) }), 'keep');
 });
 
-test('no release without a recent enough reminder', () => {
-  // The bot meets a claim idle for 30 days: a reminder first, then a few days of notice.
-  assert.equal(expiry({ claimedAt: daysAgo(30) }), 'remind');
-  assert.equal(expiry({ claimedAt: daysAgo(31), lastReminderAt: daysAgo(1) }), 'keep');
-  assert.equal(expiry({ claimedAt: daysAgo(33), lastReminderAt: daysAgo(3) }), 'release');
+test('a comment from the holder gives 3 more days from that comment', () => {
+  const plan = { claimedAt: daysAgo(10), planUntil: daysAgo(5), lastReminderAt: daysAgo(5) };
+  assert.equal(expiry({ ...plan, commentTimes: [daysAgo(2)] }), 'keep');
+  assert.equal(decide({ ...plan, commentTimes: [daysAgo(2)] }).releaseDay, day('2026-12-11'));
+  assert.equal(expiry({ ...plan, commentTimes: [daysAgo(3)] }), 'release');
+  // The latest comment counts, as a time or as text.
+  assert.equal(expiry({ ...plan, commentTimes: [daysAgo(30), new Date(daysAgo(1)).toISOString()] }), 'keep');
+  // A comment before the plan date does not put off the reminder.
+  assert.equal(expiry({ claimedAt: daysAgo(10), planUntil: daysAgo(0), commentTimes: [daysAgo(1)] }), 'remind');
 });
 
-test('activity after a reminder starts the count again', () => {
-  assert.equal(expiry({ claimedAt: daysAgo(20), commentTimes: [daysAgo(5)], lastReminderAt: daysAgo(8) }), 'keep');
-  // A reminder from before the last activity does not count.
-  assert.equal(expiry({ claimedAt: daysAgo(30), commentTimes: [daysAgo(15)], lastReminderAt: daysAgo(18) }), 'remind');
-});
-
-test('the latest comment is the activity', () => {
-  assert.equal(expiry({ claimedAt: daysAgo(40), commentTimes: [daysAgo(30), daysAgo(2)] }), 'keep');
-  assert.equal(expiry({ claimedAt: daysAgo(40), commentTimes: [new Date(daysAgo(2)).toISOString()] }), 'keep');
+test('a new plan from /take moves the date and needs a new reminder', () => {
+  // Reminded for the old plan, then "/take 3d": the old reminder does not count.
+  const moved = { claimedAt: daysAgo(20), lastReminderAt: daysAgo(6), commentTimes: [daysAgo(4)] };
+  assert.equal(expiry({ ...moved, planUntil: daysAgo(-1) }), 'keep');
+  assert.equal(expiry({ ...moved, planUntil: daysAgo(1) }), 'remind');
 });
 
 test('an open pull request keeps the claim, however old', () => {
-  assert.equal(expiry({ claimedAt: daysAgo(100), hasOpenPr: true, lastReminderAt: daysAgo(50) }), 'keep');
+  assert.equal(expiry({ claimedAt: daysAgo(100), planUntil: daysAgo(90), hasOpenPr: true, lastReminderAt: daysAgo(50) }), 'keep');
+});
+
+test('a claim by a pull request closed without a merge is due at once', () => {
+  // No plan: due from the assignment, which the open pull request covered until now.
+  const pr = { claimedAt: daysAgo(30) };
+  assert.equal(expiry(pr), 'remind');
+  assert.equal(expiry({ ...pr, lastReminderAt: daysAgo(2) }), 'keep');
+  assert.equal(expiry({ ...pr, lastReminderAt: daysAgo(3) }), 'release');
+  // A reminder from before this claim does not count.
+  assert.equal(expiry({ claimedAt: daysAgo(0.1), lastReminderAt: daysAgo(0.2) }), 'remind');
+});
+
+test('a claim assigned by hand is planned for 2 weeks from the assignment', () => {
+  const hand = { claimedAt: daysAgo(13), assignedByHand: true };
+  assert.equal(expiry(hand), 'keep');
+  const due = decide({ ...hand, claimedAt: daysAgo(14) });
+  assert.equal(due.action, 'remind');
+  assert.equal(due.planned, true);
+  assert.equal(expiry({ ...hand, claimedAt: daysAgo(17), lastReminderAt: daysAgo(3) }), 'release');
+  // A plan from "/take" after the assignment counts instead.
+  assert.equal(expiry({ claimedAt: daysAgo(20), assignedByHand: true, planUntil: daysAgo(-2) }), 'keep');
+  // Not by hand (by the bot for a pull request): due from the assignment, no plan.
+  assert.equal(decide({ claimedAt: daysAgo(13) }).action, 'remind');
+  assert.equal(decide({ claimedAt: daysAgo(13) }).planned, false);
 });
 
 test('the label long claim keeps the claim', () => {
   assert.equal(expiry({ claimedAt: daysAgo(100), lastReminderAt: daysAgo(50), labels: ['long claim'] }), 'keep');
-  assert.equal(expiry({ claimedAt: daysAgo(100), labels: ['Long Claim'] }), 'keep');
-  assert.equal(expiry({ claimedAt: daysAgo(100), labels: ['priority: high'] }), 'remind');
+  assert.equal(expiry({ claimedAt: daysAgo(100), planUntil: daysAgo(90), labels: ['Long Claim'] }), 'keep');
+  assert.equal(expiry({ claimedAt: daysAgo(100), planUntil: daysAgo(90), labels: ['priority: high'] }), 'remind');
 });
 
-test('a friendly check-in a few days after the planned time, once, and never a release on it alone', () => {
-  const plan = { claimedAt: daysAgo(9), commentTimes: [daysAgo(1)] };
-  assert.equal(expiry({ ...plan, estimateUntil: daysAgo(2) }), 'keep');
-  assert.equal(expiry({ ...plan, estimateUntil: daysAgo(3) }), 'checkin');
-  assert.equal(expiry({ ...plan, estimateUntil: daysAgo(30), lastCheckinAt: daysAgo(1) }), 'keep');
-  // A check-in before a newer plan's date does not count for it.
-  assert.equal(expiry({ ...plan, estimateUntil: daysAgo(4), lastCheckinAt: daysAgo(20) }), 'checkin');
-  // An open pull request or the label keeps it quiet.
-  assert.equal(expiry({ ...plan, estimateUntil: daysAgo(10), hasOpenPr: true }), 'keep');
-  assert.equal(expiry({ ...plan, estimateUntil: daysAgo(10), labels: ['long claim'] }), 'keep');
-  // The activity reminder comes first when both are due.
-  assert.equal(expiry({ claimedAt: daysAgo(12), estimateUntil: daysAgo(5) }), 'remind');
+test('a claim taken under the old rules gets a reminder first, then 3 days', () => {
+  // Plan date long past, idle for weeks, no reminder of the new kind yet.
+  const old = { claimedAt: daysAgo(40), planUntil: daysAgo(30) };
+  const first = decide(old);
+  assert.equal(first.action, 'remind');
+  assert.equal(rules.dayString(first.releaseDay), '2026-12-13');
+  assert.equal(expiry({ ...old, lastReminderAt: daysAgo(2) }), 'keep');
+  assert.equal(expiry({ ...old, lastReminderAt: daysAgo(3) }), 'release');
+});
+
+test('the day a plan becomes free without word', () => {
+  assert.equal(rules.releaseDate(Date.parse('2026-12-11T14:00:00Z')), '2026-12-14');
+  assert.equal(rules.dayString(rules.utcDay(Date.parse('2026-12-31T23:59:00Z')) + 1), '2027-01-01');
 });
 
 test('at most twenty dependencies are read from one issue', () => {

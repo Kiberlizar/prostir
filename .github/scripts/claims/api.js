@@ -30,15 +30,28 @@ function makeApi({ github, owner, repo, log, dryRun }) {
     }
   }
 
+  // The newest event of the issue that `matches`, or null.
   async function latestEvent(number, matches) {
     const events = await github.paginate(github.rest.issues.listEvents, { ...base, issue_number: number, per_page: 100 });
     let latest = null;
     for (const event of events) {
       if (!matches(event)) continue;
       const at = toMs(event.created_at);
-      if (at !== null && (latest === null || at > latest)) latest = at;
+      if (at !== null && (latest === null || at > latest.at)) latest = { at, event };
     }
     return latest;
+  }
+
+  // The newest assignment of this person to the issue, as { at, byHand }, or null.
+  // `byHand` is true when a person other than the assignee made it (a maintainer
+  // assigning someone); the bot's own assignments, for "/take" and pull requests, and a
+  // person assigning themselves are not.
+  async function lastAssignment(number, login) {
+    const found = await latestEvent(number, (e) => e.event === 'assigned' && e.assignee && sameLogin(e.assignee.login, login));
+    if (!found) return null;
+    const actor = found.event.actor;
+    const byHand = Boolean(actor && actor.type !== 'Bot' && !sameLogin(actor.login, login));
+    return { at: found.at, byHand };
   }
 
   return {
@@ -247,14 +260,18 @@ function makeApi({ github, owner, repo, log, dryRun }) {
       }));
     },
 
+    lastAssignment,
+
     // When this person was last assigned to the issue, in milliseconds, or null.
     async assignedAt(number, login) {
-      return latestEvent(number, (e) => e.event === 'assigned' && e.assignee && sameLogin(e.assignee.login, login));
+      const found = await lastAssignment(number, login);
+      return found ? found.at : null;
     },
 
     // When the issue was last reopened, in milliseconds, or null.
     async reopenedAt(number) {
-      return latestEvent(number, (e) => e.event === 'reopened');
+      const found = await latestEvent(number, (e) => e.event === 'reopened');
+      return found ? found.at : null;
     },
   };
 }
