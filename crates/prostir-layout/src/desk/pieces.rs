@@ -315,64 +315,10 @@ pub(super) fn place_piece<K: Copy + Ord, V: View<K>>(
         rel_y,
         width,
     } = shape_as_seen(piece, view, fallback);
-    // How each monitor is seen against what is placed: touching (as a fraction of the
-    // output it touches), and votes for where the piece goes across.
-    // Votes for where the piece goes across, from every pair facing each other as seen,
-    // and which monitors are seen touching what is placed through an edge the mouse
-    // could cross (overlapping as seen counts: on the desktop they can only touch).
-    // The placed outputs each monitor is seen touching: member, output, the side the
-    // output is on, and the offset along the edge they share as seen (lined up when
-    // within noise): the member's x minus the output's for one over the other, its y
-    // minus the output's for one beside the other.
-    let mut seen_touching: Vec<(usize, K, Side, i32)> = Vec::new();
-    let onto_side = match dir {
-        Dir::Up => Side::Below,
-        Dir::Down => Side::Above,
-    };
-    let mut votes: Vec<(f64, f64)> = Vec::new();
-    for (i, m) in piece.iter().enumerate() {
-        for p in placed {
-            let Some(rel) = view
-                .relate(p.id, m.id, dir.side())
-                .filter(|r| r.shared > 0.0)
-            else {
-                continue;
-            };
-            let near = rel.apart <= TOUCH_GAP;
-            // The row next to it says where it goes across; another one only where
-            // they are seen touching (a portrait reaching up from further down).
-            if near || adjacent.iter().any(|s| s.id == p.id) {
-                votes.push((f64::from(p.x) + rel.offset - f64::from(ix[i]), rel.shared));
-            }
-            if near && rel.shared >= f64::from(need(p.w, m.size.w)) {
-                let (pw, mw) = (p.w, m.size.w);
-                let lined = [(pw - mw).div_euclid(2), 0, pw - mw];
-                let offset = snap(rel.offset, &lined, noise(pw.min(mw)));
-                seen_touching.push((i, p.id, onto_side, offset));
-            }
-        }
-    }
-    // A placed output seen touching the piece's first monitor on its left, or its last
-    // on its right, puts it there.
-    for p in placed {
-        let ends = [(0usize, Side::Right), (n - 1, Side::Left)];
-        for (i, side) in ends {
-            let Some(rel) = view.relate(p.id, piece[i].id, side) else {
-                continue;
-            };
-            if rel.shared > 0.0 && rel.apart.abs() <= TOUCH_GAP {
-                let x = match side {
-                    Side::Right => p.right() - ix[i],
-                    _ => p.x - ix[i] - piece[i].size.w,
-                };
-                votes.push((f64::from(x), rel.shared));
-                if rel.shared >= f64::from(need(p.h, piece[i].size.h)) {
-                    let offset = side_offset(Some(rel), p.h, piece[i].size.h, fallback);
-                    seen_touching.push((i, p.id, side.opposite(), offset));
-                }
-            }
-        }
-    }
+    let Seen {
+        votes,
+        touching: seen_touching,
+    } = seen_against_placed(piece, &ix, dir, placed, adjacent, view, fallback);
 
     let a0 = adjacent.iter().map(|s| s.x).min().unwrap_or(0);
     let a1 = adjacent.iter().map(Spot::right).max().unwrap_or(0);
@@ -661,6 +607,88 @@ fn shape_as_seen<K: Copy, V: View<K>>(piece: &[Member<K>], view: &V, fallback: L
         down,
         rel_y,
         width,
+    }
+}
+
+/// How a piece is seen against what is placed, wherever it goes across.
+struct Seen<K> {
+    /// Where pairs facing each other as seen put the piece's left edge, each with how
+    /// much of their edges they share as its weight.
+    votes: Vec<(f64, f64)>,
+    /// The placed outputs each monitor is seen touching: member, output, the side the
+    /// output is on, and the offset along the edge they share as seen (lined up when
+    /// within noise): the member's x minus the output's for one over the other, its y
+    /// minus the output's for one beside the other.
+    touching: Vec<(usize, K, Side, i32)>,
+}
+
+/// The votes for where the piece goes across, from every pair facing each other as
+/// seen, and which monitors are seen touching what is placed through an edge the mouse
+/// could cross (overlapping as seen counts: on the desktop they can only touch). Only
+/// what is seen decides these, so they are the same for every place the piece is
+/// tried at; the places are then judged by how many of these touches they keep.
+fn seen_against_placed<K: Copy + Ord, V: View<K>>(
+    piece: &[Member<K>],
+    ix: &[i32],
+    dir: Dir,
+    placed: &[Spot<K>],
+    adjacent: &[Spot<K>],
+    view: &V,
+    fallback: Lining,
+) -> Seen<K> {
+    let n = piece.len();
+    let mut seen_touching: Vec<(usize, K, Side, i32)> = Vec::new();
+    let onto_side = match dir {
+        Dir::Up => Side::Below,
+        Dir::Down => Side::Above,
+    };
+    let mut votes: Vec<(f64, f64)> = Vec::new();
+    for (i, m) in piece.iter().enumerate() {
+        for p in placed {
+            let Some(rel) = view
+                .relate(p.id, m.id, dir.side())
+                .filter(|r| r.shared > 0.0)
+            else {
+                continue;
+            };
+            let near = rel.apart <= TOUCH_GAP;
+            // The row next to it says where it goes across; another one only where
+            // they are seen touching (a portrait reaching up from further down).
+            if near || adjacent.iter().any(|s| s.id == p.id) {
+                votes.push((f64::from(p.x) + rel.offset - f64::from(ix[i]), rel.shared));
+            }
+            if near && rel.shared >= f64::from(need(p.w, m.size.w)) {
+                let (pw, mw) = (p.w, m.size.w);
+                let lined = [(pw - mw).div_euclid(2), 0, pw - mw];
+                let offset = snap(rel.offset, &lined, noise(pw.min(mw)));
+                seen_touching.push((i, p.id, onto_side, offset));
+            }
+        }
+    }
+    // A placed output seen touching the piece's first monitor on its left, or its last
+    // on its right, puts it there.
+    for p in placed {
+        let ends = [(0usize, Side::Right), (n - 1, Side::Left)];
+        for (i, side) in ends {
+            let Some(rel) = view.relate(p.id, piece[i].id, side) else {
+                continue;
+            };
+            if rel.shared > 0.0 && rel.apart.abs() <= TOUCH_GAP {
+                let x = match side {
+                    Side::Right => p.right() - ix[i],
+                    _ => p.x - ix[i] - piece[i].size.w,
+                };
+                votes.push((f64::from(x), rel.shared));
+                if rel.shared >= f64::from(need(p.h, piece[i].size.h)) {
+                    let offset = side_offset(Some(rel), p.h, piece[i].size.h, fallback);
+                    seen_touching.push((i, p.id, side.opposite(), offset));
+                }
+            }
+        }
+    }
+    Seen {
+        votes,
+        touching: seen_touching,
     }
 }
 
