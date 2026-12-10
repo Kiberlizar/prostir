@@ -174,6 +174,10 @@ pub struct Displays {
     /// The main headset of these sessions sent where the monitors stand: it places a
     /// monitor added later itself.
     headset_places: bool,
+    /// The main headset is on the head and shows its arrangement to the PC (see
+    /// `Session::places_monitors`): it places a monitor added now itself, also before
+    /// it sent where the monitors stand for the first time.
+    main_places: bool,
     /// When each display of the PC was last connected, in seconds since 1970 (0: not
     /// known), to forget the least recently seen of those not connected.
     physical_seen: BTreeMap<ScreenId, u64>,
@@ -365,6 +369,7 @@ impl Displays {
             on_desk: BTreeMap::new(),
             placing: placing::Placings::default(),
             headset_places: false,
+            main_places: false,
             physical_seen: set.physical.iter().map(|(id, p)| (*id, p.seen)).collect(),
             auto: set
                 .auto
