@@ -223,7 +223,8 @@ impl Worker {
                 .add_stream(id, choice.codec, name.to_owned());
             self.shared
                 .router
-                .set_stream_output(id, output.key().clone(), panel);
+                .cursor()
+                .set_output(id, output.key().clone(), panel);
             let (input, gpu) = (source.input.clone(), self.gpu.clone());
             // Left behind after its time, a late encoder sends nothing; nor does one
             // let go.

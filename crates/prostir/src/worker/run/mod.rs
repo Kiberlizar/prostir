@@ -522,7 +522,7 @@ impl Worker {
     }
 
     /// The pointer apart from the pictures (`apart`) or in them: the desktop is told
-    /// (the router hears the pointer from it while apart), and where that reaches only
+    /// (the pointer's sender hears it from it while apart), and where that reaches only
     /// streams started after it, the running ones start over (see `next_step`).
     fn set_cursor_apart(&mut self, apart: bool) {
         if apart == self.cursor_apart {
@@ -537,10 +537,10 @@ impl Worker {
             "drawing the mouse pointer into the pictures"
         });
         // What it said before is no news: it says the pointer anew at once.
-        self.shared.router.cursor_forget();
+        self.shared.router.cursor().forget();
         let sink = apart.then(|| {
             let router = self.shared.router.clone();
-            CursorSink::new(move |event| router.cursor(event))
+            CursorSink::new(move |event| router.cursor().event(event))
         });
         source.set_apart(sink);
         self.cursor_restarts = source.restarts_streams();

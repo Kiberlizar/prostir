@@ -4,8 +4,10 @@ use prostir_proto::MAX_SOUND_PIECE;
 use prostir_proto::state::Gen;
 
 use super::*;
+use crate::cursor::At;
 use crate::encoder::FrameTiming;
 use crate::keyframes::{HEADSET_KEYFRAMES, KEYFRAME_EVERY, Keyframes};
+use crate::platform::{CursorEvent, OutputKey};
 use crate::stats::StreamStats;
 
 /// A headset that decodes H.264 and H.265 up to 8K.
@@ -1122,9 +1124,14 @@ fn moved(output: &str, x: i32, y: i32) -> CursorEvent {
 
 /// The pointer's messages among what `outbox` sent: the looks' numbers, and the places.
 fn pointer(outbox: &Outbox) -> (Vec<u32>, Vec<At>) {
+    pointer_in(&sent(outbox))
+}
+
+/// The pointer's messages among `msgs`: the looks' numbers, and the places.
+fn pointer_in(msgs: &[HostMsg]) -> (Vec<u32>, Vec<At>) {
     let (mut looks, mut places) = (Vec::new(), Vec::new());
-    for m in sent(outbox) {
-        match m {
+    for m in msgs {
+        match *m {
             HostMsg::CursorShape { shape, .. } => looks.push(shape),
             HostMsg::CursorAt {
                 display,
@@ -1153,14 +1160,16 @@ fn the_pointer_goes_to_headsets_that_all_draw_it() {
     let router = Router::new();
     let s = id(1);
     router.add_stream(s, Codec::H264, "Prostir-1".into());
-    router.set_stream_output(s, OutputKey::new("Fake-1"), false);
+    router
+        .cursor()
+        .set_output(s, OutputKey::new("Fake-1"), false);
     size(&router, s);
-    router.set_cursor_apart(true);
+    router.cursor().set_apart(true);
     let first = attach(&router, 1, drawing());
     router.list(1, &BTreeSet::from([s]));
     sent(&first);
-    router.cursor(look(1));
-    router.cursor(moved("Fake-1", 63, 0));
+    router.cursor().event(look(1));
+    router.cursor().event(moved("Fake-1", 63, 0));
     let (looks, places) = pointer(&first);
     let shape = looks[0];
     assert_eq!(looks.len(), 1);
@@ -1175,10 +1184,10 @@ fn the_pointer_goes_to_headsets_that_all_draw_it() {
         }]
     );
     // The same again: nothing; on an output not streamed: nowhere, the same look.
-    router.cursor(moved("Fake-1", 63, 0));
-    router.cursor(look(1));
+    router.cursor().event(moved("Fake-1", 63, 0));
+    router.cursor().event(look(1));
     assert_eq!(pointer(&first), (vec![], vec![]));
-    router.cursor(moved("eDP-1", 5, 5));
+    router.cursor().event(moved("eDP-1", 5, 5));
     assert_eq!(
         pointer(&first).1,
         [At {
@@ -1186,12 +1195,12 @@ fn the_pointer_goes_to_headsets_that_all_draw_it() {
             ..At::NOWHERE
         }]
     );
-    router.cursor(CursorEvent::Hidden);
+    router.cursor().event(CursorEvent::Hidden);
     assert_eq!(pointer(&first).1, [At::NOWHERE]);
 
     // A second headset that draws it gets the look and the place it has now.
-    router.cursor(look(2));
-    router.cursor(moved("Fake-1", 0, 31));
+    router.cursor().event(look(2));
+    router.cursor().event(moved("Fake-1", 0, 31));
     sent(&first);
     let second = attach(&router, 2, drawing());
     router.list(2, &BTreeSet::from([s]));
@@ -1207,17 +1216,17 @@ fn the_pointer_goes_to_headsets_that_all_draw_it() {
         })
     );
     // One that does not: into the pictures, both told it is nowhere, then nothing.
-    router.set_cursor_apart(false);
+    router.cursor().set_apart(false);
     let old = attach(&router, 3, headset());
     assert_eq!(pointer(&first), (vec![], vec![At::NOWHERE]));
     assert_eq!(pointer(&second), (vec![], vec![At::NOWHERE]));
-    router.cursor(moved("Fake-1", 9, 9));
+    router.cursor().event(moved("Fake-1", 9, 9));
     assert_eq!(pointer(&first), (vec![], vec![]));
     assert_eq!(pointer(&old), (vec![], vec![]));
     // It leaves: apart again; what the desktop says next goes out, no look again.
     router.close(3);
-    router.set_cursor_apart(true);
-    router.cursor(moved("Fake-1", 0, 0));
+    router.cursor().set_apart(true);
+    router.cursor().event(moved("Fake-1", 0, 0));
     let (looks, places) = pointer(&first);
     assert!(looks.is_empty());
     assert_eq!(places.last().map(|a| (a.u, a.v)), Some((0, 0)));
@@ -1234,23 +1243,28 @@ fn the_pointer_goes_only_when_apart_and_the_headset_is_worn() {
     let router = Router::new();
     let s = id(1);
     router.add_stream(s, Codec::H264, "Prostir-1".into());
-    router.set_stream_output(s, OutputKey::new("Fake-1"), false);
+    router
+        .cursor()
+        .set_output(s, OutputKey::new("Fake-1"), false);
     size(&router, s);
     let first = attach(&router, 1, drawing());
     router.list(1, &BTreeSet::from([s]));
-    assert!(!router.cursor_apart(), "not said yet");
-    router.cursor(look(1));
-    router.cursor(moved("Fake-1", 1, 1));
+    assert!(!router.cursor().apart(), "not said yet");
+    router.cursor().event(look(1));
+    router.cursor().event(moved("Fake-1", 1, 1));
     assert_eq!(pointer(&first), (vec![], vec![]));
-    router.set_cursor_apart(true);
+    router.cursor().set_apart(true);
     router.close(1);
-    assert!(router.cursor_apart(), "kept: the router decides none of it");
+    assert!(
+        router.cursor().apart(),
+        "kept: the router decides none of it"
+    );
     let first = attach(&router, 1, drawing());
     router.list(1, &BTreeSet::from([s]));
     sent(&first);
     // Off the head: nothing; on again: where it is now.
     router.wear(1, false);
-    router.cursor(moved("Fake-1", 2, 2));
+    router.cursor().event(moved("Fake-1", 2, 2));
     assert_eq!(pointer(&first), (vec![], vec![]));
     router.wear(1, true);
     let (_, places) = pointer(&first);
@@ -1262,22 +1276,26 @@ fn the_pointer_goes_only_when_apart_and_the_headset_is_worn() {
 #[test]
 fn a_panel_keeps_the_pointer_and_a_scaled_picture_scales_it() {
     let router = Router::new();
-    router.set_cursor_apart(true);
+    router.cursor().set_apart(true);
     let (panel, big) = (id(1), id(2));
     router.add_stream(panel, Codec::H264, "Prostir-1".into());
-    router.set_stream_output(panel, OutputKey::new("Panel-1"), true);
+    router
+        .cursor()
+        .set_output(panel, OutputKey::new("Panel-1"), true);
     size(&router, panel);
     router.add_stream(big, Codec::H264, "Prostir-2".into());
-    router.set_stream_output(big, OutputKey::new("Big-2"), false);
+    router
+        .cursor()
+        .set_output(big, OutputKey::new("Big-2"), false);
     size(&router, big);
     let first = attach(&router, 1, drawing());
     router.list(1, &BTreeSet::from([panel, big]));
     sent(&first);
-    router.cursor(look(1));
-    router.cursor(moved("Panel-1", 3, 3));
+    router.cursor().event(look(1));
+    router.cursor().event(moved("Panel-1", 3, 3));
     assert_eq!(pointer(&first).1.last().map(|a| a.display), Some(None));
     // The 64x32 stream of a picture of 128x64: the 2x2 look goes as 1x1.
-    router.cursor(CursorEvent::Moved {
+    router.cursor().event(CursorEvent::Moved {
         output: OutputKey::new("Big-2"),
         x: 127,
         y: 0,
@@ -1291,6 +1309,156 @@ fn a_panel_keeps_the_pointer_and_a_scaled_picture_scales_it() {
         })
         .collect();
     assert_eq!(sizes, [(1, 1)]);
+}
+
+/// The desktop reconnected while the pointer is apart: the worker forgets the pointer
+/// and removes every stream, and the new desktop's outputs come as new streams, their
+/// names given anew. The headset hears the streams end and the pointer nowhere; nothing
+/// of the old desktop is kept (a display it does not bring back, a late size of an old
+/// encoder), so the pointer goes onto a new stream only once the new desktop said where
+/// it is and the new encoder its size, and its look, which the headset has, does not go
+/// again.
+#[test]
+fn a_desktop_that_reconnected_tells_the_pointer_anew() {
+    let router = Router::new();
+    router.cursor().set_apart(true);
+    let (s, r, t) = (id(1), id(2), id(3));
+    router.add_stream(s, Codec::H264, "Prostir-1".into());
+    router
+        .cursor()
+        .set_output(s, OutputKey::new("Fake-1"), false);
+    size(&router, s);
+    let old = router.add_stream(r, Codec::H264, "Prostir-2".into());
+    router
+        .cursor()
+        .set_output(r, OutputKey::new("Fake-2"), false);
+    let first = attach(&router, 1, drawing());
+    router.list(1, &BTreeSet::from([s, r]));
+    frame(&router, s, true);
+    router.cursor().event(look(1));
+    router.cursor().event(moved("Fake-1", 63, 0));
+    let (looks, places) = pointer(&first);
+    let shape = looks[0];
+    assert_eq!(places.last().map(|a| a.display), Some(Some(s.wire())));
+
+    // The old desktop goes.
+    router.cursor().forget();
+    router.remove_stream(s);
+    router.remove_stream(r);
+    let msgs = sent(&first);
+    assert!(
+        msgs.iter()
+            .any(|m| matches!(m, HostMsg::StreamEnd { id, .. } if *id == s.wire())),
+        "{msgs:?}"
+    );
+    assert_eq!(
+        pointer_in(&msgs),
+        (vec![], vec![At::NOWHERE]),
+        "forgotten, and its streams gone"
+    );
+
+    // The new desktop: display `r` again on another output by a new encoder, a new
+    // display `t` on the output `s` had; `s` is not back. The old encoder of `r` says
+    // its size late: nothing of it counts.
+    let new = router.add_stream(r, Codec::H264, "Prostir-2".into());
+    router
+        .cursor()
+        .set_output(r, OutputKey::new("Fake-3"), false);
+    router.add_stream(t, Codec::H264, "Prostir-3".into());
+    router
+        .cursor()
+        .set_output(t, OutputKey::new("Fake-1"), false);
+    router.list(1, &BTreeSet::from([r, t]));
+    let size_event = || EncoderEvent::Size {
+        width: 64,
+        height: 32,
+        kbps: 30_000,
+        sharpens: true,
+    };
+    assert!(!router.stream_event(&old, size_event()));
+    router.cursor().event(look(1));
+    let (looks, places) = pointer(&first);
+    assert!(looks.is_empty(), "the headset has the look");
+    assert_eq!(
+        places,
+        [At {
+            shape,
+            ..At::NOWHERE
+        }]
+    );
+    router.cursor().event(moved("Fake-3", 0, 0));
+    assert_eq!(
+        pointer(&first),
+        (vec![], vec![]),
+        "on no display before the new encoder's size"
+    );
+    router.stream_event(&new, size_event());
+    let (_, places) = pointer(&first);
+    assert_eq!(places.last().map(|a| a.display), Some(Some(r.wire())));
+    // Onto the new display on the old one's output.
+    router.cursor().event(moved("Fake-1", 0, 0));
+    size(&router, t);
+    frame(&router, t, true);
+    let msgs = sent(&first);
+    assert!(
+        msgs.iter()
+            .any(|m| matches!(m, HostMsg::StreamStart { id, .. } if *id == t.wire())),
+        "{msgs:?}"
+    );
+    assert_eq!(
+        pointer_in(&msgs),
+        (
+            vec![],
+            vec![At {
+                display: Some(t.wire()),
+                u: 0,
+                v: 0,
+                shape
+            }]
+        )
+    );
+}
+
+/// The pointer waits for no encoder and not for the router: while the router's lock
+/// and a stream's are held (the control loop handing a new table, an encoder in the
+/// middle of a frame), a move still reaches the headset.
+#[test]
+fn the_pointer_waits_neither_for_a_stream_nor_for_the_router() {
+    let router = Router::new();
+    router.cursor().set_apart(true);
+    let s = id(1);
+    router.add_stream(s, Codec::H264, "Prostir-1".into());
+    router
+        .cursor()
+        .set_output(s, OutputKey::new("Fake-1"), false);
+    size(&router, s);
+    let first = attach(&router, 1, drawing());
+    router.list(1, &BTreeSet::from([s]));
+    router.cursor().event(look(1));
+    sent(&first);
+    let tx = router.sender(s).expect("stream s");
+    let (done, told) = std::sync::mpsc::channel();
+    // In the order of the locks: the router's, then a stream's.
+    let registry = router.inner.lock();
+    let held = tx.slot.lock();
+    let came = std::thread::scope(|scope| {
+        scope.spawn(|| {
+            router.cursor().event(moved("Fake-1", 63, 0));
+            let _ = done.send(());
+        });
+        let came = told.recv_timeout(Duration::from_secs(10));
+        drop(held);
+        drop(registry);
+        came
+    });
+    assert!(
+        came.is_ok(),
+        "the pointer waited for the router's lock or a stream's"
+    );
+    assert_eq!(
+        pointer(&first).1.last().map(|a| (a.display, a.u)),
+        Some((Some(s.wire()), 65535))
+    );
 }
 
 /// What stream `id`'s encoder made, as the counts of `router` say it now.

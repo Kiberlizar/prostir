@@ -4,32 +4,38 @@
 //! structures are shared between threads (ARCHITECTURE.md, section 3). Their locks are
 //! taken in one order, by [`Level`], from the top down:
 //!
-//! 1. [`Level::Router`]: the router's list of the streams, the route table it hands
-//!    them and the pointer (`Router::inner`). No frame takes it.
+//! 1. [`Level::Router`]: the router's list of the streams and the route table it hands
+//!    them (`Router::inner`). No encoder takes it.
 //! 2. [`Level::Stream`]: one stream's sender (`StreamTx::slot`) or the sound's
 //!    (`SoundTx`): what its frames need, its copy of the route table. Its encoder takes
 //!    it for each frame; the control loop and the desktop's worker through the router.
 //!    Never two at once, so two encoders never wait for each other but at one outbox.
-//! 3. [`Level::Outbox`]: one session's queues and what its headset has of each stream
+//! 3. [`Level::Cursor`]: the mouse pointer's sender (`cursor::CursorTx`): the pointer,
+//!    what each headset was told of it, where each stream's picture is, its copy of the
+//!    route table. Taken alone by the desktop's pointer thread and the input thread
+//!    for each move or touch, by the desktop's worker and the control loop (through the
+//!    router too), and by an encoder under its stream's lock as it says a new size.
+//! 4. [`Level::Outbox`]: one session's queues and what its headset has of each stream
 //!    and of the sound (`Outbox::state`).
-//! 4. [`Level::Route`]: one session's input route (`input::route::Route`), taken alone
+//! 5. [`Level::Route`]: one session's input route (`input::route::Route`), taken alone
 //!    by the session's reader, which hands an event to the input thread's channel while
 //!    it holds it, and by the control loop to replace the snapshot.
-//! 5. [`Level::Quota`]: a session's places in a queue (`events::Quota`): the control
+//! 6. [`Level::Quota`]: a session's places in a queue (`events::Quota`): the control
 //!    loop's, and the input thread's. Taken by the session's reader as it waits for a
 //!    place, and by whoever drops what holds one (the control loop, the input thread,
 //!    the reader as its input route refuses an event under [`Level::Route`]).
-//! 6. [`Level::Latest`]: one session's newest messages where only the newest counts
+//! 7. [`Level::Latest`]: one session's newest messages where only the newest counts
 //!    (`session::Latest`), taken alone by its reader and by the control loop.
 //!
 //! A thread that holds a lock takes only locks of a lower level (a larger number), and
 //! never two of one level: never two outboxes or two streams at once, never the router
-//! while it holds a stream or an outbox, never a stream while it holds an outbox.
+//! while it holds a stream, the pointer or an outbox, never a stream while it holds the
+//! pointer or an outbox, never the pointer while it holds an outbox.
 //!
 //! Above them all come GStreamer's locks and an encoder's own: the appsink's callback
 //! holds its sink pad's stream lock, and for a new size `last_size` (see `encoder.rs`),
 //! while it hands a frame or a size to its stream's sender, which takes its own lock
-//! (and for a size `Router::inner`). So a thread holding any lock of these levels never
+//! (and for a size the pointer's). So a thread holding any lock of these levels never
 //! calls into GStreamer and never takes an encoder's own locks (`last_size`, `tuning`,
 //! `probe`): the router asks an encoder for a keyframe (`Keyframer::ask`) or a faster
 //! preset (`Keyframer::slow_down`) only after letting go of the stream's lock. Below
@@ -58,18 +64,20 @@ use std::time::Duration;
 /// Where a lock stands in the order: a thread holding one takes only larger ones.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord)]
 pub enum Level {
-    /// The router: its list of the streams, the route table, the pointer.
+    /// The router: its list of the streams, the route table.
     Router = 1,
     /// One stream's sender (or the sound's): what its frames need.
     Stream = 2,
+    /// The mouse pointer's sender.
+    Cursor = 3,
     /// A session's outbox.
-    Outbox = 3,
+    Outbox = 4,
     /// A session's input route.
-    Route = 4,
+    Route = 5,
     /// A session's places in a queue.
-    Quota = 5,
+    Quota = 6,
     /// A session's newest messages where only the newest counts.
-    Latest = 6,
+    Latest = 7,
 }
 
 /// A mutex taken at its [`Level`] of the order.
@@ -231,6 +239,20 @@ mod tests {
         assert_eq!(*r + *outbox.lock(), 4);
     }
 
+    /// The pointer's sender goes between a stream's and an outbox: an encoder that
+    /// says a new size takes it under its stream's, and the pointer reaches each
+    /// headset's outbox under it.
+    #[test]
+    fn the_pointer_goes_between_a_stream_and_an_outbox() {
+        let stream = Ordered::new(Level::Stream, 1);
+        let cursor = Ordered::new(Level::Cursor, 2);
+        let outbox = Ordered::new(Level::Outbox, 3);
+        let s = stream.lock();
+        let c = cursor.lock();
+        let o = outbox.lock();
+        assert_eq!(*s + *c + *o, 6);
+    }
+
     /// Which violation [`violation_child`] commits, in a process of its own.
     #[cfg(debug_assertions)]
     const CHILD: &str = "PROSTIR_LOCKS_CHILD";
@@ -246,6 +268,7 @@ mod tests {
         };
         let router = Ordered::new(Level::Router, ());
         let stream = Ordered::new(Level::Stream, ());
+        let cursor = Ordered::new(Level::Cursor, ());
         let outbox = Ordered::new(Level::Outbox, ());
         match which.as_str() {
             "router-under-outbox" => {
@@ -254,6 +277,14 @@ mod tests {
             }
             "stream-under-outbox" => {
                 let _o = outbox.lock();
+                let _s = stream.lock();
+            }
+            "cursor-under-outbox" => {
+                let _o = outbox.lock();
+                let _c = cursor.lock();
+            }
+            "stream-under-cursor" => {
+                let _c = cursor.lock();
                 let _s = stream.lock();
             }
             "two-streams" => {
@@ -356,6 +387,32 @@ mod tests {
             status,
             &stderr,
             "lock order: Stream taken while Outbox is held",
+        );
+    }
+
+    /// The pointer's sender taken while an outbox is held is out of order: the pointer
+    /// reaches an outbox under its own lock, never the other way.
+    #[cfg(debug_assertions)]
+    #[test]
+    fn the_pointer_under_an_outbox_aborts() {
+        let (status, stderr) = violation("cursor-under-outbox");
+        assert_aborted(
+            status,
+            &stderr,
+            "lock order: Cursor taken while Outbox is held",
+        );
+    }
+
+    /// A stream's sender taken while the pointer's is held is out of order: an encoder
+    /// takes the pointer's under its stream's, so the other way could deadlock with it.
+    #[cfg(debug_assertions)]
+    #[test]
+    fn a_stream_under_the_pointer_aborts() {
+        let (status, stderr) = violation("stream-under-cursor");
+        assert_aborted(
+            status,
+            &stderr,
+            "lock order: Stream taken while Cursor is held",
         );
     }
 

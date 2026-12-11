@@ -9,6 +9,7 @@ use log::info;
 use prostir_proto::{AUDIO_CHANNELS, MAX_SOUND_PIECE};
 
 use super::{Router, Routes, StreamSlot, big_frame, same_headset};
+use crate::cursor::CursorTx;
 use crate::encoder::FrameTiming;
 use crate::events::{Event, EventSink};
 use crate::locks::{self, Ordered};
@@ -217,10 +218,18 @@ impl StreamTx {
     }
 
     /// Its encoder says its size, bitrate and whether it sharpens a still picture:
-    /// every headset gets the stream announced anew, from a keyframe, if it decodes it.
-    /// Whether to ask the encoder for a keyframe at once (not when no headset takes
-    /// it); none when it is not the stream's encoder any more.
-    pub(super) fn sized(&self, width: u32, height: u32, kbps: u32, sharpens: bool) -> Option<bool> {
+    /// every headset gets the stream announced anew, from a keyframe, if it decodes it,
+    /// and the pointer on it can be told across its picture (`cursor`). Whether to ask
+    /// the encoder for a keyframe at once (not when no headset takes it); none when it
+    /// is not the stream's encoder any more.
+    pub(super) fn sized(
+        &self,
+        width: u32,
+        height: u32,
+        kbps: u32,
+        sharpens: bool,
+        cursor: &CursorTx,
+    ) -> Option<bool> {
         let id = self.id;
         let mut slot = self.slot.lock();
         if slot.retired {
@@ -254,6 +263,10 @@ impl StreamTx {
             fit_one |= counted && !too_big;
             one_too_big |= counted && too_big;
         }
+        // The pointer on it can be told across its picture now. Under this stream's
+        // lock, so only its encoder now says it: one retired (in its lock too) before
+        // the router starts the stream over says nothing there.
+        cursor.stream_sized(id, (width, height));
         // Whether its display stands failed for every headset is the control loop's
         // to say: it hears the size was said.
         self.tell(Event::StreamSized(id));
