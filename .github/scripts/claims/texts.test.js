@@ -2,7 +2,7 @@
 
 const test = require('node:test');
 const assert = require('node:assert/strict');
-const { texts, reminderMarker, readEstimate, estimateWords, PR_NOTE_MARKER } = require('./texts.js');
+const { texts, reminderMarker, readEstimate, estimateWords, PR_NOTE_MARKER, PR_NO_ISSUE_MARKER } = require('./texts.js');
 
 const samples = {
   taken: texts.taken('ann', 12, [], { days: 1, text: '1d' }, '2026-12-11', '2026-12-14'),
@@ -17,6 +17,7 @@ const samples = {
     { number: 3, reason: 'limit' },
     { number: 4, reason: 'pr-open' },
   ]),
+  pr_no_issue: texts.pr_no_issue(),
   needs_decision: texts.needs_decision('ann'),
   parent: texts.parent('ann', [3, 4], 2),
   limit: texts.limit('ann', [4, 5]),
@@ -107,6 +108,14 @@ test('the pull request note carries its marker and a reason per issue', () => {
   assert.ok(samples.pr_not_claimed.startsWith(PR_NOTE_MARKER));
   assert.match(samples.pr_not_claimed, /^- #3: you already hold 5 open issues in this repository/m);
   assert.match(samples.pr_not_claimed, /^- #4: another pull request/m);
+});
+
+test('the note on a big pull request without an issue carries its own marker and names no one', () => {
+  assert.ok(samples.pr_no_issue.startsWith(`${PR_NO_ISSUE_MARKER}\n`));
+  assert.notEqual(PR_NO_ISSUE_MARKER, PR_NOTE_MARKER);
+  assert.match(samples.pr_no_issue, /link the issue it fixes with `Fixes #N` in the description, or open one first/);
+  assert.match(samples.pr_no_issue, /See CONTRIBUTING\.md\.$/);
+  assert.doesNotMatch(samples.pr_no_issue, /@/);
 });
 
 test('the reply about open dependencies', () => {

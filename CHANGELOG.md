@@ -722,6 +722,9 @@
   the assignment, and one left by a pull request closed without a merge is asked about
   at the next daily pass. The reply to `/take` names both dates, and the issue forms say
   how to take an issue.
+- On a pull request of 300 changed lines or more that links no issue, by someone without
+  write access, the bot leaves one friendly comment asking to link the issue it fixes.
+  Nothing is blocked or labelled, and edits and pushes do not repeat it.
 - A test of `prostir-proto` fails on any changed byte of what is frozen: the samples of
   the files the apps write (`crates/*/tests/samples/`), the pairing's test vectors, the
   example messages of `PROTOCOL.md` and the pinned handshake values. It names the file

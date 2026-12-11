@@ -6,7 +6,7 @@
 'use strict';
 
 const rules = require('./rules.js');
-const { texts, reminderMarker, readEstimate, PR_NOTE_MARKER } = require('./texts.js');
+const { texts, reminderMarker, readEstimate, PR_NOTE_MARKER, PR_NO_ISSUE_MARKER } = require('./texts.js');
 
 const MAX_LISTED_SUB_ISSUES = 5;
 
@@ -339,6 +339,26 @@ async function noteNotClaimed(ctx, prNumber, login, refused) {
   await ctx.api.comment(prNumber, texts.pr_not_claimed(login, refused));
 }
 
+// The size of a pull request in changed lines, from its event (additions plus deletions;
+// GitHub puts both in the payload of every pull request event), or null when it has
+// neither.
+function changedLines(pr) {
+  return Number.isInteger(pr.additions) && Number.isInteger(pr.deletions) ? pr.additions + pr.deletions : null;
+}
+
+// One friendly note on a big pull request, a draft too, by someone without write access
+// that links no issue: asked once per pull request, when it is opened. Later edits and
+// pushes do not repeat it, and a `Fixes #N` added afterwards is for the claim logic.
+// Nothing is blocked, labelled or closed. Bots are not asked.
+async function remindToLinkIssue(ctx, pr, event) {
+  const { api } = ctx;
+  if (event.isBot || !event.author || !rules.isBigWithoutIssue(changedLines(pr), event.refs)) return;
+  if (await api.isMaintainer(event.author)) return;
+  const comments = await api.listComments(pr.number);
+  if (comments.some((c) => c.isBot && c.body.includes(PR_NO_ISSUE_MARKER))) return;
+  await api.comment(pr.number, texts.pr_no_issue());
+}
+
 // A pull request was opened, edited, reopened or closed. Its code is never checked out
 // or run: only its body is read, as text.
 async function onPullRequest(ctx, payload) {
@@ -370,6 +390,8 @@ async function onPullRequest(ctx, payload) {
     }
     removed = before.filter((n) => !refs.includes(n));
   }
+
+  if (payload.action === 'opened') await remindToLinkIssue(ctx, pr, event);
 
   // A pull request claims each free issue it fixes, under the same rules as "/take".
   // Bots do not claim.

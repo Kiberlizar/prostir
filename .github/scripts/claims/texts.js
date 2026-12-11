@@ -20,6 +20,9 @@ function reminderMarker(login) {
 // request so that later edits do not repeat it.
 const PR_NOTE_MARKER = '<!-- prostir-claims: not claimed -->';
 
+// The note on a big pull request that links no issue, posted once per pull request.
+const PR_NO_ISSUE_MARKER = '<!-- prostir-claims: no issue linked -->';
+
 // The planned time of a claim, kept in the bot's reply to "/take" so that the daily pass
 // can read it back: the number of days and the short form the person gave.
 function estimateMarker(login, estimate) {
@@ -219,6 +222,12 @@ const texts = {
     `${mention(login)}, this pull request does not claim these issues:\n\n` +
     refused.map(({ number, reason }) => `- #${number}: ${PR_REASONS[reason] || PR_REASONS.taken}`).join('\n') +
     `\n\nThey stay where they are on the board, and merging still closes them.`,
+
+  pr_no_issue: () =>
+    `${PR_NO_ISSUE_MARKER}\n` +
+    'Thanks for this pull request! For a change of this size, please link the issue it fixes ' +
+    'with `Fixes #N` in the description, or open one first, so the work shows up on the ' +
+    'board and others can see it is taken. See CONTRIBUTING.md.',
 };
 
 module.exports = {
@@ -228,5 +237,6 @@ module.exports = {
   readEstimate,
   estimateWords,
   PR_NOTE_MARKER,
+  PR_NO_ISSUE_MARKER,
   BOARD_URL,
 };
