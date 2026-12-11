@@ -31,6 +31,7 @@
 //! stream of datagrams costs neither side allocations.
 
 use sha2::{Digest, Sha256};
+use subtle::{Choice, ConstantTimeEq};
 
 use crate::random;
 
@@ -86,6 +87,15 @@ pub fn new_secret() -> FindSecret {
 /// headset puts it in to look for that PC.
 pub fn find_tag(secret: &FindSecret, nonce: &[u8; NONCE]) -> [u8; TAG] {
     tag(b"prostir-find", secret, nonce)
+}
+
+/// Whether `ours` is one of `tags`, in a time that does not depend on where it is or
+/// how much of it another tag shares: every tag is compared whole, so a stranger who
+/// picks the nonce learns nothing of the tag a PC looks for from how fast it answers.
+fn among(tags: &[[u8; TAG]], ours: [u8; TAG]) -> bool {
+    tags.iter()
+        .fold(Choice::from(0), |found, tag| found | tag.ct_eq(&ours))
+        .into()
 }
 
 /// The tag a PC puts in its answer to a query with `nonce`: the headset tells which of
@@ -174,8 +184,7 @@ impl Query {
 
     /// Whether it looks for the PC whose find secret is `secret`.
     pub fn looks_for(&self, secret: &FindSecret) -> bool {
-        let ours = find_tag(secret, &self.nonce);
-        self.tags.contains(&ours)
+        among(&self.tags, find_tag(secret, &self.nonce))
     }
 
     /// The datagram: [`MIN_QUERY`] bytes at least.
@@ -263,8 +272,7 @@ impl<'a> QueryRef<'a> {
 
     /// Whether it looks for the PC whose find secret is `secret`.
     pub fn looks_for(&self, secret: &FindSecret) -> bool {
-        let ours = find_tag(secret, &self.nonce);
-        self.tags.contains(&ours)
+        among(self.tags, find_tag(secret, &self.nonce))
     }
 }
 
@@ -304,7 +312,7 @@ impl Answer {
 
     /// Whether it comes from the PC whose find secret is `secret`.
     pub fn from_pc(&self, secret: &FindSecret) -> bool {
-        here_tag(secret, &self.nonce) == self.tag
+        here_tag(secret, &self.nonce).ct_eq(&self.tag).into()
     }
 
     /// The datagram: [`MAX_ANSWER`] bytes at most.
@@ -391,7 +399,7 @@ impl<'a> AnswerRef<'a> {
 
     /// Whether it comes from the PC whose find secret is `secret`.
     pub fn from_pc(&self, secret: &FindSecret) -> bool {
-        here_tag(secret, &self.nonce) == self.tag
+        here_tag(secret, &self.nonce).ct_eq(&self.tag).into()
     }
 }
 
@@ -415,6 +423,27 @@ mod tests {
 
     const PC: [u8; 32] = [7; 32];
     const OTHER: [u8; 32] = [9; 32];
+
+    /// A tag is found at any place among the others, and one that differs from each of
+    /// them in a single bit, at the start or at the end, is not.
+    #[test]
+    fn a_tag_is_found_wherever_it_is_and_only_whole() {
+        let ours = [0x5a; TAG];
+        let others: Vec<[u8; TAG]> = (0..MAX_TAGS as u8).map(|n| [n; TAG]).collect();
+        assert!(!among(&[], ours));
+        assert!(!among(&others, ours));
+        for at in 0..others.len() {
+            let mut tags = others.clone();
+            tags[at] = ours;
+            assert!(among(&tags, ours), "at {at}");
+            for byte in [0, TAG - 1] {
+                let mut near = ours;
+                near[byte] ^= 1;
+                tags[at] = near;
+                assert!(!among(&tags, ours), "at {at}, byte {byte}");
+            }
+        }
+    }
 
     #[test]
     fn a_query_reads_back_and_finds_its_pcs() {

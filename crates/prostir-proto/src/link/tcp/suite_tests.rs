@@ -7,7 +7,8 @@ use std::thread::JoinHandle;
 
 use sha2::{Digest as _, Sha256};
 
-use crate::secure::to_hex;
+use crate::secure::tests::LOW_ORDER;
+use crate::secure::{from_hex, to_hex};
 
 /// Changes a frame on its way (its 2-byte length included): from the headset or not,
 /// the frame's number in its direction, its bytes.
@@ -468,6 +469,48 @@ fn a_swapped_encapsulation_key_breaks_the_second_message() {
         [2 + SECOND],
         "the PC answered"
     );
+    assert_eq!(up.len(), 1, "no third message from the headset");
+}
+
+/// An ephemeral key of low order put into the first message on the way: the PC
+/// refuses it before any other work and answers nothing.
+#[test]
+fn an_ephemeral_key_of_low_order_gets_no_answer() {
+    let run = run(
+        (fixed_identity(1), fixed_identity(2)),
+        Default::default(),
+        |up, n, f| {
+            if up && n == 0 {
+                // After the length and the suite's byte.
+                f[3..35].copy_from_slice(&from_hex::<32>(LOW_ORDER[2]).unwrap());
+            }
+        },
+    );
+    let Err(pc) = &run.pc else {
+        panic!("the PC took it")
+    };
+    assert!(pc.to_string().contains("low order"), "{pc}");
+    let (_, (up, down)) = run.failed();
+    assert!(down.is_empty(), "the PC answered");
+    assert_eq!(up.len(), 1);
+}
+
+/// An ephemeral key of low order put into the PC's message on the way: the headset
+/// refuses it and sends nothing more.
+#[test]
+fn a_pc_ephemeral_key_of_low_order_ends_the_handshake() {
+    let (e, (up, down)) = run(
+        (fixed_identity(1), fixed_identity(2)),
+        Default::default(),
+        |up, n, f| {
+            if !up && n == 0 {
+                f[2..34].copy_from_slice(&from_hex::<32>(LOW_ORDER[0]).unwrap());
+            }
+        },
+    )
+    .failed();
+    assert!(e.to_string().contains("low order"), "{e}");
+    assert_eq!(down.len(), 1);
     assert_eq!(up.len(), 1, "no third message from the headset");
 }
 

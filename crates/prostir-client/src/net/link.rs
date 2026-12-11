@@ -769,6 +769,13 @@ fn pair_within(conn: &mut Conn, wire: &mut Wire, within: Duration) -> io::Result
 fn codes(conn: &mut Conn, wire: &mut Wire) -> io::Result<bool> {
     let shared = Arc::clone(&conn.d.shared);
     let (step, addr, key) = (conn.d.step, conn.addr, wire.peer.key);
+    // The handshake refuses such a key already; a key of low order paired would let
+    // anyone pass for this PC later, so pairing checks again.
+    if secure::low_order(&key) {
+        return Err(io::Error::other(
+            "the PC's key is of low order: never paired",
+        ));
+    }
     // The user needs time to read and type the code.
     wire.receiver.set_idle_limit(Some(CODE_WITHIN));
     for _ in 0..PAIR_ATTEMPTS {

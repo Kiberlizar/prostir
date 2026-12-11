@@ -32,6 +32,12 @@ log.workspace = true
 sha2 = "0.10"
 snow.workspace = true
 spake2 = "0.4"
+# Comparisons of tags that do not stop at the first difference (`secure::tags_match`,
+# discovery's tags). Already in the tree through `hmac`.
+subtle = "2.6"
+# Wiping the long-term private key and the pairing key when they go. Already in the
+# tree through the curve and cipher crates.
+zeroize = "1.8"
 
 [dev-dependencies]
 # AES-GCM straight, to check the key changes against the Noise specification apart from
