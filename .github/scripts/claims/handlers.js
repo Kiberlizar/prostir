@@ -78,6 +78,7 @@ async function statusOf(api, issue, { assignees, hasOpenPr }) {
     hasOpenPr,
     assignees,
     labels: labelNames(issue),
+    milestone: issue.milestone ? issue.milestone.title : null,
     openSubIssueCount: 0,
     openDependencyCount: 0,
   };
