@@ -302,6 +302,10 @@
   over: the PC then sends the picture upside down on purpose, and turns it over where it
   converts the colours, on the graphics card where it can. Where a graphics card cannot,
   Prostir uses another way to encode.
+- Colours of 4K monitors should no longer shift in the headset: every encoder converts the
+  pictures as BT.709, and the headset decodes a stream that does not name its colours
+  (VA-API's encoders name none) as BT.709 too, where Android would guess BT.2020 from
+  3840 pixels across.
 - The room behind the monitors works on any headset that can show it: Prostir uses
   whichever way the headset offers, so the "Room" backgrounds are not limited to one
   maker's headsets.

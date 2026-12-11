@@ -41,6 +41,14 @@ use crate::frames::{Frame, Frames, KeyframeWait, Taken};
 use crate::net::Feedback;
 use crate::video::{self, Fault, Why};
 
+/// `MediaFormat.COLOR_STANDARD_BT709` of Android's Java API: the NDK has the keys
+/// (`color-standard` and the others) but not their values.
+const COLOR_STANDARD_BT709: i32 = 1;
+/// `MediaFormat.COLOR_RANGE_LIMITED`.
+const COLOR_RANGE_LIMITED: i32 = 2;
+/// `MediaFormat.COLOR_TRANSFER_SDR_VIDEO`.
+const COLOR_TRANSFER_SDR_VIDEO: i32 = 3;
+
 /// The stream a decoder decodes: its display and generation (see `StreamStart`).
 #[derive(Debug, Clone, Copy)]
 pub struct Stream {
@@ -610,6 +618,13 @@ fn start_decoder(
     format.set_i32("vendor.qti-ext-dec-low-latency.enable", 1);
     format.set_i32("vendor.qti-ext-dec-picture-order.enable", 1);
     format.set_i32("priority", 0);
+    // The protocol's colours (SDR, BT.709, limited range), for a stream whose header
+    // does not say: a decoder takes these keys as its defaults and the header's own
+    // values first. Without them Android guesses by the size, BT.2020 from 3840 pixels
+    // across, and a 4K monitor's colours would shift.
+    format.set_i32("color-standard", COLOR_STANDARD_BT709);
+    format.set_i32("color-range", COLOR_RANGE_LIMITED);
+    format.set_i32("color-transfer", COLOR_TRANSFER_SDR_VIDEO);
     // Only for the selftest's A/B (`decoder_rate=max`): as fast as the codec can,
     // as some players ask of Qualcomm decoders, at the price of heat.
     #[cfg(all(feature = "selftest", not(feature = "store")))]

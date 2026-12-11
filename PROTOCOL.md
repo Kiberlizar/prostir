@@ -1941,6 +1941,8 @@ end), never because a `Displays` left its display out: that list may be older th
   before). A bit that changes how a frame is decoded MUST go only to a headset that
   names the capability for it.
 - A host MUST NOT send B-frames: decode order is display order.
+- Frames are SDR, BT.709, limited range, 8 bit. A stream's header may omit its colour
+  description; a reader then decodes it as BT.709 limited range.
 - Rows MUST go top first unless every headset with a session names capability 21,
   which says its compositor shows
   a stream's rows bottom first (an Android surface without a way to turn a layer

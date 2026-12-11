@@ -79,8 +79,21 @@ const VA_GOP: u32 = 1024;
 /// its version takes them (it turns them into YUV on the graphics card; the frames
 /// then pass the converter as they are), else NV12, converted on the CPU. The caps
 /// after the encoder ask for 4:2:0 profiles, which the headset decodes. Not tried on
-/// an NVIDIA card yet.
-const NVENC_IN: &str = "video/x-raw,format={ (string)BGRx, (string)BGRA, (string)NV12 }";
+/// an NVIDIA card yet. The colours are those of [`BT709`]: NV12 says so in its caps,
+/// and from BGRx or BGRA NVENC converts to BT.709 itself and writes it into the
+/// stream. RGB caps take no YUV colorimetry, so the NV12 caps are a structure of their
+/// own.
+const NVENC_IN: &str = "video/x-raw,format={ (string)BGRx, (string)BGRA }; \
+                        video/x-raw,format=NV12,colorimetry=bt709";
+
+/// The colours of every frame the encoders make, as the protocol says (`PROTOCOL.md`,
+/// Frames): SDR, BT.709, limited range, 8 bit. Written into the caps the encoder takes,
+/// so the converter before it converts so and the encoder says so in the stream's
+/// header where it can (x264 and NVENC do; VA-API's encoders write no colour
+/// description, and the headset decodes a stream without one as BT.709 too).
+/// GStreamer's own guess for YUV caps without colorimetry is BT.601 up to 576 rows,
+/// and other versions or drivers may guess otherwise.
+const BT709: &str = "colorimetry=bt709";
 
 /// NVENC tuned for the lowest latency, where its version has the settings (the
 /// older `nvh264enc` and the one from GStreamer 1.22 differ): the low-latency preset
@@ -243,7 +256,7 @@ impl EncoderConfig {
         } else if cuda_turns_over() {
             format!("{NVENC_IN} ! cudaupload ! cudaconvertscale video-direction=vert")
         } else {
-            "video/x-raw,format=NV12 ! videoflip video-direction=vert".to_owned()
+            format!("video/x-raw,format=NV12,{BT709} ! videoflip video-direction=vert")
         }
     }
 
@@ -550,7 +563,7 @@ fn encoding(input: &Input, cfg: &EncoderConfig) -> Result<String> {
         #[cfg(feature = "fake-desktop")]
         (Codec::H264, Backend::Fake) => (
             format!(
-                "videoconvert name=enc_in n-threads=0 ! video/x-raw,format=I420{} ! valve drop={} ! x264enc name=enc tune=zerolatency speed-preset=superfast \
+                "videoconvert name=enc_in n-threads=0 ! video/x-raw,format=I420,{BT709}{} ! valve drop={} ! x264enc name=enc tune=zerolatency speed-preset=superfast \
                  bitrate={} key-int-max={X264_GOP} bframes=0",
                 cfg.flip(),
                 !probe::fake::opens(),
@@ -561,7 +574,7 @@ fn encoding(input: &Input, cfg: &EncoderConfig) -> Result<String> {
         ),
         (Codec::H264, Backend::X264) => (
             format!(
-                "videoconvert name=enc_in n-threads=0 ! video/x-raw,format=I420{} ! x264enc name=enc tune=zerolatency speed-preset=superfast \
+                "videoconvert name=enc_in n-threads=0 ! video/x-raw,format=I420,{BT709}{} ! x264enc name=enc tune=zerolatency speed-preset=superfast \
                  bitrate={} key-int-max={X264_GOP} bframes=0",
                 cfg.flip(),
                 cfg.bitrate_kbps
@@ -591,7 +604,7 @@ fn encoding(input: &Input, cfg: &EncoderConfig) -> Result<String> {
         ),
         (Codec::H264, Backend::Va) => (
             format!(
-                "vapostproc name=enc_in{} ! video/x-raw(memory:VAMemory),format=NV12 ! vah264enc name=enc rate-control=cbr bitrate={} \
+                "vapostproc name=enc_in{} ! video/x-raw(memory:VAMemory),format=NV12,{BT709} ! vah264enc name=enc rate-control=cbr bitrate={} \
                  key-int-max={VA_GOP} b-frames=0 ref-frames=1 target-usage={}",
                 cfg.va_flip(),
                 cfg.bitrate_kbps,
@@ -602,7 +615,7 @@ fn encoding(input: &Input, cfg: &EncoderConfig) -> Result<String> {
         ),
         (Codec::H265, Backend::Va) => (
             format!(
-                "vapostproc name=enc_in{} ! video/x-raw(memory:VAMemory),format=NV12 ! vah265enc name=enc rate-control=cbr bitrate={} \
+                "vapostproc name=enc_in{} ! video/x-raw(memory:VAMemory),format=NV12,{BT709} ! vah265enc name=enc rate-control=cbr bitrate={} \
                  key-int-max={VA_GOP} b-frames=0 ref-frames=1 target-usage={}",
                 cfg.va_flip(),
                 cfg.bitrate_kbps,
@@ -1989,6 +2002,55 @@ mod tests {
         assert_eq!(tuning.kbps_for_size(), 30_000);
     }
 
+    /// Every way to encode tells the step before its encoder that the frames are BT.709
+    /// (limited range, as YUV caps are by default), whichever way the rows go: without
+    /// it a converter or encoder may guess by the picture's size.
+    #[test]
+    fn every_encoder_takes_bt709() {
+        use super::{Backend, EncoderConfig, Input, encoding};
+        use prostir_proto::Codec::{H264, H265};
+        let input = Input {
+            source: "videotestsrc ! video/x-raw,width=3840,height=2160".into(),
+            label: "test".into(),
+            frame_rate: None,
+            live: false,
+        };
+        gst::init().unwrap();
+        for (backend, codec, encoder) in [
+            (Backend::X264, H264, "x264enc"),
+            (Backend::Nvenc, H264, "nvh264enc"),
+            (Backend::Nvenc, H265, "nvh265enc"),
+            (Backend::Va, H264, "vah264enc"),
+            (Backend::Va, H265, "vah265enc"),
+        ] {
+            for rows_up in [false, true] {
+                let cfg = EncoderConfig {
+                    codec,
+                    bitrate_kbps: 1000,
+                    large_kbps: None,
+                    backend,
+                    sharp: Some(false),
+                    rows_up,
+                };
+                let pipeline = encoding(&input, &cfg).unwrap();
+                let (before, _) = pipeline
+                    .split_once(&format!("! {encoder} name=enc "))
+                    .unwrap_or_else(|| panic!("no {encoder}: {pipeline}"));
+                // The caps the encoder's input is converted to: the last before it
+                // that names a YUV format.
+                let caps = before
+                    .rsplit(" ! ")
+                    .map(str::trim)
+                    .find(|step| step.contains("format=NV12") || step.contains("format=I420"))
+                    .unwrap_or_else(|| panic!("no YUV caps: {pipeline}"));
+                assert!(
+                    caps.ends_with(",colorimetry=bt709"),
+                    "{backend:?} {codec:?} rows up {rows_up}: {pipeline}"
+                );
+            }
+        }
+    }
+
     /// For a headset that wants the rows bottom first, each encoder's way turns the
     /// picture over where it converts the colours (VA-API on the GPU, the others on the
     /// CPU after it), and only then; the CPU's way runs.
@@ -2016,13 +2078,13 @@ mod tests {
         let nvenc = if super::cuda_turns_over() {
             "cudaconvertscale video-direction=vert ! nv"
         } else {
-            "format=NV12 ! videoflip video-direction=vert ! nv"
+            "format=NV12,colorimetry=bt709 ! videoflip video-direction=vert ! nv"
         };
         for (backend, codec, flip) in [
             (
                 Backend::X264,
                 H264,
-                "format=I420 ! videoflip video-direction=vert ! x264enc",
+                "format=I420,colorimetry=bt709 ! videoflip video-direction=vert ! x264enc",
             ),
             (Backend::Nvenc, H264, nvenc),
             (Backend::Nvenc, H265, nvenc),
