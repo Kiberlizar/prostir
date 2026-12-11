@@ -204,6 +204,7 @@ pc-main-port-taken = La porta { $port } è usata da un altro programma.
 # $why: what the window said
 pc-main-window-failed = La finestra delle impostazioni si è fermata: { $why }
 pc-main-a-monitor-or-encoder-stopped = Un monitor virtuale o un encoder si è fermato sul PC
+pc-main-headsets-not-saved-at-quit = Prostir si è chiuso prima di salvare una modifica ai visori abbinati: dopo un riavvio, un visore dimenticato potrebbe tornare affidabile, o un visore potrebbe riavere mouse e tastiera. Controllali nella finestra di Prostir, in Visori, dopo il prossimo avvio
 
 ## src/platform/linux/tray.rs
 
@@ -332,6 +333,7 @@ pc-local-no-paired-headset = Nessun visore abbinato: { $which }
 pc-local-several-headsets-have-this-name-give = Più visori hanno questo nome: indica la chiave
 pc-local-access-line-mistyped = La riga di accesso di questo visore in headsets.txt contiene un errore: correggila prima
 pc-local-forgetting-not-saved = Il visore è dimenticato, ma la modifica non è ancora salvata: Prostir continua a provare e, finché non ci riesce, un riavvio tornerebbe a fidarsi del visore. Controlla che il disco abbia spazio e che nella cartella delle impostazioni si possa scrivere
+pc-local-input-off-not-saved = Mouse e tastiera sono disattivati per questo visore, ma la modifica non è ancora salvata: Prostir continua a provare e, finché non ci riesce, un riavvio li consentirebbe di nuovo. Controlla che il disco abbia spazio e che nella cartella delle impostazioni si possa scrivere
 pc-local-the-headset-s-system-does-not = Il sistema del visore non gli consente di registrare con il microfono
 # $pid (Number): the program's process number
 pc-local-prostir-is-already-running-pid = Prostir è già in esecuzione (processo { $pid }), ma non su questo bus di sessione: la sua finestra si apre dalla sessione in cui è stato avviato

@@ -490,6 +490,7 @@ pc-local-commands-from-the-pc-go-to c0d965f5feaa3606 1e099395a35b688a
 pc-local-forgetting-not-saved fef163232f71388f 7481729930d0b33c
 pc-local-give-both-angles-or-neither 21f2c4f05c2bd871 64a8a44cf5ae4ecf
 pc-local-give-the-angles-a-distance-or-a-width 5f106dd28dffa21b 66dc654512969dd3
+pc-local-input-off-not-saved c41b828fa870686f 95bec4f60cde722f
 pc-local-it-did-not-work 0e84e379b697ce7f f0efbd4dbb3144ba
 pc-local-monitors-are-placed-while-they-are 72941b079bc7a46b 39c61f0a425af76b
 pc-local-no-headset-is-connected bd5980a16c8a7749 c57cb5d58c41e6bc
@@ -516,6 +517,7 @@ pc-local-this-prostir-was-started-by-another 7d5b22152333836c fd8dcc235fe6395c
 pc-local-volume-0-to-100 1fe5b186b379e420 d8bacccd50846acb
 pc-main-a-monitor-or-encoder-stopped 8a7be19414939068 471417ce22348a83
 pc-main-change-exec-once-prostir-to-exec 6eb2d9f3477284f1 9dda69f72952a1a3
+pc-main-headsets-not-saved-at-quit fe2a360478506adc 9159383a823e4f76
 pc-main-port-taken b5d88287808ae870 9c30d92bac6a141b
 pc-main-prostir-in-the-hyprland-config a1012ebb110c19d2 2c9624380b298344
 pc-main-prostir-is-not-running 8fdcc6155d1bcc99 0f5b9b4f880490f2

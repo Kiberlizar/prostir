@@ -208,6 +208,7 @@ pc-main-port-taken = Port { $port } jest zajęty przez inny program.
 # $why: what the window said
 pc-main-window-failed = Okno ustawień zatrzymało się: { $why }
 pc-main-a-monitor-or-encoder-stopped = Na komputerze zatrzymał się wirtualny monitor lub koder
+pc-main-headsets-not-saved-at-quit = Prostir zakończył działanie, zanim zapisał zmianę w sparowanych goglach: po ponownym uruchomieniu zapomniane gogle mogą znów być zaufane albo gogle mogą znów sterować myszą i klawiaturą. Sprawdź je w oknie Prostir, w sekcji Gogle, po następnym uruchomieniu
 
 ## src/platform/linux/tray.rs
 
@@ -337,6 +338,7 @@ pc-local-no-paired-headset = Brak sparowanych gogli: { $which }
 pc-local-several-headsets-have-this-name-give = Kilka gogli ma tę samą nazwę: podaj klucz
 pc-local-access-line-mistyped = Linia dostępu tych gogli w headsets.txt ma błąd: najpierw go popraw
 pc-local-forgetting-not-saved = Gogle zostały zapomniane, ale nie jest to jeszcze zapisane: Prostir ponawia próbę i dopóki się nie uda, po ponownym uruchomieniu znów by im zaufał. Sprawdź, czy na dysku jest miejsce i czy do folderu ustawień można zapisywać
+pc-local-input-off-not-saved = Mysz i klawiatura są wyłączone dla tych gogli, ale nie jest to jeszcze zapisane: Prostir ponawia próbę i dopóki się nie uda, po ponownym uruchomieniu znów będą dozwolone. Sprawdź, czy na dysku jest miejsce i czy do folderu ustawień można zapisywać
 pc-local-the-headset-s-system-does-not = System gogli nie pozwala im nagrywać mikrofonu
 # $pid (Number): the program's process number
 pc-local-prostir-is-already-running-pid = Prostir już działa (proces { $pid }), ale nie na tej magistrali sesji: jego okno otwiera się z sesji, w której go uruchomiono

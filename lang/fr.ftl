@@ -211,6 +211,7 @@ pc-main-port-taken = Le port { $port } est utilisé par un autre programme.
 # $why: what the window said
 pc-main-window-failed = La fenêtre des paramètres s'est arrêtée : { $why }
 pc-main-a-monitor-or-encoder-stopped = Un écran virtuel ou un encodeur s'est arrêté sur le PC
+pc-main-headsets-not-saved-at-quit = Prostir s'est fermé avant d'enregistrer une modification des casques associés : après un redémarrage, un casque oublié pourrait de nouveau être approuvé, ou un casque pourrait retrouver la souris et le clavier. Vérifiez-les dans la fenêtre Prostir, sous Casques, après le prochain démarrage
 
 ## src/platform/linux/tray.rs
 
@@ -339,6 +340,7 @@ pc-local-no-paired-headset = Aucun casque associé : { $which }
 pc-local-several-headsets-have-this-name-give = Plusieurs casques ont ce nom : indiquez sa clé
 pc-local-access-line-mistyped = La ligne d'accès de ce casque dans headsets.txt contient une erreur : corrigez-la d'abord
 pc-local-forgetting-not-saved = Le casque est oublié, mais ce n'est pas encore enregistré : Prostir continue d'essayer et, tant qu'il n'y arrive pas, un redémarrage lui ferait de nouveau confiance. Vérifiez que le disque a de la place et que le dossier des paramètres est accessible en écriture
+pc-local-input-off-not-saved = La souris et le clavier sont désactivés pour ce casque, mais ce n'est pas encore enregistré : Prostir continue d'essayer et, tant qu'il n'y arrive pas, un redémarrage les autoriserait de nouveau. Vérifiez que le disque a de la place et que le dossier des paramètres est accessible en écriture
 pc-local-the-headset-s-system-does-not = Le système du casque ne lui permet pas d'enregistrer son micro
 # $pid (Number): the program's process number
 pc-local-prostir-is-already-running-pid = Prostir est déjà lancé (processus { $pid }), mais pas sur ce bus de session : sa fenêtre s'ouvre depuis la session où il a démarré
