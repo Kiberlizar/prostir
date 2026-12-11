@@ -284,6 +284,25 @@ fn write_fuzz_seeds() {
     );
     write(dir, "session_pc", "small-packets", &session(vec![open], 64));
 
+    // What a reader must refuse, or read although it looks wrong (`invalid.rs`), each
+    // for the target that reads such bytes. Records have no target of their own.
+    for (i, s) in invalid::samples().iter().enumerate() {
+        let target = match s.reader.as_str() {
+            "query" => "discovery_query",
+            "answer" => "discovery_answer",
+            "pc-first" => "first_pc",
+            "headset-answer" => "first_headset",
+            "pc-setup" | "pc-session" => "session_pc",
+            "headset-setup" | "headset-session" => "session_headset",
+            _ => continue,
+        };
+        let bytes = match target {
+            "discovery_query" | "discovery_answer" => s.bytes.concat(),
+            _ => framed_records(&s.bytes),
+        };
+        write(dir, target, &format!("invalid-{i}"), &bytes);
+    }
+
     // Pairing and ML-KEM.
     let (_, msg) = Pairing::start("123456");
     write(dir, "pairing", "spake2", &msg);

@@ -2967,5 +2967,6 @@ fn a_curve_rounded_to_millimetres_is_taken() {
 }
 
 mod frozen;
+mod invalid;
 mod seeds;
 mod total;
