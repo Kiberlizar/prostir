@@ -724,7 +724,15 @@ impl Brain {
             Request::ForgetHeadset { headset } => self.forget(&headset),
             Request::SetInput { headset, on } => self.input_of(&headset, on),
             Request::ForgetAll => {
+                // As the tray's item, which waits for the disk: said done only once it
+                // is there, as forgetting one headset is.
                 self.tray(platform::TrayCommand::ForgetHeadsets);
+                if !self.store.trust_saved() {
+                    return CtlReply::failed(
+                        ApiError::Other,
+                        t("pc-control-headsets-forgotten-not-saved"),
+                    );
+                }
                 done()
             }
             Request::ShowSettings => match open_settings() {

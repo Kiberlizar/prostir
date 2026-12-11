@@ -543,6 +543,12 @@ impl Store {
         saved
     }
 
+    /// Whether every change that took trust away is seen on disk (see [`TrustTaken`]),
+    /// as the last wait for `headsets.txt` found it, without waiting again.
+    pub fn trust_saved(&self) -> bool {
+        self.trust_taken.is_empty()
+    }
+
     /// Writes what changed and waits (at most [`CLOSE_WAIT`]) until `headsets.txt` is
     /// on disk: whether it is. For a change the person must hear failed (a forgotten
     /// headset trusted again at the next start, its mouse and keyboard on again).

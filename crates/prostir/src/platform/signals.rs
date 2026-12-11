@@ -21,8 +21,10 @@ pub const QUIT_SIGNALS: [libc::c_int; 3] = [libc::SIGTERM, libc::SIGINT, libc::S
 
 /// How long quitting may take once asked by a signal: stuck past it (in a dialog, say),
 /// the monitors are removed directly and the program leaves. Longer than a normal quit
-/// may take: the headsets' second to read the goodbye and the desktop's worker's 8 s
-/// to put everything back (`main.rs`), so a normal stop ends with 0.
+/// may take: the headsets' second to read the goodbye, then the desktop's worker's 8 s
+/// to put everything back (`main.rs`) and, at the same time, up to 10 s for a forgotten
+/// headset to reach the disk (`store::SECURITY_WAIT`), so a normal stop ends with 0.
+/// `prostir.service` gives systemd's stop more than this.
 const QUIT_WITHIN: Duration = Duration::from_secs(12);
 
 /// The end of the pipe the handler writes to (-1: none yet).

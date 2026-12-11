@@ -1364,3 +1364,23 @@ fn input_off_waits_for_its_write() {
     slow.join().unwrap();
     let _ = std::fs::remove_dir_all(dir);
 }
+
+/// Forgetting every headset is said saved (`prostir ctl forget --all`) only once
+/// `headsets.txt` is on disk, as the last wait for it found, and so once it can be
+/// written.
+#[test]
+fn forgetting_all_is_said_saved_only_once_on_disk() {
+    let dir = with_samples("forget-all-said-saved");
+    let mut store = Store::open(Some(dir.clone()), Run::default()).unwrap();
+    assert!(store.trust_saved(), "nothing taken away yet");
+    std::fs::remove_file(dir.join("headsets.txt")).unwrap();
+    std::fs::create_dir_all(dir.join("headsets.txt/in")).unwrap();
+    store.forget_all();
+    assert!(!store.headsets_saved());
+    assert!(!store.trust_saved(), "not on disk");
+    std::fs::remove_dir_all(dir.join("headsets.txt")).unwrap();
+    assert!(store.headsets_saved());
+    assert!(store.trust_saved(), "on disk once written");
+    store.close();
+    let _ = std::fs::remove_dir_all(dir);
+}
