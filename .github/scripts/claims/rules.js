@@ -16,6 +16,8 @@ const STATUS = Object.freeze({
 const LABELS = Object.freeze({
   URGENT: 'priority: urgent',
   HIGH: 'priority: high',
+  GOOD_FIRST: 'good first issue',
+  HELP_WANTED: 'help wanted',
   NEEDS_DECISION: 'needs decision',
   LONG_CLAIM: 'long claim',
 });
@@ -200,14 +202,22 @@ function isReady(labels, openSubIssueCount, openDependencyCount = 0) {
 }
 
 // The one rule for the board's Status, used by every event and by the daily pass.
-// Next is set only by the priority labels: it is the list of what should be taken next.
-function computeStatus({ closed, hasOpenPr, assignees, labels, openSubIssueCount, openDependencyCount = 0 }) {
+// Next is the list of what should be taken next, set by labels: a priority label, or a
+// label that offers the issue to contributors on an issue planned for the coming release
+// (a milestone whose title starts with "After" is not).
+function computeStatus({ closed, hasOpenPr, assignees, labels, milestone = null, openSubIssueCount, openDependencyCount = 0 }) {
   if (closed) return STATUS.DONE;
   if (hasOpenPr) return STATUS.IN_REVIEW;
   if (assignees.length > 0) return STATUS.IN_PROGRESS;
   const prioritized = hasLabel(labels, LABELS.URGENT) || hasLabel(labels, LABELS.HIGH);
-  if (prioritized && isReady(labels, openSubIssueCount, openDependencyCount)) return STATUS.NEXT;
+  const offered = (hasLabel(labels, LABELS.GOOD_FIRST) || hasLabel(labels, LABELS.HELP_WANTED)) && isPlannedSoon(milestone);
+  if ((prioritized || offered) && isReady(labels, openSubIssueCount, openDependencyCount)) return STATUS.NEXT;
   return STATUS.BACKLOG;
+}
+
+// Whether a milestone is the coming release: set, and not a later one named "After ...".
+function isPlannedSoon(milestone) {
+  return typeof milestone === 'string' && milestone !== '' && !/^after\b/i.test(milestone.trim());
 }
 
 function sameLogin(a, b) {

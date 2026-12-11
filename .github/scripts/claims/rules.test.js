@@ -130,6 +130,18 @@ test('the status rule, in its order', () => {
   assert.equal(status({ labels: ['good first issue', 'help wanted'] }), STATUS.BACKLOG);
 });
 
+test('an issue offered to contributors is in Next only when planned for the coming release', () => {
+  assert.equal(status({ labels: ['good first issue'], milestone: '0.2.0' }), STATUS.NEXT);
+  assert.equal(status({ labels: ['help wanted'], milestone: '0.2.0' }), STATUS.NEXT);
+  assert.equal(status({ labels: ['Help Wanted'], milestone: '0.3.0' }), STATUS.NEXT);
+  assert.equal(status({ labels: ['good first issue'], milestone: 'After 0.2.0' }), STATUS.BACKLOG);
+  assert.equal(status({ labels: ['help wanted'], milestone: null }), STATUS.BACKLOG);
+  assert.equal(status({ labels: ['help wanted'], milestone: '0.2.0', assignees: ['a'] }), STATUS.IN_PROGRESS);
+  assert.equal(status({ labels: ['help wanted', 'needs decision'], milestone: '0.2.0' }), STATUS.BACKLOG);
+  assert.equal(status({ labels: ['good first issue'], milestone: '0.2.0', openDependencyCount: 1 }), STATUS.BACKLOG);
+  assert.equal(status({ labels: ['priority: high'], milestone: 'After 0.2.0' }), STATUS.NEXT);
+});
+
 test('a prioritized issue that is not ready stays in Backlog', () => {
   assert.equal(status({ labels: ['priority: high', 'needs decision'] }), STATUS.BACKLOG);
   assert.equal(status({ labels: ['priority: urgent'], openSubIssueCount: 2 }), STATUS.BACKLOG);

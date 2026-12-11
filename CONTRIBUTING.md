@@ -135,7 +135,7 @@ shows on its issue's card as linked.
 | Column | What it means |
 |---|---|
 | Backlog | Open, but not wanted soon, or not ready (it needs a decision, or its sub-issues or the issues it waits for are still open). |
-| Next | Ready and wanted soon: a good place to start. An issue is here because it has the label `priority: high` or `priority: urgent`. |
+| Next | Ready and wanted soon: a good place to start. An issue is here because it has the label `priority: high` or `priority: urgent`, or because it is planned for the coming release and has the label `good first issue` or `help wanted`. |
 | In progress | Someone is assigned. |
 | In review | An open pull request by the person who holds the issue says it fixes it. |
 | Done | Closed. |
