@@ -44,7 +44,6 @@ Scope: Linux finished, Windows, two PCs on one headset. Prostir will be in the M
 - New website (`design/site.md`).
 - Packages: AUR, OBS, Nix, Void (xbps-src), winget (`design/packaging.md`).
 - Split `world/mod.rs` into modules by moving code only, before the new controls.
-- CI only on PRs, `merge_group` and push to `main`, with cancellation of stale runs; a rule for the branch `dev/0.2.0` with required checks and a merge queue.
 - At the end: protocol freeze, full code review, documentation, release (`design/protocol.md`).
 
 ### Order of work
@@ -97,4 +96,5 @@ Scope: Linux finished, Windows, two PCs on one headset. Prostir will be in the M
 - Packaging: nixpkgs, Homebrew, Flatpak or AppImage for Steam Frame (`design/packaging.md`).
 - MCP: resources and subscriptions (`design/local-api-and-mcp.md`).
 - Sticky notes in space; drawing in the air.
+- CI only on PRs, `merge_group` and push to `main`, with cancellation of stale runs; a rule for the branch `dev/0.2.0` with required checks and a merge queue (#219).
 - Code cleanup, planned and not dropped: the code cleaned crate by crate of `unwrap`, `expect`, `lock().unwrap()` and implicit `Arc` clones, then the lints `clippy::unwrap_used`, `clippy::expect_used`, `clippy::clone_on_ref_ptr` across the whole workspace (#69); broader code refactoring.
