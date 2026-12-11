@@ -129,7 +129,7 @@ pub mod dialogs {
         false
     }
 
-    pub fn notify_within(_title: &str, _body: &str, _within: std::time::Duration) -> bool {
+    pub fn notify_within(_title: &str, _body: &str, _within: Duration) -> bool {
         false
     }
 
