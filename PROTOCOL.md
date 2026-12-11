@@ -1177,11 +1177,10 @@ or taken changes what it names (feature 42, see [Rights](#rights)). A host MUST 
 host sends `Displays` first and `Focus` and `SoundFrom` last, in one pass.
 
 **Checked on arrival.** Each side MUST check, as it reads them: the ids in `Displays`
-differ, `primary`, `Focus`
-and `SoundFrom` are among them or none, every scale is above 0, a `Volume` is at most
-100 %, an up stream is 48 kHz with 1 or 2 channels, a decoder is bigger than 0×0, a
-pixel budget is above 0, and
-an `Arrange` lists each display once, and a `Scene` keeps the rules of
+differ, `primary`, `Focus` and `SoundFrom` are among them or none, every scale is above
+0, a `Volume` or `VolumeAsk` is at most 100 %, an up stream is 48 kHz with 1 or 2
+channels, a decoder is at least 1×1 (`max_w` and `max_h` above 0), a pixel budget is
+above 0, and an `Arrange` lists each display once, and a `Scene` keeps the rules of
 [The arrangement from the PC](#the-arrangement-from-the-pc). A state that breaks these is the other side's
 bug: the reader MUST end the session, as for a message that does not parse
 (`HostMsg::check`, `ClientMsg::check`). Bad arguments of a request are not: they MUST
@@ -2063,6 +2062,9 @@ While the pointer is apart, the host sends:
 - A look MUST be in the pixels of the picture as streamed: over a picture the host
   scales down to stream, a look scaled down with it (a look of its own, with its own
   number).
+
+A reader MUST end the session on a `CursorShape` that breaks its row in the
+[reference](#5-message-reference) (`check_cursor_shape`).
 
 Which desktops tell the pointer apart is the host's (implementation-defined; the
 current host: KDE Plasma, and Sway 1.11+ and other wlroots compositors that offer

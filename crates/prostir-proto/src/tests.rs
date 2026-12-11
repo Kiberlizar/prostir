@@ -1709,6 +1709,77 @@ fn a_part_is_kept_from_a_reference() {
     assert_eq!(state, full);
 }
 
+/// `Focus` and `SoundFrom` are among the ids of `Displays` or none, and the host sends
+/// `Displays` first: a display named before any list is a state that cannot be true,
+/// refused the same as one the list lacks.
+#[test]
+fn a_display_is_named_only_after_the_displays() {
+    let named = |id| {
+        [
+            HostMsg::Focus {
+                part: Focus { display: Some(id) },
+            },
+            HostMsg::SoundFrom {
+                part: SoundFrom { display: Some(id) },
+            },
+        ]
+    };
+    let nothing = |display| {
+        [
+            HostMsg::Focus {
+                part: Focus { display },
+            },
+            HostMsg::SoundFrom {
+                part: SoundFrom { display },
+            },
+        ]
+    };
+    // Before any `Displays`, a display is refused and nothing changes, and none is fine.
+    let mut state = PcState::default();
+    for msg in named(DisplayId(100)) {
+        assert!(state.apply(&msg).is_err());
+        assert!(state.take(msg).is_err());
+        assert_eq!(state, PcState::default());
+    }
+    for msg in nothing(None) {
+        assert_eq!(state.apply(&msg), Ok(true));
+    }
+    // After them, the normal order: the ones they list are taken, the others not.
+    let full = pc_state();
+    let displays = HostMsg::Displays {
+        part: full.displays.clone().unwrap(),
+    };
+    assert_eq!(state.apply(&displays), Ok(true));
+    for msg in named(DisplayId(100)) {
+        assert_eq!(state.apply(&msg), Ok(true));
+    }
+    for msg in named(DisplayId(55)) {
+        assert!(state.apply(&msg).is_err());
+    }
+
+    // The same in a `Snapshot`: without `Displays`, and with them after the part.
+    let HostMsg::Snapshot { parts } = full.snapshot().unwrap() else {
+        panic!("not a snapshot")
+    };
+    assert_eq!(PcState::from_snapshot(&parts).unwrap(), full);
+    let (displays, rest): (Vec<Part>, Vec<Part>) = parts.iter().cloned().partition(|p| p.tag == 20);
+    assert_eq!(displays.len(), 1);
+    assert!(PcState::from_snapshot(&rest).is_err());
+    let mut late = rest.clone();
+    late.extend(displays);
+    assert!(rest.iter().any(|p| p.tag == 40));
+    assert!(PcState::from_snapshot(&late).is_err());
+    // A host that names no display has nothing to list.
+    let mut none = full;
+    none.displays = None;
+    none.focus = Some(Focus { display: None });
+    none.sound_from = Some(SoundFrom { display: None });
+    let HostMsg::Snapshot { parts } = none.snapshot().unwrap() else {
+        panic!("not a snapshot")
+    };
+    assert_eq!(PcState::from_snapshot(&parts).unwrap(), none);
+}
+
 /// What the other side says is checked: breaking the protocol's rules ends the
 /// session like a message that does not parse.
 #[test]

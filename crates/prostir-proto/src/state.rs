@@ -1356,10 +1356,13 @@ impl PcState {
     }
 
     /// Whether `msg` is a part, and an error for a part that names a display the state
-    /// does not list.
+    /// does not list, also when no `Displays` came yet.
     fn check(&self, msg: &crate::HostMsg) -> Result<bool, WireError> {
         use crate::HostMsg as M;
-        let known = |id: Option<DisplayId>| self.displays.as_ref().is_none_or(|d| d.knows(id));
+        // The host sends `Displays` first, so a display named before any is one nobody listed.
+        let known = |id: Option<DisplayId>| {
+            id.is_none() || self.displays.as_ref().is_some_and(|d| d.knows(id))
+        };
         match msg {
             M::Focus { part } if !known(part.display) => {
                 Err(WireError::Invalid("a display that is not listed"))
