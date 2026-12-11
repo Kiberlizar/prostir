@@ -320,14 +320,16 @@ pub struct Watcher {
 }
 
 impl Watcher {
-    /// Starts following `system`; what it says goes to `events`.
-    pub fn start(system: impl SoundSystem, events: EventSink) -> Option<Self> {
-        Self::start_with(system, events, FIRST_PAUSE)
+    /// Starts following `system`; what it says goes to `events`, its end as
+    /// `generation`'s (the displays it serves, see [`Event::SoundWatchEnded`]).
+    pub fn start(system: impl SoundSystem, events: EventSink, generation: u64) -> Option<Self> {
+        Self::start_with(system, events, generation, FIRST_PAUSE)
     }
 
     fn start_with(
         mut system: impl SoundSystem,
         events: EventSink,
+        generation: u64,
         first_pause: Duration,
     ) -> Option<Self> {
         let shared = Arc::new(Shared {
@@ -343,6 +345,7 @@ impl Watcher {
                     let end = EndWatch {
                         shared: &shared,
                         events: &events,
+                        generation,
                     };
                     follow(&mut system, end.events, end.shared, &woken, first_pause);
                 })
@@ -380,13 +383,17 @@ impl Drop for Watcher {
 struct EndWatch<'a> {
     shared: &'a Shared,
     events: &'a EventSink,
+    generation: u64,
 }
 
 impl Drop for EndWatch<'_> {
     fn drop(&mut self) {
         let asked = self.shared.stopped.load(Ordering::SeqCst);
         // Once the control loop is gone (the program quits), this goes nowhere.
-        self.events.send(Event::SoundWatchEnded { asked });
+        self.events.send(Event::SoundWatchEnded {
+            generation: self.generation,
+            asked,
+        });
     }
 }
 
@@ -990,7 +997,8 @@ mod tests {
             m.volume = (40, false);
         });
         let (sink, events) = crate::events::channel();
-        let watcher = Watcher::start_with(system.clone(), sink, Duration::from_millis(50)).unwrap();
+        let watcher =
+            Watcher::start_with(system.clone(), sink, 7, Duration::from_millis(50)).unwrap();
         assert!(volume(40, false)(&sound(&events)));
         // Noise wakes it but says nothing; the volume after it does.
         system.line("Event 'new' on client #1");
@@ -1020,7 +1028,10 @@ mod tests {
     /// another event or none.
     fn ended(events: &mpsc::Receiver<Event>) -> Option<bool> {
         match events.recv_timeout(Duration::from_secs(5)) {
-            Ok(Event::SoundWatchEnded { asked }) => Some(asked),
+            Ok(Event::SoundWatchEnded {
+                generation: 7,
+                asked,
+            }) => Some(asked),
             _ => None,
         }
     }
@@ -1037,7 +1048,7 @@ mod tests {
             m.panics = true;
         });
         let (sink, events) = crate::events::channel();
-        let _watcher = Watcher::start_with(system, sink, Duration::from_millis(50)).unwrap();
+        let _watcher = Watcher::start_with(system, sink, 7, Duration::from_millis(50)).unwrap();
         assert_eq!(ended(&events), Some(false), "it panicked");
         assert!(matches!(
             events.recv_timeout(Duration::from_secs(5)),

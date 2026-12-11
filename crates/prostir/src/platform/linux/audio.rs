@@ -28,9 +28,10 @@ pub use crate::platform::pulse::SinkVolume;
 pub use crate::platform::sound_events::Watcher;
 
 /// Follows the sound system while Prostir's devices exist (the headset's output device
-/// and the headset microphone): their changes go to `events`.
-pub fn watch(events: EventSink) -> Option<Watcher> {
-    Watcher::start(Pactl::headset(), events)
+/// and the headset microphone): their changes go to `events`, its end as
+/// `generation`'s.
+pub fn watch(events: EventSink, generation: u64) -> Option<Watcher> {
+    Watcher::start(Pactl::headset(), events, generation)
 }
 
 /// Finds out, off the control loop, whether the PC can share its volume: `pw-cli`
@@ -1057,7 +1058,7 @@ mod sound_harness {
         let (events, received) = crate::events::channel();
         // The watcher first, then the devices, as Prostir starts them.
         let followed = pulse::Device::new(sink);
-        let watcher = Watcher::start(Pactl::new(followed.clone(), &mic_name), events).unwrap();
+        let watcher = Watcher::start(Pactl::new(followed.clone(), &mic_name), events, 0).unwrap();
         let device = VirtualNode::create(sink, "Prostir test", "Audio/Sink").unwrap();
         let mic = MicIn::start_as(&mic_name, &feed, false).unwrap();
         let volume = SinkVolume::of(followed);

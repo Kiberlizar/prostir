@@ -176,7 +176,7 @@ impl Displays {
             && self.sound_events.is_none()
             && let Some(events) = &self.sound_to
         {
-            self.sound_events = audio::watch(events.clone());
+            self.sound_events = audio::watch(events.clone(), self.generation());
         }
         if !audio {
             self.audio = None;
@@ -211,13 +211,14 @@ impl Displays {
         }
     }
 
-    /// The thread following the sound system ended (see `platform::sound_events`):
-    /// one that ended on its own (a panic) is started again once, at once if sound or
-    /// the microphone is wanted. Not a second time: that watcher is kept, ended, until
-    /// sound and the microphone are off (the headset taken off, say), and the next
-    /// time they are on a new one starts.
-    pub fn sound_watch_ended(&mut self, asked: bool) {
-        if asked {
+    /// The thread following the sound system of the displays `generation` ended (see
+    /// `platform::sound_events`): one of these that ended on its own (a panic) is
+    /// started again once, at once if sound or the microphone is wanted. Not a second
+    /// time: that watcher is kept, ended, until sound and the microphone are off (the
+    /// headset taken off, say), and the next time they are on a new one starts. The
+    /// end of an earlier displays' watcher is no news of this one's.
+    pub fn sound_watch_ended(&mut self, generation: u64, asked: bool) {
+        if asked || generation != self.generation() {
             return;
         }
         if std::mem::replace(&mut self.sound_watch_restarted, true) {

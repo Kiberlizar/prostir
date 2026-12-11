@@ -368,3 +368,23 @@ fn a_sound_thread_that_panics_is_started_again_once() {
     displays.sound_broke(start);
     assert_eq!(started.get(), 1, "not a second time");
 }
+
+/// The end of an earlier displays' sound watcher is no news of this one's: only its own
+/// watcher's end, not asked for, uses up the one restart.
+#[test]
+fn a_stale_sound_watcher_end_is_ignored() {
+    let (events, _told) = crate::events::channel();
+    let mut displays = Displays::idle(&events);
+    // No sound wanted: no watcher starts, so no `pactl` either.
+    displays.streaming = false;
+    let own = displays.generation();
+    displays.sound_watch_ended(own + 1, false);
+    assert!(
+        !displays.sound_watch_restarted,
+        "an earlier displays' watcher"
+    );
+    displays.sound_watch_ended(own, true);
+    assert!(!displays.sound_watch_restarted, "ended as asked");
+    displays.sound_watch_ended(own, false);
+    assert!(displays.sound_watch_restarted, "its own, started again");
+}

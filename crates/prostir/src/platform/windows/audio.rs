@@ -81,7 +81,7 @@ impl SinkVolume {
 /// Follows the sound system's changes: nothing to follow yet.
 pub struct Watcher;
 
-pub fn watch(_events: EventSink) -> Option<Watcher> {
+pub fn watch(_events: EventSink, _generation: u64) -> Option<Watcher> {
     None
 }
 
