@@ -316,6 +316,12 @@
   over: the PC then sends the picture upside down on purpose, and turns it over where it
   converts the colours, on the graphics card where it can. Where a graphics card cannot,
   Prostir uses another way to encode.
+- Colours of very large and very small monitors should no longer shift in the headset:
+  the encoders are told to convert the pictures as BT.709 (with NVIDIA's encoder from
+  the desktop's RGB pictures this is not checked yet), and the headset decodes a stream
+  that does not name its colours (VA-API's encoders name none) as BT.709 too. Android
+  would guess BT.2020 from 3840 pixels across or high, or 3840x1634 in area (5120x1440
+  too), and BT.601 up to 720x576.
 - The room behind the monitors works on any headset that can show it: Prostir uses
   whichever way the headset offers, so the "Room" backgrounds are not limited to one
   maker's headsets.
