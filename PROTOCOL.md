@@ -404,16 +404,36 @@ keeps nothing of it and logs it at debug only, as it does a client that closes b
 `Hello` (`HungUpBeforeKey` in `link/tcp.rs`, `listen::quiet` in
 `crates/prostir/src/listen.rs`): a searching client does so every few seconds.
 
+Each side MUST end the handshake when an X25519 key of the other's, ephemeral or
+static, is of low order (order 1, 2, 4 or 8, in any encoding): a Diffie-Hellman result
+with such a key is all zeros, whatever the private key, so it gives no secret, and a
+static key of low order could be presented by anyone without a private key. No honest
+device has such a key. X25519 of the key with any fixed clamped scalar is all zeros
+exactly when the key is of low order, which is how the current apps test it
+(`secure::low_order`). The ephemeral key travels in the clear at the start of its
+message, so the current host checks it before any other work of the first message
+(`refuse_low_order` in `link/tcp.rs`). A key of low order is never paired or trusted
+either.
+
 Why this is hybrid: mixing the pre-shared key in sets the chaining key to
 `HKDF(ck, ss)`, where `ck` already holds `ee`, `es` and `se`, and the transport keys
 come from it. Someone with a quantum computer who learns `ck` from a recording still
-lacks `ss`; if ML-KEM were ever broken, `ck` would still be needed. `ek` and `ct` are
-in the handshake hash, so a byte changed in either breaks the handshake (a changed `ct`
-gives another `ss`, by ML-KEM's implicit rejection). The static keys are encrypted
-before `ss` is mixed in: someone able to break X25519 one day could learn from a
-recording which devices talked, never what they said. Authentication (pairing, the
-static keys) stays classic for now; it cannot be broken after the fact, only at the
-time.
+lacks `ss`; if ML-KEM were ever broken, `ck` would still be needed. That holds as long
+as Noise's HKDF (HMAC-BLAKE2s) stays pseudorandom when `ck` is known and only `ss` is
+secret, the same kind of assumption hybrid key exchange in TLS 1.3 makes. `ek` and `ct`
+are in the handshake hash, and each is covered by an AEAD tag: `ct` is the encrypted
+payload of the second message, under keys from `ee` and `es` with the handshake hash as
+associated data, and the tag of that payload covers the hash that holds `ek`. So a
+byte changed in either breaks the second message at the client; ML-KEM's implicit
+rejection matters only to someone who could already forge that message, and the design
+does not rely on ML-KEM's binding properties. The static keys are encrypted before `ss`
+is mixed in: someone able to break X25519 one day could learn from a recording which
+devices talked, never what they said. Authentication (pairing, the static keys) stays
+classical for now: it cannot be broken after the fact, only at the time, and an
+attacker who can break X25519 while a connection is made can pose as either side, so
+against such an active attacker the hybrid suite gives nothing more than X25519. The
+argument in full is under
+[Security of the hybrid handshake](#security-of-the-hybrid-handshake).
 
 The implementation uses the Rust crates `snow` 0.10 and `libcrux-ml-kem` 0.0.12 (its
 portable code).
@@ -457,7 +477,8 @@ Each device has one long-term Curve25519 key pair (its *identity*), created on f
 - Headset: a file of the same format inside the app's storage.
 
 A device is identified only by its 32-byte public key, which the handshake reveals to
-the other side.
+the other side. The current apps refuse an identity file whose public key is not the
+one of its private key (`Identity::from_text`).
 
 ### Trust
 
@@ -622,7 +643,9 @@ a `PairMsg` before it. New reasons MAY be added without a new protocol version.
 
 A host MUST bound how long the setup of a connection may take in all, whatever the
 peer sends (so that a byte now and then, each within the read timeout, does not hold
-it for hours), MUST bound how many connections it sets up at once, and MUST make the
+it for hours), MUST bound how many connections it sets up at once, SHOULD bound how
+many new ones it starts a second (each costs it an ML-KEM encapsulation and X25519
+before the peer has proved anything), and MUST make the
 attempts to pair wait longer after wrong codes, counted across all connections, so
 that the code cannot be guessed by trying. A client SHOULD bound how long it waits for a host
 likewise. The values are implementation-defined.
@@ -633,6 +656,7 @@ and `crates/prostir/src/listen.rs`):
 | Limit | Value |
 |---|---|
 | Connections being set up (from the TCP connection to `Open`, pairing included) | At most 16 at once (`MAX_SETUPS`), and at most 3 from one IPv4 address (`MAX_SETUPS_PER_ADDRESS`). A connection over either limit is closed at once, before the handshake |
+| New connections a second | At most 10 from one IPv4 address (`SETUPS_PER_SECOND_PER_ADDRESS`) and 50 from all together (`SETUPS_PER_SECOND`): as many at once after a quiet second, then one each 1/10 s and 1/50 s. A connection over either is closed at once, before its thread and the handshake. A headset that dials again after a lost Wi-Fi stays far below |
 | Noise handshake, `Hello` and `Open` | Done within 10 s in total from the TCP connection on (`SETUP_TIME`), or the connection is closed; each read waits at most 5 s (`READ_TIME`); each write at most 5 s (`WRITE_LIMIT`) |
 | While pairing | The deadline and the read timeout become 300 s (`PAIRING_TIME`), and go back to 10 s and 5 s after the attempt |
 | When `PairBegin` is taken | Only while the pairing window is open (3 minutes from "Pair a new headset", until a headset pairs or "Stop pairing"; `PairingDesk`, `crates/prostir/src/pairing/desk.rs`). Outside it, the host answers at once with `Error` ("Pairing is not open on this PC…") and `PairResult` without a tag, reason 2, shows no dialog and counts no failed attempt. Opening the window lifts a pause after wrong codes. While it is open, the person at the PC sees the name of the headset that pairs and can stop its attempt: its connection is closed, the attempt is not counted (the codes were not compared), and its headset (key, and address but loopback) is refused as outside the window until the window is opened again; the window stays open. "Stop pairing" stops the attempt too; a window that runs out lets it finish |
@@ -2709,7 +2733,12 @@ setup may take and how long each read and write may wait are in
 `crates/prostir/src/pairing.rs`, enforced by the timer in
 `crates/prostir/src/pairing/deadlines.rs`; `WRITE_LIMIT` in `link/tcp.rs`), together
 with why the limit per address does not stop a device with many addresses. They keep
-the host's threads and memory bounded whatever a peer does; what is left is under
+the host's threads and memory bounded whatever a peer does. A first message needs no
+secret to make, and anyone can send a recorded one again over new connections; the
+host answers each with an ML-KEM encapsulation, X25519 and a thread of its own, so it
+also bounds how many new connections it starts a second, from one address and in all
+(`SETUPS_PER_SECOND_PER_ADDRESS`, `SETUPS_PER_SECOND`), before any of that work. An
+ephemeral key of low order is refused before that work as well. What is left is under
 [Residual risks](#residual-risks).
 
 ### What a passive observer learns
@@ -2736,6 +2765,126 @@ whoever copied a real answer to their own address) learns only that a headset of
 protocol dialed, with the ephemeral and ML-KEM keys, new for each connection. The
 long-term keys stay the same for as long as the devices keep them, so they tell
 devices apart across networks to whoever has them.
+
+### Security of the hybrid handshake
+
+Why reading a recorded connection takes breaking both X25519 and ML-KEM-768, what each
+side knows after each message, and what the handshake does not give. Claims marked
+*not verified* rest on assumptions no published proof covers for the exact
+construction.
+
+**Notation.** `HASH` is BLAKE2s, and `HKDF(ck, ikm)` is Noise's HKDF over
+HMAC-BLAKE2s. `e_c`, `s_c` are the client's ephemeral and static X25519 keys, `e_h`,
+`s_h` the host's. `(ek, dk)` is the client's ML-KEM-768 key pair for this connection,
+and `(ct, ss) = Encaps(ek)` is made by the host.
+
+**Key schedule.** As Noise `XXpsk3` gives it, with the prologue
+`P = "prostir suite" || 0x01`:
+
+```
+h  = HASH(protocol_name); ck = h; h = HASH(h || P)
+-> e        h = HASH(h || e_c); ck = HKDF(ck, e_c)              (the psk rule for e)
+   payload  c1 = AEAD_k(ek, ad = h); h = HASH(h || c1)          (k public: anyone derives it)
+<- e        h = HASH(h || e_h); ck = HKDF(ck, e_h)
+   ee       ck, k = HKDF(ck, DH(e_c, e_h))
+   s        c2 = AEAD_k(s_h, ad = h); h = HASH(h || c2)
+   es       ck, k = HKDF(ck, DH(e_c, s_h))
+   payload  c3 = AEAD_k(ct, ad = h); h = HASH(h || c3)
+-> s        c4 = AEAD_k(s_c, ad = h); h = HASH(h || c4)
+   se       ck, k = HKDF(ck, DH(s_c, e_h))
+   psk      ck, t, k = HKDF(ck, ss, 3); h = HASH(h || t)
+   payload  c5 = AEAD_k("", ad = h); h = HASH(h || c5)
+transport  (k_client_to_host, k_host_to_client) = HKDF(ck, "")
+```
+
+So the transport keys are `HKDF` of a chaining key that holds `ee`, `es` and `se`, keyed
+once more with `ss`. `ek` and `ct` are not inputs of the key derivation: they are in
+`h`, and the tags of `c3` and `c5` authenticate them.
+
+**Assumptions.**
+
+1. X25519: the gap computational Diffie-Hellman problem is hard for classical
+   adversaries. It is not assumed to hold against a quantum adversary.
+2. ML-KEM-768 is IND-CCA2 for honestly made keys, against classical and quantum
+   adversaries.
+3. AES-256-GCM is a secure AEAD within its per-key limits: here at most 2^32 blocks
+   per key (see [Records](#records)).
+4. BLAKE2s is collision resistant, HMAC-BLAKE2s is a PRF in its key, and Noise's HKDF
+   output stays pseudorandom when `ck` is known and `ikm` is uniformly secret (a
+   dual-PRF, or a random oracle). *Not verified* for BLAKE2s: there is a proof for HMAC
+   over Merkle-Damgard hashes (Bellare and Lysyanskaya, 2015), none published for
+   HMAC-BLAKE2s. TLS 1.3 hybrid key exchange makes the same kind of assumption.
+5. The system's random generator is a CSPRNG. The devices, their key files and the
+   people pairing are trusted ([The threat model](#the-threat-model)).
+6. SPAKE2 (the symmetric variant, over Ed25519) is a secure PAKE under computational
+   Diffie-Hellman in the random-oracle model. *Not verified* for the symmetric variant
+   of the `spake2` crate: the asymmetric SPAKE2 has proofs, the symmetric one is
+   analysed less.
+
+**What each side knows, and when.**
+
+| After | The client knows | The host knows | A passive observer learns |
+|---|---|---|---|
+| Message 1 | nothing new | someone sent `e_c` and `ek`; nothing is authenticated | `e_c`, `ek` |
+| Message 2 | the holder of `s_h` saw exactly `(P, e_c, ek)` and sent `ct` (the tag of `c3`); `s_h`; `ss` once it decapsulates. That the host has the session keys is implicit only | nothing new | `e_h`; `s_h` and `ct` only if X25519 is broken |
+| Message 3 | nothing new | the holder of `s_c` has `ss` and the same transcript (the tag of `c5`): explicit key confirmation, mutual authentication done | `s_c` only if X25519 is broken |
+| The host's first record | explicit key confirmation | nothing new | sizes and timing |
+
+Key confirmation is explicit for the host at message 3, and implicit for the client
+until the host's first record (`Welcome`). The client sends `Hello` before it has that
+record; this is safe, as `Hello` is under keys that need `ss` as well as the
+Diffie-Hellman secrets. A client that neither trusts `s_h` nor pairs with it stops after
+message 2, so that host never learns `s_c`. Any initiator learns `s_h`.
+
+**Why breaking only one of the two is not enough** (a passive attacker who records now
+and decrypts later). The session keys are `HKDF(ck_DH, ss)`, where `ck_DH` is the
+chaining key after `ee`, `es` and `se`.
+
+- *X25519 broken, ML-KEM not:* the attacker computes `ck_DH` and decrypts `c2`, `c3`
+  and `c4`, so it learns `ct`, `s_h` and `s_c`. It still needs `ss`. It has `(ek, ct)`
+  from an honest key pair and an honest encapsulation, so finding `ss` breaks the
+  IND-CCA2 security of ML-KEM. With `ss` pseudorandom and assumption 4, the keys stay
+  pseudorandom.
+- *ML-KEM broken, X25519 not:* `ss` may be known, but `ck_DH` depends on `ee`, from new
+  ephemeral keys on both sides, so the keys are pseudorandom by gap-CDH and HMAC as a
+  PRF keyed by `ck`. The attacker cannot even read `ct`, which is encrypted under keys
+  from `ee` and `es`.
+- So both have to break, and a break means finding one secret of one connection:
+  nothing is reused across connections, as `e_c`, `e_h` and `(ek, dk)` are new each
+  time.
+
+**Active attackers.**
+
+- *Classical:* the session is as strong as Noise `XX`: mutual authentication of `s_c`
+  and `s_h`, resistance to key-compromise impersonation (`es` and `se` both need the
+  ephemeral keys), and forward secrecy through `ee`. A man in the middle without a
+  static private key finishes neither side. A swapped `ek` breaks the tag of `c3` at
+  the client, a changed `ct` breaks `c3` itself, a stripped suite's byte leads only to
+  the classic suite's refusal, and a changed suite's byte changes the prologue. A key
+  of low order, ephemeral or static, is refused (see [Noise handshake](#noise-handshake)).
+- *Quantum, at the time of the connection:* such an attacker can find `s_h` or `s_c`
+  from the public keys and run the handshake itself, doing the KEM itself, so ML-KEM
+  does not help here. Authentication, pairing (SPAKE2 over Ed25519) and the hiding of
+  the static keys are classical only.
+- *Binding of the KEM to the transcript:* `ek` and `ct` are authenticated by the AEAD
+  tags over `h`, and `ss` comes only from `Decaps(dk, ct)` with an honest `dk`, so the
+  argument does not need ML-KEM's binding properties.
+
+**Downgrade.** The protocol name and the suite's byte are in `h` from the start, so a
+changed byte breaks the handshake. A client never tries another suite, and the classic
+suite never opens a session, so an active attacker can deny the connection (and make
+the client report an older PC), but cannot lower the suite.
+
+**Pairing.** The confirmation tags bind the SPAKE2 key to `h` and to both static keys,
+with the role, so a pairing that succeeds means "the person typed the code shown by the
+device whose static key is in this Noise session". Each attempt allows one online guess
+(one in 10^6), under the limits of [Limits and timeouts](#limits-and-timeouts).
+
+**Rekey.** Each direction's key changes every 2^20 records (`k(i + 1) = REKEY(k(i))`),
+on the implicit record count, with no message: an attacker can neither cause nor hold
+back a key change. It bounds how much each key encrypts, but gives no post-compromise
+security: whoever has `k(i)` has every later key of that direction, and a long session
+has no new handshake.
 
 ### Out of scope
 
@@ -2800,3 +2949,24 @@ devices apart across networks to whoever has them.
   device.
 - **IPv6.** The host listens on IPv4 only; should it listen on IPv6, a limit per
   address would mean nothing there (see [Limits and timeouts](#limits-and-timeouts)).
+- **Many addresses use up the rate of new connections.** The limit of new connections
+  a second in all is shared by everyone: a peer with enough addresses can use it up,
+  and the owner's headsets then wait like anyone else's. A denial of service, as above;
+  the host's work stays bounded.
+- **Secrets left in memory.** The current apps wipe the long-term private key, the
+  pairing key, the text of the key file once read, and the ML-KEM decapsulation key,
+  shared secret and their randomness. The libraries keep copies they never wipe:
+  `snow` holds the ephemeral and static private keys, the chaining key, the handshake
+  hash and the pre-shared key (`ss`) in its handshake state, and the transport keys and
+  each record's AES key schedule in its cipher state; `spake2` keeps its random scalar;
+  `libcrux-ml-kem` leaves copies on the stack. A crash dump, swap, a hibernation image
+  or a later bug that reads the process's memory could expose them, and with them past
+  sessions. The current host turns core dumps off for itself
+  (`platform::no_core_dumps`, Linux only); nothing in this protocol claims secrets are
+  wiped.
+- **Implicit key confirmation for the client.** The client knows the host has the
+  session keys only from the host's first record (see
+  [Security of the hybrid handshake](#security-of-the-hybrid-handshake)).
+- **Constant time.** Tags are compared in constant time (`subtle`), and so are the
+  find tags of a query, but nothing in the language guarantees what the compiler makes
+  of it.

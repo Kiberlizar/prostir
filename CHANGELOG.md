@@ -710,6 +710,23 @@
   handshake, before its key goes, and still offers that PC for pairing. Before, every
   PC it dialed learned the key, which tells the headset apart on any network. Such a
   PC's version is now said only once you agree to pair with it.
+- Hardening of the handshake, with no change on the wire:
+  - The PC and the headset refuse an X25519 key of low order, ephemeral or long-term,
+    which gives an all-zero shared secret; such a key is never paired, and one in a
+    file of trusted devices is not trusted.
+  - The PC starts at most 10 new connections a second from one address and 50 in all,
+    and closes the next one at once, before the handshake's work, so a first message
+    sent again and again cannot keep its cores busy. A headset that reconnects after
+    a lost Wi-Fi stays far below.
+  - The private key, the pairing key and the key file's text are wiped from memory once
+    used, and the PC writes no core dump on Linux. What the libraries keep is listed
+    in `PROTOCOL.md`.
+  - A key file whose public key does not match its private key is refused; tags are
+    compared in constant time, in discovery too; test-only pinning of the handshake's
+    randomness is no longer built into the apps.
+  - `PROTOCOL.md` has the security argument of the hybrid handshake: assumptions,
+    what each side knows after each message, why both X25519 and ML-KEM-768 have to
+    break, and the limits (key confirmation, classical authentication).
 
 ### For contributors
 
