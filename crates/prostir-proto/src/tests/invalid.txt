@@ -779,6 +779,18 @@ read: CursorAt { display: Some(DisplayId(1)), u: 100, v: 100, shape: 77 }
 rule: A headset MUST draw a look named but not known as nothing, not take it as an
   error.
 
+sample: a pointer's look numbered 0
+reader: headset-session
+bytes: 03 00 29 10 00 00 00 00 00 00 00 01 00 01 00 00 00 00 00 ff ff ff ff
+result: refused WireError::Invalid("a pointer's look numbered 0")
+rule: A reader MUST end the session on a `CursorShape` that breaks its row in the
+
+sample: a pointer's picture 257 pixels wide
+reader: headset-session
+bytes: 03 00 29 10 04 00 00 01 00 00 00 01 01 01 00 00 00 00 00 00*1028
+result: refused WireError::Invalid("a pointer's picture of no size or too large")
+rule: A reader MUST end the session on a `CursorShape` that breaks its row in the
+
 sample: a request with a scale of 0
 reader: pc-session
 bytes: 03 00 6a 0b 00 00 00 01 00 00 00 06 01 00 00 00 00 00
@@ -857,6 +869,24 @@ bytes: 03 00 02 30 00 00 00 02 00 14 23 00 01 00 01 00 00 00 00 09 00 50 72 6f 7
 result: refused WireError::Invalid("a display that is not listed")
 rule: `primary`, `Focus` and `SoundFrom` are among them or none,
 
+sample: Focus on a display before any Displays
+reader: headset-session
+bytes: 03 00 28 05 00 00 00 01 01 00 00 00
+result: refused WireError::Invalid("a display that is not listed")
+rule: `primary`, `Focus` and `SoundFrom` are among them or none,
+
+sample: SoundFrom a display before any Displays
+reader: headset-session
+bytes: 03 00 34 05 00 00 00 01 01 00 00 00
+result: refused WireError::Invalid("a display that is not listed")
+rule: `primary`, `Focus` and `SoundFrom` are among them or none,
+
+sample: Focus on a display in a Snapshot without Displays
+reader: headset-session
+bytes: 03 00 02 0a 00 00 00 01 00 28 05 00 01 01 00 00 00
+result: refused WireError::Invalid("a display that is not listed")
+rule: `primary`, `Focus` and `SoundFrom` are among them or none,
+
 sample: a display at a scale of 0
 reader: headset-session
 bytes: 03 00 14 23 00 00 00 01 00 01 00 00 00 00 09 00 50 72 6f 73 74 69 72 2d 31 00 0a 00
@@ -875,7 +905,13 @@ sample: a volume of 101 %
 reader: pc-session
 bytes: 03 00 96 0a 00 00 00 65 00 01 00 00 00 00 00 00 00
 result: refused WireError::Invalid("a volume over 100 %")
-rule: a `Volume` is at most 100 %,
+rule: a `Volume` or `VolumeAsk` is at most 100 %,
+
+sample: a volume of 101 % asked by the PC
+reader: headset-session
+bytes: 03 00 35 0a 00 00 00 65 00*9
+result: refused WireError::Invalid("a volume over 100 %")
+rule: a `Volume` or `VolumeAsk` is at most 100 %,
 
 sample: the microphone at 44.1 kHz
 reader: pc-session
@@ -896,7 +932,14 @@ reader: pc-setup
 bytes: 03 00 66 1f 00 00 00 01 00 6f 1a 00 01 00 01 00 01 00*10 04 08 07 00 48 65 61 64 73 65
   74
 result: refused WireError::Invalid("a decoder of no size")
-rule: a decoder is bigger than 0×0,
+rule: a decoder is at least 1×1 (`max_w` and `max_h` above 0),
+
+sample: a decoder of no width and 1080 high
+reader: pc-setup
+bytes: 03 00 66 1f 00 00 00 01 00 6f 1a 00 01 00 01 00 01 00*6 38 04 00 00 04 08 07 00 48 65
+  61 64 73 65 74
+result: refused WireError::Invalid("a decoder of no size")
+rule: a decoder is at least 1×1 (`max_w` and `max_h` above 0),
 
 sample: a pixel budget of 0
 reader: pc-setup
