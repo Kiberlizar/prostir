@@ -1183,9 +1183,9 @@ fn a_failed_write_is_tried_again_on_its_own() {
     assert!(store.forget(&[0x5c; 32], |_| false).is_some());
     assert!(!store.headsets_saved());
     std::fs::remove_dir_all(dir.join("headsets.txt")).unwrap();
-    let until = std::time::Instant::now() + Duration::from_secs(10);
+    let until = Instant::now() + Duration::from_secs(10);
     while !dir.join("headsets.txt").is_file() {
-        assert!(std::time::Instant::now() < until, "not tried again");
+        assert!(Instant::now() < until, "not tried again");
         std::thread::sleep(Duration::from_millis(50));
     }
     assert!(!read(&dir, "headsets.txt").contains(&"5c".repeat(32)));
@@ -1211,5 +1211,156 @@ fn tests_wait_past_the_quit_wait() {
     assert!(!read(&dir, "headsets.txt").contains(&"5c".repeat(32)));
     slow.join().unwrap();
     store.close();
+    let _ = std::fs::remove_dir_all(dir);
+}
+
+/// Waits that tell the quit wait for a change that takes trust away apart from the
+/// plain one: the plain one short, the longer one as long as the tests wait anywhere.
+fn short_plain_wait() -> Waits {
+    Waits {
+        change: Duration::from_millis(100),
+        security: CLOSE_WAIT,
+    }
+}
+
+/// Holds the writer for `for_ms`, as a slow disk would: the thread that lets it go.
+fn hold_for(store: &Store, for_ms: u64) -> std::thread::JoinHandle<()> {
+    let held = store.hold_writer();
+    std::thread::spawn(move || {
+        std::thread::sleep(Duration::from_millis(for_ms));
+        drop(held);
+    })
+}
+
+/// Waits until the writer has put `name` on disk with `text` in it, so that the test's
+/// directory is not removed under it.
+fn wait_for(dir: &Path, name: &str, text: &str) {
+    let until = Instant::now() + CLOSE_WAIT;
+    while !read(dir, name).contains(text) {
+        assert!(Instant::now() < until, "{name} never got {text:?}");
+        std::thread::sleep(Duration::from_millis(20));
+    }
+}
+
+/// A forget still being written at quit is waited for past the plain quit wait (a
+/// slow disk), and lands: the next start does not trust the headset again.
+#[test]
+fn a_forget_pending_at_quit_lands_within_the_longer_wait() {
+    let dir = with_samples("forget-at-quit");
+    let mut store = Store::open(Some(dir.clone()), Run::default()).unwrap();
+    store.waits = short_plain_wait();
+    let slow = hold_for(&store, 600);
+    assert!(store.forget(&[0x5c; 32], |_| false).is_some());
+    assert!(store.close(), "on disk within the longer wait");
+    assert!(!read(&dir, "headsets.txt").contains(&"5c".repeat(32)));
+    slow.join().unwrap();
+    let _ = std::fs::remove_dir_all(dir);
+}
+
+/// Only a change that takes trust away holds quitting up past the plain wait: other
+/// changes still being written are given up on after it.
+#[test]
+fn other_changes_are_not_waited_for_longer() {
+    let dir = with_samples("plain-at-quit");
+    let mut store = Store::open(Some(dir.clone()), Run::default()).unwrap();
+    store.waits = Waits {
+        change: Duration::from_millis(100),
+        security: Duration::from_secs(60),
+    };
+    let slow = hold_for(&store, 3000);
+    store.change(|s| s.bitrate = 40);
+    assert_eq!(
+        store.set_input(&[0x5c; 32], true),
+        Some(true),
+        "given, not taken"
+    );
+    let started = Instant::now();
+    assert!(store.close(), "nothing taken away to lose");
+    assert!(
+        started.elapsed() < Duration::from_secs(2),
+        "{:?}",
+        started.elapsed()
+    );
+    slow.join().unwrap();
+    wait_for(&dir, "settings.txt", "bitrate 40\n");
+    let _ = std::fs::remove_dir_all(dir);
+}
+
+/// A forget that does not reach the disk within the longer wait is reported at quit,
+/// and quitting does not wait for it beyond that.
+#[test]
+fn a_forget_that_never_lands_is_reported() {
+    let dir = with_samples("forget-lost");
+    let mut store = Store::open(Some(dir.clone()), Run::default()).unwrap();
+    store.waits = Waits {
+        change: Duration::from_millis(100),
+        security: Duration::from_millis(300),
+    };
+    let held = store.hold_writer();
+    assert!(store.forget(&[0x5c; 32], |_| false).is_some());
+    let started = Instant::now();
+    assert!(!store.close(), "said not saved");
+    assert!(started.elapsed() < CLOSE_WAIT, "{:?}", started.elapsed());
+    assert!(
+        read(&dir, "headsets.txt").contains(&"5c".repeat(32)),
+        "not yet"
+    );
+    drop(held);
+    let paired = format!("paired {}", "5c".repeat(32));
+    let until = Instant::now() + CLOSE_WAIT;
+    while read(&dir, "headsets.txt").contains(&paired) {
+        assert!(Instant::now() < until, "the writer never finished");
+        std::thread::sleep(Duration::from_millis(20));
+    }
+    let _ = std::fs::remove_dir_all(dir);
+}
+
+/// A forget whose `headsets.txt` cannot be written is reported at quit too.
+#[test]
+fn a_forget_that_cannot_be_written_is_reported_at_quit() {
+    let dir = with_samples("forget-unwritable");
+    let mut store = Store::open(Some(dir.clone()), Run::default()).unwrap();
+    std::fs::remove_file(dir.join("headsets.txt")).unwrap();
+    std::fs::create_dir_all(dir.join("headsets.txt/in")).unwrap();
+    store.forget_all();
+    assert!(!store.close(), "said not saved");
+    let _ = std::fs::remove_dir_all(dir);
+}
+
+/// A forget said not saved, then on disk with a later write, is not reported at quit.
+#[test]
+fn a_forget_saved_later_is_not_reported() {
+    let dir = with_samples("forget-saved-later");
+    let mut store = Store::open(Some(dir.clone()), Run::default()).unwrap();
+    std::fs::remove_file(dir.join("headsets.txt")).unwrap();
+    std::fs::create_dir_all(dir.join("headsets.txt/in")).unwrap();
+    assert!(store.forget(&[0x5c; 32], |_| false).is_some());
+    assert!(!store.headsets_saved());
+    std::fs::remove_dir_all(dir.join("headsets.txt")).unwrap();
+    assert!(store.headsets_saved());
+    store.waits = Waits {
+        change: Duration::from_millis(100),
+        security: Duration::from_millis(100),
+    };
+    let held = store.hold_writer();
+    assert!(store.close(), "nothing taken away waits");
+    drop(held);
+    let _ = std::fs::remove_dir_all(dir);
+}
+
+/// Turning a headset's mouse and keyboard off takes trust away like forgetting it:
+/// still being written at quit, it is waited for and lands.
+#[test]
+fn input_off_waits_for_its_write() {
+    let dir = with_samples("input-off-at-quit");
+    let mut store = Store::open(Some(dir.clone()), Run::default()).unwrap();
+    store.waits = short_plain_wait();
+    let slow = hold_for(&store, 600);
+    assert_eq!(store.set_input(&[0x0a; 32], false), Some(true));
+    assert!(store.close(), "on disk within the longer wait");
+    let again = Store::open(Some(dir.clone()), Run::default()).unwrap();
+    assert!(!again.access_of(&[0x0a; 32]).may(perms::INPUT));
+    again.close();
+    slow.join().unwrap();
     let _ = std::fs::remove_dir_all(dir);
 }

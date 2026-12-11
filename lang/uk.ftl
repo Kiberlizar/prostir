@@ -202,6 +202,7 @@ pc-main-port-taken = Порт { $port } зайнятий іншою програ
 # $why: what the window said
 pc-main-window-failed = Вікно налаштувань зупинилося: { $why }
 pc-main-a-monitor-or-encoder-stopped = На ПК зупинився віртуальний монітор або кодувальник
+pc-main-headsets-not-saved-at-quit = Prostir завершив роботу раніше, ніж зміну сполучених шоломів було збережено: після перезапуску забутому шолому можуть знову довіряти, або шолом може знову мати мишу й клавіатуру. Після наступного запуску перевірте шоломи у вікні Prostir, розділ «Шоломи»
 
 ## src/platform/linux/tray.rs
 
@@ -330,6 +331,7 @@ pc-local-no-paired-headset = Немає сполученого шолома: { $
 pc-local-several-headsets-have-this-name-give = Так названо кілька шоломів: назвіть ключем
 pc-local-access-line-mistyped = Рядок access цього шолома в headsets.txt має помилку: спершу виправте його
 pc-local-forgetting-not-saved = Шолом забуто, але це ще не збережено: Prostir пробує знову, і доки не вдасться, після перезапуску йому знову довірятимуть. Перевірте, чи є місце на диску і чи можна писати в теку налаштувань
+pc-local-input-off-not-saved = Мишу й клавіатуру для цього шолома вимкнено, але це ще не збережено: Prostir пробує знову, і доки не вдасться, після перезапуску їх знову буде дозволено. Перевірте, чи є місце на диску і чи можна писати в теку налаштувань
 pc-local-the-headset-s-system-does-not = Система шолома не дозволяє записувати мікрофон
 # $pid (Number): the program's process number
 pc-local-prostir-is-already-running-pid = Prostir уже працює (процес { $pid }), але не на цій сеансовій шині: його вікно відкривається з сеансу, де його запущено

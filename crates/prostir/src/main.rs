@@ -889,8 +889,10 @@ impl Brain {
             keep_screens(&mut self.store, d, false);
         }
         drop(self.displays.take());
-        self.store.close();
+        // The files are written while the desktop's worker puts everything back.
+        let saving = self.store.closing();
         if self.desk_gave_up {
+            wait_saved(saving);
             return Some(1);
         }
         // The desktop's worker puts the monitors and windows back, the sound thread the
@@ -900,11 +902,25 @@ impl Brain {
         if !sound_back {
             warn!("the sound did not go back to the PC in time");
         }
-        if !worker::wait_gone(until.saturating_duration_since(Instant::now())) {
+        let desk_back = worker::wait_gone(until.saturating_duration_since(Instant::now()));
+        wait_saved(saving);
+        if !desk_back {
             warn!("the desktop did not take the monitors back in time: quitting without them");
             return Some(0);
         }
         None
+    }
+}
+
+/// Waits for the files' last writes at quit; the person hears when a change that took
+/// trust away from a headset may be lost (the log says which), as a restart would undo
+/// it.
+fn wait_saved(saving: store::Saving) {
+    if !saving.wait() {
+        platform::dialogs::notify(
+            i18n::t("pc-control-headsets-forgotten-not-saved-title"),
+            i18n::t("pc-main-headsets-not-saved-at-quit"),
+        );
     }
 }
 
