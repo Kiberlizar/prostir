@@ -27,10 +27,11 @@
 //!   was not saved (forgetting a headset, turning its mouse and keyboard off) or a
 //!   number must not be given twice.
 //! - A change that takes trust away (a headset forgotten, every headset forgotten, a
-//!   headset's mouse and keyboard turned off) is marked until `headsets.txt` with it is
-//!   seen on disk: until then a restart would trust as before. Quitting waits longer
-//!   for such a change ([`SECURITY_WAIT`], while the desktop's worker puts the monitors
-//!   back) and says, in the log and to whoever quits, when it may be lost.
+//!   headset's mouse and keyboard turned off) is marked until `headsets.txt` and the
+//!   find secret with it are seen on disk: until then a restart would trust as before.
+//!   Quitting waits longer for such a change ([`SECURITY_WAIT`], while the desktop's
+//!   worker puts the monitors back, and within a quit signal's time) and says, in the
+//!   log and to whoever quits, when it may be lost.
 //! - The first start of this version moves the settings of 0.1 over from
 //!   `monitors.txt` (and the counter switch from `count`), which stay as they are for
 //!   a downgrade to read; 0.1's `count-notice`, and `count` unless it is off, go once
@@ -92,8 +93,9 @@ const CLOSE_WAIT: Duration = Duration::from_secs(30);
 /// How long quitting waits for `headsets.txt` while a change that takes trust away is
 /// not seen on disk yet (see [`TrustTaken`]): longer than [`CLOSE_WAIT`], as a slow
 /// disk can take seconds to flush, and about as long as the desktop's worker is waited
-/// for at the same time (8 s, `main.rs`), so quitting takes hardly longer for it and
-/// stays within the time a quit signal gives.
+/// for at the same time (8 s, `main.rs`), so quitting takes hardly longer for it. After
+/// a quit signal it ends sooner where the signal's time would run out first (see
+/// [`Saving::wait`]).
 #[cfg(not(test))]
 const SECURITY_WAIT: Duration = Duration::from_secs(10);
 /// The tests wait as long as for any other write (see [`CLOSE_WAIT`]); those of the
@@ -164,9 +166,9 @@ pub struct Seen {
     pub app: String,
 }
 
-/// A change that takes trust away from a headset, kept until `headsets.txt` with it is
-/// seen on disk: lost, the next start would trust the headset as before (a stolen
-/// headset forgotten could connect again).
+/// A change that takes trust away from a headset, kept until its files
+/// ([`TRUST_FILES`]) are seen on disk: lost, the next start would trust the headset as
+/// before (a stolen headset forgotten could connect again).
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 enum TrustTaken {
     Forgot([u8; 32]),
@@ -200,6 +202,11 @@ struct Waits {
     security: Duration,
 }
 
+/// The files a change that takes trust away is in: `headsets.txt`, and the find secret
+/// made anew on forgetting (lost, a forgotten headset could still find the PC, though
+/// not connect).
+const TRUST_FILES: &[&str] = &[peers::FILE, peers::FIND_SECRET];
+
 /// A file to write (`Some` text) or remove (`None`), and the file it must not be
 /// written before (see the module's notes): while that one still waits, this one
 /// waits too.
@@ -212,9 +219,9 @@ struct Write {
 /// The writes waiting for the writer thread, the latest of each file.
 enum Job {
     Write(Vec<Write>),
-    /// Says whether the file is on disk as last handed over (nothing of it still
+    /// Says whether the files are on disk as last handed over (nothing of them still
     /// waits), once everything before this job was tried.
-    Sync(PathBuf, Sender<bool>),
+    Sync(Vec<PathBuf>, Sender<bool>),
     /// Holds the writer until the sender is dropped: for the tests that look at what
     /// is on disk before it writes.
     #[cfg(test)]
@@ -279,9 +286,9 @@ fn write_waiting(waiting: &mut Vec<Write>) {
     });
 }
 
-/// Whether nothing of `path` waits.
-fn on_disk(waiting: &[Write], path: &Path) -> bool {
-    !waiting.iter().any(|w| w.path == path)
+/// Whether nothing of `paths` waits.
+fn on_disk(waiting: &[Write], paths: &[PathBuf]) -> bool {
+    !waiting.iter().any(|w| paths.contains(&w.path))
 }
 
 fn spawn_writer() -> Option<(Sender<Job>, Receiver<()>)> {
@@ -318,7 +325,7 @@ fn spawn_writer() -> Option<(Sender<Job>, Receiver<()>)> {
                 while let Some(job) = next.take().or_else(|| jobs.try_recv().ok()) {
                     match job {
                         Job::Write(writes) => merge(&mut waiting, writes),
-                        Job::Sync(path, done) => synced.push((path, done)),
+                        Job::Sync(paths, done) => synced.push((paths, done)),
                         #[cfg(test)]
                         Job::Hold(until) => {
                             let _ = until.recv();
@@ -327,8 +334,8 @@ fn spawn_writer() -> Option<(Sender<Job>, Receiver<()>)> {
                     }
                 }
                 write_waiting(&mut waiting);
-                for (path, done) in synced {
-                    let _ = done.send(on_disk(&waiting, &path));
+                for (paths, done) in synced {
+                    let _ = done.send(on_disk(&waiting, &paths));
                 }
             }
             let _ = done_tx.send(());
@@ -506,7 +513,7 @@ impl Store {
         if self.next >= self.reserved {
             self.reserved = self.next + ID_BLOCK;
             self.screens_changed = true;
-            if !self.saved("screens.txt") {
+            if !self.saved(&["screens.txt"]) {
                 warn!("the screens' numbers are not saved: tried again for the next one");
                 self.reserved = self.next + 1;
             }
@@ -516,44 +523,50 @@ impl Store {
         id
     }
 
-    /// Writes what changed and waits (at most [`CLOSE_WAIT`]) until the file `name` is
-    /// on disk as it is now: whether it is. Without a directory there is nothing to
-    /// write, and so nothing missing.
-    fn saved(&mut self, name: &str) -> bool {
+    /// Writes what changed and waits (at most [`CLOSE_WAIT`]) until the files `names`
+    /// are on disk as they are now: whether they are. Without a directory there is
+    /// nothing to write, and so nothing missing.
+    fn saved(&mut self, names: &[&str]) -> bool {
         self.flush();
-        let Some(path) = self.dir.as_ref().map(|d| d.join(name)) else {
+        let Some(dir) = &self.dir else {
             return true;
         };
+        let paths: Vec<PathBuf> = names.iter().map(|n| dir.join(n)).collect();
         let saved = match &self.writer {
-            None => on_disk(&self.waiting, &path),
+            None => on_disk(&self.waiting, &paths),
             Some((tx, _)) => {
                 let (done_tx, done) = mpsc::channel();
-                tx.send(Job::Sync(path, done_tx)).is_ok()
+                tx.send(Job::Sync(paths, done_tx)).is_ok()
                     && done.recv_timeout(self.waits.change).unwrap_or_else(|_| {
-                        warn!("{name} not saved within {} s", self.waits.change.as_secs());
+                        warn!(
+                            "{} not saved within {} s",
+                            names.join(", "),
+                            self.waits.change.as_secs()
+                        );
                         false
                     })
             }
         };
         // Everything changed so far was handed over just above: what took trust away
         // is on disk with it.
-        if saved && name == peers::FILE {
+        if saved && names == TRUST_FILES {
             self.trust_taken.clear();
         }
         saved
     }
 
     /// Whether every change that took trust away is seen on disk (see [`TrustTaken`]),
-    /// as the last wait for `headsets.txt` found it, without waiting again.
+    /// as the last wait for its files found it, without waiting again.
     pub fn trust_saved(&self) -> bool {
         self.trust_taken.is_empty()
     }
 
-    /// Writes what changed and waits (at most [`CLOSE_WAIT`]) until `headsets.txt` is
-    /// on disk: whether it is. For a change the person must hear failed (a forgotten
-    /// headset trusted again at the next start, its mouse and keyboard on again).
+    /// Writes what changed and waits (at most [`CLOSE_WAIT`]) until `headsets.txt` and
+    /// the find secret are on disk: whether they are. For a change the person must hear
+    /// failed (a forgotten headset trusted again at the next start, or still able to
+    /// find the PC with the old find secret; its mouse and keyboard on again).
     pub fn headsets_saved(&mut self) -> bool {
-        self.saved(peers::FILE)
+        self.saved(TRUST_FILES)
     }
 
     fn load(&mut self) {
@@ -667,6 +680,9 @@ impl Store {
     pub fn set_input(&mut self, key: &[u8; 32], on: bool) -> Option<bool> {
         let changed = self.peers.set_input(key, on)?;
         self.peers_changed |= changed;
+        // Turned on again, a restart that lost turning it off loses nothing.
+        self.trust_taken
+            .retain(|t| *t != TrustTaken::InputOff(*key));
         if changed && !on {
             self.trust_taken.push(TrustTaken::InputOff(*key));
         }
@@ -677,6 +693,8 @@ impl Store {
     pub fn pair(&mut self, key: [u8; 32], name: &str) {
         let name = if name.is_empty() { "headset" } else { name };
         if self.peers.pair(key, name) {
+            // Trusted again: a restart that lost forgetting it loses nothing of it.
+            self.trust_taken.retain(|t| *t != TrustTaken::Forgot(key));
             self.peers_changed = true;
             self.publish_trust();
         }
@@ -881,7 +899,7 @@ impl Store {
     /// Writes what is left and waits for it (see [`Saving::wait`]): whether every
     /// change that took trust away is on disk.
     pub fn close(self) -> bool {
-        self.closing().wait()
+        self.closing().wait(None)
     }
 
     /// Hands what is left to the writer thread and tells it to end, without waiting:
@@ -890,7 +908,10 @@ impl Store {
     pub fn closing(mut self) -> Saving {
         let started = Instant::now();
         self.flush();
-        let headsets = self.dir.as_ref().map(|d| d.join(peers::FILE));
+        let files = self
+            .dir
+            .as_ref()
+            .map(|d| TRUST_FILES.iter().map(|n| d.join(n)).collect::<Vec<_>>());
         let mut saving = Saving {
             done: None,
             headsets: None,
@@ -898,13 +919,13 @@ impl Store {
             started,
             waits: self.waits,
         };
-        match (self.writer.take(), headsets) {
-            (Some((tx, done)), Some(path)) => {
+        match (self.writer.take(), files) {
+            (Some((tx, done)), Some(paths)) => {
                 // Asked before the end, so the answer comes from the writer's last
                 // pass.
                 if !saving.trust_taken.is_empty() {
                     let (synced_tx, synced) = mpsc::channel();
-                    if tx.send(Job::Sync(path, synced_tx)).is_ok() {
+                    if tx.send(Job::Sync(paths, synced_tx)).is_ok() {
                         saving.headsets = Some(synced);
                     }
                 }
@@ -912,8 +933,8 @@ impl Store {
                 saving.done = Some(done);
             }
             // Written here and now (no writer thread) or not at all (no directory).
-            (_, path) => {
-                if path.is_none_or(|p| on_disk(&self.waiting, &p)) {
+            (_, paths) => {
+                if paths.is_none_or(|p| on_disk(&self.waiting, &p)) {
                     saving.trust_taken.clear();
                 }
             }
@@ -928,8 +949,8 @@ impl Store {
 pub struct Saving {
     /// Says the writer thread has ended; none without one.
     done: Option<Receiver<()>>,
-    /// Says whether `headsets.txt` is on disk, asked for while a change that takes
-    /// trust away is not seen there.
+    /// Says whether `headsets.txt` and the find secret are on disk, asked for while a
+    /// change that takes trust away is not seen there.
     headsets: Option<Receiver<bool>>,
     trust_taken: Vec<TrustTaken>,
     started: Instant,
@@ -939,15 +960,16 @@ pub struct Saving {
 impl Saving {
     /// Waits until the writer thread has written what is left: at most
     /// [`CLOSE_WAIT`] from [`Store::closing`], or [`SECURITY_WAIT`] while a change
-    /// that takes trust away is not seen on disk. Whether every such change is on
-    /// disk; the log names each that may be lost.
-    pub fn wait(mut self) -> bool {
+    /// that takes trust away is not seen on disk, and never past `by` (a quit signal's
+    /// time is up then). Whether every such change is on disk; the log names each that
+    /// may be lost, written out before this returns.
+    pub fn wait(mut self, by: Option<Instant>) -> bool {
         let wait = if self.trust_taken.is_empty() {
             self.waits.change
         } else {
             self.waits.security
         };
-        let until = self.started + wait;
+        let until = by.map_or(self.started + wait, |by| by.min(self.started + wait));
         if let Some(synced) = self.headsets.take() {
             let left = until.saturating_duration_since(Instant::now());
             if synced.recv_timeout(left) == Ok(true) {
@@ -963,6 +985,8 @@ impl Saving {
         for change in &self.trust_taken {
             warn!("not saved, so a restart may undo it: {change}");
         }
+        // Out before whatever may end the process next.
+        log::logger().flush();
         self.trust_taken.is_empty()
     }
 }

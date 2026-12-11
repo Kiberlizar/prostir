@@ -896,15 +896,14 @@ impl Brain {
             return Some(1);
         }
         // The desktop's worker puts the monitors and windows back, the sound thread the
-        // sound.
+        // sound. Their time runs while the files are waited for.
         let until = Instant::now() + DESK_GONE;
+        wait_saved(saving);
         let sound_back = worker::sound::wait_gone(until.saturating_duration_since(Instant::now()));
         if !sound_back {
             warn!("the sound did not go back to the PC in time");
         }
-        let desk_back = worker::wait_gone(until.saturating_duration_since(Instant::now()));
-        wait_saved(saving);
-        if !desk_back {
+        if !worker::wait_gone(until.saturating_duration_since(Instant::now())) {
             warn!("the desktop did not take the monitors back in time: quitting without them");
             return Some(0);
         }
@@ -912,14 +911,22 @@ impl Brain {
     }
 }
 
-/// Waits for the files' last writes at quit; the person hears when a change that took
-/// trust away from a headset may be lost (the log says which), as a restart would undo
-/// it.
+/// What a quit signal's time leaves after the files' last writes: the notice below,
+/// and the log written out.
+const NOTICE_ROOM: Duration = Duration::from_secs(2);
+
+/// Waits for the files' last writes at quit, ending in time for the notice before a
+/// quit signal's time is up; the person hears when a change that took trust away from
+/// a headset may be lost (the log says which), as a restart would undo it.
 fn wait_saved(saving: store::Saving) {
-    if !saving.wait() {
-        platform::dialogs::notify(
+    let by = platform::quit_by().map(|t| t.checked_sub(NOTICE_ROOM).unwrap_or(t));
+    if !saving.wait(by) {
+        // Waited for, briefly: a notification still being handed over could go with
+        // the program's processes.
+        platform::dialogs::notify_within(
             i18n::t("pc-control-headsets-forgotten-not-saved-title"),
             i18n::t("pc-main-headsets-not-saved-at-quit"),
+            Duration::from_secs(1),
         );
     }
 }

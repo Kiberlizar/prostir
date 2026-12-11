@@ -74,9 +74,15 @@ pub fn notify(title: &str, body: &str) {
 
 /// Desktop notification, waiting until it is handed over; `true` when it was shown.
 pub fn notify_and_wait(title: &str, body: &str) -> bool {
+    notify_within(title, body, Duration::from_secs(10))
+}
+
+/// Desktop notification, waiting at most `within` until it is handed over (a process
+/// left running could be killed with the program's); `true` when it was shown.
+pub fn notify_within(title: &str, body: &str, within: Duration) -> bool {
     run(
         Command::new("notify-send").args(["--app-name=Prostir", "--icon=prostir", title, body]),
-        Duration::from_secs(10),
+        within,
     )
     .is_ok_and(|out| out.status.success())
 }

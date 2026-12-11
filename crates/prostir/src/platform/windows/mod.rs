@@ -129,6 +129,10 @@ pub mod dialogs {
         false
     }
 
+    pub fn notify_within(_title: &str, _body: &str, _within: std::time::Duration) -> bool {
+        false
+    }
+
     /// A notification with buttons; never made yet.
     pub struct Notice;
 

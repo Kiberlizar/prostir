@@ -1384,3 +1384,68 @@ fn forgetting_all_is_said_saved_only_once_on_disk() {
     store.close();
     let _ = std::fs::remove_dir_all(dir);
 }
+
+/// A quit signal's time caps the longer wait: a forget still held back is reported by
+/// then, so the notice and the log line come before the program is ended.
+#[test]
+fn the_longer_wait_ends_by_a_quit_signals_time() {
+    let dir = with_samples("forget-signal");
+    let mut store = Store::open(Some(dir.clone()), Run::default()).unwrap();
+    store.waits = short_plain_wait();
+    let held = store.hold_writer();
+    assert!(store.forget(&[0x5c; 32], |_| false).is_some());
+    let started = Instant::now();
+    let by = started + Duration::from_millis(300);
+    assert!(!store.closing().wait(Some(by)), "said not saved");
+    assert!(
+        started.elapsed() < Duration::from_secs(5),
+        "{:?}",
+        started.elapsed()
+    );
+    drop(held);
+    let paired = format!("paired {}", "5c".repeat(32));
+    let until = Instant::now() + CLOSE_WAIT;
+    while read(&dir, "headsets.txt").contains(&paired) {
+        assert!(Instant::now() < until, "the writer never finished");
+        std::thread::sleep(Duration::from_millis(20));
+    }
+    let _ = std::fs::remove_dir_all(dir);
+}
+
+/// The find secret made anew on forgetting is part of the forget: not on disk, a
+/// forgotten headset could still find the PC, so forgetting is not said saved.
+#[test]
+fn a_find_secret_not_written_holds_the_forget_unsaved() {
+    let dir = with_samples("find-secret-unwritable");
+    let mut store = Store::open(Some(dir.clone()), Run::default()).unwrap();
+    std::fs::remove_file(dir.join("find_secret")).unwrap();
+    std::fs::create_dir_all(dir.join("find_secret/in")).unwrap();
+    assert!(store.forget(&[0x5c; 32], |_| false).is_some());
+    assert!(!store.headsets_saved());
+    assert!(!store.trust_saved());
+    std::fs::remove_dir_all(dir.join("find_secret")).unwrap();
+    assert!(store.headsets_saved());
+    assert!(store.trust_saved());
+    store.close();
+    let _ = std::fs::remove_dir_all(dir);
+}
+
+/// A change that took trust away and was undone since (the mouse and keyboard on
+/// again, the headset paired again) is not reported at quit when not on disk.
+#[test]
+fn an_undone_change_is_not_reported() {
+    let dir = with_samples("undone");
+    let mut store = Store::open(Some(dir.clone()), Run::default()).unwrap();
+    std::fs::remove_file(dir.join("headsets.txt")).unwrap();
+    std::fs::create_dir_all(dir.join("headsets.txt/in")).unwrap();
+    assert_eq!(store.set_input(&[0x0a; 32], false), Some(true));
+    assert_eq!(store.set_input(&[0x0a; 32], true), Some(true));
+    assert!(store.trust_saved(), "on as before");
+    assert!(store.forget(&[0x5c; 32], |_| false).is_some());
+    store.pair([0x5c; 32], "guest headset");
+    assert!(store.trust_saved(), "paired again");
+    assert!(store.forget(&[0xf1; 32], |_| false).is_some());
+    assert!(!store.trust_saved(), "another forget still waits");
+    assert!(!store.close());
+    let _ = std::fs::remove_dir_all(dir);
+}

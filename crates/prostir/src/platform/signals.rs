@@ -11,8 +11,9 @@
 //! started program.
 
 use std::os::fd::{AsRawFd, OwnedFd};
+use std::sync::OnceLock;
 use std::sync::atomic::{AtomicI32, Ordering};
-use std::time::Duration;
+use std::time::{Duration, Instant};
 
 use log::{info, warn};
 
@@ -22,10 +23,19 @@ pub const QUIT_SIGNALS: [libc::c_int; 3] = [libc::SIGTERM, libc::SIGINT, libc::S
 /// How long quitting may take once asked by a signal: stuck past it (in a dialog, say),
 /// the monitors are removed directly and the program leaves. Longer than a normal quit
 /// may take: the headsets' second to read the goodbye, then the desktop's worker's 8 s
-/// to put everything back (`main.rs`) and, at the same time, up to 10 s for a forgotten
-/// headset to reach the disk (`store::SECURITY_WAIT`), so a normal stop ends with 0.
-/// `prostir.service` gives systemd's stop more than this.
+/// to put everything back (`main.rs`), so a normal stop ends with 0. The wait for a
+/// forgotten headset to reach the disk (up to 10 s at the same time) ends early enough
+/// before it (see [`quit_by`]). `prostir.service` gives systemd's stop more than this.
 const QUIT_WITHIN: Duration = Duration::from_secs(12);
+
+/// When the program leaves at the latest, set once a quit signal came.
+static QUIT_BY: OnceLock<Instant> = OnceLock::new();
+
+/// When the program leaves at the latest since a quit signal came ([`QUIT_WITHIN`]
+/// after it), for what quitting waits for to end before; none without such a signal.
+pub fn quit_by() -> Option<Instant> {
+    QUIT_BY.get().copied()
+}
 
 /// The end of the pipe the handler writes to (-1: none yet).
 static PIPE: AtomicI32 = AtomicI32::new(-1);
@@ -149,6 +159,7 @@ pub fn quit_on_signals(
                 }
             };
             info!("{signal} received: quitting");
+            let _ = QUIT_BY.set(Instant::now() + QUIT_WITHIN);
             on_quit(signal);
             std::thread::sleep(QUIT_WITHIN);
             warn!(

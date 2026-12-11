@@ -420,14 +420,15 @@ fn a_fresh_pairing_clicks_only_once_allowed() {
 
 /// Not now: the right stays off and nothing asks again while Prostir runs. The
 /// person allows it later with `prostir ctl input on`, and the headset has it at
-/// once; taken back, what it holds is let go and `INPUT` is gone.
+/// once; taken back, what it holds is let go and `INPUT` is gone, and `ctl` says done
+/// only once that is on disk.
 #[test]
 fn not_now_is_not_asked_again() {
     let options = Options {
         input: false,
         ..with_input("touch")
     };
-    let (_dir, mut pc, _keys, mut headset) = session("input-not-now", &options);
+    let (dir, mut pc, _keys, mut headset) = session("input-not-now", &options);
     let one = display_of_width(&headset, 640);
     headset
         .send(&button(one, 0, 0, Button::Left, true))
@@ -469,10 +470,18 @@ fn not_now_is_not_asked_again() {
         .send(&button(one, 0, 0, Button::Left, true))
         .unwrap();
     pc.wait_log(SOON, "fake desktop: button Left down");
-    assert_eq!(pc.ctl(&["input", "off", "headset"]).unwrap().code, 0);
+    // Taken away while `headsets.txt` cannot be written: off at once, but said not
+    // saved (a restart would give it back); asked again once it can be, done.
+    dir.block("headsets.txt");
+    let off = pc.ctl(&["input", "off", "headset"]).unwrap();
+    assert_ne!(off.code, 0, "{off:?}");
+    assert!(off.err.contains("not saved yet"), "{off:?}");
     headset
         .wait(SOON, "no input right", |v| !may_click(v))
         .unwrap();
+    dir.unblock("headsets.txt");
+    let again = pc.ctl(&["input", "off", "headset"]).unwrap();
+    assert_eq!(again.code, 0, "{again:?}");
     pc.wait_log(SOON, "fake desktop: button Left up");
     headset
         .send(&button(one, 0, 0, Button::Right, true))

@@ -970,6 +970,23 @@ fn forgetting_the_headsets_unsaved_is_said() {
     pc.wait_log(SOON, "notification: Paired headsets not saved");
 }
 
+/// `prostir ctl forget --all` when `headsets.txt` cannot be written: the sessions end,
+/// and it fails, saying so; asked again once the file can be written, it is done.
+#[test]
+fn forgetting_all_unsaved_is_said_until_saved() {
+    let (dir, pc, _keys, mut headset) = session("forget-all-unsaved", &Options::default());
+    dir.block("headsets.txt");
+    let Some(first) = pc.ctl(&["forget", "--all"]) else {
+        return;
+    };
+    assert_ne!(first.code, 0, "{first:?}");
+    assert!(first.err.contains("not saved yet"), "{first:?}");
+    headset.wait_closed(SOON).unwrap();
+    dir.unblock("headsets.txt");
+    let again = pc.ctl(&["forget", "--all"]).unwrap();
+    assert_eq!(again.code, 0, "{again:?}");
+}
+
 /// `prostir ctl forget` when `headsets.txt` cannot be written: it fails, saying so;
 /// asked again (the headset is not paired any more), it says the same while the file
 /// is still not written, and once the writer got it on disk on its own, that no such

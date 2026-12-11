@@ -44,8 +44,8 @@
 //!   while Prostir sleeps, where the system does: systemd's socket on Linux).
 //! - The local API's transport (`local_api` on Linux: D-Bus): `serve`, and a
 //!   `Client` for `prostir ctl`.
-//! - `dialogs`: `ask_code` (the pairing code typed on the PC), `notify` and
-//!   `notify_and_wait` (desktop notifications), `notice` (a notification with
+//! - `dialogs`: `ask_code` (the pairing code typed on the PC), `notify`,
+//!   `notify_and_wait` and `notify_within` (desktop notifications), `notice` (a notification with
 //!   buttons, as a `Notice`: `wait` for news, then `check` what was said; the
 //!   watcher sleeps on its descriptor where it has one).
 //! - System: `config_home`, `single_instance` (a `Lock`, with `runs_already` and
@@ -148,7 +148,15 @@ pub mod wifi;
 #[cfg(unix)]
 pub mod signals;
 #[cfg(unix)]
+pub use signals::quit_by;
+#[cfg(unix)]
 pub use signals::quit_on_signals as on_quit_request;
+
+/// No signal ends the program by a time on Windows: nothing to end before.
+#[cfg(not(unix))]
+pub fn quit_by() -> Option<std::time::Instant> {
+    None
+}
 
 // The sockets a headset reaches the PC through, opened here or passed from outside
 // (systemd, the sockets' watcher), the same with the fake desktop as with a real one.
