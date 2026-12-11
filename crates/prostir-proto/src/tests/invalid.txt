@@ -1,0 +1,1254 @@
+# What a reader of protocol 2 must refuse, and what it must read although it looks
+# wrong, each with the error the current code gives and the words of PROTOCOL.md that
+# say so. Read by invalid.rs beside this file. Frozen in frozen.txt (see frozen.rs):
+# each sample's reader, key, nonce and bytes, and its result without the texts in it
+# (a refusal's kind, or the names of the messages read). A change of those is a change
+# of the protocol. The `rule`, the texts of errors and `read` are editorial: a change
+# of them alone is checked by the test, and needs no bless.
+#
+# A sample is a block of lines, an empty line after it:
+#
+#   sample: its name, once in this file
+#   reader: who reads the bytes, and how (below)
+#   key:    for `records`: the key of the first record, 32 bytes
+#   nonce:  for `records`: the number (nonce) of the first record
+#   bytes:  a record, a datagram or a stream of bytes, in hex (`00*24`: 24 bytes of
+#           `00`); one line for each, continued on lines that start with two spaces
+#   result: `refused` and the error, or `accepted` and what is read
+#   read:   for one accepted: the values read, as the code shows them (`Debug`, data
+#           as its length), with what a soft value means after `as`
+#   rule:   words of PROTOCOL.md that say so (spaces and line ends aside)
+#
+# Readers:
+#
+#   query            the PC reads a discovery query (the datagram)
+#   answer           the headset reads a discovery answer (the datagram)
+#   records          a side opens records (each a ciphertext with its tag)
+#   pc-first         the PC reads the first message after the handshake, in the
+#                    stream format of protocol 1 (each `bytes` a record); a `Hello`
+#                    that does not end its record is refused as `shares its record`
+#                    (the PC ends the connection on `First::Hello { alone: false }`,
+#                    crates/prostir/src/pairing.rs)
+#   headset-answer   the headset reads the PC's answer to `Hello` the same way
+#   pc-setup         the PC reads a headset's packets (each `bytes` a record) with
+#                    the limits before the session, `Open` into the headset's state
+#   pc-session       the same with the limits of the session
+#   headset-setup    the headset reads a PC's packets before the session, `Snapshot`
+#                    into the PC's state and every part after it checked against it
+#   headset-session  the same with the limits of the session
+#
+# An error is named as the code names it: `WireError::...` and `PacketError::...`
+# (`crates/prostir-proto/src/wire.rs`, `packet.rs`), `io::<kind>: <text>` for another,
+# `dropped` for a datagram read as nothing. What is accepted: the messages read, in
+# order (`nothing` when each was skipped), `Hello` or `Other` for `pc-first`, the
+# answer for `headset-answer`, `record` for each record opened, or `query` and
+# `answer`.
+
+sample: a query of 127 bytes
+reader: query
+bytes: 50 52 53 51 01 10 11 12 13 14 15 16 17 18 19 1a 1b 1c 1d 1e 1f 08 01*8 02*8 03*8 04*8 05*8 06*8
+  07*8 08*8 00*41
+result: refused dropped
+rule: Reading a query, a host MUST drop the datagram without an answer when it is
+  shorter than 128 or longer than 512 bytes, does not start with `PRSQ`, has version 0,
+  a `count` over 32 or a `name_len` over 32, a name that is not UTF-8, or ends inside a
+  field.
+
+sample: a query of 513 bytes
+reader: query
+bytes: 50 52 53 51 01 10 11 12 13 14 15 16 17 18 19 1a 1b 1c 1d 1e 1f 08 01*8 02*8 03*8 04*8 05*8 06*8
+  07*8 08*8 00*427
+result: refused dropped
+rule: Reading a query, a host MUST drop the datagram without an answer when it is
+  shorter than 128 or longer than 512 bytes, does not start with `PRSQ`, has version 0,
+  a `count` over 32 or a `name_len` over 32, a name that is not UTF-8, or ends inside a
+  field.
+
+sample: a query that does not start with PRSQ
+reader: query
+bytes: 50 52 53 41 01 10 11 12 13 14 15 16 17 18 19 1a 1b 1c 1d 1e 1f 08 01*8 02*8 03*8 04*8 05*8 06*8
+  07*8 08*8 00*42
+result: refused dropped
+rule: Reading a query, a host MUST drop the datagram without an answer when it is
+  shorter than 128 or longer than 512 bytes, does not start with `PRSQ`, has version 0,
+  a `count` over 32 or a `name_len` over 32, a name that is not UTF-8, or ends inside a
+  field.
+
+sample: a query of version 0
+reader: query
+bytes: 50 52 53 51 00 10 11 12 13 14 15 16 17 18 19 1a 1b 1c 1d 1e 1f 08 01*8 02*8 03*8 04*8 05*8 06*8
+  07*8 08*8 00*42
+result: refused dropped
+rule: Reading a query, a host MUST drop the datagram without an answer when it is
+  shorter than 128 or longer than 512 bytes, does not start with `PRSQ`, has version 0,
+  a `count` over 32 or a `name_len` over 32, a name that is not UTF-8, or ends inside a
+  field.
+
+sample: a query with 33 tags
+reader: query
+bytes: 50 52 53 51 01 10 11 12 13 14 15 16 17 18 19 1a 1b 1c 1d 1e 1f 21 01*8 02*8 03*8 04*8 05*8 06*8
+  07*8 08*8 09*8 0a*8 0b*8 0c*8 0d*8 0e*8 0f*8 10*8 11*8 12*8 13*8 14*8 15*8 16*8 17*8 18*8 19*8 1a*8 1b*8 1c*8 1d*8 1e*8 1f*8 20*8 21*8 00
+result: refused dropped
+rule: Reading a query, a host MUST drop the datagram without an answer when it is
+  shorter than 128 or longer than 512 bytes, does not start with `PRSQ`, has version 0,
+  a `count` over 32 or a `name_len` over 32, a name that is not UTF-8, or ends inside a
+  field.
+
+sample: a query with a name of 33 bytes
+reader: query
+bytes: 50 52 53 51 01 10 11 12 13 14 15 16 17 18 19 1a 1b 1c 1d 1e 1f 08 01*8 02*8 03*8 04*8 05*8 06*8
+  07*8 08*8 21 61*33 00*8
+result: refused dropped
+rule: Reading a query, a host MUST drop the datagram without an answer when it is
+  shorter than 128 or longer than 512 bytes, does not start with `PRSQ`, has version 0,
+  a `count` over 32 or a `name_len` over 32, a name that is not UTF-8, or ends inside a
+  field.
+
+sample: a query with a name that is not UTF-8
+reader: query
+bytes: 50 52 53 51 01 10 11 12 13 14 15 16 17 18 19 1a 1b 1c 1d 1e 1f 08 01*8 02*8 03*8 04*8 05*8 06*8
+  07*8 08*8 07 51 75 65 73 74 20 ff 00*34
+result: refused dropped
+rule: Reading a query, a host MUST drop the datagram without an answer when it is
+  shorter than 128 or longer than 512 bytes, does not start with `PRSQ`, has version 0,
+  a `count` over 32 or a `name_len` over 32, a name that is not UTF-8, or ends inside a
+  field.
+
+sample: a query that ends inside its tags
+reader: query
+bytes: 50 52 53 51 01 10 11 12 13 14 15 16 17 18 19 1a 1b 1c 1d 1e 1f 20 01*8 02*8 03*8 04*8 05*8 06*8
+  07*8 08*8 09*8 0a*8 0b*8 0c*8 0d*8 0e*8 0f*8 10*8 11*8 12*8 13*8 14*8 15*8 16*8 17 17
+result: refused dropped
+rule: Reading a query, a host MUST drop the datagram without an answer when it is
+  shorter than 128 or longer than 512 bytes, does not start with `PRSQ`, has version 0,
+  a `count` over 32 or a `name_len` over 32, a name that is not UTF-8, or ends inside a
+  field.
+
+sample: a query of version 2
+reader: query
+bytes: 50 52 53 51 02 10 11 12 13 14 15 16 17 18 19 1a 1b 1c 1d 1e 1f 08 01*8 02*8 03*8 04*8 05*8 06*8
+  07*8 08*8 00*42
+result: accepted query
+read: QueryRef { nonce: [16, 17, 18, 19, 20, 21, 22, 23, 24, 25, 26, 27, 28, 29, 30,
+  31], tags: [[1, 1, 1, 1, 1, 1, 1, 1], [2, 2, 2, 2, 2, 2, 2, 2], [3, 3, 3, 3, 3, 3, 3,
+  3], [4, 4, 4, 4, 4, 4, 4, 4], [5, 5, 5, 5, 5, 5, 5, 5], [6, 6, 6, 6, 6, 6, 6, 6], [7,
+  7, 7, 7, 7, 7, 7, 7], [8, 8, 8, 8, 8, 8, 8, 8]], name: "" }
+rule: It MUST read a query of a newer version by the fields of version 1
+
+sample: a query padded with other bytes than zeros
+reader: query
+bytes: 50 52 53 51 01 10 11 12 13 14 15 16 17 18 19 1a 1b 1c 1d 1e 1f 08 01*8 02*8 03*8 04*8 05*8 06*8
+  07*8 08*8 00 5a*41
+result: accepted query
+read: QueryRef { nonce: [16, 17, 18, 19, 20, 21, 22, 23, 24, 25, 26, 27, 28, 29, 30,
+  31], tags: [[1, 1, 1, 1, 1, 1, 1, 1], [2, 2, 2, 2, 2, 2, 2, 2], [3, 3, 3, 3, 3, 3, 3,
+  3], [4, 4, 4, 4, 4, 4, 4, 4], [5, 5, 5, 5, 5, 5, 5, 5], [6, 6, 6, 6, 6, 6, 6, 6], [7,
+  7, 7, 7, 7, 7, 7, 7], [8, 8, 8, 8, 8, 8, 8, 8]], name: "" }
+rule: MUST ignore the bytes after the name, the padding included, whatever they are
+
+sample: an answer that does not start with PRSA
+reader: answer
+bytes: 50 52 53 51 01 10 11 12 13 14 15 16 17 18 19 1a 1b 1c 1d 1e 1f aa*8 d6 ba 01 04 44 65
+  73 6b
+result: refused dropped
+rule: Reading an answer, a headset MUST drop it when it does not start with `PRSA`, has
+  version 0, a `name_len` over 64, a name that is not UTF-8, or ends inside a field
+
+sample: an answer of version 0
+reader: answer
+bytes: 50 52 53 41 00 10 11 12 13 14 15 16 17 18 19 1a 1b 1c 1d 1e 1f aa*8 d6 ba 01 04 44 65
+  73 6b
+result: refused dropped
+rule: Reading an answer, a headset MUST drop it when it does not start with `PRSA`, has
+  version 0, a `name_len` over 64, a name that is not UTF-8, or ends inside a field
+
+sample: an answer with a name of 65 bytes
+reader: answer
+bytes: 50 52 53 41 01 10 11 12 13 14 15 16 17 18 19 1a 1b 1c 1d 1e 1f aa*8 d6 ba 01 41 61*65
+result: refused dropped
+rule: Reading an answer, a headset MUST drop it when it does not start with `PRSA`, has
+  version 0, a `name_len` over 64, a name that is not UTF-8, or ends inside a field
+
+sample: an answer with a name that is not UTF-8
+reader: answer
+bytes: 50 52 53 41 01 10 11 12 13 14 15 16 17 18 19 1a 1b 1c 1d 1e 1f aa*8 d6 ba 01 06 44 65
+  73 6b 20 c3
+result: refused dropped
+rule: Reading an answer, a headset MUST drop it when it does not start with `PRSA`, has
+  version 0, a `name_len` over 64, a name that is not UTF-8, or ends inside a field
+
+sample: an answer that ends inside its name
+reader: answer
+bytes: 50 52 53 41 01 10 11 12 13 14 15 16 17 18 19 1a 1b 1c 1d 1e 1f aa*8 d6 ba 01 0a 44 65
+  73 6b
+result: refused dropped
+rule: Reading an answer, a headset MUST drop it when it does not start with `PRSA`, has
+  version 0, a `name_len` over 64, a name that is not UTF-8, or ends inside a field
+
+sample: an answer with unknown flags and bytes after the name
+reader: answer
+bytes: 50 52 53 41 01 10 11 12 13 14 15 16 17 18 19 1a 1b 1c 1d 1e 1f aa*8 d6 ba ff 04 44 65
+  73 6b 01 02 03
+result: accepted answer
+read: AnswerRef { nonce: [16, 17, 18, 19, 20, 21, 22, 23, 24, 25, 26, 27, 28, 29, 30,
+  31], tag: [170, 170, 170, 170, 170, 170, 170, 170], port: 47830, flags: 255, name:
+  "Desk" }
+rule: It MUST ignore the bytes after the name and the flag bits it does not know
+
+sample: record 2^20 under the key of the records before it
+reader: records
+key: 07 07 07 07 07 07 07 07 07 07 07 07 07 07 07 07 07 07 07 07 07 07 07 07 07 07 07 07 07 07 07 07
+nonce: 1048575
+bytes: 2d 4a 1a 49 04 f2 4c 47 3b 2d 7e 69 9c d8 8e 3c f9 65 ad af b2 9f ee 85 6f 7e d0 55
+  48 82 c1
+bytes: 58 3f 0d a7 22 ae 90 f3 46 f4 ca d5 e4 a1 ef 45 f8 38 38 af 1f 3e 7f 23 5b 56 43 f3
+  5c 95 ce 40
+result: refused io::InvalidData: decryption failed (tampered or out-of-order data)
+rule: Each side MUST change a direction's key right after the record numbered `i * 2^20
+  - 1` is encrypted (sending) or decrypted and authenticated (receiving).
+
+sample: record 2^20 under the changed key
+reader: records
+key: 07 07 07 07 07 07 07 07 07 07 07 07 07 07 07 07 07 07 07 07 07 07 07 07 07 07 07 07 07 07 07 07
+nonce: 1048575
+bytes: 2d 4a 1a 49 04 f2 4c 47 3b 2d 7e 69 9c d8 8e 3c f9 65 ad af b2 9f ee 85 6f 7e d0 55
+  48 82 c1
+bytes: a7 96 71 d6 ea 18 fe 39 e8 c8 2a 42 46 e8 4e ed 32 7d 73 4e 43 b0 88 e7 ce 31 38 26
+  5e 09 73 89
+result: accepted record, record
+read: "last under k(0)"; "first under k(1)"
+rule: Each side MUST change a direction's key right after the record numbered `i * 2^20
+  - 1` is encrypted (sending) or decrypted and authenticated (receiving).
+
+sample: a record shorter than its tag
+reader: records
+key: 07 07 07 07 07 07 07 07 07 07 07 07 07 07 07 07 07 07 07 07 07 07 07 07 07 07 07 07 07 07 07 07
+nonce: 0
+bytes: 5e db 51 79 56 e1 37 fe 14 97 ce c0 a9 75 0c
+result: refused io::InvalidData: decryption failed (tampered or out-of-order data)
+rule: A receiver MUST end the connection on a record that does not decrypt (one shorter
+  than its 16-byte tag included).
+
+sample: a record with a changed byte
+reader: records
+key: 07 07 07 07 07 07 07 07 07 07 07 07 07 07 07 07 07 07 07 07 07 07 07 07 07 07 07 07 07 07 07 07
+nonce: 0
+bytes: 62 d8 a7 b7 fb 92 0b e9 e1 07 8f 1e 68 8f ad 3c fb 6e da ff 57 ab 9e 5a 0e 25 06
+result: refused io::InvalidData: decryption failed (tampered or out-of-order data)
+rule: A receiver MUST end the connection on a record that does not decrypt (one shorter
+  than its 16-byte tag included).
+
+sample: a Hello whose app is not UTF-8
+reader: pc-first
+bytes: 65 0d 00 00 00 02 00 00 00 02 00 00 00 30 2e 32 2e ff
+result: refused WireError::BadUtf8
+rule: a string that is not valid UTF-8 (also in the frozen messages);
+
+sample: a Hello longer than 64 KiB
+reader: pc-first
+bytes: 65 01 00 01 00
+result: refused io::InvalidData: message too large
+rule: | Payload of a message from the headset | 64 KiB | 1 MiB |
+
+sample: a first message other than Hello
+reader: pc-first
+bytes: 6c 08 00 00 00 01 05 00 51 75 65 73 74
+result: accepted Other
+read: Other
+rule: it skips the message unread.
+
+sample: a Welcome whose language is not UTF-8
+reader: headset-answer
+bytes: 01 06 00 00 00 02 00 00 00 75 ff
+result: refused WireError::BadUtf8
+rule: a string that is not valid UTF-8 (also in the frozen messages);
+
+sample: a Welcome that shares its record
+reader: headset-answer
+bytes: 01 06 00 00 00 02 00 00 00 75 6b 03 00 03 04 00 00 00 00 00 00 00
+result: refused io::InvalidData: the PC's welcome shares its record with more
+rule: the client MUST end the connection on a `Welcome` that shares its record;
+
+sample: a Ping before the answer
+reader: headset-answer
+bytes: 03 04 00 00 00 01 00 00 00
+bytes: 01 06 00 00 00 02 00 00 00 75 6b
+result: refused io::InvalidData: unexpected Ping { seq: 1 } before the welcome
+rule: Before the host's answer (`Welcome` or `Incompatible`), a client MUST end the
+  connection on any other message it knows but `Error`.
+
+sample: an Error and Incompatible across records
+reader: headset-answer
+bytes: 06 1d 00 00 00 55 70
+bytes: 64 61 74 65 20 50 72 6f 73 74 69 72 20 69 6e 20 74 68 65 20 68 65 61
+bytes: 64 73 65 74 11 09 00 00 00 03 00 00 00 30 2e 33 2e 30
+result: accepted Incompatible
+read: Incompatible { protocol: 3, app: "0.3.0" }
+rule: a client MUST read them across any record boundaries.
+
+sample: a message of a newer PC before Welcome
+reader: headset-answer
+bytes: 63 03 00 00 00 6e 65 77
+bytes: 01 06 00 00 00 02 00 00 00 75 6b
+result: accepted Welcome
+read: Welcome { version: 2, language: "uk" }
+rule: A reader that gets a tag it does not know MUST read and discard `length` bytes and
+  go on, also before the session.
+
+sample: flag bits other than FIRST and LAST
+reader: headset-session
+bytes: 07 00 03 04 00 00 00 07 00 00 00
+result: refused PacketError::Flags(7)
+rule: flag bits other than `FIRST` and `LAST`, or a record too short for the 2-byte
+  packet header;
+
+sample: a record of one byte
+reader: headset-session
+bytes: 03
+result: refused PacketError::NoHeader
+rule: flag bits other than `FIRST` and `LAST`, or a record too short for the 2-byte
+  packet header;
+
+sample: a packet with an empty body
+reader: headset-session
+bytes: 03 00
+result: refused PacketError::Empty { lane: 0 }
+rule: a packet with an empty body;
+
+sample: a packet without FIRST in an empty lane
+reader: headset-session
+bytes: 02 00 03 04 00 00 00 07 00 00 00
+result: refused PacketError::NotStarted { lane: 0 }
+rule: a packet without `FIRST` in a lane that holds no message;
+
+sample: FIRST in a lane that holds a message
+reader: headset-session
+bytes: 01 02 03 04 00 00 00 07
+bytes: 01 02 03 04 00 00 00 07
+result: refused PacketError::Busy { lane: 2 }
+rule: `FIRST` in a lane that holds a message;
+
+sample: a first packet shorter than the message header
+reader: headset-session
+bytes: 01 00 03 04 00 00
+result: refused PacketError::ShortFirst { lane: 0 }
+rule: a first packet whose body is shorter than the 5-byte message header;
+
+sample: a message from the PC over 64 KiB before the session
+reader: headset-setup
+bytes: 01 00 03 01 00 01 00 00
+result: refused PacketError::TooLarge { len: 65537, max: 65536 }
+rule: a message longer than the receiver's limit (below), checked on the first packet,
+  before anything is allocated
+
+sample: a message from the PC over 64 MiB in the session
+reader: headset-session
+bytes: 01 00 19 01 00 00 04 00
+result: refused PacketError::TooLarge { len: 67108865, max: 67108864 }
+rule: a message longer than the receiver's limit (below), checked on the first packet,
+  before anything is allocated
+
+sample: a message from the headset over 64 KiB before the session
+reader: pc-setup
+bytes: 01 00 66 01 00 01 00 00
+result: refused PacketError::TooLarge { len: 65537, max: 65536 }
+rule: a message longer than the receiver's limit (below), checked on the first packet,
+  before anything is allocated
+
+sample: a message from the headset over 1 MiB in the session
+reader: pc-session
+bytes: 01 00 99 01 00 10 00 00
+result: refused PacketError::TooLarge { len: 1048577, max: 1048576 }
+rule: a message longer than the receiver's limit (below), checked on the first packet,
+  before anything is allocated
+
+sample: a first packet with more bytes than the message
+reader: headset-session
+bytes: 03 00 03 04 00 00 00 07 00 00 00 00
+result: refused PacketError::Overrun { lane: 0 }
+rule: (as are a first packet with more bytes than the message, or one marked `LAST` with
+  fewer)
+
+sample: a first packet marked LAST with fewer bytes than the message
+reader: headset-session
+bytes: 03 00 03 04 00 00 00 07 00 00
+result: refused PacketError::EndedEarly { lane: 0 }
+rule: (as are a first packet with more bytes than the message, or one marked `LAST` with
+  fewer)
+
+sample: bytes beyond the length the header says
+reader: headset-session
+bytes: 01 00 03 04 00 00 00 07 00
+bytes: 02 00 00 00 00
+result: refused PacketError::Overrun { lane: 0 }
+rule: bytes beyond the length the header says;
+
+sample: LAST before the message's end
+reader: headset-session
+bytes: 01 00 03 04 00 00 00 07
+bytes: 02 00 00 00
+result: refused PacketError::EndedEarly { lane: 0 }
+rule: `LAST` before the message's end, or a packet that completes the message without
+  `LAST`;
+
+sample: a packet that completes the message without LAST
+reader: headset-session
+bytes: 01 00 03 04 00 00 00 07
+bytes: 00 00 00 00 00
+result: refused PacketError::NotLast { lane: 0 }
+rule: `LAST` before the message's end, or a packet that completes the message without
+  `LAST`;
+
+sample: two lanes holding a message before the session
+reader: headset-setup
+bytes: 01 00 03 04 00 00 00 07
+bytes: 01 01 03 04 00 00 00 07
+result: refused PacketError::TooManyLanes { max: 1 }
+rule: more lanes holding a message at once than the limit, or more bytes in the messages
+  being put together than the limit.
+
+sample: more than 4 MiB being put together from the headset
+reader: pc-session
+bytes: 01 02 99 00 00 10 00 00
+bytes: 01 03 99 00 00 10 00 00
+bytes: 01 04 99 00 00 10 00 00
+bytes: 01 05 99 00 00 10 00 00
+bytes: 01 06 99 00 00 10 00 00
+result: refused PacketError::TooMuchAtOnce { max: 4194304 }
+rule: more lanes holding a message at once than the limit, or more bytes in the messages
+  being put together than the limit.
+
+sample: more than 128 MiB being put together from the PC
+reader: headset-session
+bytes: 01 02 19 00 00 00 04 00
+bytes: 01 03 19 00 00 00 04 00
+bytes: 01 04 19 00 00 00 04 00
+result: refused PacketError::TooMuchAtOnce { max: 134217728 }
+rule: more lanes holding a message at once than the limit, or more bytes in the messages
+  being put together than the limit.
+
+sample: a message in lane 255 in packets of one byte
+reader: headset-session
+bytes: 01 ff 03 04 00 00 00
+bytes: 00 ff 07
+bytes: 00 ff 00
+bytes: 00 ff 00
+bytes: 02 ff 00
+result: accepted Ping
+read: Ping { seq: 7 }
+rule: A receiver MUST accept any body size from 1 byte to the size of a record and any
+  lane from `0` to `255`.
+
+sample: a message of another lane between two packets
+reader: pc-session
+bytes: 01 05 67 04 00 00 00 01
+bytes: 03 00 68 04 00 00 00 09 00 00 00
+bytes: 02 05 00 00 00
+result: accepted Pong, Ping
+read: Pong { seq: 9 }; Ping { seq: 1 }
+rule: Packets of other lanes MAY come in between.
+
+sample: a message from the PC with a tag this version does not know
+reader: headset-session
+bytes: 03 00 63 04 00 00 00 6e 65 77 73
+result: accepted nothing
+read: nothing
+rule: A receiver MUST put together and skip a message with a tag it does not know.
+
+sample: a message from the headset with a tag this version does not know, before the session
+reader: pc-setup
+bytes: 03 00 c7 04 00 00 00 6e 65 77 73
+result: accepted nothing
+read: nothing
+rule: A reader that gets a tag it does not know MUST read and discard `length` bytes and
+  go on, also before the session.
+
+sample: tag 100 from the PC
+reader: headset-session
+bytes: 03 00 64 03 00 00 00 2c 01 78
+result: accepted nothing
+read: nothing
+rule: a sender MUST NOT use them yet, and a reader MUST skip them as any tag it does not
+  know.
+
+sample: tag 255 from the headset
+reader: pc-session
+bytes: 03 00 ff 03 00 00 00 2c 01 78
+result: accepted nothing
+read: nothing
+rule: a sender MUST NOT use them yet, and a reader MUST skip them as any tag it does not
+  know.
+
+sample: a Ping of three bytes
+reader: headset-session
+bytes: 03 00 03 03 00 00 00 01 00 00
+result: refused WireError::Truncated
+rule: a payload shorter than its fields;
+
+sample: a string whose count runs past the end
+reader: headset-session
+bytes: 03 00 0e 05 00 00 00 0a 00 50 43 21
+result: refused WireError::Truncated
+rule: a payload shorter than its fields;
+
+sample: a part whose count runs past the end
+reader: headset-session
+bytes: 03 00 02 09 00 00 00 01 00 0e 28 00 02 00 50 43
+result: refused WireError::Truncated
+rule: a payload shorter than its fields;
+
+sample: a Spot whose count runs past the end
+reader: pc-session
+bytes: 03 00 a2 50 00 00 00 03 00*8 01 01 78 05 00 00 00 00 00 00 5e 01 00 00 70 17 00 00 c8
+  00 00 00 40 1f 00 00 01 00 40 00 01 00 00 00 24 fa ff ff 00 00 00 00 78 05 00 00 e8
+  03 00 00 30 02 00*19
+result: refused WireError::Truncated
+rule: a payload shorter than its fields;
+
+sample: a Spot whose count is shorter than its fields
+reader: pc-session
+bytes: 03 00 a2 4b 00 00 00 03 00*8 01 01 78 05 00 00 00 00 00 00 5e 01 00 00 70 17 00 00 c8
+  00 00 00 40 1f 00 00 01 00 20 00 01 00 00 00 24 fa ff ff 00 00 00 00 78 05 00 00 e8
+  03 00 00 30 02 00*14
+result: refused WireError::Truncated
+rule: A payload that ends inside a field is an error, as ever.
+
+sample: a Frame shorter than its fields before the data
+reader: headset-session
+bytes: 03 00 19 09 00 00 00 01 00 00 00 01 00 00 00 00
+result: refused WireError::Truncated
+rule: a payload shorter than its fields;
+
+sample: a bool of 2
+reader: pc-session
+bytes: 03 00 71 01 00 00 00 02
+result: refused WireError::BadBool(2)
+rule: a `bool` or `opt` byte other than `0` or `1`;
+
+sample: an opt byte of 2
+reader: headset-session
+bytes: 03 00 28 05 00 00 00 02 01 00 00 00
+result: refused WireError::UnknownTag { what: "Option", tag: 2 }
+rule: a `bool` or `opt` byte other than `0` or `1`;
+
+sample: an unknown codec
+reader: headset-session
+bytes: 03 02 18 11 00 00 00 01 00 00 00 01 00 00 00 80 07 00 00 38 04 00 00 03
+result: refused WireError::UnknownTag { what: "Codec", tag: 3 }
+rule: an enum tag no variant has (an unknown codec, say), except the soft values listed
+  under [Capabilities](#capabilities);
+
+sample: an unknown mouse button
+reader: pc-session
+bytes: 03 00 8e 0a 00 00 00 01 00 00 00 00 00 00 00 09 01
+result: refused WireError::UnknownTag { what: "Button", tag: 9 }
+rule: an enum tag no variant has (an unknown codec, say), except the soft values listed
+  under [Capabilities](#capabilities);
+
+sample: a name that is not UTF-8
+reader: headset-session
+bytes: 03 00 0e 1f 00 00 00 05 00 50 43 20 e2 82 05 00 30 2e 32 2e 30 02 00 75 6b 01 0a 00
+  4b 44 45 20 50 6c 61 73 6d 61
+result: refused WireError::BadUtf8
+rule: a string that is not valid UTF-8 (also in the frozen messages);
+
+sample: a PC's name of 65 bytes
+reader: headset-session
+bytes: 03 00 0e 5b 00 00 00 41 00 50*65 05 00 30 2e 32 2e 30 02 00 75 6b 01 0a 00 4b 44 45 20
+  50 6c 61 73 6d 61
+result: refused WireError::TooLong { len: 65, max: 64 }
+rule: a string or list over its limit.
+
+sample: 33 monitors in Auto
+reader: headset-session
+bytes: 03 00 17 86 00 00 00 21 00 01 00 00 00 02 00 00 00 03 00 00 00 04 00 00 00 05 00 00
+  00 06 00 00 00 07 00 00 00 08 00 00 00 09 00 00 00 0a 00 00 00 0b 00 00 00 0c 00 00
+  00 0d 00 00 00 0e 00 00 00 0f 00 00 00 10 00 00 00 11 00 00 00 12 00 00 00 13 00 00
+  00 14 00 00 00 15 00 00 00 16 00 00 00 17 00 00 00 18 00 00 00 19 00 00 00 1a 00 00
+  00 1b 00 00 00 1c 00 00 00 1d 00 00 00 1e 00 00 00 1f 00 00 00 20 00 00 00 21 00 00
+  00
+result: refused WireError::TooLong { len: 33, max: 32 }
+rule: a string or list over its limit.
+
+sample: 33 rows
+reader: pc-session
+bytes: 03 00 a0 48 00 00 00 01 00 00 00 21 00*67
+result: refused WireError::TooLong { len: 33, max: 32 }
+rule: a string or list over its limit.
+
+sample: a Ping with a tail
+reader: headset-session
+bytes: 03 00 03 06 00 00 00 07 00 00 00 01 02
+result: accepted Ping
+read: Ping { seq: 7 }
+rule: the bytes after the last of them (one or more) are the message's tail, fields of a
+  newer peer, and it MUST skip them: the message is read.
+
+sample: a request of a known kind with a tail
+reader: pc-session
+bytes: 03 00 6a 08 00 00 00 01 00 00 00 28 01 09 09
+result: accepted Request
+read: Request { req: ReqId(1), asked: Known(SetSound { to_headset: true }) }
+rule: the bytes after the last of them (one or more) are the message's tail, fields of a
+  newer peer, and it MUST skip them: the message is read.
+
+sample: a part with a tail in Snapshot
+reader: headset-session
+bytes: 03 00 02 0c 00 00 00 01 00 10 07 00 00 01 00 00 00 05 06
+result: accepted Snapshot
+read: PcState { displays: None, info: None, caps: None, access: Some(Access { role: 0,
+  perms: 1 }), limits: None, encoding: None, sound: None, up_wanted: {}, focus: None,
+  sound_from: None, scale_auto: None }
+rule: | A part inside `Snapshot` or `Open` | its fields, to the end of its `body` (which
+  has a length) |
+
+sample: a Spot with a tail
+reader: pc-session
+bytes: 03 00 a2 54 00 00 00 03 00*8 01 01 78 05 00 00 00 00 00 00 5e 01 00 00 70 17 00 00 c8
+  00 00 00 40 1f 00 00 01 00 29 00 01 00 00 00 24 fa ff ff 00 00 00 00 78 05 00 00 e8
+  03 00 00 30 02 00*15 2a 00 00 00 00 00 00 00
+result: accepted Scene
+read: Scene { part: Scene { seq: 3, ask: 0, mode: 0, curve: 1, flags: 1, radius: 1400,
+  tilt: 0, near: 350, far: 6000, width_min: 200, width_max: 8000, spots: [Spot { id:
+  DisplayId(1), yaw: -1500, pitch: 0, distance: 1400, width: 1000, height: 560, turn: 0,
+  lean: 0, bend: 0, flags: 0 }], pcs: [], others: [] } }
+rule: a newer peer MAY add fields at its end, which an older reader skips.
+
+sample: a request of a kind this version does not know
+reader: pc-session
+bytes: 03 00 6a 08 00 00 00 01 00 00 00 c8 01 02 03
+result: accepted Request
+read: Request { req: ReqId(1), asked: Unknown { kind: 200 } }
+rule: A reader MUST read a `kind` it does not know with its fields skipped (the envelope
+  runs to the end of the message)
+
+sample: a command of a kind this version does not know
+reader: headset-session
+bytes: 03 00 08 08 00 00 00 01 00 00 00 c8 01 02 03
+result: accepted Command
+read: Command { req: ReqId(1), asked: Unknown { kind: 200 } }
+rule: A reader MUST read a `kind` it does not know with its fields skipped (the envelope
+  runs to the end of the message)
+
+sample: PairResult without its reason
+reader: headset-setup
+bytes: 03 00 0c 01 00 00 00 00
+result: accepted PairResult
+read: PairResult { tag: None, reason: 0 } as Other
+rule: In 0.2.0 there are two: `PairResult.reason` (missing: 0
+
+sample: Place without preview
+reader: headset-session
+bytes: 03 00 08 19 00 00 00 01 00 00 00 3b 00 02 00 00 00 03 00 00 00 01 00*10
+result: accepted Command
+read: Command { req: ReqId(1), asked: Known(Place { pc: 0, id: DisplayId(2), seen: 3,
+  at: Some(Angles { yaw: 0, pitch: 0 }), distance: None, width: None, preview: false })
+  }
+rule: and `Place.preview` (missing: false)
+
+sample: an unknown role and every bit of perms
+reader: headset-session
+bytes: 03 00 10 05 00 00 00 09 ff ff ff ff
+result: accepted Access
+read: Access { part: Access { role: 9, perms: 4294967295 } } as guest
+rule: it MUST read an unknown `role`, `permission` and `os` as a guest, not known and
+  another OS; it MUST ignore unknown bits of `perms` and unknown `features`;
+
+sample: an unknown OS
+reader: headset-session
+bytes: 03 00 0e 1c 00 00 00 02 00 50 43 05 00 30 2e 32 2e 30 02 00 75 6b 09 0a 00 4b 44 45
+  20 50 6c 61 73 6d 61
+result: accepted PcInfo
+read: PcInfo { part: PcInfo { name: "PC", app: "0.2.0", language: "uk", os: 9, desktop:
+  "KDE Plasma" } }
+rule: it MUST read an unknown `role`, `permission` and `os` as a guest, not known and
+  another OS; it MUST ignore unknown bits of `perms` and unknown `features`;
+
+sample: an unknown permission of the microphone
+reader: pc-session
+bytes: 03 00 97 03 00 00 00 00 01 09
+result: accepted UpState
+read: UpState { part: UpState { kind: Mic, switch: true, permission: 9 } }
+rule: it MUST read an unknown `role`, `permission` and `os` as a guest, not known and
+  another OS; it MUST ignore unknown bits of `perms` and unknown `features`;
+
+sample: an unknown feature of the PC
+reader: headset-session
+bytes: 03 00 0f 06 00 00 00 02 00 01 00 e8 fd
+result: accepted HostCaps
+read: HostCaps { part: HostCaps { features: [Feature(1), Feature(65000)] } }
+rule: it MUST read an unknown `role`, `permission` and `os` as a guest, not known and
+  another OS; it MUST ignore unknown bits of `perms` and unknown `features`;
+
+sample: an unknown feature of the headset
+reader: pc-setup
+bytes: 03 00 66 21 00 00 00 01 00 6f 1c 00 02 00 01 00 e8 fd 01 00 00 00 10 00 00 00 10 00
+  00 04 08 07 00 48 65 61 64 73 65 74
+result: accepted Open
+read: HeadsetState { caps: Some(HeadsetCaps { features: [Feature(1), Feature(65000)],
+  decoders: [Decoder { codec: 0, max_w: 4096, max_h: 4096 }], streams_max: 4,
+  layers_max: 8, model: "Headset", pixels: [] }), prefs: None, presence: None, battery:
+  None, volume: None, up: {}, profiles: None, scene: None }
+rule: it MUST read an unknown `role`, `permission` and `os` as a guest, not known and
+  another OS; it MUST ignore unknown bits of `perms` and unknown `features`;
+
+sample: an unknown error code
+reader: headset-session
+bytes: 03 00 09 0b 00 00 00 0f 27 06 00 64 65 74 61 69 6c 00
+result: accepted Problem
+read: Problem { error: ErrorCode(9999), detail: "detail", display: None } as
+  ErrorCode(0)
+rule: it MUST read an unknown `ErrorCode` as `OTHER`
+
+sample: an unknown goodbye reason from the PC
+reader: headset-session
+bytes: 03 00 05 01 00 00 00 c8
+result: accepted Goodbye
+read: Goodbye { reason: 200 } as Other
+rule: A reader MUST read a reason it does not know as `0`.
+
+sample: an unknown goodbye reason from the headset
+reader: pc-session
+bytes: 03 00 69 01 00 00 00 c8
+result: accepted Goodbye
+read: Goodbye { reason: 200 } as Other
+rule: A reader MUST read a reason it does not know as `0`.
+
+sample: an unknown reason of PairResult
+reader: headset-setup
+bytes: 03 00 0c 02 00 00 00 00 09
+result: accepted PairResult
+read: PairResult { tag: None, reason: 9 } as Other
+rule: A client MUST read a reason it does not know as `0`
+
+sample: an unknown preset
+reader: headset-session
+bytes: 03 00 08 06 00 00 00 01 00 00 00 36 09
+result: accepted Command
+read: Command { req: ReqId(1), asked: Known(Preset { preset: 9 }) }
+rule: and the headset an unknown preset `BAD_ARGUMENT`.
+
+sample: unknown bits of a Frame's flags
+reader: headset-session
+bytes: 03 02 19 19 00 00 00 01 00 00 00 01 00 00 00 00 00 00 00 fe 00*11 01
+result: accepted Frame
+read: Frame { id: DisplayId(1), generation: Gen(1), seq: 0, keyframe: false, pts_us: 0,
+  data: 4 bytes }
+rule: A reader MUST ignore the other bits;
+
+sample: an unknown mode and curve of Scene
+reader: pc-session
+bytes: 03 00 a2 50 00 00 00 03 00 00 00 00 00 00 00 09 09 01 78 05 00 00 00 00 00 00 5e 01
+  00 00 70 17 00 00 c8 00 00 00 40 1f 00 00 01 00 25 00 01 00 00 00 24 fa ff ff 00 00
+  00 00 78 05 00 00 e8 03 00 00 30 02 00*19
+result: accepted Scene
+read: Scene { part: Scene { seq: 3, ask: 0, mode: 9, curve: 9, flags: 1, radius: 1400,
+  tilt: 0, near: 350, far: 6000, width_min: 200, width_max: 8000, spots: [Spot { id:
+  DisplayId(1), yaw: -1500, pitch: 0, distance: 1400, width: 1000, height: 560, turn: 0,
+  lean: 0, bend: 0, flags: 0 }], pcs: [], others: [] } }
+rule: Both soft: a PC MUST NOT take a value it does not know as an error;
+
+sample: unknown bits of Scene's flags
+reader: pc-session
+bytes: 03 00 a2 50 00 00 00 03 00*8 01 ff 78 05 00 00 00 00 00 00 5e 01 00 00 70 17 00 00 c8
+  00 00 00 40 1f 00 00 01 00 25 00 01 00 00 00 24 fa ff ff 00 00 00 00 78 05 00 00 e8
+  03 00 00 30 02 00*19
+result: accepted Scene
+read: Scene { part: Scene { seq: 3, ask: 0, mode: 0, curve: 1, flags: 255, radius: 1400,
+  tilt: 0, near: 350, far: 6000, width_min: 200, width_max: 8000, spots: [Spot { id:
+  DisplayId(1), yaw: -1500, pitch: 0, distance: 1400, width: 1000, height: 560, turn: 0,
+  lean: 0, bend: 0, flags: 0 }], pcs: [], others: [] } }
+rule: A reader MUST ignore the bits it does not know.
+
+sample: a decoder of a codec the PC does not know
+reader: pc-setup
+bytes: 03 00 66 28 00 00 00 01 00 6f 23 00 01 00 01 00 02 00 00 00 10 00 00 00 10 00 00 09
+  00 10 00 00 00 10 00 00 04 08 07 00 48 65 61 64 73 65 74
+result: accepted Open
+read: HeadsetState { caps: Some(HeadsetCaps { features: [Feature(1)], decoders: [Decoder
+  { codec: 0, max_w: 4096, max_h: 4096 }, Decoder { codec: 9, max_w: 4096, max_h: 4096
+  }], streams_max: 4, layers_max: 8, model: "Headset", pixels: [] }), prefs: None,
+  presence: None, battery: None, volume: None, up: {}, profiles: None, scene: None }
+rule: kept raw so a codec the host does not know simply does not match
+
+sample: a pointer's look not known
+reader: headset-session
+bytes: 03 00 2a 0d 00 00 00 01 01 00 00 00 64 00 64 00 4d 00 00 00
+result: accepted CursorAt
+read: CursorAt { display: Some(DisplayId(1)), u: 100, v: 100, shape: 77 }
+rule: A headset MUST draw a look named but not known as nothing, not take it as an
+  error.
+
+sample: a request with a scale of 0
+reader: pc-session
+bytes: 03 00 6a 0b 00 00 00 01 00 00 00 06 01 00 00 00 00 00
+result: accepted Request
+read: Request { req: ReqId(1), asked: Known(SetScale { id: DisplayId(1), scale: 0 }) }
+rule: Bad arguments of a request are not: they MUST get a failed reply.
+
+sample: a part of the PC this version does not know
+reader: headset-session
+bytes: 03 00 02 10 00 00 00 02 00 63 03 00 6e 65 77 10 05 00 00 01 00 00 00
+result: accepted Snapshot
+read: PcState { displays: None, info: None, caps: None, access: Some(Access { role: 0,
+  perms: 1 }), limits: None, encoding: None, sound: None, up_wanted: {}, focus: None,
+  sound_from: None, scale_auto: None }
+rule: A reader MUST skip a part with a tag it does not know
+
+sample: a part of the headset this version does not know
+reader: pc-setup
+bytes: 03 00 66 25 00 00 00 02 00 c7 03 00 6e 65 77 6f 1a 00 01 00 01 00 01 00 00 00 10 00
+  00 00 10 00 00 04 08 07 00 48 65 61 64 73 65 74
+result: accepted Open
+read: HeadsetState { caps: Some(HeadsetCaps { features: [Feature(1)], decoders: [Decoder
+  { codec: 0, max_w: 4096, max_h: 4096 }], streams_max: 4, layers_max: 8, model:
+  "Headset", pixels: [] }), prefs: None, presence: None, battery: None, volume: None,
+  up: {}, profiles: None, scene: None }
+rule: A reader MUST skip a part with a tag it does not know
+
+sample: a part twice in Snapshot
+reader: headset-session
+bytes: 03 00 02 40 00 00 00 02 00 0e 1c 00 02 00 50 43 05 00 30 2e 32 2e 30 02 00 75 6b 01
+  0a 00 4b 44 45 20 50 6c 61 73 6d 61 0e 1c 00 02 00 50 43 05 00 30 2e 32 2e 30 02 00
+  75 6b 01 0a 00 4b 44 45 20 50 6c 61 73 6d 61
+result: refused WireError::Invalid("a part twice in one snapshot")
+rule: MUST end the connection on a part twice in one `Open` or `Snapshot`
+
+sample: a part twice in Open
+reader: pc-setup
+bytes: 03 00 66 27 00 00 00 03 00 6f 1a 00 01 00 01 00 01 00 00 00 10 00 00 00 10 00 00 04
+  08 07 00 48 65 61 64 73 65 74 71 01 00 01 71 01 00 00
+result: refused WireError::Invalid("a part twice in Open")
+rule: MUST end the connection on a part twice in one `Open` or `Snapshot`
+
+sample: Open without HeadsetCaps
+reader: pc-setup
+bytes: 03 00 66 06 00 00 00 01 00 71 01 00 01
+result: refused WireError::Invalid("Open without the headset's capabilities")
+rule: a host MUST end the connection on an `Open` without it.
+
+sample: a display twice in Displays
+reader: headset-session
+bytes: 03 00 14 3f 00 00 00 02 00 01 00 00 00 00 09 00 50 72 6f 73 74 69 72 2d 31 00 0a 00
+  00 a0 05 00 00 64 00 00 01 01 00 00 00 00 09 00 50 72 6f 73 74 69 72 2d 31 00 0a 00
+  00 a0 05 00 00 64 00 00 01 00 00 00 00 00
+result: refused WireError::Repeated(1)
+rule: the ids in `Displays` differ,
+
+sample: a primary display that is not listed
+reader: headset-session
+bytes: 03 00 14 27 00 00 00 01 00 01 00 00 00 00 09 00 50 72 6f 73 74 69 72 2d 31 00 0a 00
+  00 a0 05 00 00 64 00 00 01 01 02 00 00 00 00 00 00 00
+result: refused WireError::Invalid("a primary display that is not listed")
+rule: `primary`, `Focus` and `SoundFrom` are among them or none,
+
+sample: Focus on a display that is not listed
+reader: headset-session
+bytes: 03 00 02 28 00 00 00 01 00 14 23 00 01 00 01 00 00 00 00 09 00 50 72 6f 73 74 69 72
+  2d 31 00 0a 00 00 a0 05 00 00 64 00 00 01 00 00 00 00 00
+bytes: 03 00 28 05 00 00 00 01 02 00 00 00
+result: refused WireError::Invalid("a display that is not listed")
+rule: `primary`, `Focus` and `SoundFrom` are among them or none,
+
+sample: SoundFrom a display that is not listed
+reader: headset-session
+bytes: 03 00 02 30 00 00 00 02 00 14 23 00 01 00 01 00 00 00 00 09 00 50 72 6f 73 74 69 72
+  2d 31 00 0a 00 00 a0 05 00 00 64 00 00 01 00 00 00 00 00 34 05 00 01 02 00 00 00
+result: refused WireError::Invalid("a display that is not listed")
+rule: `primary`, `Focus` and `SoundFrom` are among them or none,
+
+sample: a display at a scale of 0
+reader: headset-session
+bytes: 03 00 14 23 00 00 00 01 00 01 00 00 00 00 09 00 50 72 6f 73 74 69 72 2d 31 00 0a 00
+  00 a0 05 00 00 00 00 00 01 00 00 00 00 00
+result: refused WireError::Invalid("a scale of 0 %")
+rule: every scale is above 0,
+
+sample: a scale of 0 in Limits
+reader: headset-session
+bytes: 03 00 15 26 00 00 00 04 04 04 08 80 02 00 00 e0 01 00 00 00 1e 00 00 e0 10 00 00 01
+  00 00 0a 00 00 a0 05 00 00 64 00 02 00 64 00 00 00
+result: refused WireError::Invalid("a scale of 0 %")
+rule: every scale is above 0,
+
+sample: a volume of 101 %
+reader: pc-session
+bytes: 03 00 96 0a 00 00 00 65 00 01 00 00 00 00 00 00 00
+result: refused WireError::Invalid("a volume over 100 %")
+rule: a `Volume` is at most 100 %,
+
+sample: the microphone at 44.1 kHz
+reader: pc-session
+bytes: 03 01 98 08 00 00 00 01 00 00 44 ac 00 00 01
+result: refused WireError::Invalid("sound other than 48 kHz, one or two channels")
+rule: A reader MUST end the session on an `UpStart` of another rate or another number of
+  channels
+
+sample: the microphone with 3 channels
+reader: pc-session
+bytes: 03 01 98 08 00 00 00 01 00 00 80 bb 00 00 03
+result: refused WireError::Invalid("sound other than 48 kHz, one or two channels")
+rule: A reader MUST end the session on an `UpStart` of another rate or another number of
+  channels
+
+sample: a decoder of 0x0
+reader: pc-setup
+bytes: 03 00 66 1f 00 00 00 01 00 6f 1a 00 01 00 01 00 01 00*10 04 08 07 00 48 65 61 64 73 65
+  74
+result: refused WireError::Invalid("a decoder of no size")
+rule: a decoder is bigger than 0×0,
+
+sample: a pixel budget of 0
+reader: pc-setup
+bytes: 03 00 66 29 00 00 00 02 00 6f 1a 00 01 00 01 00 01 00 00 00 10 00 00 00 10 00 00 04
+  08 07 00 48 65 61 64 73 65 74 7a 07 00 01 00 00 00 00 00 00
+result: refused WireError::Invalid("a pixel budget of 0")
+rule: a pixel budget is above 0,
+
+sample: a display twice in Arrange
+reader: pc-session
+bytes: 03 00 a0 1c 00 00 00 01 00 00 00 02 00 02 00 01 00 00 00 00 00 02 00 00 00 00 00 01
+  00 01 00 00 00 00 00
+result: refused WireError::Repeated(1)
+rule: An `Arrange` MUST hold at most 32 displays in all its rows together and list each
+  once; a reader MUST end the connection on any other (`check_rows`).
+
+sample: 33 displays in the rows of Arrange
+reader: pc-session
+bytes: 03 00 a0 d0 00 00 00 01 00 00 00 02 00 11 00 01 00 00 00 00 00 02 00 00 00 00 00 03
+  00 00 00 00 00 04 00 00 00 00 00 05 00 00 00 00 00 06 00 00 00 00 00 07 00 00 00 00
+  00 08 00 00 00 00 00 09 00 00 00 00 00 0a 00 00 00 00 00 0b 00 00 00 00 00 0c 00 00
+  00 00 00 0d 00 00 00 00 00 0e 00 00 00 00 00 0f 00 00 00 00 00 10 00 00 00 00 00 11
+  00 00 00 00 00 10 00 12 00 00 00 00 00 13 00 00 00 00 00 14 00 00 00 00 00 15 00 00
+  00 00 00 16 00 00 00 00 00 17 00 00 00 00 00 18 00 00 00 00 00 19 00 00 00 00 00 1a
+  00 00 00 00 00 1b 00 00 00 00 00 1c 00 00 00 00 00 1d 00 00 00 00 00 1e 00 00 00 00
+  00 1f 00 00 00 00 00 20 00 00 00 00 00 21 00 00 00 00 00
+result: refused WireError::TooLong { len: 33, max: 32 }
+rule: An `Arrange` MUST hold at most 32 displays in all its rows together and list each
+  once; a reader MUST end the connection on any other (`check_rows`).
+
+sample: a slice of sound of 6 bytes
+reader: headset-session
+bytes: 03 01 32 12 00*21
+result: refused WireError::Invalid("a slice of sound of no length, too long or not of whole samples")
+rule: A reader MUST end the session on a slice of another length,
+
+sample: a slice of sound of no length
+reader: headset-session
+bytes: 03 01 32 0c 00*15
+result: refused WireError::Invalid("a slice of sound of no length, too long or not of whole samples")
+rule: A reader MUST end the session on a slice of another length,
+
+sample: a piece of the microphone of 3 bytes
+reader: pc-session
+bytes: 03 01 99 10 00 00 00 01 00*15
+result: refused WireError::Invalid("a piece of an up stream of no length, too long or not of whole samples")
+rule: A piece MUST be 2 to 19200 bytes of whole samples, and a reader MUST end the
+  session on another length (`check_up`);
+
+sample: a Hello that shares its record
+reader: pc-first
+bytes: 65 0d 00 00 00 02 00 00 00 02 00 00 00 30 2e 32 2e 30 03 00 66 02 00 00 00 00 00
+result: refused shares its record
+rule: once the versions fit, the host MUST end the connection on a `Hello` that shares
+  its record;
+
+sample: 33 lanes holding a message in the session
+reader: pc-session
+bytes: 01 00 67 04 00 00 00 01
+bytes: 01 01 67 04 00 00 00 01
+bytes: 01 02 67 04 00 00 00 01
+bytes: 01 03 67 04 00 00 00 01
+bytes: 01 04 67 04 00 00 00 01
+bytes: 01 05 67 04 00 00 00 01
+bytes: 01 06 67 04 00 00 00 01
+bytes: 01 07 67 04 00 00 00 01
+bytes: 01 08 67 04 00 00 00 01
+bytes: 01 09 67 04 00 00 00 01
+bytes: 01 0a 67 04 00 00 00 01
+bytes: 01 0b 67 04 00 00 00 01
+bytes: 01 0c 67 04 00 00 00 01
+bytes: 01 0d 67 04 00 00 00 01
+bytes: 01 0e 67 04 00 00 00 01
+bytes: 01 0f 67 04 00 00 00 01
+bytes: 01 10 67 04 00 00 00 01
+bytes: 01 11 67 04 00 00 00 01
+bytes: 01 12 67 04 00 00 00 01
+bytes: 01 13 67 04 00 00 00 01
+bytes: 01 14 67 04 00 00 00 01
+bytes: 01 15 67 04 00 00 00 01
+bytes: 01 16 67 04 00 00 00 01
+bytes: 01 17 67 04 00 00 00 01
+bytes: 01 18 67 04 00 00 00 01
+bytes: 01 19 67 04 00 00 00 01
+bytes: 01 1a 67 04 00 00 00 01
+bytes: 01 1b 67 04 00 00 00 01
+bytes: 01 1c 67 04 00 00 00 01
+bytes: 01 1d 67 04 00 00 00 01
+bytes: 01 1e 67 04 00 00 00 01
+bytes: 01 1f 67 04 00 00 00 01
+bytes: 01 20 67 04 00 00 00 01
+result: refused PacketError::TooManyLanes { max: 32 }
+rule: more lanes holding a message at once than the limit, or more bytes in the messages
+  being put together than the limit.
+
+sample: 64 KiB being put together before the session
+reader: headset-setup
+bytes: 01 00 63 00 00 01 00*65513
+bytes: 02 00*25
+result: accepted nothing
+read: nothing
+rule: | Bytes those messages say they hold, together | 64 KiB | 128 MiB from the host, 4
+  MiB from the headset |
+
+sample: a slice of sound of 19204 bytes
+reader: headset-session
+bytes: 03 01 32 10 4b 00*19218
+result: refused WireError::Invalid("a slice of sound of no length, too long or not of whole samples")
+rule: A reader MUST end the session on a slice of another length,
+
+sample: a slice of sound of 19200 bytes
+reader: headset-session
+bytes: 03 01 32 0c 4b 00*19214
+result: accepted Audio
+read: Audio { seq: 0, at: 0, pcm: 19200 bytes }
+rule: from 4 to 19200 bytes (100 ms), to be played in order.
+
+sample: a piece of the microphone of 19202 bytes
+reader: pc-session
+bytes: 03 01 99 0f 4b 00 00 01 00*19214
+result: refused WireError::Invalid("a piece of an up stream of no length, too long or not of whole samples")
+rule: A piece MUST be 2 to 19200 bytes of whole samples, and a reader MUST end the
+  session on another length (`check_up`);
+
+sample: a reply with an unknown outcome
+reader: headset-session
+bytes: 03 00 07 05 00 00 00 01 00 00 00 09
+result: refused WireError::UnknownTag { what: "Outcome", tag: 9 }
+rule: an enum tag no variant has (an unknown codec, say), except the soft values listed
+  under [Capabilities](#capabilities);
+
+sample: a reply with a tail
+reader: headset-session
+bytes: 03 00 07 0b 00 00 00 01 00 00 00 01 04 00 00 00 01 02
+result: accepted Reply
+read: Reply { req: ReqId(1), outcome: Added { id: DisplayId(4) } }
+rule: | `Reply` | the fields of its `Outcome` |
+
+sample: a request of a known kind cut short
+reader: pc-session
+bytes: 03 00 6a 09 00 00 00 01 00 00 00 06 01 00 00 00
+result: refused WireError::Truncated
+rule: a payload shorter than its fields;
+
+sample: a monitor twice in Scene
+reader: pc-session
+bytes: 03 00 a2 77 00 00 00 03 00*8 01 01 78 05 00 00 00 00 00 00 5e 01 00 00 70 17 00 00 c8
+  00 00 00 40 1f 00 00 02 00 25 00 02 00 00 00 24 fa ff ff 00 00 00 00 78 05 00 00 e8
+  03 00 00 30 02 00*15 25 00 02 00 00 00 dc 05 00 00 00 00 00 00 78 05 00 00 e8 03 00 00
+  30 02 00*19
+result: refused WireError::Repeated(2)
+rule: each monitor once (of this PC by its number, of another by the PC and the number),
+
+sample: a monitor of another PC twice in Scene
+reader: pc-session
+bytes: 03 00 a2 ab 00 00 00 03 00*8 01 01 78 05 00 00 00 00 00 00 5e 01 00 00 70 17 00 00 c8
+  00 00 00 40 1f 00 00 01 00 25 00 01 00 00 00 24 fa ff ff 00 00 00 00 78 05 00 00 e8
+  03 00 00 30 02 00*15 01 00 09 00 01 06 00 4c 61 70 74 6f 70 02 00 01 25 00 01 00 00 00
+  24 fa ff ff 00 00 00 00 78 05 00 00 e8 03 00 00 30 02 00*15 01 25 00 01 00 00 00 dc 05
+  00 00 00 00 00 00 78 05 00 00 e8 03 00 00 30 02 00*15
+result: refused WireError::Repeated(1)
+rule: each monitor once (of this PC by its number, of another by the PC and the number),
+
+sample: the same number on two PCs in Scene
+reader: pc-session
+bytes: 03 00 a2 b4 00 00 00 03 00*8 01 01 78 05 00 00 00 00 00 00 5e 01 00 00 70 17 00 00 c8
+  00 00 00 40 1f 00 00 01 00 25 00 01 00 00 00 24 fa ff ff 00 00 00 00 78 05 00 00 e8
+  03 00 00 30 02 00*15 02 00 09 00 01 06 00 4c 61 70 74 6f 70 07 00 02 04 00 44 65 73 6b
+  02 00 01 25 00 01 00 00 00 24 fa ff ff 00 00 00 00 78 05 00 00 e8 03 00 00 30 02 00*15
+  02 25 00 01 00 00 00 dc 05 00 00 00 00 00 00 78 05 00 00 e8 03 00 00 30 02 00*15
+result: accepted Scene
+read: Scene { part: Scene { seq: 3, ask: 0, mode: 0, curve: 1, flags: 1, radius: 1400,
+  tilt: 0, near: 350, far: 6000, width_min: 200, width_max: 8000, spots: [Spot { id:
+  DisplayId(1), yaw: -1500, pitch: 0, distance: 1400, width: 1000, height: 560, turn: 0,
+  lean: 0, bend: 0, flags: 0 }], pcs: [ScenePc { pc: 1, name: "Laptop" }, ScenePc { pc:
+  2, name: "Desk" }], others: [OtherSpot { pc: 1, spot: Spot { id: DisplayId(1), yaw:
+  -1500, pitch: 0, distance: 1400, width: 1000, height: 560, turn: 0, lean: 0, bend: 0,
+  flags: 0 } }, OtherSpot { pc: 2, spot: Spot { id: DisplayId(1), yaw: 1500, pitch: 0,
+  distance: 1400, width: 1000, height: 560, turn: 0, lean: 0, bend: 0, flags: 0 } }] } }
+rule: each monitor once (of this PC by its number, of another by the PC and the number),
+
+sample: another PC numbered 0
+reader: pc-session
+bytes: 03 00 a2 5b 00 00 00 03 00*8 01 01 78 05 00 00 00 00 00 00 5e 01 00 00 70 17 00 00 c8
+  00 00 00 40 1f 00 00 01 00 25 00 01 00 00 00 24 fa ff ff 00 00 00 00 78 05 00 00 e8
+  03 00 00 30 02 00*15 01 00 09 00 00 06 00 4c 61 70 74 6f 70 00 00
+result: refused WireError::Invalid("another PC numbered 0 or twice")
+rule: each other PC named once and not 0,
+
+sample: another PC named twice
+reader: pc-session
+bytes: 03 00 a2 64 00 00 00 03 00*8 01 01 78 05 00 00 00 00 00 00 5e 01 00 00 70 17 00 00 c8
+  00 00 00 40 1f 00 00 01 00 25 00 01 00 00 00 24 fa ff ff 00 00 00 00 78 05 00 00 e8
+  03 00 00 30 02 00*15 02 00 09 00 01 06 00 4c 61 70 74 6f 70 07 00 01 04 00 44 65 73 6b
+  00 00
+result: refused WireError::Invalid("another PC numbered 0 or twice")
+rule: each other PC named once and not 0,
+
+sample: a monitor of a PC that is not named
+reader: pc-session
+bytes: 03 00 a2 83 00 00 00 03 00*8 01 01 78 05 00 00 00 00 00 00 5e 01 00 00 70 17 00 00 c8
+  00 00 00 40 1f 00 00 01 00 25 00 01 00 00 00 24 fa ff ff 00 00 00 00 78 05 00 00 e8
+  03 00 00 30 02 00*15 01 00 09 00 01 06 00 4c 61 70 74 6f 70 01 00 02 25 00 01 00 00 00
+  24 fa ff ff 00 00 00 00 78 05 00 00 e8 03 00 00 30 02 00*15
+result: refused WireError::Invalid("a monitor of a PC that is not named")
+rule: every monitor of `others` of a PC in `pcs`;
+
+sample: a monitor at no distance
+reader: pc-session
+bytes: 03 00 a2 50 00 00 00 03 00*8 01 01 78 05 00 00 00 00 00 00 5e 01 00 00 70 17 00 00 c8
+  00 00 00 40 1f 00 00 01 00 25 00 01 00 00 00 24 fa ff ff 00*8 e8 03 00 00 30 02 00*19
+result: refused WireError::Invalid("a monitor of no size or at no distance")
+rule: `distance`, `width`, `height` and `radius` above 0;
+
+sample: a monitor of no width
+reader: pc-session
+bytes: 03 00 a2 50 00 00 00 03 00*8 01 01 78 05 00 00 00 00 00 00 5e 01 00 00 70 17 00 00 c8
+  00 00 00 40 1f 00 00 01 00 25 00 01 00 00 00 24 fa ff ff 00 00 00 00 78 05 00 00 00
+  00 00 00 30 02 00*19
+result: refused WireError::Invalid("a monitor of no size or at no distance")
+rule: `distance`, `width`, `height` and `radius` above 0;
+
+sample: a monitor of no height
+reader: pc-session
+bytes: 03 00 a2 50 00 00 00 03 00*8 01 01 78 05 00 00 00 00 00 00 5e 01 00 00 70 17 00 00 c8
+  00 00 00 40 1f 00 00 01 00 25 00 01 00 00 00 24 fa ff ff 00 00 00 00 78 05 00 00 e8
+  03 00*23
+result: refused WireError::Invalid("a monitor of no size or at no distance")
+rule: `distance`, `width`, `height` and `radius` above 0;
+
+sample: a monitor of another PC of no height
+reader: pc-session
+bytes: 03 00 a2 83 00 00 00 03 00*8 01 01 78 05 00 00 00 00 00 00 5e 01 00 00 70 17 00 00 c8
+  00 00 00 40 1f 00 00 01 00 25 00 01 00 00 00 24 fa ff ff 00 00 00 00 78 05 00 00 e8
+  03 00 00 30 02 00*15 01 00 09 00 01 06 00 4c 61 70 74 6f 70 01 00 01 25 00 01 00 00 00
+  24 fa ff ff 00 00 00 00 78 05 00 00 e8 03 00*19
+result: refused WireError::Invalid("a monitor of no size or at no distance")
+rule: `distance`, `width`, `height` and `radius` above 0;
+
+sample: an arrangement at no distance
+reader: pc-session
+bytes: 03 00 a2 50 00 00 00 03 00*8 01 01 00*8 5e 01 00 00 70 17 00 00 c8 00 00 00 40 1f 00 00
+  01 00 25 00 01 00 00 00 24 fa ff ff 00 00 00 00 78 05 00 00 e8 03 00 00 30 02 00*19
+result: refused WireError::Invalid("an arrangement at no distance")
+rule: `distance`, `width`, `height` and `radius` above 0;
+
+sample: a yaw of 180.01°
+reader: pc-session
+bytes: 03 00 a2 50 00 00 00 03 00*8 01 01 78 05 00 00 00 00 00 00 5e 01 00 00 70 17 00 00 c8
+  00 00 00 40 1f 00 00 01 00 25 00 01 00 00 00 51 46 00 00 00 00 00 00 78 05 00 00 e8
+  03 00 00 30 02 00*19
+result: refused WireError::Invalid("an angle of a monitor out of range")
+rule: `yaw` within ±180°, `pitch` and `tilt` within ±90°, `turn` and `lean` within
+  ±180°;
+
+sample: a yaw of -180°
+reader: pc-session
+bytes: 03 00 a2 50 00 00 00 03 00*8 01 01 78 05 00 00 00 00 00 00 5e 01 00 00 70 17 00 00 c8
+  00 00 00 40 1f 00 00 01 00 25 00 01 00 00 00 b0 b9 ff ff 00 00 00 00 78 05 00 00 e8
+  03 00 00 30 02 00 00 b0 b9 ff ff 00*13
+result: accepted Scene
+read: Scene { part: Scene { seq: 3, ask: 0, mode: 0, curve: 1, flags: 1, radius: 1400,
+  tilt: 0, near: 350, far: 6000, width_min: 200, width_max: 8000, spots: [Spot { id:
+  DisplayId(1), yaw: -18000, pitch: 0, distance: 1400, width: 1000, height: 560, turn:
+  -18000, lean: 0, bend: 0, flags: 0 }], pcs: [], others: [] } }
+rule: `yaw` within ±180°, `pitch` and `tilt` within ±90°, `turn` and `lean` within
+  ±180°;
+
+sample: the most negative yaw
+reader: pc-session
+bytes: 03 00 a2 50 00 00 00 03 00*8 01 01 78 05 00 00 00 00 00 00 5e 01 00 00 70 17 00 00 c8
+  00 00 00 40 1f 00 00 01 00 25 00 01 00 00 00 00 00 00 80 00 00 00 00 78 05 00 00 e8
+  03 00 00 30 02 00*19
+result: refused WireError::Invalid("an angle of a monitor out of range")
+rule: `yaw` within ±180°, `pitch` and `tilt` within ±90°, `turn` and `lean` within
+  ±180°;
+
+sample: a pitch of -90.01°
+reader: pc-session
+bytes: 03 00 a2 50 00 00 00 03 00*8 01 01 78 05 00 00 00 00 00 00 5e 01 00 00 70 17 00 00 c8
+  00 00 00 40 1f 00 00 01 00 25 00 01 00 00 00 24 fa ff ff d7 dc ff ff 78 05 00 00 e8
+  03 00 00 30 02 00*19
+result: refused WireError::Invalid("an angle of a monitor out of range")
+rule: `yaw` within ±180°, `pitch` and `tilt` within ±90°, `turn` and `lean` within
+  ±180°;
+
+sample: a turn of 180.01°
+reader: pc-session
+bytes: 03 00 a2 50 00 00 00 03 00*8 01 01 78 05 00 00 00 00 00 00 5e 01 00 00 70 17 00 00 c8
+  00 00 00 40 1f 00 00 01 00 25 00 01 00 00 00 24 fa ff ff 00 00 00 00 78 05 00 00 e8
+  03 00 00 30 02 00 00 51 46 00*15
+result: refused WireError::Invalid("an angle of a monitor out of range")
+rule: `yaw` within ±180°, `pitch` and `tilt` within ±90°, `turn` and `lean` within
+  ±180°;
+
+sample: a lean of -180.01°
+reader: pc-session
+bytes: 03 00 a2 50 00 00 00 03 00*8 01 01 78 05 00 00 00 00 00 00 5e 01 00 00 70 17 00 00 c8
+  00 00 00 40 1f 00 00 01 00 25 00 01 00 00 00 24 fa ff ff 00 00 00 00 78 05 00 00 e8
+  03 00 00 30 02 00 00 00 00 00 00 af b9 ff ff 00*9
+result: refused WireError::Invalid("an angle of a monitor out of range")
+rule: `yaw` within ±180°, `pitch` and `tilt` within ±90°, `turn` and `lean` within
+  ±180°;
+
+sample: a tilt of 90.01°
+reader: pc-session
+bytes: 03 00 a2 50 00 00 00 03 00*8 01 01 78 05 00 00 29 23 00 00 5e 01 00 00 70 17 00 00 c8
+  00 00 00 40 1f 00 00 01 00 25 00 01 00 00 00 24 fa ff ff 00 00 00 00 78 05 00 00 e8
+  03 00 00 30 02 00*19
+result: refused WireError::Invalid("a tilt out of range")
+rule: `yaw` within ±180°, `pitch` and `tilt` within ±90°, `turn` and `lean` within
+  ±180°;
+
+sample: a curve tighter than half a cylinder
+reader: pc-session
+bytes: 03 00 a2 50 00 00 00 03 00*8 01 01 78 05 00 00 00 00 00 00 5e 01 00 00 70 17 00 00 c8
+  00 00 00 40 1f 00 00 01 00 25 00 01 00 00 00 24 fa ff ff 00 00 00 00 78 05 00 00 e8
+  03 00 00 30 02 00*10 f2 01 00 00 00 00 00 00 00
+result: refused WireError::Invalid("a curve tighter than half a cylinder")
+rule: `bend` 0 or `2 * bend + 2 >= width`;
+
+sample: a curve of half a cylinder, less 1 mm
+reader: pc-session
+bytes: 03 00 a2 50 00 00 00 03 00*8 01 01 78 05 00 00 00 00 00 00 5e 01 00 00 70 17 00 00 c8
+  00 00 00 40 1f 00 00 01 00 25 00 01 00 00 00 24 fa ff ff 00 00 00 00 78 05 00 00 e8
+  03 00 00 30 02 00*10 f3 01 00 00 00 00 00 00 00
+result: accepted Scene
+read: Scene { part: Scene { seq: 3, ask: 0, mode: 0, curve: 1, flags: 1, radius: 1400,
+  tilt: 0, near: 350, far: 6000, width_min: 200, width_max: 8000, spots: [Spot { id:
+  DisplayId(1), yaw: -1500, pitch: 0, distance: 1400, width: 1000, height: 560, turn: 0,
+  lean: 0, bend: 499, flags: 0 }], pcs: [], others: [] } }
+rule: `bend` 0 or `2 * bend + 2 >= width`;
+
+sample: a nearest distance of 0
+reader: pc-session
+bytes: 03 00 a2 50 00 00 00 03 00*8 01 01 78 05 00*10 70 17 00 00 c8 00 00 00 40 1f 00 00 01 00
+  25 00 01 00 00 00 24 fa ff ff 00 00 00 00 78 05 00 00 e8 03 00 00 30 02 00*19
+result: refused WireError::Invalid("distance limits that are no range")
+rule: `near < far` and `width_min < width_max`, both above 0.
+
+sample: distance limits that are one value
+reader: pc-session
+bytes: 03 00 a2 50 00 00 00 03 00*8 01 01 78 05 00 00 00 00 00 00 58 02 00 00 58 02 00 00 c8
+  00 00 00 40 1f 00 00 01 00 25 00 01 00 00 00 24 fa ff ff 00 00 00 00 78 05 00 00 e8
+  03 00 00 30 02 00*19
+result: refused WireError::Invalid("distance limits that are no range")
+rule: `near < far` and `width_min < width_max`, both above 0.
+
+sample: width limits the wrong way round
+reader: pc-session
+bytes: 03 00 a2 50 00 00 00 03 00*8 01 01 78 05 00 00 00 00 00 00 5e 01 00 00 70 17 00 00 40
+  1f 00 00 c8 00 00 00 01 00 25 00 01 00 00 00 24 fa ff ff 00 00 00 00 78 05 00 00 e8
+  03 00 00 30 02 00*19
+result: refused WireError::Invalid("width limits that are no range")
+rule: `near < far` and `width_min < width_max`, both above 0.

@@ -1576,6 +1576,10 @@ bound how long a write may block. Implementation-defined details of the current 
   255, the features, the right and the values of [Capabilities](#capabilities)) MUST
   NOT be given to anything else. A new number SHOULD be the next free one of its area
   (see [Numbers](#numbers)).
+- Samples of what a reader of this version MUST refuse, and of what it MUST read
+  although it looks wrong (an unknown tag, a tail, a soft value), each with the rule
+  of this document it follows, are in `crates/prostir-proto/src/tests/invalid.txt`; their
+  readers, bytes and results are frozen with the other samples.
 
 ### Numbers
 

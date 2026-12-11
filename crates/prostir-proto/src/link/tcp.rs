@@ -900,6 +900,30 @@ pub(crate) mod tests {
         (seal, open)
     }
 
+    /// Opens `records` at the receiving end, the first of them numbered `first` and
+    /// under `key`, with the key changing as in a connection: what each holds, or the
+    /// error of the first that does not open. For the frozen samples a reader must
+    /// refuse (`tests::invalid`), which pin a record's bytes.
+    pub(crate) fn open_records(
+        key: &[u8; 32],
+        first: u64,
+        records: &[Vec<u8>],
+    ) -> io::Result<Vec<Vec<u8>>> {
+        let (_, mut open) = direction(true, first, REKEY_EVERY, REKEY_EVERY);
+        open.keys
+            .write()
+            .unwrap()
+            .rekey_manually(Some(key), Some(key));
+        let mut plain = vec![0u8; usize::from(u16::MAX)];
+        records
+            .iter()
+            .map(|record| {
+                let len = open.open(record, &mut plain)?;
+                Ok(plain[..len].to_vec())
+            })
+            .collect()
+    }
+
     /// Seals record `n` (its number as its content) and opens it at the other end.
     fn pass(seal: &mut Seal, open: &mut Open, n: u64) -> io::Result<()> {
         assert_eq!((seal.count.next, open.count.next), (n, n));
