@@ -208,6 +208,7 @@ pc-main-port-taken = Port { $port } jest zajęty przez inny program.
 # $why: what the window said
 pc-main-window-failed = Okno ustawień zatrzymało się: { $why }
 pc-main-a-monitor-or-encoder-stopped = Na komputerze zatrzymał się wirtualny monitor lub koder
+pc-main-headsets-not-saved-at-quit = Prostir zakończył działanie, zanim zapisał zmianę w sparowanych goglach: po ponownym uruchomieniu zapomniane gogle mogą znów być zaufane albo gogle mogą znów sterować myszą i klawiaturą. Sprawdź je w oknie Prostir, w sekcji Gogle, po następnym uruchomieniu
 
 ## src/platform/linux/tray.rs
 
@@ -337,6 +338,7 @@ pc-local-no-paired-headset = Brak sparowanych gogli: { $which }
 pc-local-several-headsets-have-this-name-give = Kilka gogli ma tę samą nazwę: podaj klucz
 pc-local-access-line-mistyped = Linia dostępu tych gogli w headsets.txt ma błąd: najpierw go popraw
 pc-local-forgetting-not-saved = Gogle zostały zapomniane, ale nie jest to jeszcze zapisane: Prostir ponawia próbę i dopóki się nie uda, po ponownym uruchomieniu znów by im zaufał. Sprawdź, czy na dysku jest miejsce i czy do folderu ustawień można zapisywać
+pc-local-input-off-not-saved = Mysz i klawiatura są wyłączone dla tych gogli, ale nie jest to jeszcze zapisane: Prostir ponawia próbę i dopóki się nie uda, po ponownym uruchomieniu znów będą dozwolone. Sprawdź, czy na dysku jest miejsce i czy do folderu ustawień można zapisywać
 pc-local-the-headset-s-system-does-not = System gogli nie pozwala im nagrywać mikrofonu
 # $pid (Number): the program's process number
 pc-local-prostir-is-already-running-pid = Prostir już działa (proces { $pid }), ale nie na tej magistrali sesji: jego okno otwiera się z sesji, w której go uruchomiono
@@ -359,6 +361,7 @@ pc-pairing-someone-typed-wrong-codes-several = Ktoś kilka razy wpisał błędne
 # $n (Number): minutes
 pc-pairing-too-many-wrong-codes-try-again = Za dużo błędnych kodów. Spróbuj ponownie za { $n } min.
 pc-pairing-another-headset-is-pairing-with-this = Inne gogle właśnie się parują z tym komputerem. Spróbuj ponownie za minutę.
+pc-pairing-pairing-is-not-open-on = Parowanie nie jest otwarte na tym komputerze. Na komputerze otwórz menu Prostir i wybierz „Sparuj nowe gogle”, a potem spróbuj ponownie.
 pc-pairing-no-code-was-typed-on-the = Na komputerze nie wpisano kodu
 pc-pairing-the-pc-has-no-dialog-for = Komputer nie ma okna na kod. Wybierz „Inaczej: kod na komputerze, wpisz go tutaj”.
 pc-pairing-headset = Gogle
@@ -391,6 +394,7 @@ pc-session-the-headset-takes-no-commands = Gogle nie przyjmują poleceń
 pc-session-the-headset-does-not-answer = Gogle nie odpowiadają
 pc-session-the-headset-disconnected = Gogle się rozłączyły
 pc-session-the-desktop-does-not-respond = Pulpit nie odpowiada
+pc-deskside-the-desktop-worker-stopped = Praca Prostir z pulpitem na komputerze została zatrzymana: monitorów nie będzie, dopóki Prostir nie uruchomi się ponownie
 
 ## src/input/mod.rs
 
@@ -781,6 +785,8 @@ window-pair-code = Kod z gogli
 window-pair-go = Sparuj
 window-pair-checking = Sprawdzanie kodu
 window-pair-stop = Zakończ parowanie
+window-pair-attempt = { $name } paruje się teraz.
+window-pair-stop-attempt = Zakończ tę próbę
 window-pair-wrong = Kod się nie zgadza. Sprawdź cyfry w goglach i wpisz go ponownie.
 window-pair-done = Sparowano: { $name }. Od teraz połączenie nawiązuje się automatycznie.
 window-pair-expired = Czas parowania minął. Otwórz parowanie ponownie, gdy gogle będą w pobliżu.
@@ -968,6 +974,7 @@ headset-key-done = Gotowe
 # $pc (String): the PC's name
 headset-pairing-with = Parowanie z { $pc }
 headset-pairing-failed = Kod się nie zgadza. Spróbuj ponownie
+headset-pairing-busy = Inne gogle parują się z tym komputerem. Ponowna próba za chwilę.
 headset-pairing-type-on-pc = Wpisz ten kod w oknie Prostir na komputerze:
 headset-pairing-once = To jest potrzebne tylko raz dla każdego komputera.
 headset-pairing-other-way-type-here = Inaczej: kod na komputerze, wpisz go tutaj

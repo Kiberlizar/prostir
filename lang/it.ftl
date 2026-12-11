@@ -204,6 +204,7 @@ pc-main-port-taken = La porta { $port } è usata da un altro programma.
 # $why: what the window said
 pc-main-window-failed = La finestra delle impostazioni si è fermata: { $why }
 pc-main-a-monitor-or-encoder-stopped = Un monitor virtuale o un encoder si è fermato sul PC
+pc-main-headsets-not-saved-at-quit = Prostir si è chiuso prima di salvare una modifica ai visori abbinati: dopo un riavvio, un visore dimenticato potrebbe tornare affidabile, o un visore potrebbe riavere mouse e tastiera. Controllali nella finestra di Prostir, in Visori, dopo il prossimo avvio
 
 ## src/platform/linux/tray.rs
 
@@ -332,6 +333,7 @@ pc-local-no-paired-headset = Nessun visore abbinato: { $which }
 pc-local-several-headsets-have-this-name-give = Più visori hanno questo nome: indica la chiave
 pc-local-access-line-mistyped = La riga di accesso di questo visore in headsets.txt contiene un errore: correggila prima
 pc-local-forgetting-not-saved = Il visore è dimenticato, ma la modifica non è ancora salvata: Prostir continua a provare e, finché non ci riesce, un riavvio tornerebbe a fidarsi del visore. Controlla che il disco abbia spazio e che nella cartella delle impostazioni si possa scrivere
+pc-local-input-off-not-saved = Mouse e tastiera sono disattivati per questo visore, ma la modifica non è ancora salvata: Prostir continua a provare e, finché non ci riesce, un riavvio li consentirebbe di nuovo. Controlla che il disco abbia spazio e che nella cartella delle impostazioni si possa scrivere
 pc-local-the-headset-s-system-does-not = Il sistema del visore non gli consente di registrare con il microfono
 # $pid (Number): the program's process number
 pc-local-prostir-is-already-running-pid = Prostir è già in esecuzione (processo { $pid }), ma non su questo bus di sessione: la sua finestra si apre dalla sessione in cui è stato avviato
@@ -354,6 +356,7 @@ pc-pairing-someone-typed-wrong-codes-several = Qualcuno ha digitato più volte c
 # $n (Number): minutes
 pc-pairing-too-many-wrong-codes-try-again = Troppi codici errati. Riprova tra { $n } min.
 pc-pairing-another-headset-is-pairing-with-this = Un altro visore si sta abbinando a questo PC in questo momento. Riprova tra un minuto.
+pc-pairing-pairing-is-not-open-on = L'abbinamento non è aperto su questo PC. Sul PC, apri il menu di Prostir e scegli «Abbina un nuovo visore», poi riprova.
 pc-pairing-no-code-was-typed-on-the = Nessun codice è stato digitato sul PC
 pc-pairing-the-pc-has-no-dialog-for = Il PC non ha una finestra per il codice. Scegli «L'altro modo: codice sul PC, digitalo qui».
 pc-pairing-headset = Visore
@@ -386,6 +389,7 @@ pc-session-the-headset-takes-no-commands = Il visore non accetta comandi
 pc-session-the-headset-does-not-answer = Il visore non risponde
 pc-session-the-headset-disconnected = Il visore si è disconnesso
 pc-session-the-desktop-does-not-respond = Il desktop non risponde
+pc-deskside-the-desktop-worker-stopped = Il lavoro di Prostir con il desktop si è fermato sul PC: i monitor non ci sono finché Prostir non si avvia di nuovo
 
 ## src/input/mod.rs
 
@@ -770,6 +774,8 @@ window-pair-code = Codice dal visore
 window-pair-go = Abbina
 window-pair-checking = Controllo del codice
 window-pair-stop = Interrompi abbinamento
+window-pair-attempt = { $name } si sta abbinando ora.
+window-pair-stop-attempt = Interrompi questo tentativo
 window-pair-wrong = Il codice non corrisponde. Controlla le cifre sul visore e digitalo di nuovo.
 window-pair-done = { $name } è abbinato. Da ora si connette da solo.
 window-pair-expired = Il tempo per l'abbinamento è scaduto. Riaprilo quando il visore è vicino.
@@ -957,6 +963,7 @@ headset-key-done = Fine
 # $pc (String): the PC's name
 headset-pairing-with = Abbinamento con { $pc }
 headset-pairing-failed = Il codice non corrisponde. Riprova
+headset-pairing-busy = Un altro visore si sta abbinando a questo PC. Nuovo tentativo tra un momento.
 headset-pairing-type-on-pc = Digita questo codice nella finestra di Prostir sul PC:
 headset-pairing-once = Serve una sola volta per PC.
 headset-pairing-other-way-type-here = L'altro modo: codice sul PC, digitalo qui

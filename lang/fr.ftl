@@ -211,6 +211,7 @@ pc-main-port-taken = Le port { $port } est utilisé par un autre programme.
 # $why: what the window said
 pc-main-window-failed = La fenêtre des paramètres s'est arrêtée : { $why }
 pc-main-a-monitor-or-encoder-stopped = Un écran virtuel ou un encodeur s'est arrêté sur le PC
+pc-main-headsets-not-saved-at-quit = Prostir s'est fermé avant d'enregistrer une modification des casques associés : après un redémarrage, un casque oublié pourrait de nouveau être approuvé, ou un casque pourrait retrouver la souris et le clavier. Vérifiez-les dans la fenêtre Prostir, sous Casques, après le prochain démarrage
 
 ## src/platform/linux/tray.rs
 
@@ -339,6 +340,7 @@ pc-local-no-paired-headset = Aucun casque associé : { $which }
 pc-local-several-headsets-have-this-name-give = Plusieurs casques ont ce nom : indiquez sa clé
 pc-local-access-line-mistyped = La ligne d'accès de ce casque dans headsets.txt contient une erreur : corrigez-la d'abord
 pc-local-forgetting-not-saved = Le casque est oublié, mais ce n'est pas encore enregistré : Prostir continue d'essayer et, tant qu'il n'y arrive pas, un redémarrage lui ferait de nouveau confiance. Vérifiez que le disque a de la place et que le dossier des paramètres est accessible en écriture
+pc-local-input-off-not-saved = La souris et le clavier sont désactivés pour ce casque, mais ce n'est pas encore enregistré : Prostir continue d'essayer et, tant qu'il n'y arrive pas, un redémarrage les autoriserait de nouveau. Vérifiez que le disque a de la place et que le dossier des paramètres est accessible en écriture
 pc-local-the-headset-s-system-does-not = Le système du casque ne lui permet pas d'enregistrer son micro
 # $pid (Number): the program's process number
 pc-local-prostir-is-already-running-pid = Prostir est déjà lancé (processus { $pid }), mais pas sur ce bus de session : sa fenêtre s'ouvre depuis la session où il a démarré
@@ -361,6 +363,7 @@ pc-pairing-someone-typed-wrong-codes-several = Des codes incorrects ont été sa
 # $n (Number): minutes
 pc-pairing-too-many-wrong-codes-try-again = Trop de codes incorrects. Réessayez dans { $n } min.
 pc-pairing-another-headset-is-pairing-with-this = Un autre casque s'associe à ce PC en ce moment. Réessayez dans une minute.
+pc-pairing-pairing-is-not-open-on = L'association n'est pas ouverte sur ce PC. Sur le PC, ouvrez le menu Prostir et choisissez « Associer un nouveau casque », puis réessayez.
 pc-pairing-no-code-was-typed-on-the = Aucun code n'a été saisi sur le PC
 pc-pairing-the-pc-has-no-dialog-for = Le PC n'a pas de boîte de dialogue pour le code. Choisissez « L'autre méthode : code sur le PC, à saisir ici ».
 pc-pairing-headset = Casque
@@ -393,6 +396,7 @@ pc-session-the-headset-takes-no-commands = Le casque n'accepte aucune commande
 pc-session-the-headset-does-not-answer = Le casque ne répond pas
 pc-session-the-headset-disconnected = Le casque s'est déconnecté
 pc-session-the-desktop-does-not-respond = Le bureau ne répond pas
+pc-deskside-the-desktop-worker-stopped = Le travail de Prostir avec le bureau s'est arrêté sur le PC : les moniteurs sont absents jusqu'au prochain démarrage de Prostir
 
 ## src/input/mod.rs
 
@@ -777,6 +781,8 @@ window-pair-code = Code du casque
 window-pair-go = Associer
 window-pair-checking = Vérification du code
 window-pair-stop = Arrêter l'association
+window-pair-attempt = { $name } est en cours d'association.
+window-pair-stop-attempt = Arrêter cette tentative
 window-pair-wrong = Le code ne correspond pas. Vérifiez les chiffres sur le casque et saisissez-le de nouveau.
 window-pair-done = { $name } est associé. Il se connectera tout seul désormais.
 window-pair-expired = Le temps d'association est écoulé. Rouvrez-la quand le casque est à proximité.
@@ -964,6 +970,7 @@ headset-key-done = OK
 # $pc (String): the PC's name
 headset-pairing-with = Association avec { $pc }
 headset-pairing-failed = Le code ne correspond pas. Réessayez
+headset-pairing-busy = Un autre casque s'associe à ce PC. Nouvel essai dans un instant.
 headset-pairing-type-on-pc = Saisissez ce code dans la fenêtre Prostir du PC :
 headset-pairing-once = Cela n'est nécessaire qu'une fois par PC.
 headset-pairing-other-way-type-here = L'autre méthode : code sur le PC, à saisir ici

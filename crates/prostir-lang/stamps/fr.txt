@@ -217,6 +217,7 @@ headset-paired-forget-confirm 2988c1214d0e68f1 482860e815c115e6
 headset-paired-more 5d238ec1f9d75f78 3f8f565f4b0cc56f
 headset-paired-none 6e6e41645cfb7001 17e84281bb5fbc69
 headset-paired-pcs 0b65c5e7291cba1e e06ba34148b5f5c9
+headset-pairing-busy 98f6959fe1bc110c 6d10b70cb7fafbb4
 headset-pairing-failed b145e8c414a16ac1 83fc079f5d0040cf
 headset-pairing-once dee2fe7531ced483 37c8ef83a0a8a8fc
 headset-pairing-other-way-type-here 9dd9f466e3faf819 b744b2f265c0eb0f
@@ -433,6 +434,7 @@ pc-ctl-waiting-for-the-headset-asleep 3f6f6c0b59c69151 e431c6ceab2703f9
 pc-ctl-waiting-for-the-headset-monitors 2e127afa942a6904 a18edaa2f20a7385
 pc-ctl-window fe957e36f15bb942 a64e8211d6538409
 pc-ctl-yes 163e54399131d334 a19f70ce19154f6c
+pc-deskside-the-desktop-worker-stopped 258c0d0590dd7da2 7bcbaac0636e716e
 pc-desktop-not-supported-yet 6204d14a356b462b 83107d7eb3a1a894
 pc-dialogs-a-headset-wants-to-connect-type d73ac85922d4abe4 9797216705ea1764
 pc-dialogs-code-from-the-headset 7780d3fefcf5fe4d fccae87793c66cb1
@@ -488,6 +490,7 @@ pc-local-commands-from-the-pc-go-to c0d965f5feaa3606 1e099395a35b688a
 pc-local-forgetting-not-saved fef163232f71388f 7481729930d0b33c
 pc-local-give-both-angles-or-neither 21f2c4f05c2bd871 64a8a44cf5ae4ecf
 pc-local-give-the-angles-a-distance-or-a-width 5f106dd28dffa21b 66dc654512969dd3
+pc-local-input-off-not-saved c41b828fa870686f 95bec4f60cde722f
 pc-local-it-did-not-work 0e84e379b697ce7f f0efbd4dbb3144ba
 pc-local-monitors-are-placed-while-they-are 72941b079bc7a46b 39c61f0a425af76b
 pc-local-no-headset-is-connected bd5980a16c8a7749 c57cb5d58c41e6bc
@@ -514,6 +517,7 @@ pc-local-this-prostir-was-started-by-another 7d5b22152333836c fd8dcc235fe6395c
 pc-local-volume-0-to-100 1fe5b186b379e420 d8bacccd50846acb
 pc-main-a-monitor-or-encoder-stopped 8a7be19414939068 471417ce22348a83
 pc-main-change-exec-once-prostir-to-exec 6eb2d9f3477284f1 9dda69f72952a1a3
+pc-main-headsets-not-saved-at-quit fe2a360478506adc 9159383a823e4f76
 pc-main-port-taken b5d88287808ae870 9c30d92bac6a141b
 pc-main-prostir-in-the-hyprland-config a1012ebb110c19d2 2c9624380b298344
 pc-main-prostir-is-not-running 8fdcc6155d1bcc99 0f5b9b4f880490f2
@@ -524,6 +528,7 @@ pc-pairing-headset c6b0d208ca72562f 45b321c159dcb0ed
 pc-pairing-headset-paired 7ecbd4bb8bbd1cd8 bce6004a21d6767f
 pc-pairing-no-code-was-typed-on-the 45d593105c2b436b 718d18f6f6064f7d
 pc-pairing-pairing-a-headset f2312e30b2a6d0d7 e5b68400a378e565
+pc-pairing-pairing-is-not-open-on 2ad43e08657c69e1 b700be3bd08e9718
 pc-pairing-someone-typed-wrong-codes-several d50d5c6fbe77e459 11e57ac8e4a5c3ad
 pc-pairing-the-headset-and-pc-builds-are 1518371b6b61c882 c2bb3f15f33be22c
 pc-pairing-the-headset-app-is-newer 89f5a388dacc9cf8 9f6af35ae753d9c3
@@ -834,6 +839,7 @@ window-ov-waiting-body bda2253d6fc472bf e615e469bff3c187
 window-ov-waiting-title 0fca865979d84490 4c456d10ba0ad639
 window-ov-wifi-power-save ed67c92b548174dd 43ac4423c24b9bde
 window-pair-address d21ac7c348618e2f 013d75fa7e4011ae
+window-pair-attempt 2eeb900079636752 12e02aff0a6fa583
 window-pair-checking 5ff59d493b73131a 278f0e1a47514326
 window-pair-close 84ff7cb00ac1bf60 84960451520e86f1
 window-pair-code 8bac92045fbf8b7b ee0c0b93023a286d
@@ -845,6 +851,7 @@ window-pair-left 0ac2caa2bb57f6af 0e311fdfe6daa25e
 window-pair-pc-code bb004da3dacb5fb6 3d29872ae7303f4d
 window-pair-reopen fe4de1d3751d6407 46418d7243d67306
 window-pair-stop 0f2fbebd71f3082e a401e075f8f7e7bd
+window-pair-stop-attempt bb39b47a16e1fbed b805d67f512d2b7e
 window-pair-title 3283e0d6feabfbc6 b2bb6f6a9e5469ad
 window-pair-type ee26afa9b33ba152 7b1e8262097a6c22
 window-pair-wait c0a1776d58820d3a bacc1bf798b24bfc

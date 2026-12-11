@@ -205,6 +205,7 @@ pc-main-port-taken = El puerto { $port } lo usa otro programa.
 # $why: what the window said
 pc-main-window-failed = La ventana de ajustes se detuvo: { $why }
 pc-main-a-monitor-or-encoder-stopped = Un monitor virtual o un codificador se detuvo en el PC
+pc-main-headsets-not-saved-at-quit = Prostir se cerró antes de guardar un cambio en los visores emparejados: tras un reinicio, un visor olvidado podría volver a ser de confianza, o un visor podría volver a tener el ratón y el teclado. Revisarlos en la ventana de Prostir, en Visores, tras el próximo inicio
 
 ## src/platform/linux/tray.rs
 
@@ -332,6 +333,7 @@ pc-local-no-paired-headset = Ningún visor emparejado: { $which }
 pc-local-several-headsets-have-this-name-give = Varios visores tienen este nombre: indicar su clave
 pc-local-access-line-mistyped = La línea de acceso de este visor en headsets.txt tiene un error: corregirla primero
 pc-local-forgetting-not-saved = El visor se ha olvidado, pero aún no se ha guardado: Prostir sigue intentándolo y, hasta que lo consiga, un reinicio volvería a confiar en él. Comprobar que el disco tiene espacio y que se puede escribir en la carpeta de ajustes
+pc-local-input-off-not-saved = El ratón y el teclado están desactivados para este visor, pero aún no se ha guardado: Prostir sigue intentándolo y, hasta que lo consiga, un reinicio volvería a permitirlos. Comprobar que el disco tiene espacio y que se puede escribir en la carpeta de ajustes
 pc-local-the-headset-s-system-does-not = El sistema del visor no le permite grabar su micrófono
 # $pid (Number): the program's process number
 pc-local-prostir-is-already-running-pid = Prostir ya está en ejecución (proceso { $pid }), pero no en este bus de sesión: su ventana se abre desde la sesión en la que se inició
@@ -354,6 +356,7 @@ pc-pairing-someone-typed-wrong-codes-several = Alguien escribió códigos incorr
 # $n (Number): minutes
 pc-pairing-too-many-wrong-codes-try-again = Demasiados códigos incorrectos. Intentar de nuevo en { $n } min.
 pc-pairing-another-headset-is-pairing-with-this = Otro visor se está emparejando con este PC ahora mismo. Intentar de nuevo en un minuto.
+pc-pairing-pairing-is-not-open-on = El emparejamiento no está abierto en este PC. En el PC, abrir el menú de Prostir, elegir "Emparejar un visor nuevo" e intentar de nuevo.
 pc-pairing-no-code-was-typed-on-the = No se escribió ningún código en el PC
 pc-pairing-the-pc-has-no-dialog-for = El PC no tiene un diálogo para el código. Elegir "La otra forma: código en el PC, escribirlo aquí".
 pc-pairing-headset = Visor
@@ -386,6 +389,7 @@ pc-session-the-headset-takes-no-commands = El visor no acepta comandos
 pc-session-the-headset-does-not-answer = El visor no responde
 pc-session-the-headset-disconnected = El visor se desconectó
 pc-session-the-desktop-does-not-respond = El escritorio no responde
+pc-deskside-the-desktop-worker-stopped = El trabajo de Prostir con el escritorio se detuvo en el PC: los monitores no estarán hasta que Prostir se inicie de nuevo
 
 ## src/input/mod.rs
 
@@ -764,6 +768,8 @@ window-pair-code = Código del visor
 window-pair-go = Emparejar
 window-pair-checking = Comprobando el código
 window-pair-stop = Detener emparejamiento
+window-pair-attempt = { $name } se está emparejando ahora.
+window-pair-stop-attempt = Detener este intento
 window-pair-wrong = El código no coincide. Comprobar los dígitos en el visor y escribirlo de nuevo.
 window-pair-done = { $name } está emparejado. Desde ahora se conecta solo.
 window-pair-expired = Se acabó el tiempo de emparejamiento. Abrirlo de nuevo cuando el visor esté cerca.
@@ -951,6 +957,7 @@ headset-key-done = Listo
 # $pc (String): the PC's name
 headset-pairing-with = Emparejando con { $pc }
 headset-pairing-failed = El código no coincide. Intentar de nuevo
+headset-pairing-busy = Otro visor se está emparejando con este PC. Se volverá a intentar en un momento.
 headset-pairing-type-on-pc = Escribir este código en la ventana de Prostir del PC:
 headset-pairing-once = Solo se necesita una vez por PC.
 headset-pairing-other-way-type-here = La otra forma: código en el PC, escribirlo aquí
