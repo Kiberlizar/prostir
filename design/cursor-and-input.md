@@ -1,6 +1,6 @@
 # Cursor, headset input, media and sound
 
-Status: cursor as a layer (KDE, wlroots), virtual input on the PC and the "input" permission work in `dev/0.2.0`. Touch, ray as mouse, keyboard tile, media from the headset and shared mouse between PCs are in 0.2.0. VR apps from the PC after 0.2.0. Monitor handles: `headset-controls.md`; several PCs: `multi-pc.md`.
+Status: cursor as a layer (KDE, wlroots), virtual input on the PC and the "input" permission work in `dev/0.2.0`. Touch, ray as mouse, keyboard tile and shared mouse between PCs are in 0.2.0. Media from the headset and VR apps from the PC are after 0.2.0. Monitor handles: `headset-controls.md`; several PCs: `multi-pc.md`.
 
 ## Decided
 
@@ -70,8 +70,8 @@ Short; in full in `multi-pc.md`.
 - Latency goal: from a hand event on A to input on B 15 ms p95 over Wi-Fi, 5 ms over USB.
 
 ### Media control from the headset
-In 0.2.0 in a simple form, so that the 0.2.0 protocol has it from day one.
-- Linux: MPRIS over D-Bus (players, what is playing, title, artist, cover, duration, position; play/pause, next, previous, seek, player volume). Windows after 0.2.0: SMTC. Fallback without metadata: media keys through virtual input.
+After 0.2.0, in a simple form; the protocol part is additive through `caps`, so nothing is needed before the freeze.
+- Linux: MPRIS over D-Bus (players, what is playing, title, artist, cover, duration, position; play/pause, next, previous, seek, player volume). Windows later: SMTC. Fallback without metadata: media keys through virtual input.
 - Protocol is additive: PC capability "media"; state only on change (the headset counts the position itself), the cover once, scaled down (~256 px); the headset sends commands; several players: the MPRIS-active one plus a choice.
 - Permission: the same "input".
 - In the headset: a prototype of a panel on the right wrist (palm up or toward the person) and a "Now playing" line in the menu; in the cinema, minimal buttons. Also: a player window to full screen automatically with the correct aspect ratio, sleep prevention.

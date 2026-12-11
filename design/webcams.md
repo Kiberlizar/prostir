@@ -1,6 +1,6 @@
 # The headset as the PC's webcams
 
-Status: after 0.2.0 (0.2.x or 0.3.0); the design is not written (#236, #305). Nothing is added before the protocol freeze except the numbers already reserved (`protocol.md`).
+Status: the "as in the headset" view is in 0.2.0 (#236, #305); the design is not written. Poses go upward on the numbers already reserved (`protocol.md`). The headset camera is after 0.2.0.
 
 ## Design
 Two separate devices on the PC:
@@ -16,5 +16,5 @@ On the PC: Linux a PipeWire camera node (Camera portal) or `v4l2loopback`; Windo
 
 ## Decided
 - The first step is the "as in the headset" view without the camera.
-- The headset camera comes only after the view, with a separate permission and a visible indicator (#289): a camera makes the store review stricter, touches privacy and loads the upward channel.
+- The headset camera comes after 0.2.0 and only after the view, with a separate permission and a visible indicator (#289): a camera makes the store review stricter, touches privacy and loads the upward channel.
 - Hands from the theme for the webcam view come with theme and file transfer after 0.2.0.

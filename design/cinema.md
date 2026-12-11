@@ -1,6 +1,6 @@
 # Cinema
 
-Status: the design is agreed, the look of the hall is chosen from a prototype; the code is not written. It is part of 0.2.0 because it changes the protocol before the freeze.
+Status: after 0.2.0; the design is agreed, the look of the hall is chosen from a prototype; the code is not written. Everything here is additive through `caps`, so nothing is needed before the protocol freeze. The simple cinema mode, already in `dev/0.2.0`, stays in 0.2.0.
 
 ## Decided
 - Goal: a hall with a floor, screen light falls on the surroundings (the floor and walls glow with the colours of the film), as in YouTube VR. The video stays a compositor layer (clarity is not lost), the hall is drawn in the eye buffer behind it.

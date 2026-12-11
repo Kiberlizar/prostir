@@ -1,6 +1,6 @@
 # Local API, `prostir ctl`, D-Bus, MCP
 
-Status: works in `dev/0.2.0`, including arrangement from the PC; on Windows the named pipe is after 0.2.0. The contract for clients: `LOCAL-API.md`; the types are in the `prostir-api` crate, shared by the service and clients, the JSON is pinned by tests.
+Status: works in `dev/0.2.0`, including arrangement from the PC; on Windows the named pipe is still to do in 0.2.0, so that the settings window there talks to the service (#160, #651). The contract for clients: `LOCAL-API.md`; the types are in the `prostir-api` crate, shared by the service and clients, the JSON is pinned by tests.
 
 ## Decided
 
