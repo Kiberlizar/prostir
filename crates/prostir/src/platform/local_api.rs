@@ -164,19 +164,8 @@ pub fn serve(events: EventSink, outlet: Outlet, notes: Receiver<Note>) -> Option
     }
     if let Some(gone) = gone {
         let watched = shared.clone();
-        let watching = std::thread::Builder::new()
-            .name("local-api-bus".into())
-            .spawn(move || {
-                let mut socket = gone;
-                if !again_once("the thread offering the local API again", || {
-                    keep_on_the_bus(&watched, &mut socket);
-                }) {
-                    log::error!(
-                        "the local API is not offered again once the session bus restarts, \
-                         until Prostir starts again"
-                    );
-                }
-            });
+        let mut socket = gone;
+        let watching = bus_thread(move || keep_on_the_bus(&watched, &mut socket));
         if let Err(e) = watching {
             warn!("the local API will not come back after the session bus restarts: {e}");
         }
@@ -217,50 +206,76 @@ fn follow_the_window(bus: &Connection, events: EventSink) {
         }
     };
     let bus = bus.clone();
-    let spawned = std::thread::Builder::new()
+    let telling = events.clone();
+    let spawned = window_thread(events, move |restarted| {
+        let proxy = match DBusProxy::new(&bus) {
+            Ok(proxy) => proxy,
+            Err(e) => return warn!("the settings window cannot be followed: {e}"),
+        };
+        // Subscribed first, so a change between the look and the subscription is not
+        // missed.
+        let changes = proxy.receive_name_owner_changed_with_args(&[(0, api::SETTINGS_NAME)]);
+        let changes = match changes {
+            Ok(changes) => changes,
+            Err(e) => return warn!("the settings window cannot be followed: {e}"),
+        };
+        let there = proxy.name_has_owner(name.clone()).unwrap_or(false);
+        // Started again, it says where the window is either way: it may have left since
+        // the control loop last heard.
+        if there || restarted {
+            telling.send(Event::Window(there));
+        }
+        for change in changes {
+            let Ok(args) = change.args() else { continue };
+            if !telling.send(Event::Window(args.new_owner().is_some())) {
+                return;
+            }
+        }
+    });
+    if let Err(e) = spawned {
+        warn!("the settings window cannot be followed: {e}");
+    }
+}
+
+/// The thread following the settings window (`local-api-window`): `follow` follows
+/// it, told whether it was started again after a panic (see [`again_once`]). However
+/// it ends, the window then counts as gone until the next connection says otherwise.
+fn window_thread(
+    events: EventSink,
+    mut follow: impl FnMut(bool) + Send + 'static,
+) -> std::io::Result<()> {
+    std::thread::Builder::new()
         .name("local-api-window".into())
         .spawn(move || {
             let mut again = false;
-            let follow = || {
-                let restarted = std::mem::replace(&mut again, true);
-                let proxy = match DBusProxy::new(&bus) {
-                    Ok(proxy) => proxy,
-                    Err(e) => return warn!("the settings window cannot be followed: {e}"),
-                };
-                // Subscribed first, so a change between the look and the subscription
-                // is not missed.
-                let changes =
-                    proxy.receive_name_owner_changed_with_args(&[(0, api::SETTINGS_NAME)]);
-                let changes = match changes {
-                    Ok(changes) => changes,
-                    Err(e) => return warn!("the settings window cannot be followed: {e}"),
-                };
-                let there = proxy.name_has_owner(name.clone()).unwrap_or(false);
-                // Started again, it says where the window is either way: it may have
-                // left since the control loop last heard.
-                if there || restarted {
-                    events.send(Event::Window(there));
-                }
-                for change in changes {
-                    let Ok(args) = change.args() else { continue };
-                    if !events.send(Event::Window(args.new_owner().is_some())) {
-                        return;
-                    }
-                }
-            };
-            if !again_once("the thread following the settings window", follow) {
+            if !again_once("the thread following the settings window", || {
+                follow(std::mem::replace(&mut again, true));
+            }) {
                 log::error!(
                     "the settings window is no longer followed: it counts as closed until \
                      the session bus restarts or Prostir starts again"
                 );
             }
-            // However it ended: the window counts as gone until the next connection
-            // says otherwise.
             events.send(Event::Window(false));
-        });
-    if let Err(e) = spawned {
-        warn!("the settings window cannot be followed: {e}");
-    }
+        })
+        .map(drop)
+}
+
+/// The thread that offers the local API again after the session bus restarts
+/// (`local-api-bus`), `watch` doing that (see [`again_once`]).
+fn bus_thread(
+    mut watch: impl FnMut() + Send + 'static,
+) -> std::io::Result<std::thread::JoinHandle<()>> {
+    std::thread::Builder::new()
+        .name("local-api-bus".into())
+        .spawn(move || {
+            if !again_once("the thread offering the local API again", &mut watch) {
+                log::error!(
+                    "the local API is not offered again once the session bus restarts, \
+                     until Prostir starts again"
+                );
+            }
+        })
 }
 
 /// Runs `work`, the work of one of the service's threads (`what`, for the log), and
@@ -1132,5 +1147,77 @@ mod tests {
         assert_eq!(answered(&outlet), Some(3));
         drop(outlet);
         thread.join().unwrap();
+    }
+
+    /// What the control loop hears of the settings window within 5 s; panics on
+    /// another event, or none.
+    fn window_said(told: &Receiver<Event>) -> bool {
+        match told.recv_timeout(Duration::from_secs(5)) {
+            Ok(Event::Window(there)) => there,
+            Ok(_) => panic!("another event"),
+            Err(e) => panic!("the control loop was not told: {e}"),
+        }
+    }
+
+    /// The thread is gone with its sink: nothing more comes.
+    fn nothing_more(told: &Receiver<Event>) {
+        assert_eq!(
+            told.recv_timeout(Duration::from_secs(5)).err(),
+            Some(RecvTimeoutError::Disconnected)
+        );
+    }
+
+    /// The thread following the settings window that panics follows it again, told it
+    /// was started again; after a second panic the window counts as gone. Either way
+    /// its end says the window is gone, once.
+    #[test]
+    fn the_window_thread_goes_on_after_a_panic_once() {
+        let (events, told) = crate::events::channel();
+        let telling = events.clone();
+        window_thread(events, move |restarted| {
+            assert!(restarted, "a bug the first time");
+            telling.send(Event::Window(true));
+        })
+        .unwrap();
+        assert!(window_said(&told), "followed again");
+        assert!(!window_said(&told), "ended");
+        nothing_more(&told);
+
+        let (events, told) = crate::events::channel();
+        window_thread(events, |_| panic!("a bug each time")).unwrap();
+        assert!(!window_said(&told), "gone");
+        nothing_more(&told);
+
+        let (events, told) = crate::events::channel();
+        window_thread(events, |_| {}).unwrap();
+        assert!(!window_said(&told), "ended");
+        nothing_more(&told);
+    }
+
+    /// The thread offering the local API again goes on after a panic, once, and ends
+    /// without a panic of its own after the second.
+    #[test]
+    fn the_bus_thread_goes_on_after_a_panic_once() {
+        let turns = Arc::new(std::sync::atomic::AtomicU32::new(0));
+        let counted = Arc::clone(&turns);
+        bus_thread(move || {
+            let turn = counted.fetch_add(1, Ordering::SeqCst) + 1;
+            assert!(turn > 1, "a bug the first time");
+        })
+        .unwrap()
+        .join()
+        .unwrap();
+        assert_eq!(turns.load(Ordering::SeqCst), 2, "done again");
+
+        let counted = Arc::clone(&turns);
+        turns.store(0, Ordering::SeqCst);
+        bus_thread(move || {
+            counted.fetch_add(1, Ordering::SeqCst);
+            panic!("a bug each time");
+        })
+        .unwrap()
+        .join()
+        .unwrap();
+        assert_eq!(turns.load(Ordering::SeqCst), 2, "not a third time");
     }
 }
