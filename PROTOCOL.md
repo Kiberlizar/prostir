@@ -1578,8 +1578,8 @@ bound how long a write may block. Implementation-defined details of the current 
   (see [Numbers](#numbers)).
 - Samples of what a reader of this version MUST refuse, and of what it MUST read
   although it looks wrong (an unknown tag, a tail, a soft value), each with the rule
-  of this document it follows, are in `crates/prostir-proto/tests/samples/0.2.0/invalid.txt`,
-  frozen with the other samples.
+  of this document it follows, are in `crates/prostir-proto/src/tests/invalid.txt`; their
+  readers, bytes and results are frozen with the other samples.
 
 ### Numbers
 

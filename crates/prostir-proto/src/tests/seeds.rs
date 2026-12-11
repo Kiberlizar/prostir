@@ -286,7 +286,7 @@ fn write_fuzz_seeds() {
 
     // What a reader must refuse, or read although it looks wrong (`invalid.rs`), each
     // for the target that reads such bytes. Records have no target of their own.
-    for (i, s) in invalid::samples().iter().enumerate() {
+    for s in &invalid::samples() {
         let target = match s.reader.as_str() {
             "query" => "discovery_query",
             "answer" => "discovery_answer",
@@ -300,7 +300,12 @@ fn write_fuzz_seeds() {
             "discovery_query" | "discovery_answer" => s.bytes.concat(),
             _ => framed_records(&s.bytes),
         };
-        write(dir, target, &format!("invalid-{i}"), &bytes);
+        let name: String = s
+            .name
+            .chars()
+            .map(|c| if c.is_ascii_alphanumeric() { c } else { '-' })
+            .collect();
+        write(dir, target, &format!("invalid-{name}"), &bytes);
     }
 
     // Pairing and ML-KEM.

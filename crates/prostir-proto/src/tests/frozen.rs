@@ -1,12 +1,14 @@
 //! The frozen bytes, each kept as its SHA-256 in `frozen.txt` beside this file: every
-//! sample (`crates/<crate>/tests/samples/`: the saved files, and what a reader must
-//! refuse, see `invalid.rs`), the file of ML-KEM vectors, the vectors PROTOCOL.md
-//! shows, and the vectors the tests pin in code. The test that uses a vector checks
-//! that the code still makes it; this one checks that the vector itself is the same,
-//! so a change of the code and its vector together fails too. A sample added without
-//! its line fails, and so does a line whose sample or vector is gone. Samples are
-//! found by their folder; a new vector in code is a constant named in `in_code`, and a
-//! new one in PROTOCOL.md a line of `IN_PROTOCOL`.
+//! sample of a saved file (`crates/<crate>/tests/samples/`), the file of ML-KEM
+//! vectors, the vectors PROTOCOL.md shows, and the vectors the tests pin in code. The
+//! test that uses a vector checks that the code still makes it; this one checks that
+//! the vector itself is the same, so a change of the code and its vector together
+//! fails too. A sample added without its line fails, and so does a line whose sample
+//! or vector is gone. Samples are found by their folder; a new vector in code is a
+//! constant named in `in_code`, and a new one in PROTOCOL.md a line of `IN_PROTOCOL`.
+//! Of the samples a reader must refuse (`invalid.txt`, see `invalid.rs`) only what the
+//! protocol fixes is kept: each one's reader, bytes and result without its texts. The
+//! rule each quotes and the texts of errors are editorial, checked by its own test.
 //!
 //! Changing these bytes is a new protocol version (PROTOCOL.md, "Forward
 //! compatibility"), not an edit. When such a change is agreed, or a sample is added,
@@ -108,6 +110,10 @@ fn in_code() -> Vec<(String, Vec<u8>)> {
         (at("tests.rs", "ERROR"), super::ERROR.to_vec()),
         (at("tests.rs", "KEYFRAME"), super::KEYFRAME.to_vec()),
         (at("tests.rs", "SCENE_EXAMPLE"), unhex(super::SCENE_EXAMPLE)),
+        (
+            at("tests/invalid.txt", "readers, bytes and results"),
+            super::invalid::frozen_form(),
+        ),
     ]
 }
 

@@ -29,7 +29,7 @@ e3c83626475af46c925d114ab15212aeae3d6e65dd33eca332f6d97ed987758e  crates/prostir
 52596926f13fea6d21310a73b1b2b207b740f27243b77e80943d91ef51c37c8c  crates/prostir-proto/src/tests.rs: PAIR_BEGIN_1
 b8702e347f25b197ddb69ca58b157628bf439fb334520332532da83c25150275  crates/prostir-proto/src/tests.rs: SCENE_EXAMPLE
 75e7a3982610d30aa4cd99955d906daec1601de0c29dd6e81694063fc0addcee  crates/prostir-proto/src/tests.rs: WELCOME
-bac4e06f1932de3ca1ce7b95b354ef986edd5a1b7fb8530ac7e8d2faa45fc407  crates/prostir-proto/tests/samples/0.2.0/invalid.txt
+6c4bed6fe4881ad2e03a6b6bfc264b9fc7243fd391867bb87da4fa250e237140  crates/prostir-proto/src/tests/invalid.txt: readers, bytes and results
 e45d09af9d352360512d87afbbb817d2576d726ef946587cb509ce199a538e98  crates/prostir/tests/samples/0.2.0/headsets.txt
 77221d119d07e8b601ee625055113b58c3be0f704d1cf47ed3077afd3518641d  crates/prostir/tests/samples/0.2.0/screens.txt
 82840ef2cfe085d49ba38913e35af776b6b95ed0caa42ebd1b66f0ecce55cc3f  crates/prostir/tests/samples/0.2.0/settings.txt
