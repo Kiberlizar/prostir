@@ -38,6 +38,11 @@ const MAX_ESTIMATE_DAYS = 42;
 // The dependencies read from one issue's text; more than this is not a real list.
 const MAX_DEPENDENCIES = 20;
 
+// A pull request by someone without write access that changes this many lines or more
+// (additions plus deletions) and links no issue gets one reminder to link one. Below
+// that, a change is usually small enough to review without an issue.
+const BIG_PR_LINES = 300;
+
 const DAY_MS = 24 * 60 * 60 * 1000;
 // A claim lasts until its plan's date. On that day the daily pass reminds the person
 // once; without word from them it is released this many days later. Any comment from
@@ -141,6 +146,13 @@ function parseRefs(body, repoFullName) {
 function prRefs(body, repoFullName, byMaintainer = false) {
   const refs = parseRefs(body, repoFullName);
   return byMaintainer ? refs : refs.slice(0, MAX_REFS_PER_PR);
+}
+
+// Whether a pull request is big enough to ask for an issue and links none: `lines` is its
+// additions plus deletions (null when the event does not say), `refs` the issues it
+// counts for. Who wrote it is not decided here.
+function isBigWithoutIssue(lines, refs) {
+  return lines !== null && lines >= BIG_PR_LINES && refs.length === 0;
 }
 
 // The open pull requests that put an issue In review: those whose author holds the
@@ -344,6 +356,7 @@ module.exports = {
   MAX_REFS_PER_PR,
   MAX_ESTIMATE_DAYS,
   MAX_DEPENDENCIES,
+  BIG_PR_LINES,
   parseEstimate,
   estimateLabel,
   estimateUntil,
@@ -356,6 +369,7 @@ module.exports = {
   parseRefs,
   parseDependencies,
   prRefs,
+  isBigWithoutIssue,
   reviewingPrs,
   isReady,
   computeStatus,

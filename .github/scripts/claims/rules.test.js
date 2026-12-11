@@ -346,3 +346,14 @@ test('at most twenty dependencies are read from one issue', () => {
 test('a claim with no known time is kept', () => {
   assert.equal(expiry({}), 'keep');
 });
+
+test('a pull request of 300 changed lines or more that links no issue is asked for one', () => {
+  assert.equal(rules.BIG_PR_LINES, 300);
+  assert.equal(rules.isBigWithoutIssue(300, []), true);
+  assert.equal(rules.isBigWithoutIssue(12000, []), true);
+  assert.equal(rules.isBigWithoutIssue(299, []), false);
+  assert.equal(rules.isBigWithoutIssue(0, []), false);
+  assert.equal(rules.isBigWithoutIssue(300, [7]), false);
+  // The size is unknown when the event does not carry it.
+  assert.equal(rules.isBigWithoutIssue(null, []), false);
+});

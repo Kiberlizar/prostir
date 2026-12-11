@@ -3,8 +3,9 @@ name: Claims
 # Lets people and their agents claim an issue with "/take" and give it back with
 # "/drop" (a comment on a line of its own), counts a pull request that says "Fixes #N"
 # as a claim, closes the issue when that pull request is merged, reminds and then
-# releases claims past their plan's date, and keeps the organisation's project board in
-# step with all of it.
+# releases claims past their plan's date, asks the author of a big pull request that
+# links no issue to link one, and keeps the organisation's project board in step with
+# all of it.
 # The logic is in .github/scripts/claims; its tests run in scripts.yml. CONTRIBUTING.md,
 # "Taking an issue", is the description for people.
 #
@@ -64,7 +65,8 @@ jobs:
     permissions:
       contents: read
       issues: write
-      # Only for the one note on a pull request about issues it did not claim.
+      # Only for the notes on a pull request: about issues it did not claim, and the
+      # request to link an issue.
       pull-requests: write
     # GitHub keeps only the newest waiting run of a concurrency group and cancels the
     # one waiting before it. So each command has a group of its own (keyed by the

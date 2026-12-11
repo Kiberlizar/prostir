@@ -144,7 +144,8 @@ shows on its issue's card as linked.
 
 1. **Open an issue first for anything beyond a typo or an obvious one-line fix.** Use
    the bug or feature template. Say what you want to do and why, so nobody builds
-   something that will not be merged. For a bug, say how to reproduce it.
+   something that will not be merged. For a bug, say how to reproduce it. The bot reminds
+   the author on a pull request of 300 changed lines or more that links no issue.
 2. **For larger work, agree on a design note before writing code.** Larger means a new
    feature, a change to the protocol or the layout rules, a new platform, or anything
    that touches several crates. Put a short note in the issue:

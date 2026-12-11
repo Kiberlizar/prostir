@@ -3,8 +3,8 @@
 const test = require('node:test');
 const assert = require('node:assert/strict');
 const handlers = require('./handlers.js');
-const { reminderMarker, PR_NOTE_MARKER } = require('./texts.js');
-const { DAY_MS } = require('./rules.js');
+const { texts, reminderMarker, PR_NOTE_MARKER, PR_NO_ISSUE_MARKER } = require('./texts.js');
+const { DAY_MS, BIG_PR_LINES } = require('./rules.js');
 
 const NOW = Date.parse('2026-12-10T06:00:00Z');
 const iso = (daysAgo) => new Date(NOW - daysAgo * DAY_MS).toISOString();
@@ -260,8 +260,13 @@ test('a command on a closed issue gets a reply and nothing else', async () => {
   assert.match(comments(repo.writes)[0], /closed/);
 });
 
-function prEvent(action, { number = 30, body = 'Fixes #1', author = 'ann', state = 'open', merged = false, from } = {}) {
-  const payload = { action, pull_request: { number, body, state, merged, user: { login: author, type: 'User' } } };
+function prEvent(
+  action,
+  { number = 30, body = 'Fixes #1', author = 'ann', type = 'User', state = 'open', merged = false, from, additions, deletions, draft = false } = {},
+) {
+  const payload = { action, pull_request: { number, body, state, merged, draft, user: { login: author, type } } };
+  if (additions !== undefined) payload.pull_request.additions = additions;
+  if (deletions !== undefined) payload.pull_request.deletions = deletions;
   if (from !== undefined) payload.changes = { body: { from } };
   return payload;
 }
@@ -377,6 +382,79 @@ test('an edit that removes a reference moves that issue back', async () => {
     [2, 'In review'],
     [1, 'In progress'],
   ]);
+});
+
+// A pull request of exactly the threshold: additions plus deletions are what counts.
+const BIG = { additions: BIG_PR_LINES - 100, deletions: 100 };
+const reminders = (writes) => comments(writes).filter((c) => c.includes(PR_NO_ISSUE_MARKER));
+
+test('a big pull request that links no issue gets one friendly comment, and changes nothing else', async () => {
+  const repo = fakeRepo({ issues: [{ number: 1 }] });
+  await handlers.onPullRequest(repo.ctx, prEvent('opened', { body: 'A large refactor.', ...BIG }));
+  assert.deepEqual(repo.writes, [['comment', 30, texts.pr_no_issue()]]);
+  assert.deepEqual(repo.board.writes, []);
+  assert.deepEqual(repo.issue(1).assignees, []);
+  assert.match(repo.writes[0][2], /^<!-- prostir-claims: no issue linked -->\nThanks for this pull request! For a change of this size, please link the issue it fixes with `Fixes #N`/);
+  assert.match(repo.writes[0][2], /See CONTRIBUTING\.md\.$/);
+});
+
+test('a draft pull request gets the comment too', async () => {
+  const repo = fakeRepo();
+  await handlers.onPullRequest(repo.ctx, prEvent('opened', { body: '', draft: true, ...BIG }));
+  assert.equal(reminders(repo.writes).length, 1);
+});
+
+test('a small pull request that links no issue gets no comment', async () => {
+  const repo = fakeRepo();
+  await handlers.onPullRequest(repo.ctx, prEvent('opened', { body: 'A typo.', additions: BIG_PR_LINES - 1, deletions: 0 }));
+  await handlers.onPullRequest(repo.ctx, prEvent('opened', { number: 31, body: 'Tidy.', additions: 150, deletions: 149 }));
+  // An event without the sizes is not guessed at.
+  await handlers.onPullRequest(repo.ctx, prEvent('opened', { number: 32, body: 'Unknown size.' }));
+  assert.deepEqual(repo.writes, []);
+});
+
+test('a big pull request that says Fixes #N gets no comment, and claims as before', async () => {
+  const repo = fakeRepo({ issues: [{ number: 1 }] });
+  await handlers.onPullRequest(repo.ctx, prEvent('opened', { body: 'Fixes #1', additions: 4000, deletions: 900 }));
+  assert.deepEqual(comments(repo.writes), []);
+  assert.deepEqual(repo.issue(1).assignees, ['ann']);
+  assert.deepEqual(repo.board.writes, [[1, 'In review']]);
+});
+
+test('only a reference to an issue of this repository counts as linking one', async () => {
+  const repo = fakeRepo();
+  await handlers.onPullRequest(repo.ctx, prEvent('opened', { body: 'Fixes other-org/site#4', ...BIG }));
+  assert.equal(reminders(repo.writes).length, 1);
+});
+
+test('a maintainer, or a bot, gets no comment on a big pull request', async () => {
+  const repo = fakeRepo({ maintainers: ['max'] });
+  await handlers.onPullRequest(repo.ctx, prEvent('opened', { body: '', author: 'max', ...BIG }));
+  await handlers.onPullRequest(repo.ctx, prEvent('opened', { number: 31, body: '', author: 'dependabot[bot]', type: 'Bot', ...BIG }));
+  assert.deepEqual(repo.writes, []);
+});
+
+test('an edit or a push adds no second comment, and a later Fixes #N is left to the claim logic', async () => {
+  const repo = fakeRepo({ issues: [{ number: 1 }] });
+  await handlers.onPullRequest(repo.ctx, prEvent('opened', { body: 'Big.', ...BIG }));
+  assert.equal(reminders(repo.writes).length, 1);
+  // Still no issue linked after the edit.
+  await handlers.onPullRequest(repo.ctx, prEvent('edited', { body: 'Big, with more words.', from: 'Big.', ...BIG }));
+  await handlers.onPullRequest(repo.ctx, prEvent('synchronize', { body: 'Big, with more words.', additions: 900, deletions: 400 }));
+  await handlers.onPullRequest(repo.ctx, prEvent('reopened', { body: 'Big, with more words.', ...BIG }));
+  assert.equal(reminders(repo.writes).length, 1);
+  // The author links the issue: the claim logic takes it, with no further comment.
+  await handlers.onPullRequest(repo.ctx, prEvent('edited', { body: 'Fixes #1', from: 'Big, with more words.', ...BIG }));
+  assert.equal(comments(repo.writes).length, 1);
+  assert.deepEqual(repo.issue(1).assignees, ['ann']);
+  assert.deepEqual(repo.board.writes, [[1, 'In review']]);
+});
+
+test('an opened event that arrives twice still gets one comment', async () => {
+  const repo = fakeRepo();
+  await handlers.onPullRequest(repo.ctx, prEvent('opened', { body: '', ...BIG }));
+  await handlers.onPullRequest(repo.ctx, prEvent('opened', { body: '', ...BIG }));
+  assert.equal(comments(repo.writes).length, 1);
 });
 
 test('/take is refused when someone else has an open pull request for the issue', async () => {
