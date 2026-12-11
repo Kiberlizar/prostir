@@ -225,6 +225,21 @@ install these first:
 
 Debian 12 and Ubuntu 24.04 ship Plasma 5, which Prostir does not support.
 
+**Desktops and their minimum versions.** "Not verified" means nobody has tried it yet,
+so no number is given. The source column says where each number comes from.
+
+| Desktop | Session | Minimum version | Source |
+|---|---|---|---|
+| KDE Plasma | Wayland | Plasma 6; 6.8 is the only version tried, 6.0 to 6.7 not verified (they need a shortcut, see Troubleshooting) | README.md (Requirements, Troubleshooting and FAQ), issue #200 (open) |
+| Hyprland | Wayland | 0.57; older versions not verified | README.md (Requirements) |
+| GNOME (Mutter) | Wayland | Mutter 46.2 (checks pass on 46.2, 48.7, 49.8 and 51.2; 46.2 passed 4 of 6 runs); in development for 0.2.0 | tests/env-matrix/README.md (2026-12-03), issue #201 (open) |
+| Sway | Wayland | 1.10 (1.10.1, 1.11 and 1.12 checked); the pointer is in the picture on 1.10 | tests/env-matrix/README.md (2026-11-26, 2026-12-02), design/linux-desktops.md; in development for 0.2.0 |
+| Wayfire, labwc | Wayland | not supported yet | crates/prostir/src/platform/linux/desktop.rs |
+| any desktop | X11 | not supported: Prostir has no X11 backend | crates/prostir/src/platform/linux/desktop.rs, README.md (Limitations) |
+
+Prostir has no X11 part: `desktop.rs` looks for Hyprland, Sway and GNOME, and otherwise
+tries KDE, which works only on Wayland.
+
 **Fedora and openSUSE.** Their Mesa is built without H.264 and HEVC encoding, so AMD
 graphics have no hardware encoder out of the box. On Fedora, enable
 [RPM Fusion](https://rpmfusion.org/Configuration) and run
