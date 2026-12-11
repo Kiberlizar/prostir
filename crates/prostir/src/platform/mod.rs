@@ -102,7 +102,12 @@ pub use contract::*;
 #[cfg(unix)]
 mod process;
 #[cfg(unix)]
-pub use process::{launch_context, start_detached, wake_watcher};
+pub use process::{launch_context, no_core_dumps, start_detached, wake_watcher};
+
+/// Windows: crash dumps are Windows Error Reporting's, and its settings are left as
+/// they are for now.
+#[cfg(not(unix))]
+pub fn no_core_dumps() {}
 #[cfg(unix)]
 mod pulse;
 pub mod sound;

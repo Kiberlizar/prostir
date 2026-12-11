@@ -45,7 +45,7 @@ use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
 use anyhow::Result;
 use log::{debug, warn};
 use prostir_proto::discovery::FindSecret;
-use prostir_proto::secure::{from_hex, to_hex};
+use prostir_proto::secure::{from_hex, low_order, to_hex};
 use prostir_proto::state::{Access, perms, role};
 
 use super::{Kept, Seen};
@@ -98,9 +98,11 @@ pub fn perm_words(perms: u32) -> Vec<String> {
         .collect()
 }
 
-/// A key as the lines name it: 64 hex digits, either case.
+/// A key as the lines name it: 64 hex digits, either case. Not a key of low order
+/// ([`low_order`]), which no headset has: a line with one is about no headset, and
+/// such a key is never trusted.
 fn key_of(word: &str) -> Option<[u8; 32]> {
-    from_hex(word)
+    from_hex(word).filter(|key| !low_order(key))
 }
 
 /// The words of an `access` line after its key: the role and rights, or `None` for a
@@ -370,8 +372,12 @@ impl Peers {
     }
 
     /// Headset `key` is trusted from now on, named `name`; one paired already keeps
-    /// its rights and the rest, under the new name. Whether anything changed.
+    /// its rights and the rest, under the new name. Whether anything changed. A key of
+    /// low order ([`low_order`]) is never trusted: nothing changes.
     pub fn pair(&mut self, key: [u8; 32], name: &str) -> bool {
+        if low_order(&key) {
+            return false;
+        }
         match self.get_mut(&key) {
             Some(peer) => {
                 let name = clean_name(name);

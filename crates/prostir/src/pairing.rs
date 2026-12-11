@@ -686,6 +686,11 @@ fn brief(msg: &ClientMsg) -> String {
 
 /// One pairing attempt with `code`; `Ok(false)` when the codes did not match.
 fn pair(conn: &mut Connection, identity: &Identity, peer: &PeerInfo, code: &str) -> Result<bool> {
+    // The handshake refuses such a key already; a key of low order paired would let
+    // anyone pass for this headset later, so pairing checks again.
+    if secure::low_order(&peer.key) {
+        bail!("the headset's key is of low order: never paired");
+    }
     let (pairing, msg) = Pairing::start(code);
     conn.send(HostMsg::PairMsg { msg })?;
     let theirs = match conn.recv()? {

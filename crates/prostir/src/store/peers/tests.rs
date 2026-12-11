@@ -278,6 +278,33 @@ fn a_record_from_pairing_to_forgetting() {
     assert!(peers.is_empty());
 }
 
+/// A headset key of low order is never trusted: not paired, and a `paired` line with
+/// one in the file is about no headset.
+#[test]
+fn a_key_of_low_order_is_never_paired() {
+    // A point of order 8, and 0 with the top bit set.
+    let low = [
+        "e0eb7a7c3b41b8ae1656e3faf19fc46ada098deb9c32b1fd866205165f49b800",
+        "0000000000000000000000000000000000000000000000000000000000000080",
+    ];
+    let mut peers = Peers::default();
+    for key in low {
+        assert!(!peers.pair(from_hex(key).unwrap(), "low"), "{key}");
+    }
+    assert!(peers.is_empty());
+    let text = format!(
+        "version 4\npaired {} low\npaired {} kept\n",
+        low[0],
+        hex("0a")
+    );
+    let read = Peers::parse(&text);
+    assert_eq!(
+        read.iter().map(|p| p.key).collect::<Vec<_>>(),
+        [[0x0a; 32]],
+        "only the honest key"
+    );
+}
+
 /// A new find secret: the old one stays valid for each paired headset that was off,
 /// until it gets the new one or is forgotten; should more be owed than are kept, the
 /// newest are.

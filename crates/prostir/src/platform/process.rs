@@ -1,7 +1,7 @@
 //! Processes: running other programs to the end within a time limit ([`run`]), or for
-//! as long as Prostir runs ([`spawn_tied`]), and who started this one
-//! ([`launch_context`]). Shared by the Linux platform and the fake desktop (a test's
-//! stand-in `pactl`, the start at login).
+//! as long as Prostir runs ([`spawn_tied`]), who started this one
+//! ([`launch_context`]), and no core dumps of it ([`no_core_dumps`]). Shared by the
+//! Linux platform and the fake desktop (a test's stand-in `pactl`, the start at login).
 
 use std::io::{ErrorKind, Read};
 use std::process::{Child, Command, Output, Stdio};
@@ -21,6 +21,38 @@ pub fn launch_context() -> crate::login::Started {
         parent: std::fs::read_to_string(format!("/proc/{parent}/comm"))
             .map(|c| c.trim_end().to_owned())
             .unwrap_or_default(),
+    }
+}
+
+/// Makes the system write no core dump of this process (or of what it starts) should
+/// it crash: one would hold the private key, the keys of the open connections and
+/// what the screens showed, in a file that outlives the process. The soft limit of
+/// its size goes to 0; the hard one stays, so a developer can raise it again.
+///
+/// Not `prctl(PR_SET_DUMPABLE, 0)`, which would also make the process's `/proc`
+/// entries unreadable to other programs of the same user: KWin up to Plasma 6.7 reads
+/// `/proc/<pid>/exe` to give screen capture (see `platform::linux::kde::access`), and
+/// another Prostir reads it to tell who holds the lock (`platform::lock`).
+pub fn no_core_dumps() {
+    let mut limit = libc::rlimit {
+        rlim_cur: 0,
+        rlim_max: 0,
+    };
+    // SAFETY: getrlimit writes the struct it is given, which lives for the call.
+    if unsafe { libc::getrlimit(libc::RLIMIT_CORE, &raw mut limit) } != 0 {
+        warn!(
+            "cannot read the core dump limit: {}",
+            std::io::Error::last_os_error()
+        );
+        return;
+    }
+    limit.rlim_cur = 0;
+    // SAFETY: setrlimit reads the struct it is given, which lives for the call.
+    if unsafe { libc::setrlimit(libc::RLIMIT_CORE, &raw const limit) } != 0 {
+        warn!(
+            "cannot turn core dumps off: {}",
+            std::io::Error::last_os_error()
+        );
     }
 }
 
