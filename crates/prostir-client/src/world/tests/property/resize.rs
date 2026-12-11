@@ -902,6 +902,7 @@ fn a_resize_with_no_room_on(curve: Curve) {
     let desks = crowded_on(curve);
     let count = desks.len();
     for (case, mut desk, id) in desks {
+        desk.sim.world.set_bounds(wide_bounds());
         let thing = Thing::Display(k(id));
         let from = desk.sim.world.hold_any(thing, &desk.sim.s).expect("taken");
         desk.sim.world.resize_start(k(id)).expect("resized");

@@ -1,8 +1,8 @@
 //! Where a monitor may stand (step 8.3, plans/step-8-interaction.md, section 5): its
 //! nearest point no nearer the eye than 0.35 m, its middle no further than 6 m, 0.2 to
-//! 8 m wide (a portrait one no taller) and no wider than 140° as seen, its middle no
-//! lower than 70° below eye level (or, where the floor is known, its lower edge 5 cm
-//! above it). The numbers are [`Feel`]'s. What a hand or a controller does to a
+//! 8 m wide (a portrait one no taller) and, as seen, no wider than 90° flat or 120°
+//! curved (one rule for every hand and handle), its middle no lower than 70° below eye
+//! level (or, where the floor is known, its lower edge 5 cm above it). The numbers are [`Feel`]'s. What a hand or a controller does to a
 //! monitor goes through [`limit`]; the presets, "Line up" and the magnet keep their
 //! own rules (rows within 40° of eye level, glued edges, nothing cut or hidden), and
 //! what they make outside these bounds (a "1:1" monitor of many pixels, many monitors
@@ -27,8 +27,11 @@ pub struct Bounds {
     pub far_m: f32,
     pub width_min_m: f32,
     pub width_max_m: f32,
-    /// The widest a monitor may look, in radians.
+    /// The widest a monitor may look, in radians: a flat one, or any one once
+    /// [`Bounds::shaped`] chose for its shape.
     pub angle: f32,
+    /// The widest a curved monitor may look, in radians.
+    pub arc: f32,
     /// The lowest its middle may be below eye level, in radians.
     pub below: f32,
     /// How far above the floor its lower edge stays.
@@ -42,7 +45,8 @@ impl Bounds {
             far_m: f.bound_far_m,
             width_min_m: f.width_min_m,
             width_max_m: f.width_max_m,
-            angle: f.bound_angle_deg.to_radians(),
+            angle: f.bound_flat_deg.to_radians(),
+            arc: f.bound_arc_deg.to_radians(),
             below: f.bound_below_deg.to_radians(),
             floor_gap_m: f.bound_floor_m,
         }
@@ -50,9 +54,19 @@ impl Bounds {
 }
 
 impl Bounds {
+    /// These bounds for a monitor drawn curved (`curved`) or flat: the widest it may
+    /// look is the one for its shape. Asked of the bounds from [`Feel`], which have
+    /// the flat one in force.
+    pub fn shaped(&self, curved: bool) -> Self {
+        Self {
+            angle: if curved { self.arc } else { self.angle },
+            ..*self
+        }
+    }
+
     /// These bounds, loosened as far as `was` (`aspect`: its height over its width)
     /// stands outside them, seen from `eye`: a monitor the app itself made larger or
-    /// placed further (a "1:1" monitor of many pixels looks wider than 140°, many
+    /// placed further (a "1:1" monitor of many pixels looks wider than 90°, many
     /// monitors stand further than 6 m) is not pushed from where it stands, but a hand
     /// takes it no further out of them.
     pub fn loosened_for(&self, was: &Placement, aspect: f32, eye: Vec3) -> Self {
@@ -61,12 +75,14 @@ impl Bounds {
         if !to.is_finite() || !height.is_finite() {
             return *self;
         }
+        let seen = seen_angle(was, height, eye);
         Self {
             near_m: self.near_m.min(nearest(was, height, eye)),
             far_m: self.far_m.max(to.length()),
             width_min_m: self.width_min_m.min(was.width),
             width_max_m: self.width_max_m.max(was.width.max(height)),
-            angle: self.angle.max(seen_angle(was, height, eye)),
+            angle: self.angle.max(seen),
+            arc: self.arc.max(seen),
             below: self.below.max(-elevation(to)),
             floor_gap_m: self.floor_gap_m,
         }
@@ -322,7 +338,12 @@ mod tests {
         let carried = limit(wide, 0.3, EYE, None, &b, Keep::Size);
         assert_eq!(carried.width, 4.0);
         let seen = seen_angle(&carried, 1.2, EYE).to_degrees();
-        assert!((seen - 140.0).abs() < 0.1, "{seen}");
+        assert!((seen - 90.0).abs() < 0.1, "{seen}");
+        let curved = b.shaped(true);
+        let carried = limit(wide, 0.3, EYE, None, &curved, Keep::Size);
+        let seen = seen_angle(&carried, 1.2, EYE).to_degrees();
+        assert!((seen - 120.0).abs() < 0.1, "{seen}");
+        assert_eq!(curved.shaped(true), curved, "asked again, the same");
         let resized = limit(wide, 0.3, EYE, None, &b, Keep::Place);
         assert_eq!(resized.position, wide.position);
         assert!(resized.width < 4.0 && within(&resized, 0.3, EYE, None, &b));
@@ -373,7 +394,7 @@ mod tests {
         );
     }
 
-    /// A monitor already outside the bounds (larger than 140° as seen, further than
+    /// A monitor already outside the bounds (larger than 90° as seen, further than
     /// 6 m) stays where it is, and goes no further out of them.
     #[test]
     fn what_stands_outside_is_not_pushed() {

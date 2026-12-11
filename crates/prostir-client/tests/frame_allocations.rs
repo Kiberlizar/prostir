@@ -1009,7 +1009,7 @@ fn a_resize_beside_an_overlapped_curved_monitor_takes_no_memory() {
                     (2, false) => Role::Goes(Placement { width, ..*home }),
                     _ => Role::Free,
                 },
-                |_, _, _| true,
+                |_, _, _, _| true,
                 Begin::Home,
             )
         };

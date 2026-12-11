@@ -493,7 +493,9 @@ impl<K: Key> Search<'_, K> {
                 aspect,
                 eye,
                 c.floor,
-                &c.bounds.loosened_for(&g.1, aspect, eye),
+                &c.bounds
+                    .shaped(c.curve.is_some())
+                    .loosened_for(&g.1, aspect, eye),
             )
         })
     }

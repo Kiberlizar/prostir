@@ -288,8 +288,8 @@ impl World {
                     Role::Goes(*home)
                 }
             },
-            |home, p, aspect| {
-                let bounds = self.bounds.loosened_for(home, aspect, eye);
+            |home, p, aspect, curved| {
+                let bounds = self.bounds.shaped(curved).loosened_for(home, aspect, eye);
                 layout::within(p, aspect, eye, self.floor, &bounds)
             },
             Begin::Home,

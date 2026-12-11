@@ -561,14 +561,14 @@ impl<K: Key> Apart<K> {
     /// reaches: across the edge the two met at, along the row or up or down. Those moved
     /// as one piece go together, but when one of them is resized itself or held. What may
     /// stay as it is, `rule` says. Whether all that fits, each one pushed where `fits`
-    /// (its home, where it goes, its height over its width) lets it stand, with no more
-    /// work than allowed; where not, nothing changed. Where those that make room begin,
+    /// (its home, where it goes, its height over its width, whether it is drawn curved)
+    /// lets it stand, with no more work than allowed; where not, nothing changed. Where those that make room begin,
     /// `begin` says.
     pub fn step(
         &mut self,
         rule: Rule,
         role: impl Fn(K, &Placement) -> Role,
-        fits: impl Fn(&Placement, &Placement, f32) -> bool,
+        fits: impl Fn(&Placement, &Placement, f32, bool) -> bool,
         begin: Begin,
     ) -> bool {
         let known = self.contacts.len();
@@ -593,7 +593,7 @@ impl<K: Key> Apart<K> {
         &mut self,
         rule: Rule,
         role: &impl Fn(K, &Placement) -> Role,
-        fits: &impl Fn(&Placement, &Placement, f32) -> bool,
+        fits: &impl Fn(&Placement, &Placement, f32, bool) -> bool,
         begin: Begin,
     ) -> bool {
         let (eye, mut pieces) = (self.frame.eye, true);
@@ -688,7 +688,7 @@ impl<K: Key> Apart<K> {
         &mut self,
         pieces: bool,
         rule: Rule,
-        fits: &impl Fn(&Placement, &Placement, f32) -> bool,
+        fits: &impl Fn(&Placement, &Placement, f32, bool) -> bool,
     ) {
         let n = self.parts.len();
         let free = |a: &Part<K>| !a.goes && !a.held;
@@ -714,7 +714,7 @@ impl<K: Key> Apart<K> {
         of: impl Fn(&[Part<K>], usize) -> bool,
         rule: Rule,
         ways: &[Ways],
-        fits: &impl Fn(&Placement, &Placement, f32) -> bool,
+        fits: &impl Fn(&Placement, &Placement, f32, bool) -> bool,
     ) -> bool {
         let (eye, n) = (self.frame.eye, self.parts.len());
         let members = (0..n).filter(|&j| of(&self.parts, j)).count();
@@ -739,7 +739,7 @@ impl<K: Key> Apart<K> {
                 }
                 let fine = (0..n).filter(|&j| of(&self.parts, j)).all(|j| {
                     let a = &self.parts[j];
-                    fits(&a.home, &a.at, a.px.aspect())
+                    fits(&a.home, &a.at, a.px.aspect(), a.curve.is_some())
                         && (0..n).all(|o| o == j || !self.trouble(j, o, rule, false))
                 });
                 if fine {
@@ -992,7 +992,7 @@ impl<K: Key> Apart<K> {
         way: Way,
         pieces: bool,
         rule: Rule,
-        fits: &impl Fn(&Placement, &Placement, f32) -> bool,
+        fits: &impl Fn(&Placement, &Placement, f32, bool) -> bool,
     ) -> bool {
         let (axis, sign) = match way {
             Way::Across(side) => (0, side),
@@ -1062,7 +1062,7 @@ impl<K: Key> Apart<K> {
                 a.depth = depth;
             }
             a.check = true;
-            if !fits(&a.home, &a.at, a.px.aspect()) {
+            if !fits(&a.home, &a.at, a.px.aspect(), a.curve.is_some()) {
                 return false;
             }
         }

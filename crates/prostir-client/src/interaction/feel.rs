@@ -115,8 +115,12 @@ feel! {
     bound_near_m: 0.35, 0.1, 2.0;
     /// ...and its middle never further than this.
     bound_far_m: 6.0, 1.0, 50.0;
-    /// Nor wider than this angle as seen from the eye.
-    bound_angle_deg: 140.0, 30.0, 175.0;
+    /// Nor wider than this angle as seen from the eye, when flat: the widest the app
+    /// itself makes a monitor, seen whole without turning the head...
+    bound_flat_deg: prostir_layout::size::WIDEST.to_degrees(), 30.0, 175.0;
+    /// ...and this, when curved: the same number as the most a curved monitor's arc
+    /// spans, taken here as the angle its chord is seen at.
+    bound_arc_deg: prostir_layout::space::MOST_ARC.to_degrees(), 30.0, 175.0;
     /// Its middle never lower than this below eye level (where the floor is not
     /// known).
     bound_below_deg: 70.0, 10.0, 89.0;

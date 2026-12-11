@@ -227,6 +227,19 @@ struct Trial {
     removed: Vec<u32>,
 }
 
+/// Bounds that let a monitor look as wide as 140 degrees, flat or curved, for the
+/// scenarios that grow one far past a hand's width limit to see what the others do:
+/// the limit is not what they check (`a_resize_stops_at_the_widest_for_the_shape`
+/// does).
+fn wide_bounds() -> layout::Bounds {
+    let wide = 140f32.to_radians();
+    layout::Bounds {
+        angle: wide,
+        arc: wide,
+        ..layout::Bounds::default()
+    }
+}
+
 impl Trial {
     fn new(sizes: &[(u32, u32)]) -> Self {
         Self::of(sizes, &SIZES)
@@ -1994,6 +2007,7 @@ fn enlarged_after_the_middle_one_is_gone_it_cuts_into_nothing() {
         for id in [1, 3] {
             let case = format!("{id}, lined up {lined}, magnet {magnet}, drift {drift}");
             let mut desk = Trial::new(&[(2560, 1440), (1440, 2560), (2560, 1440)]);
+            desk.sim.world.set_bounds(wide_bounds());
             let rect = [0, 0, 1920, 1080];
             desk.list.push(pc_display(101, (1920, 1080), rect));
             desk.sim.list(desk.list.clone());
@@ -2063,6 +2077,7 @@ fn a_resized_monitor_pushes_its_row_and_lets_it_back() {
         for id in 1..=3 {
             let case = format!("{preset:?}, {id}");
             let mut desk = Trial::new(&[(2560, 1440), (2560, 1440), (2560, 1440)]);
+            desk.sim.world.set_bounds(wide_bounds());
             desk.list
                 .push(pc_display(101, (1920, 1080), [0, 0, 1920, 1080]));
             desk.sim.list(desk.list.clone());

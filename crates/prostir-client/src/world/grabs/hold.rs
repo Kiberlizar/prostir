@@ -368,7 +368,7 @@ impl World {
                 return true;
             };
             let aspect = self.aspect_of(*f);
-            let bounds = self.bounds.loosened_for(was, aspect, head);
+            let bounds = self.shaped_bounds(s, *f).loosened_for(was, aspect, head);
             let p = moved_along(was, before, after, scale);
             let at_first = moved_along(was, before, &taken, back);
             // The PC's own displays go along as one piece however far away or wide they
@@ -379,6 +379,7 @@ impl World {
                 layout::Bounds {
                     far_m: f32::INFINITY,
                     angle: std::f32::consts::PI,
+                    arc: std::f32::consts::PI,
                     ..bounds
                 }
             } else {
@@ -790,8 +791,8 @@ impl World {
             let aspect = self.aspect_of(id);
             let was = self.placements.get(&id).copied();
             let bounds = match &was {
-                Some(was) => self.bounds_for(id, was, aspect, head),
-                None => self.bounds,
+                Some(was) => self.bounds_for(s, id, was, aspect, head),
+                None => self.shaped_bounds(s, id),
             };
             let limited = layout::limit(p, aspect, head, self.floor, &bounds, layout::Keep::Size);
             // The bounds never put it into another monitor or over one: where they
@@ -840,7 +841,7 @@ impl World {
                 // `p` is within the bounds at its own size: at another, made smaller
                 // where it has to be.
                 let (aspect, floor) = (self.aspect_of(id), self.floor);
-                let bounds = self.bounds_for(id, &before, aspect, head);
+                let bounds = self.bounds_for(s, id, &before, aspect, head);
                 let bounded = |width, from: Placement| {
                     let p = Placement { width, ..from };
                     layout::limit(p, aspect, head, floor, &bounds, layout::Keep::Place)

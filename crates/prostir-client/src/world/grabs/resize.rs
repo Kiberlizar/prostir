@@ -17,17 +17,25 @@ impl World {
         self.resizing == Some(id) || self.slot_of(id).is_some_and(|i| self.resizes_in(i))
     }
 
+    /// The bounds for monitor `id` as it is drawn (curved or flat), with nothing
+    /// loosened.
+    pub(super) fn shaped_bounds(&self, s: &Settings, id: DisplayKey) -> layout::Bounds {
+        let curved = self.curve_radius(s).is_some() && !self.is_window(id);
+        self.bounds.shaped(curved)
+    }
+
     /// The bounds for monitor `id` at `was`, seen from `head`: loosened as far as it
-    /// stands outside them, and during a resize as far as it did when that began, so it
-    /// can get back.
+    /// stands outside them, and during a resize as far as it stood outside them when the
+    /// room last saw it at rest (where the hand took it), so it can get back.
     pub(super) fn bounds_for(
         &self,
+        s: &Settings,
         id: DisplayKey,
         was: &Placement,
         aspect: f32,
         head: Vec3,
     ) -> layout::Bounds {
-        let bounds = self.bounds.loosened_for(was, aspect, head);
+        let bounds = self.shaped_bounds(s, id).loosened_for(was, aspect, head);
         match self.apart.first(id).filter(|_| self.sizing(id)) {
             Some(first) => bounds.loosened_for(&first, aspect, head),
             None => bounds,
@@ -152,8 +160,8 @@ impl World {
                         Role::Free
                     }
                 },
-                |home, p, aspect| {
-                    let bounds = self.bounds.loosened_for(home, aspect, eye);
+                |home, p, aspect, curved| {
+                    let bounds = self.bounds.shaped(curved).loosened_for(home, aspect, eye);
                     layout::within(p, aspect, eye, self.floor, &bounds)
                 },
                 begin,
@@ -432,7 +440,7 @@ impl World {
             return;
         };
         self.wanted = Some(width);
-        let bounds = self.bounds_for(id, &before, aspect, head);
+        let bounds = self.bounds_for(s, id, &before, aspect, head);
         let after = Placement { width, ..before };
         let after = layout::limit(after, aspect, head, floor, &bounds, layout::Keep::Place);
         let after = self.kept_one_piece(s, id, &before, after);
