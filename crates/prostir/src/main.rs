@@ -526,9 +526,9 @@ impl Brain {
                 self.end_session(key, None, why, result);
             }
             Event::Sound(sound) => self.sound(sound),
-            Event::SoundWatchEnded { asked } => {
+            Event::SoundWatchEnded { generation, asked } => {
                 if let Some(displays) = &mut self.displays {
-                    displays.sound_watch_ended(asked);
+                    displays.sound_watch_ended(generation, asked);
                 }
             }
             Event::Tray(command) => self.tray(command),
@@ -2624,7 +2624,18 @@ mod tests {
     #[test]
     fn the_loop_quits_when_the_desktop_worker_panics() {
         let mut the_loop = Loop::new("desk-panics");
-        the_loop.brain.displays = Some(Displays::idle(&the_loop.events));
+        let displays = Displays::idle(&the_loop.events);
+        // A headset's connection, as the router has it.
+        let outbox = Arc::new(crate::outbox::Outbox::default());
+        let route = crate::router::Route {
+            tx: Arc::clone(&outbox),
+            headset: prostir_proto::state::HeadsetCaps::default(),
+            worn: true,
+            published: std::collections::BTreeSet::new(),
+        };
+        let routes = displays.router.routes().with(1, route);
+        displays.router.set_routes(Arc::new(routes));
+        the_loop.brain.displays = Some(displays);
         let gone = |panicked| crate::worker::Done::Gone { panicked };
         the_loop.events.send(Event::Desk(1, gone(true)));
         the_loop.events.send(Event::Desk(0, gone(false)));
@@ -2633,8 +2644,21 @@ mod tests {
             !the_loop.brain.quit,
             "not the worker of its screens, or no panic"
         );
+        assert!(outbox.sent().is_empty(), "nothing said");
         the_loop.events.send(Event::Desk(0, gone(true)));
         the_loop.settle();
         assert!(the_loop.brain.quit && the_loop.brain.desk_gave_up);
+        // Said before the loop leaves, and so before the goodbye.
+        let sent = outbox.sent();
+        assert!(
+            matches!(
+                sent.as_slice(),
+                [prostir_proto::HostMsg::Problem {
+                    error: prostir_proto::state::ErrorCode::DESKTOP,
+                    ..
+                }]
+            ),
+            "{sent:?}"
+        );
     }
 }

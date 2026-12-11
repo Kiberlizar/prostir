@@ -34,8 +34,17 @@ impl Brain {
         if matches!(done, Done::Gone { panicked: true }) {
             // Its outputs and encoders went with it, and nothing put the desktop back:
             // as when the desktop does not respond for too long, the program ends, to
-            // be started again (see `worker::run::EndDesk`).
+            // be started again (see `worker::run::EndDesk`). The headsets hear why
+            // first: their goodbye (`PcGoodbye::Failed`) says nothing of its own.
             error!("the desktop's worker stopped: quitting, to be started again");
+            displays.router.send_all(&HostMsg::Problem {
+                error: ErrorCode::DESKTOP,
+                detail: clip(
+                    crate::i18n::t("pc-deskside-the-desktop-worker-stopped"),
+                    MAX_DETAIL,
+                ),
+                display: None,
+            });
             self.desk_gave_up = true;
             self.quit = true;
             return;

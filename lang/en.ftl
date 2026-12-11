@@ -397,6 +397,7 @@ pc-session-the-headset-takes-no-commands = The headset takes no commands
 pc-session-the-headset-does-not-answer = The headset does not answer
 pc-session-the-headset-disconnected = The headset disconnected
 pc-session-the-desktop-does-not-respond = The desktop does not respond
+pc-deskside-the-desktop-worker-stopped = Prostir's work with the desktop stopped on the PC: the monitors are gone until Prostir starts again
 
 ## src/input/mod.rs
 
