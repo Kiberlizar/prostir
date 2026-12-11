@@ -680,11 +680,14 @@ impl Store {
     pub fn set_input(&mut self, key: &[u8; 32], on: bool) -> Option<bool> {
         let changed = self.peers.set_input(key, on)?;
         self.peers_changed |= changed;
-        // Turned on again, a restart that lost turning it off loses nothing.
-        self.trust_taken
-            .retain(|t| *t != TrustTaken::InputOff(*key));
-        if changed && !on {
-            self.trust_taken.push(TrustTaken::InputOff(*key));
+        match (changed, on) {
+            // Turned on again, a restart that lost turning it off loses nothing.
+            (true, true) => self
+                .trust_taken
+                .retain(|t| *t != TrustTaken::InputOff(*key)),
+            (true, false) => self.trust_taken.push(TrustTaken::InputOff(*key)),
+            // Asked again, a change still not on disk stays marked.
+            (false, _) => {}
         }
         Some(changed)
     }
@@ -692,9 +695,9 @@ impl Store {
     /// Headset `key` paired, named `name` (none given: `headset`): trusted from now on.
     pub fn pair(&mut self, key: [u8; 32], name: &str) {
         let name = if name.is_empty() { "headset" } else { name };
+        // A forget of it not on disk stays marked: a restart that lost both would bring
+        // back its old line, with rights the person was not asked about again.
         if self.peers.pair(key, name) {
-            // Trusted again: a restart that lost forgetting it loses nothing of it.
-            self.trust_taken.retain(|t| *t != TrustTaken::Forgot(key));
             self.peers_changed = true;
             self.publish_trust();
         }

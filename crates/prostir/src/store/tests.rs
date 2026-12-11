@@ -1430,10 +1430,11 @@ fn a_find_secret_not_written_holds_the_forget_unsaved() {
     let _ = std::fs::remove_dir_all(dir);
 }
 
-/// A change that took trust away and was undone since (the mouse and keyboard on
-/// again, the headset paired again) is not reported at quit when not on disk.
+/// The mouse and keyboard turned on again undo turning them off: not on disk, that is
+/// not reported at quit. A headset paired again is: lost with its forget, a restart
+/// would bring back its old rights, which the new pairing did not give.
 #[test]
-fn an_undone_change_is_not_reported() {
+fn only_input_on_again_undoes_a_change() {
     let dir = with_samples("undone");
     let mut store = Store::open(Some(dir.clone()), Run::default()).unwrap();
     std::fs::remove_file(dir.join("headsets.txt")).unwrap();
@@ -1443,9 +1444,23 @@ fn an_undone_change_is_not_reported() {
     assert!(store.trust_saved(), "on as before");
     assert!(store.forget(&[0x5c; 32], |_| false).is_some());
     store.pair([0x5c; 32], "guest headset");
-    assert!(store.trust_saved(), "paired again");
-    assert!(store.forget(&[0xf1; 32], |_| false).is_some());
-    assert!(!store.trust_saved(), "another forget still waits");
+    assert!(!store.trust_saved(), "paired again, the forget still waits");
     assert!(!store.close());
+    let _ = std::fs::remove_dir_all(dir);
+}
+
+/// Turning the mouse and keyboard off again while the first time is not on disk
+/// keeps it marked: quitting still waits for it and says it may be lost.
+#[test]
+fn input_off_asked_again_stays_unsaved() {
+    let dir = with_samples("input-off-twice");
+    let mut store = Store::open(Some(dir.clone()), Run::default()).unwrap();
+    std::fs::remove_file(dir.join("headsets.txt")).unwrap();
+    std::fs::create_dir_all(dir.join("headsets.txt/in")).unwrap();
+    assert_eq!(store.set_input(&[0x0a; 32], false), Some(true));
+    assert!(!store.headsets_saved());
+    assert_eq!(store.set_input(&[0x0a; 32], false), Some(false));
+    assert!(!store.trust_saved(), "still not on disk");
+    assert!(!store.close(), "said not saved at quit");
     let _ = std::fs::remove_dir_all(dir);
 }
