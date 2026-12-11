@@ -210,6 +210,14 @@
 - A monitor you add shows at once where it will appear, as a frame saying it is being
   added, and its picture takes that place; a monitor you remove leaves the view at
   once, and comes back if the PC cannot remove it.
+- A monitor added from the PC (the tray, the settings window, `prostir ctl monitor add`)
+  while the main headset is on your head no longer shows on the desktop at a place the
+  PC chose and then jumps to the one the headset gives it. The PC waits for the headset
+  to place it, up to 4 s, also before the headset's first arrangement of the connection
+  (it sends that one only once every monitor streams and the arrangement held still).
+  Meanwhile the settings window says the monitor is being placed, and the local API
+  gives it no place on the desktop (`placing`). A headset that never places it costs
+  the new monitor those 4 s; with no headset connected the PC's place counts at once.
 - When something the headset asked for does not happen, the menu says why right under
   the button that asked, in the headset's language (for example "The limit is reached" or
   "No active window on the PC"), with the PC's own detail under it. A request the PC
@@ -231,6 +239,12 @@
   with the one it had. A desktop that does not respond for 15 s is said in the
   headset, in the tray and by `prostir ctl status`; after 2 min Prostir quits with an
   error instead of hanging, so that whatever started it can start it again.
+- When the part of Prostir that works with the desktop (it makes the monitors and their
+  encoders) stops because of a bug, its monitors go with it and nothing can put the
+  desktop back. Prostir now tells every headset ("Prostir's work with the desktop
+  stopped on the PC: the monitors are gone until Prostir starts again") and quits, as
+  it does for a desktop that does not respond for 2 min, so that whatever started it
+  can start it again. Before, it stayed up without monitors and only the log said why.
 - Larger monitors for sharper text: on a Quest 3, Quest 3S, Quest 2 or Quest Pro a new layout makes each
   monitor as large as the headset's own pixels, one pixel of the desktop on one of the
   headset's (a 1920×1080 monitor was shown 30 % smaller than that). The monitors stay
@@ -522,6 +536,22 @@
   frames of its backtrace (for the first few panics; `RUST_BACKTRACE=0` turns it off),
   besides being printed as before. On the headset it was lost (`adb logcat -s prostir`
   now has it); on the PC it was outside the log's format.
+- A thread of the PC app that stops because of a bug no longer leaves its part dead
+  with only that line in the log: it tells whatever depends on it. The thread that
+  accepts connections, the one that makes the headset's sound device and microphone,
+  the one that follows the sound system, the one that follows adb for a Quest plugged in
+  by USB, and the local API's own threads are each started again once, and the log
+  says so; a second stop in a row is one error line. Where starting again would only
+  meet the same fault, the part closes what it served: the timer that ends a
+  connection whose setup takes too long closes every connection it watched and every
+  new one at once, so no setup can hang, and Prostir refuses new connections, trusted
+  headsets too, until it is started again (an error line says so, as it does when the
+  accepting thread has stopped twice). On KDE, a stop of the thread that reads KWin's
+  events closes every stream, so the monitors are made again on a new connection and
+  no picture stays frozen; on Sway and Hyprland, a stopped capture thread has its
+  output and stream made again, and a stopped pointer thread puts the pointer back into
+  the pictures. The "New headset nearby" notice no longer counts as shown after its
+  thread stops, so Prostir can still leave when idle.
 - When the system starts the PC app (the headset connecting, a Quest plugged in), each
   line of its log in the journal has its own priority, so `journalctl -p warning` shows
   the warnings and errors and nothing else.
@@ -680,6 +710,33 @@
   handshake, before its key goes, and still offers that PC for pairing. Before, every
   PC it dialed learned the key, which tells the headset apart on any network. Such a
   PC's version is now said only once you agree to pair with it.
+
+### For contributors
+
+- A claim on an issue (`/take 2w`, see `CONTRIBUTING.md`) lasts until the date of its
+  plan; the fixed rule of 10 and 14 days, which ignored the plan, is gone. On that day
+  the bot asks how it is going, and the issue is free 3 days later; a comment from the
+  holder moves that to 3 days after the comment, and `/take` with a new time moves the
+  plan. An open pull request (a draft too), the label `long claim` and write access keep
+  a claim as before. An issue a maintainer assigned by hand has a plan of 2 weeks from
+  the assignment, and one left by a pull request closed without a merge is asked about
+  at the next daily pass. The reply to `/take` names both dates, and the issue forms say
+  how to take an issue.
+- A test of `prostir-proto` fails on any changed byte of what is frozen: the samples of
+  the files the apps write (`crates/*/tests/samples/`), the pairing's test vectors, the
+  example messages of `PROTOCOL.md` and the pinned handshake values. It names the file
+  and both hashes and says that a change needs a new protocol version;
+  `PROSTIR_BLESS=1 cargo test -p prostir-proto --lib tests::frozen` writes the new
+  list. CI runs it whenever a sample or `PROTOCOL.md` changes.
+- Code moved or tidied with no change in what the programs do: the PC's router only
+  delivers, while the control loop decides what each headset decodes, when a stream
+  starts over, what the log reports and the route table, and each encoder, the sound
+  and the mouse pointer go through a sender with its own lock; the long files of the
+  settings window, the testkit and the API types are split by topic; the layout's
+  `place_piece` and `line_up_rows` read as named steps, and a monitor wider than its
+  circle gets the least radius instead of a NaN (only the test generator made one). Two
+  tests that failed on a slow disk (Windows) or raced the PC taking the headset's
+  arrangement now wait for it.
 
 ## 0.1.3 (2026-11-20)
 
