@@ -359,6 +359,7 @@ pc-pairing-someone-typed-wrong-codes-several = Ktoś kilka razy wpisał błędne
 # $n (Number): minutes
 pc-pairing-too-many-wrong-codes-try-again = Za dużo błędnych kodów. Spróbuj ponownie za { $n } min.
 pc-pairing-another-headset-is-pairing-with-this = Inne gogle właśnie się parują z tym komputerem. Spróbuj ponownie za minutę.
+pc-pairing-pairing-is-not-open-on = Parowanie nie jest otwarte na tym komputerze. Na komputerze otwórz menu Prostir i wybierz „Sparuj nowe gogle”, a potem spróbuj ponownie.
 pc-pairing-no-code-was-typed-on-the = Na komputerze nie wpisano kodu
 pc-pairing-the-pc-has-no-dialog-for = Komputer nie ma okna na kod. Wybierz „Inaczej: kod na komputerze, wpisz go tutaj”.
 pc-pairing-headset = Gogle
@@ -391,6 +392,7 @@ pc-session-the-headset-takes-no-commands = Gogle nie przyjmują poleceń
 pc-session-the-headset-does-not-answer = Gogle nie odpowiadają
 pc-session-the-headset-disconnected = Gogle się rozłączyły
 pc-session-the-desktop-does-not-respond = Pulpit nie odpowiada
+pc-deskside-the-desktop-worker-stopped = Praca Prostir z pulpitem na komputerze została zatrzymana: monitorów nie będzie, dopóki Prostir nie uruchomi się ponownie
 
 ## src/input/mod.rs
 
@@ -781,6 +783,8 @@ window-pair-code = Kod z gogli
 window-pair-go = Sparuj
 window-pair-checking = Sprawdzanie kodu
 window-pair-stop = Zakończ parowanie
+window-pair-attempt = { $name } paruje się teraz.
+window-pair-stop-attempt = Zakończ tę próbę
 window-pair-wrong = Kod się nie zgadza. Sprawdź cyfry w goglach i wpisz go ponownie.
 window-pair-done = Sparowano: { $name }. Od teraz połączenie nawiązuje się automatycznie.
 window-pair-expired = Czas parowania minął. Otwórz parowanie ponownie, gdy gogle będą w pobliżu.
@@ -968,6 +972,7 @@ headset-key-done = Gotowe
 # $pc (String): the PC's name
 headset-pairing-with = Parowanie z { $pc }
 headset-pairing-failed = Kod się nie zgadza. Spróbuj ponownie
+headset-pairing-busy = Inne gogle parują się z tym komputerem. Ponowna próba za chwilę.
 headset-pairing-type-on-pc = Wpisz ten kod w oknie Prostir na komputerze:
 headset-pairing-once = To jest potrzebne tylko raz dla każdego komputera.
 headset-pairing-other-way-type-here = Inaczej: kod na komputerze, wpisz go tutaj

@@ -354,6 +354,7 @@ pc-pairing-someone-typed-wrong-codes-several = Alguien escribió códigos incorr
 # $n (Number): minutes
 pc-pairing-too-many-wrong-codes-try-again = Demasiados códigos incorrectos. Intentar de nuevo en { $n } min.
 pc-pairing-another-headset-is-pairing-with-this = Otro visor se está emparejando con este PC ahora mismo. Intentar de nuevo en un minuto.
+pc-pairing-pairing-is-not-open-on = El emparejamiento no está abierto en este PC. En el PC, abrir el menú de Prostir, elegir "Emparejar un visor nuevo" e intentar de nuevo.
 pc-pairing-no-code-was-typed-on-the = No se escribió ningún código en el PC
 pc-pairing-the-pc-has-no-dialog-for = El PC no tiene un diálogo para el código. Elegir "La otra forma: código en el PC, escribirlo aquí".
 pc-pairing-headset = Visor
@@ -386,6 +387,7 @@ pc-session-the-headset-takes-no-commands = El visor no acepta comandos
 pc-session-the-headset-does-not-answer = El visor no responde
 pc-session-the-headset-disconnected = El visor se desconectó
 pc-session-the-desktop-does-not-respond = El escritorio no responde
+pc-deskside-the-desktop-worker-stopped = El trabajo de Prostir con el escritorio se detuvo en el PC: los monitores no estarán hasta que Prostir se inicie de nuevo
 
 ## src/input/mod.rs
 
@@ -764,6 +766,8 @@ window-pair-code = Código del visor
 window-pair-go = Emparejar
 window-pair-checking = Comprobando el código
 window-pair-stop = Detener emparejamiento
+window-pair-attempt = { $name } se está emparejando ahora.
+window-pair-stop-attempt = Detener este intento
 window-pair-wrong = El código no coincide. Comprobar los dígitos en el visor y escribirlo de nuevo.
 window-pair-done = { $name } está emparejado. Desde ahora se conecta solo.
 window-pair-expired = Se acabó el tiempo de emparejamiento. Abrirlo de nuevo cuando el visor esté cerca.
@@ -951,6 +955,7 @@ headset-key-done = Listo
 # $pc (String): the PC's name
 headset-pairing-with = Emparejando con { $pc }
 headset-pairing-failed = El código no coincide. Intentar de nuevo
+headset-pairing-busy = Otro visor se está emparejando con este PC. Se volverá a intentar en un momento.
 headset-pairing-type-on-pc = Escribir este código en la ventana de Prostir del PC:
 headset-pairing-once = Solo se necesita una vez por PC.
 headset-pairing-other-way-type-here = La otra forma: código en el PC, escribirlo aquí

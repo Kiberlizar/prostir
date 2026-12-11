@@ -354,6 +354,7 @@ pc-pairing-someone-typed-wrong-codes-several = Qualcuno ha digitato più volte c
 # $n (Number): minutes
 pc-pairing-too-many-wrong-codes-try-again = Troppi codici errati. Riprova tra { $n } min.
 pc-pairing-another-headset-is-pairing-with-this = Un altro visore si sta abbinando a questo PC in questo momento. Riprova tra un minuto.
+pc-pairing-pairing-is-not-open-on = L'abbinamento non è aperto su questo PC. Sul PC, apri il menu di Prostir e scegli «Abbina un nuovo visore», poi riprova.
 pc-pairing-no-code-was-typed-on-the = Nessun codice è stato digitato sul PC
 pc-pairing-the-pc-has-no-dialog-for = Il PC non ha una finestra per il codice. Scegli «L'altro modo: codice sul PC, digitalo qui».
 pc-pairing-headset = Visore
@@ -386,6 +387,7 @@ pc-session-the-headset-takes-no-commands = Il visore non accetta comandi
 pc-session-the-headset-does-not-answer = Il visore non risponde
 pc-session-the-headset-disconnected = Il visore si è disconnesso
 pc-session-the-desktop-does-not-respond = Il desktop non risponde
+pc-deskside-the-desktop-worker-stopped = Il lavoro di Prostir con il desktop si è fermato sul PC: i monitor non ci sono finché Prostir non si avvia di nuovo
 
 ## src/input/mod.rs
 
@@ -770,6 +772,8 @@ window-pair-code = Codice dal visore
 window-pair-go = Abbina
 window-pair-checking = Controllo del codice
 window-pair-stop = Interrompi abbinamento
+window-pair-attempt = { $name } si sta abbinando ora.
+window-pair-stop-attempt = Interrompi questo tentativo
 window-pair-wrong = Il codice non corrisponde. Controlla le cifre sul visore e digitalo di nuovo.
 window-pair-done = { $name } è abbinato. Da ora si connette da solo.
 window-pair-expired = Il tempo per l'abbinamento è scaduto. Riaprilo quando il visore è vicino.
@@ -957,6 +961,7 @@ headset-key-done = Fine
 # $pc (String): the PC's name
 headset-pairing-with = Abbinamento con { $pc }
 headset-pairing-failed = Il codice non corrisponde. Riprova
+headset-pairing-busy = Un altro visore si sta abbinando a questo PC. Nuovo tentativo tra un momento.
 headset-pairing-type-on-pc = Digita questo codice nella finestra di Prostir sul PC:
 headset-pairing-once = Serve una sola volta per PC.
 headset-pairing-other-way-type-here = L'altro modo: codice sul PC, digitalo qui

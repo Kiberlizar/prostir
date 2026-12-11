@@ -217,6 +217,7 @@ headset-paired-forget-confirm 2988c1214d0e68f1 d70e579c42815e03
 headset-paired-more 5d238ec1f9d75f78 5c6beaedc10a7bab
 headset-paired-none 6e6e41645cfb7001 3de27f99040eb2ab
 headset-paired-pcs 0b65c5e7291cba1e 5ad01214762d5965
+headset-pairing-busy 98f6959fe1bc110c 4bbb41a1b110642c
 headset-pairing-failed b145e8c414a16ac1 e7f1b0dcd4564000
 headset-pairing-once dee2fe7531ced483 ce6c5274de498934
 headset-pairing-other-way-type-here 9dd9f466e3faf819 cd414e3ab5c53c46
@@ -433,6 +434,7 @@ pc-ctl-waiting-for-the-headset-asleep 3f6f6c0b59c69151 ed57db604931d1fa
 pc-ctl-waiting-for-the-headset-monitors 2e127afa942a6904 72bbef4069b7e075
 pc-ctl-window fe957e36f15bb942 389402850ed32f01
 pc-ctl-yes 163e54399131d334 4830062098d9e65d
+pc-deskside-the-desktop-worker-stopped 258c0d0590dd7da2 bcc2f2c42a94bcb3
 pc-desktop-not-supported-yet 6204d14a356b462b 3c8a0c435ee75d6c
 pc-dialogs-a-headset-wants-to-connect-type d73ac85922d4abe4 e241efeb28ead8da
 pc-dialogs-code-from-the-headset 7780d3fefcf5fe4d da763220359a7d37
@@ -524,6 +526,7 @@ pc-pairing-headset c6b0d208ca72562f 91b5ef1fdb6098ed
 pc-pairing-headset-paired 7ecbd4bb8bbd1cd8 d8fb120b689222cf
 pc-pairing-no-code-was-typed-on-the 45d593105c2b436b 17df7fe38a745112
 pc-pairing-pairing-a-headset f2312e30b2a6d0d7 ac9c46e62c4097d8
+pc-pairing-pairing-is-not-open-on 2ad43e08657c69e1 31ce54689957a86c
 pc-pairing-someone-typed-wrong-codes-several d50d5c6fbe77e459 aea525b1bfcd1781
 pc-pairing-the-headset-and-pc-builds-are 1518371b6b61c882 03a47246ec165af5
 pc-pairing-the-headset-app-is-newer 89f5a388dacc9cf8 ef85caf030584b70
@@ -834,6 +837,7 @@ window-ov-waiting-body bda2253d6fc472bf 64d1e666eb47edbf
 window-ov-waiting-title 0fca865979d84490 d2f89da2f0a9a8d3
 window-ov-wifi-power-save ed67c92b548174dd 8de902be86a33fdf
 window-pair-address d21ac7c348618e2f 97e907a4cef16a30
+window-pair-attempt 2eeb900079636752 078145d9272d0c78
 window-pair-checking 5ff59d493b73131a 3d832c86291bb5a1
 window-pair-close 84ff7cb00ac1bf60 8dc5414da1576fe2
 window-pair-code 8bac92045fbf8b7b 60258c6bf02a0569
@@ -845,6 +849,7 @@ window-pair-left 0ac2caa2bb57f6af c5991ac75259dc06
 window-pair-pc-code bb004da3dacb5fb6 087671cbf0539e0f
 window-pair-reopen fe4de1d3751d6407 cb2ec5381b4da986
 window-pair-stop 0f2fbebd71f3082e 2e0eb77e331e5c03
+window-pair-stop-attempt bb39b47a16e1fbed 36c9f1ba27c5e555
 window-pair-title 3283e0d6feabfbc6 bb07e69a0dfeae54
 window-pair-type ee26afa9b33ba152 1ccdaeb429b585cb
 window-pair-wait c0a1776d58820d3a e108c8303667df94
