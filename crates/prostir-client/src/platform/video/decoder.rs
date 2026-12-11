@@ -620,8 +620,9 @@ fn start_decoder(
     format.set_i32("priority", 0);
     // The protocol's colours (SDR, BT.709, limited range), for a stream whose header
     // does not say: a decoder takes these keys as its defaults and the header's own
-    // values first. Without them Android guesses by the size, BT.2020 from 3840 pixels
-    // across, and a 4K monitor's colours would shift.
+    // values first. Without them Android guesses by the size: BT.2020 from 3840 pixels
+    // across or high, or 3840x1634 in area (5120x1440 too), and BT.601 up to 720x576,
+    // so the colours of such monitors would shift.
     format.set_i32("color-standard", COLOR_STANDARD_BT709);
     format.set_i32("color-range", COLOR_RANGE_LIMITED);
     format.set_i32("color-transfer", COLOR_TRANSFER_SDR_VIDEO);

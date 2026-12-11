@@ -79,10 +79,11 @@ const VA_GOP: u32 = 1024;
 /// its version takes them (it turns them into YUV on the graphics card; the frames
 /// then pass the converter as they are), else NV12, converted on the CPU. The caps
 /// after the encoder ask for 4:2:0 profiles, which the headset decodes. Not tried on
-/// an NVIDIA card yet. The colours are those of [`BT709`]: NV12 says so in its caps,
-/// and from BGRx or BGRA NVENC converts to BT.709 itself and writes it into the
-/// stream. RGB caps take no YUV colorimetry, so the NV12 caps are a structure of their
-/// own.
+/// an NVIDIA card yet. NV12 is [`BT709`] by its caps. From BGRx or BGRA the colours
+/// are not checked: GStreamer's NVENC encoder writes BT.709 into the stream for RGB
+/// input, but FFmpeg's (`nvenc.c`) labels NVENC's own conversion from RGB as BT.601
+/// limited range, so the pixels may be BT.601 under a BT.709 label. RGB caps take no
+/// YUV colorimetry, so the NV12 caps are a structure of their own.
 const NVENC_IN: &str = "video/x-raw,format={ (string)BGRx, (string)BGRA }; \
                         video/x-raw,format=NV12,colorimetry=bt709";
 
@@ -254,6 +255,8 @@ impl EncoderConfig {
         if !self.rows_up {
             NVENC_IN.to_owned()
         } else if cuda_turns_over() {
+            // The colours after CUDA's converter are not pinned: it is not tried on an
+            // NVIDIA card, and caps after it could stop the pipeline from starting.
             format!("{NVENC_IN} ! cudaupload ! cudaconvertscale video-direction=vert")
         } else {
             format!("video/x-raw,format=NV12,{BT709} ! videoflip video-direction=vert")
