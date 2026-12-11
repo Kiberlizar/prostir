@@ -16,6 +16,8 @@ description = "How Prostir writes its files whole or not at all, and keeps its k
 # clippy.toml bars it).
 [dependencies]
 prostir-proto.workspace = true
+# The key file's text, which holds the private key, is wiped once read.
+zeroize = "1.8"
 
 # On Windows, the rename through an open handle (`SetFileInformationByHandle`), which
 # replaces a file others have open and is flushed to the disk with that handle.

@@ -26,6 +26,10 @@
 //! * The headset sends the third message, and with it its long-term key, only to a PC
 //!   its caller goes on with once the second message showed the PC's key; to any other
 //!   it closes the connection there ([`KeyWithheld`]).
+//! * Each side refuses a key of the other's, ephemeral or long-term, that is of low
+//!   order ([`secure::low_order`]): no honest device sends one, and a Diffie-Hellman
+//!   result with it is all zeros. The ephemeral key travels in the clear at the start
+//!   of its message, so the PC checks it before any other work.
 //!
 //! Older builds (0.1, and development builds before this suite) speak the classic suite
 //! (`Noise_XX_25519_AESGCM_BLAKE2s`, no prologue, empty payloads), whose first message is
@@ -51,7 +55,7 @@ use super::{
     Class, Closer, Link, LinkInfo, MAX_RECORD, PeerInfo, RecordReceiver, RecordSender, Via,
 };
 use crate::handshake::{self, First};
-use crate::secure::Identity;
+use crate::secure::{self, Identity};
 use crate::{HostMsg, PROTOCOL_VERSION};
 
 /// AES-GCM rather than ChaChaPoly: both CPUs have hardware AES (AES-NI, ARMv8 crypto),
@@ -80,8 +84,10 @@ const THIRD: usize = 48 + 16;
 const MAX_NOISE: usize = 65535;
 /// A write the network does not take within this ends the connection.
 pub const WRITE_LIMIT: Duration = Duration::from_secs(5);
-/// How many records of one direction go under one key: 2^20, well under the 2^24.5
-/// records TLS 1.3 allows one AES-GCM key. The end-to-end tests' build (feature
+/// How many records of one direction go under one key: 2^20. Counted in AES blocks,
+/// which is what the limit is about: a record holds at most 64 KiB, 2^12 blocks, so
+/// one key encrypts at most 2^32 blocks, under the about 2^34.5 blocks TLS 1.3 allows
+/// one AES-GCM key (2^24.5 records of 16 KiB). The end-to-end tests' build (feature
 /// `rekey-often`) changes keys every 64 records, so that a short session crosses the
 /// limit many times; it then cannot talk to any other build past its 64th record.
 pub const REKEY_EVERY: u64 = if cfg!(feature = "rekey-often") {
@@ -273,15 +279,64 @@ impl std::fmt::Display for HungUpBeforeKey {
 
 impl std::error::Error for HungUpBeforeKey {}
 
-/// What a handshake draws at random, unless tests pin it.
+/// What a handshake draws at random, unless tests pin it. Only the unit tests of this
+/// crate can: outside them it has nothing in it, so no build that ships can pin a
+/// handshake's randomness, not even by mistake.
 #[derive(Default)]
 struct Chance {
     /// The Noise ephemeral key's private half.
+    #[cfg(test)]
     ephemeral: Option<[u8; 32]>,
     /// The headset's ML-KEM key pair's seed.
+    #[cfg(test)]
     kem_seed: Option<[u8; 64]>,
     /// The PC's encapsulation's randomness.
+    #[cfg(test)]
     encaps: Option<[u8; 32]>,
+}
+
+impl Chance {
+    /// `builder`, its ephemeral key pinned if a test pins it.
+    fn ephemeral<'b>(&'b self, builder: snow::Builder<'b>) -> snow::Builder<'b> {
+        #[cfg(test)]
+        if let Some(e) = &self.ephemeral {
+            return builder.fixed_ephemeral_key_for_testing_only(e);
+        }
+        builder
+    }
+
+    /// The headset's ML-KEM key pair: new, unless a test pins its seed.
+    fn key_pair(&self) -> io::Result<KeyPair> {
+        #[cfg(test)]
+        if let Some(seed) = &self.kem_seed {
+            return Ok(KeyPair::from_seed(seed));
+        }
+        KeyPair::generate()
+    }
+
+    /// The PC's encapsulation to `key`, its randomness new unless a test pins it.
+    fn encapsulate(&self, key: &[u8]) -> io::Result<([u8; kem::CIPHERTEXT], kem::Secret)> {
+        #[cfg(test)]
+        if let Some(coin) = &self.encaps {
+            return kem::encapsulate_with(key, coin);
+        }
+        kem::encapsulate(key)
+    }
+}
+
+/// An error when the other side's X25519 key `key` (its ephemeral one, from the start
+/// of its message, or its long-term one), `what`, is of low order: see the module.
+fn refuse_low_order(key: &[u8], what: &str) -> io::Result<()> {
+    let key: &[u8; 32] = key
+        .get(..32)
+        .and_then(|k| k.try_into().ok())
+        .ok_or_else(|| err(format!("{what} is missing")))?;
+    if secure::low_order(key) {
+        return Err(err(format!(
+            "{what} is of low order: a key exchange with it gives no secret"
+        )));
+    }
+    Ok(())
 }
 
 fn err(e: impl std::fmt::Display) -> io::Error {
@@ -344,14 +399,12 @@ fn first_mut(buf: &mut [u8], len: usize) -> io::Result<&mut [u8]> {
 /// The suite's handshake state, before its first message.
 fn hybrid(identity: &Identity, initiator: bool, chance: &Chance) -> io::Result<HandshakeState> {
     let prologue = prologue(SUITE);
-    let mut builder = snow::Builder::new(NOISE.parse().map_err(err)?)
+    let builder = snow::Builder::new(NOISE.parse().map_err(err)?)
         .local_private_key(&identity.private)
         .map_err(err)?
         .prologue(&prologue)
         .map_err(err)?;
-    if let Some(e) = &chance.ephemeral {
-        builder = builder.fixed_ephemeral_key_for_testing_only(e);
-    }
+    let builder = chance.ephemeral(builder);
     match initiator {
         true => builder.build_initiator(),
         false => builder.build_responder(),
@@ -373,10 +426,7 @@ fn connect_with(
     let began = Instant::now();
     let via = prepare(&stream, &*options)?;
     let mut hs = hybrid(identity, true, chance)?;
-    let kem = match &chance.kem_seed {
-        Some(seed) => KeyPair::from_seed(seed),
-        None => KeyPair::generate()?,
-    };
+    let kem = chance.key_pair()?;
     let mut buf = vec![0u8; MAX_NOISE];
     let mut payload = vec![0u8; MAX_NOISE];
     // -> suite, e, payload(ek)
@@ -398,6 +448,7 @@ fn connect_with(
             "the PC's handshake message is {len} bytes, not {SECOND}"
         )));
     }
+    refuse_low_order(first(&buf, len)?, "the PC's ephemeral key")?;
     let n = hs
         .read_message(first(&buf, len)?, &mut payload)
         .map_err(err)?;
@@ -412,6 +463,7 @@ fn connect_with(
         .get_remote_static()
         .and_then(|k| k.try_into().ok())
         .ok_or_else(|| err("the PC sent no static key"))?;
+    refuse_low_order(&pc, "the PC's long-term key")?;
     if !go_on(&pc) {
         let _ = stream.shutdown(Shutdown::Both);
         return Err(io::Error::other(KeyWithheld { pc }));
@@ -467,6 +519,8 @@ fn accept_with(
             "the headset's handshake message is {len} bytes, not {FIRST}"
         )));
     }
+    // Before the work a first message costs (ML-KEM, X25519): this one is cheap.
+    refuse_low_order(message, "the headset's ephemeral key")?;
     let mut hs = hybrid(identity, false, chance)?;
     // -> suite, e, payload(ek)
     let n = hs.read_message(message, &mut payload).map_err(err)?;
@@ -476,10 +530,7 @@ fn accept_with(
         )));
     }
     let key = first(&payload, n)?;
-    let (ciphertext, secret) = match &chance.encaps {
-        Some(coin) => kem::encapsulate_with(key, coin),
-        None => kem::encapsulate(key),
-    }?;
+    let (ciphertext, secret) = chance.encapsulate(key)?;
     hs.set_psk(3, secret.bytes()).map_err(err)?;
     drop(secret);
     // <- e, ee, s, es, payload(ct)
@@ -543,6 +594,7 @@ fn transport(
         .get_remote_static()
         .and_then(|k| k.try_into().ok())
         .ok_or_else(|| err("peer sent no static key"))?;
+    refuse_low_order(&key, "the other side's long-term key")?;
     let binding = hs.get_handshake_hash().to_vec();
     let keys: Keys = Arc::new(RwLock::new(
         hs.into_stateless_transport_mode().map_err(err)?,
@@ -1014,7 +1066,7 @@ pub(crate) mod tests {
         let k0 = [7u8; 32];
         let k1 = next_key(&k0);
         assert_eq!(
-            crate::secure::to_hex(&k1),
+            secure::to_hex(&k1),
             REKEY_OF_7,
             "REKEY of 32 bytes of 7 (as OpenSSL computes it too)"
         );

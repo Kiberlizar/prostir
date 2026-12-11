@@ -253,7 +253,7 @@ fn digits(s: &str) -> bool {
 /// that is there but cannot be read, or does not read as a key pair, is an error:
 /// replacing it would make every paired device a stranger without a word.
 pub fn identity(path: &Path) -> io::Result<Identity> {
-    match std::fs::read_to_string(path) {
+    match std::fs::read_to_string(path).map(zeroize::Zeroizing::new) {
         Ok(text) => {
             return Identity::from_text(&text).ok_or_else(|| {
                 io::Error::new(
@@ -327,9 +327,15 @@ impl TrustFile {
     }
 
     /// Trusts `key`, labelled `label`, as the newest entry: in memory even when the
-    /// file cannot be written.
+    /// file cannot be written. A key of low order ([`prostir_proto::secure::low_order`])
+    /// is an error, and nothing changes: no device has one.
     pub fn add(&mut self, key: [u8; 32], label: &str) -> io::Result<()> {
-        self.store.add(key, label);
+        if !self.store.add(key, label) {
+            return Err(io::Error::new(
+                io::ErrorKind::InvalidInput,
+                "a key of low order is never trusted",
+            ));
+        }
         self.write(&self.store)
     }
 

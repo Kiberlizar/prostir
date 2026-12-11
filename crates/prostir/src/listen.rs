@@ -27,6 +27,21 @@ use crate::platform::sockets::{self, Waker};
 /// connection after connection cannot make the PC start threads without end.
 const MAX_SETUPS: usize = 16;
 
+/// New connections from one address in a second, at most: as many at once after a
+/// quiet second, then one every 1/10 s. One past that is closed at once, before its
+/// thread starts and before any work of the handshake: the PC's answer to a first
+/// message costs an ML-KEM encapsulation, X25519 and a thread, and anyone on the
+/// network can send one again and again (it needs no secret). A headset sets up one
+/// connection at a time and dials again only after a pause (a Wi-Fi that came back,
+/// a search every few seconds), far below this; ten leave room for several headsets
+/// behind one address (USB through `adb reverse`) that all dial again at once.
+const SETUPS_PER_SECOND_PER_ADDRESS: u32 = 10;
+
+/// New connections from all addresses together in a second, at most, in the same
+/// way: so that a peer with many addresses cannot make the PC do that work much more
+/// often than one address can, and take the cores the encoder needs.
+const SETUPS_PER_SECOND: u32 = 50;
+
 /// Connections set up at once from one address, at most, so that one device on the
 /// LAN cannot hold every place of [`MAX_SETUPS`] and keep the other headsets out. A
 /// headset sets up one connection at a time, and a second while the one it left (a
@@ -40,21 +55,59 @@ const MAX_SETUPS_PER_ADDRESS: usize = 3;
 #[derive(Default)]
 struct Setups(Mutex<Counts>);
 
-/// How many connections are being set up, in all and from each address.
+/// How many connections are being set up, in all and from each address, and how
+/// fast new ones came.
 #[derive(Debug, Clone, Default)]
 struct Counts {
     all: usize,
     /// Only the addresses with a connection being set up.
     by_address: HashMap<IpAddr, usize>,
+    /// The rate of new connections from all addresses.
+    rate: Rate,
+    /// The rate of new connections from each address; only the addresses that had one
+    /// within about the last second.
+    rate_by_address: HashMap<IpAddr, Rate>,
+}
+
+/// How fast new connections came, against a limit of `n` a second: `n` at once after a
+/// quiet second, then one every `1/n` s. It is kept as the time the next one is due if
+/// they came at that rate (a token bucket, written as the generic cell rate algorithm):
+/// one may come up to a second, less one interval, before it is due.
+#[derive(Debug, Clone, Copy, Default)]
+struct Rate {
+    due: Option<Instant>,
+}
+
+impl Rate {
+    /// The rate with one more connection at `now`, or `None` when it comes too soon
+    /// for `per_second`.
+    fn with_one_at(self, now: Instant, per_second: u32) -> Option<Self> {
+        let every = Duration::from_secs(1) / per_second.max(1);
+        let ahead = Duration::from_secs(1).saturating_sub(every);
+        let due = self.due.map_or(now, |due| due.max(now));
+        (due.saturating_duration_since(now) <= ahead).then_some(Self {
+            due: Some(due + every),
+        })
+    }
+
+    /// Whether it is as if no connection came before `now`: nothing to keep.
+    fn idle_at(self, now: Instant) -> bool {
+        self.due.is_none_or(|due| due <= now)
+    }
 }
 
 /// Why a connection got no place.
-#[derive(Debug, PartialEq, Eq)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
 enum Full {
     /// Every place is taken.
-    All,
+    All = 0,
     /// Its address has all the places one address may have.
-    Address,
+    Address = 1,
+    /// New connections came faster than [`SETUPS_PER_SECOND`].
+    Rate = 2,
+    /// New connections from its address came faster than
+    /// [`SETUPS_PER_SECOND_PER_ADDRESS`].
+    AddressRate = 3,
 }
 
 impl Setups {
@@ -83,10 +136,13 @@ struct Setup {
 }
 
 impl Setup {
-    /// A place for a connection from `from`, if one is free for it.
-    fn take(setups: &Arc<Setups>, from: IpAddr) -> Result<Self, Full> {
+    /// A place for a connection from `from` that came at `now`, if one is free for it
+    /// and it does not come too soon after the others (see [`SETUPS_PER_SECOND`]). A
+    /// connection that gets no place counts for no rate.
+    fn take(setups: &Arc<Setups>, from: IpAddr, now: Instant) -> Result<Self, Full> {
         let from = from.to_canonical();
         let mut counts = setups.lock();
+        counts.rate_by_address.retain(|_, rate| !rate.idle_at(now));
         if counts.all >= MAX_SETUPS {
             return Err(Full::All);
         }
@@ -94,6 +150,19 @@ impl Setup {
         if of_address >= MAX_SETUPS_PER_ADDRESS {
             return Err(Full::Address);
         }
+        let address_rate = counts
+            .rate_by_address
+            .get(&from)
+            .copied()
+            .unwrap_or_default()
+            .with_one_at(now, SETUPS_PER_SECOND_PER_ADDRESS)
+            .ok_or(Full::AddressRate)?;
+        let rate = counts
+            .rate
+            .with_one_at(now, SETUPS_PER_SECOND)
+            .ok_or(Full::Rate)?;
+        counts.rate = rate;
+        counts.rate_by_address.insert(from, address_rate);
         counts.all += 1;
         counts.by_address.insert(from, of_address + 1);
         Ok(Self {
@@ -213,7 +282,7 @@ pub fn spawn(
     // A connection the light phase accepted already: set up first.
     if let Some(stream) = first {
         let from = stream.peer_addr()?;
-        if let Ok(setup) = Setup::take(&setups, from.ip()) {
+        if let Ok(setup) = Setup::take(&setups, from.ip(), Instant::now()) {
             set_up(
                 stream,
                 from,
@@ -296,10 +365,9 @@ fn start(
                 events,
                 asked: false,
             };
-            // When the log last said connections were closed for want of a place, of
-            // any place and of one for their address.
-            let mut said_full: Option<Instant> = None;
-            let mut said_address_full: Option<Instant> = None;
+            // When the log last said connections were closed for each reason of
+            // [`Full`], in its order.
+            let mut said: [Option<Instant>; 4] = [None; 4];
             loop {
                 // Asleep in the kernel until a connection or the word to stop comes.
                 match sockets::connection_or_wake(&listener, &stopped) {
@@ -324,12 +392,11 @@ fn start(
                         continue;
                     }
                 };
-                let setup = match Setup::take(&setups, from.ip()) {
+                let setup = match Setup::take(&setups, from.ip(), Instant::now()) {
                     Ok(setup) => setup,
                     Err(full) => {
-                        let said = match full {
-                            Full::All => &mut said_full,
-                            Full::Address => &mut said_address_full,
+                        let Some(said) = said.get_mut(full as usize) else {
+                            continue;
                         };
                         if said.is_none_or(|t| t.elapsed() >= Duration::from_secs(60)) {
                             *said = Some(Instant::now());
@@ -342,6 +409,17 @@ fn start(
                                 Full::Address => warn!(
                                     "{MAX_SETUPS_PER_ADDRESS} connections from {} are being \
                                      set up: closing another one, from {from} (and others \
+                                     for a minute without saying so)",
+                                    from.ip().to_canonical()
+                                ),
+                                Full::Rate => warn!(
+                                    "more than {SETUPS_PER_SECOND} new connections a second: \
+                                     closing the one from {from} (and others for a minute \
+                                     without saying so)"
+                                ),
+                                Full::AddressRate => warn!(
+                                    "more than {SETUPS_PER_SECOND_PER_ADDRESS} new connections \
+                                     a second from {}: closing the one from {from} (and others \
                                      for a minute without saying so)",
                                     from.ip().to_canonical()
                                 ),
@@ -422,17 +500,17 @@ mod tests {
         let taken: Vec<Setup> = (0..MAX_SETUPS)
             .map(|n| {
                 let from = address(u8::try_from(n).unwrap());
-                Setup::take(&setups, from).expect("a free place")
+                Setup::take(&setups, from, Instant::now()).expect("a free place")
             })
             .collect();
         assert_eq!(
-            Setup::take(&setups, OTHER).err(),
+            Setup::take(&setups, OTHER, Instant::now()).err(),
             Some(Full::All),
             "one too many"
         );
         drop(taken);
         assert!(!setups.busy());
-        assert!(Setup::take(&setups, OTHER).is_ok());
+        assert!(Setup::take(&setups, OTHER, Instant::now()).is_ok());
     }
 
     /// One address gets at most `MAX_SETUPS_PER_ADDRESS` places, and closes no other
@@ -441,18 +519,106 @@ mod tests {
     fn one_address_cannot_take_every_place() {
         let setups = Arc::new(Setups::default());
         let mut taken: Vec<Setup> = (0..MAX_SETUPS_PER_ADDRESS)
-            .map(|_| Setup::take(&setups, ONE).expect("a free place"))
+            .map(|_| Setup::take(&setups, ONE, Instant::now()).expect("a free place"))
             .collect();
         for _ in 0..MAX_SETUPS {
-            assert_eq!(Setup::take(&setups, ONE).err(), Some(Full::Address));
+            assert_eq!(
+                Setup::take(&setups, ONE, Instant::now()).err(),
+                Some(Full::Address)
+            );
         }
-        let other = Setup::take(&setups, OTHER).expect("a place for another address");
+        let other =
+            Setup::take(&setups, OTHER, Instant::now()).expect("a place for another address");
         taken.pop();
-        let again = Setup::take(&setups, ONE).expect("the place let go of");
-        assert_eq!(Setup::take(&setups, ONE).err(), Some(Full::Address));
+        let again = Setup::take(&setups, ONE, Instant::now()).expect("the place let go of");
+        assert_eq!(
+            Setup::take(&setups, ONE, Instant::now()).err(),
+            Some(Full::Address)
+        );
         drop((taken, again, other));
         assert!(!setups.busy());
         assert!(setups.counts().by_address.is_empty(), "nothing kept");
+    }
+
+    /// The places of `setups`: `n` taken from `from` at `at`, each let go of at once,
+    /// so that only the rate can refuse one. Whether each got its place.
+    fn come(setups: &Arc<Setups>, from: IpAddr, at: Instant, n: usize) -> Vec<bool> {
+        (0..n)
+            .map(|_| Setup::take(setups, from, at).is_ok())
+            .collect()
+    }
+
+    /// One address gets `SETUPS_PER_SECOND_PER_ADDRESS` new connections at once, then
+    /// one more each tenth of a second, and all of them again after a quiet second;
+    /// another address is not slowed by it.
+    #[test]
+    fn one_address_has_a_rate_of_new_connections() {
+        let setups = Arc::new(Setups::default());
+        let t0 = Instant::now();
+        let per = SETUPS_PER_SECOND_PER_ADDRESS as usize;
+        assert!(come(&setups, ONE, t0, per).iter().all(|ok| *ok));
+        assert_eq!(
+            Setup::take(&setups, ONE, t0).err(),
+            Some(Full::AddressRate),
+            "one too many"
+        );
+        assert!(Setup::take(&setups, OTHER, t0).is_ok(), "another address");
+        let every = Duration::from_secs(1) / SETUPS_PER_SECOND_PER_ADDRESS;
+        assert_eq!(come(&setups, ONE, t0 + every, 2), [true, false]);
+        assert_eq!(come(&setups, ONE, t0 + every * 2, 2), [true, false]);
+        let later = t0 + Duration::from_secs(2);
+        assert!(come(&setups, ONE, later, per).iter().all(|ok| *ok));
+        assert_eq!(
+            Setup::take(&setups, ONE, later).err(),
+            Some(Full::AddressRate)
+        );
+        assert!(!setups.busy());
+    }
+
+    /// All addresses together get `SETUPS_PER_SECOND` new connections at once, then
+    /// one more each 1/50 s, however many addresses they come from.
+    #[test]
+    fn all_addresses_together_have_a_rate_of_new_connections() {
+        let setups = Arc::new(Setups::default());
+        let t0 = Instant::now();
+        for n in 0..SETUPS_PER_SECOND {
+            let from = address(u8::try_from(n).unwrap());
+            assert!(Setup::take(&setups, from, t0).is_ok(), "{n}");
+        }
+        assert_eq!(
+            Setup::take(&setups, address(200), t0).err(),
+            Some(Full::Rate)
+        );
+        let every = Duration::from_secs(1) / SETUPS_PER_SECOND;
+        assert!(Setup::take(&setups, address(200), t0 + every).is_ok());
+        assert_eq!(
+            Setup::take(&setups, address(201), t0 + every).err(),
+            Some(Full::Rate)
+        );
+        // The rates of quiet addresses are not kept.
+        let later = t0 + Duration::from_secs(2);
+        assert!(Setup::take(&setups, ONE, later).is_ok());
+        assert_eq!(setups.counts().rate_by_address.len(), 1);
+    }
+
+    /// A headset that dials again and again, as one does while its Wi-Fi comes back
+    /// (a connection that fails at once, then another after a pause), and a few headsets
+    /// behind one address that all dial at the same moment, are never slowed.
+    #[test]
+    fn reconnecting_headsets_are_not_slowed() {
+        let setups = Arc::new(Setups::default());
+        let t0 = Instant::now();
+        for n in 0..600u32 {
+            let at = t0 + Duration::from_millis(200) * n;
+            assert!(Setup::take(&setups, ONE, at).is_ok(), "dial {n}");
+        }
+        let later = t0 + Duration::from_secs(600);
+        assert!(come(&setups, OTHER, later, 3).iter().all(|ok| *ok));
+        assert!(
+            come(&setups, OTHER, later + Duration::from_secs(1), 3)
+                .iter()
+                .all(|ok| *ok)
+        );
     }
 
     /// An IPv4 address seen through an IPv6 socket would be the same address (the PC
@@ -463,13 +629,26 @@ mod tests {
         let IpAddr::V4(v4) = ONE else { unreachable!() };
         let mapped = IpAddr::V6(v4.to_ipv6_mapped());
         let _taken: Vec<Setup> = (0..MAX_SETUPS_PER_ADDRESS)
-            .map(|n| Setup::take(&setups, if n % 2 == 0 { ONE } else { mapped }).unwrap())
+            .map(|n| {
+                Setup::take(
+                    &setups,
+                    if n % 2 == 0 { ONE } else { mapped },
+                    Instant::now(),
+                )
+                .unwrap()
+            })
             .collect();
-        assert_eq!(Setup::take(&setups, mapped).err(), Some(Full::Address));
-        assert_eq!(Setup::take(&setups, ONE).err(), Some(Full::Address));
+        assert_eq!(
+            Setup::take(&setups, mapped, Instant::now()).err(),
+            Some(Full::Address)
+        );
+        assert_eq!(
+            Setup::take(&setups, ONE, Instant::now()).err(),
+            Some(Full::Address)
+        );
         let v6 = IpAddr::V6(Ipv6Addr::new(0xfe80, 0, 0, 0, 0, 0, 0, 20));
         assert!(
-            Setup::take(&setups, v6).is_ok(),
+            Setup::take(&setups, v6, Instant::now()).is_ok(),
             "a real IPv6 address is another"
         );
     }
@@ -492,7 +671,7 @@ mod tests {
         let start = |peer: &TcpStream| {
             let (stream, from) = listener.accept().unwrap();
             assert_eq!(from, peer.local_addr().unwrap());
-            let setup = Setup::take(&setups, from.ip()).unwrap();
+            let setup = Setup::take(&setups, from.ip(), Instant::now()).unwrap();
             set_up(
                 stream,
                 from,

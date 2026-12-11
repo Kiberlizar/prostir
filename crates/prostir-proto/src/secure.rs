@@ -16,7 +16,11 @@ use std::io;
 
 use hmac::{Hmac, Mac};
 use sha2::Sha256;
+use snow::params::DHChoice;
+use snow::resolvers::{CryptoResolver, DefaultResolver};
 use spake2::{Ed25519Group, Identity as SpakeId, Password, Spake2};
+use subtle::ConstantTimeEq;
+use zeroize::{Zeroize, Zeroizing};
 
 use crate::link::PeerInfo;
 use crate::link::tcp::NOISE;
@@ -26,7 +30,9 @@ fn err(e: impl std::fmt::Display) -> io::Error {
     io::Error::new(io::ErrorKind::InvalidData, e.to_string())
 }
 
-/// A device's long-term key pair.
+/// A device's long-term key pair. The private key is overwritten with zeros when the
+/// pair is dropped. Copies that `snow` makes of it for each handshake are not: that
+/// library wipes nothing it holds.
 pub struct Identity {
     pub(crate) private: [u8; 32],
     pub public: [u8; 32],
@@ -35,27 +41,84 @@ pub struct Identity {
 impl Identity {
     /// A new key pair.
     pub fn generate() -> io::Result<Self> {
-        let keypair = snow::Builder::new(NOISE.parse().map_err(err)?)
+        let mut keypair = snow::Builder::new(NOISE.parse().map_err(err)?)
             .generate_keypair()
             .map_err(err)?;
-        let private: [u8; 32] = keypair.private.as_slice().try_into().map_err(err)?;
+        let private: Result<[u8; 32], _> = keypair.private.as_slice().try_into();
+        keypair.private.zeroize();
+        let private = private.map_err(err)?;
         let public: [u8; 32] = keypair.public.as_slice().try_into().map_err(err)?;
         Ok(Self { private, public })
     }
 
-    /// The key pair a file's `text` holds (`private public`, hex), if it holds one.
+    /// The key pair a file's `text` holds (`private public`, hex), if it holds one and
+    /// its public key is the one of its private key. A file whose halves do not match
+    /// (edited by hand, or damaged) would pass the handshake with the private key and
+    /// name the other in pairing, so that every pairing failed.
     pub fn from_text(text: &str) -> Option<Self> {
         let (private, public) = text.trim().split_once(' ')?;
-        Some(Self {
+        let pair = Self {
             private: from_hex(private)?,
             public: from_hex(public)?,
-        })
+        };
+        (public_key(&pair.private)? == pair.public).then_some(pair)
     }
 
     /// The text of its file, the private key in it: to be readable by its owner only.
-    pub fn to_text(&self) -> String {
-        format!("{} {}\n", to_hex(&self.private), to_hex(&self.public))
+    /// It is overwritten with zeros when dropped.
+    pub fn to_text(&self) -> Zeroizing<String> {
+        let mut text = Zeroizing::new(String::with_capacity(64 + 1 + 64 + 1));
+        for half in [&self.private, &self.public] {
+            for b in half {
+                let _ = write!(text, "{b:02x}");
+            }
+            text.push(' ');
+        }
+        text.pop();
+        text.push('\n');
+        text
     }
+}
+
+impl Drop for Identity {
+    fn drop(&mut self) {
+        self.private.zeroize();
+    }
+}
+
+/// X25519 as the handshake computes it (`snow`'s code): `point` multiplied by
+/// `scalar`, which is clamped first, as X25519 always does. Nothing when `snow` has
+/// no Curve25519 (it always has).
+fn x25519(scalar: &[u8; 32], point: &[u8; 32]) -> Option<[u8; 32]> {
+    let mut dh = DefaultResolver.resolve_dh(&DHChoice::Curve25519)?;
+    dh.set(scalar);
+    let mut shared = [0; 32];
+    dh.dh(point, &mut shared).ok()?;
+    Some(shared)
+}
+
+/// The public key of the X25519 private key `private`.
+fn public_key(private: &[u8; 32]) -> Option<[u8; 32]> {
+    let mut dh = DefaultResolver.resolve_dh(&DHChoice::Curve25519)?;
+    dh.set(private);
+    dh.pubkey().try_into().ok()
+}
+
+/// Whether `key` is an X25519 public key of low order: a point whose multiples are
+/// only a handful of points (orders 1, 2, 4 and 8), in any of its encodings. X25519 of
+/// such a key with any private key is all zeros, so a key exchange with it gives no
+/// secret: whoever presents such a long-term key needs no private key to finish a
+/// handshake as it. No honest device has one (an honest public key is a multiple of
+/// the base point, of prime order), so the handshake refuses such keys, ephemeral and
+/// long-term, and no such key is ever paired or trusted.
+///
+/// The test: every clamped scalar is a multiple of 8, the curve's cofactor, so X25519
+/// with a fixed one gives all zeros exactly for a point of low order. Public data, so
+/// nothing here needs to run in constant time.
+pub fn low_order(key: &[u8; 32]) -> bool {
+    /// Any scalar does; this one is not special.
+    const PROBE: [u8; 32] = [0x5a; 32];
+    x25519(&PROBE, key).is_none_or(|shared| shared == [0; 32])
 }
 
 pub fn to_hex(bytes: &[u8]) -> String {
@@ -105,13 +168,15 @@ pub struct TrustStore {
 }
 
 impl TrustStore {
-    /// The store `text` holds. A line that does not start with a key is left out.
+    /// The store `text` holds. A line that does not start with a key is left out, and
+    /// so is one whose key is of low order ([`low_order`]), which no device has.
     pub fn parse(text: &str) -> Self {
         let entries = text
             .lines()
             .filter_map(|l| {
                 let (key, label) = l.split_once(' ').unwrap_or((l, ""));
-                Some((from_hex(key.trim())?, label.trim().to_owned()))
+                let key = from_hex(key.trim()).filter(|k| !low_order(k))?;
+                Some((key, label.trim().to_owned()))
             })
             .collect();
         Self { entries }
@@ -144,11 +209,16 @@ impl TrustStore {
         self.entries.is_empty()
     }
 
-    /// Trusts `key`, labelled `label` (on one line), as the newest entry.
-    pub fn add(&mut self, key: [u8; 32], label: &str) {
+    /// Trusts `key`, labelled `label` (on one line), as the newest entry. A key of low
+    /// order ([`low_order`]) is never trusted: `false`, and nothing changes.
+    pub fn add(&mut self, key: [u8; 32], label: &str) -> bool {
+        if low_order(&key) {
+            return false;
+        }
         self.entries.retain(|(k, _)| *k != key);
         let label = label.replace(['\n', '\r'], " ");
         self.entries.push((key, label));
+        true
     }
 
     /// Every trusted key with its label, oldest first.
@@ -195,10 +265,12 @@ impl Pairing {
     }
 
     /// Key shared with the other side if both used the same code (otherwise the keys
-    /// differ and the confirmation tags will not match).
-    pub fn finish(self, peer_msg: &[u8]) -> io::Result<Vec<u8>> {
+    /// differ and the confirmation tags will not match). It is overwritten with zeros
+    /// when dropped; the state `spake2` keeps until then (its random scalar) is not.
+    pub fn finish(self, peer_msg: &[u8]) -> io::Result<Zeroizing<Vec<u8>>> {
         self.0
             .finish(peer_msg)
+            .map(Zeroizing::new)
             .map_err(|_| err("bad pairing message"))
     }
 }
@@ -242,9 +314,11 @@ pub fn confirmation(
     mac.finalize().into_bytes().into()
 }
 
-/// Constant-time tag comparison.
+/// Constant-time tag comparison (`subtle`'s, which keeps the compiler from turning it
+/// into one that stops at the first difference). Tags of different lengths do not
+/// match; their lengths are not secret.
 pub fn tags_match(a: &[u8], b: &[u8]) -> bool {
-    a.len() == b.len() && a.iter().zip(b).fold(0u8, |acc, (x, y)| acc | (x ^ y)) == 0
+    a.ct_eq(b).into()
 }
 
 #[cfg(test)]
@@ -367,15 +441,85 @@ pub(crate) mod tests {
             id.public,
             "new each time"
         );
+        // The private key of one pair with the public key of another.
+        let other = Identity::generate().unwrap();
+        let mismatched = format!("{} {}\n", &text[..64], to_hex(&other.public));
         for broken in [
             "",
             "broken\n",
             &text[..64],
             &text[..100],
             &text.replace(' ', ""),
+            &mismatched,
         ] {
             assert!(Identity::from_text(broken).is_none(), "{broken:?}");
         }
+        let again = Identity::from_text(&text).unwrap();
+        assert_eq!((again.private, again.public), (id.private, id.public));
+    }
+
+    /// The X25519 public keys of low order, in each of their encodings: 0 and 1, the
+    /// two points of order 8, and p - 1, p and p + 1 (where p = 2^255 - 19), then the
+    /// same with the top bit set, which X25519 ignores. The list is the one libsodium
+    /// and others refuse.
+    pub(crate) const LOW_ORDER: [&str; 14] = [
+        "0000000000000000000000000000000000000000000000000000000000000000",
+        "0100000000000000000000000000000000000000000000000000000000000000",
+        "e0eb7a7c3b41b8ae1656e3faf19fc46ada098deb9c32b1fd866205165f49b800",
+        "5f9c95bca3508c24b1d0b1559c83ef5b04445cc4581c8e86d8224eddd09f1157",
+        "ecffffffffffffffffffffffffffffffffffffffffffffffffffffffffffff7f",
+        "edffffffffffffffffffffffffffffffffffffffffffffffffffffffffffff7f",
+        "eeffffffffffffffffffffffffffffffffffffffffffffffffffffffffffff7f",
+        "0000000000000000000000000000000000000000000000000000000000000080",
+        "0100000000000000000000000000000000000000000000000000000000000080",
+        "e0eb7a7c3b41b8ae1656e3faf19fc46ada098deb9c32b1fd866205165f49b880",
+        "5f9c95bca3508c24b1d0b1559c83ef5b04445cc4581c8e86d8224eddd09f11d7",
+        "ecffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffff",
+        "edffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffff",
+        "eeffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffff",
+    ];
+
+    /// Each key of low order is found so, and X25519 of it with any private key, an
+    /// honest device's too, is all zeros: the secret a key exchange with it would give.
+    /// Honest public keys, and a point of large order, are not of low order.
+    #[test]
+    fn keys_of_low_order_are_found() {
+        let honest = Identity::generate().unwrap();
+        for hex in LOW_ORDER {
+            let key = from_hex::<32>(hex).unwrap();
+            assert!(low_order(&key), "{hex}");
+            assert_eq!(x25519(&honest.private, &key), Some([0; 32]), "{hex}");
+            // The same with the second implementation the tests use.
+            let dalek = curve25519_dalek::MontgomeryPoint(key).mul_clamped([0x77; 32]);
+            assert_eq!(dalek.to_bytes(), [0; 32], "{hex}");
+        }
+        for _ in 0..32 {
+            let other = Identity::generate().unwrap();
+            assert!(!low_order(&other.public));
+            assert_ne!(x25519(&honest.private, &other.public), Some([0; 32]));
+        }
+        // 9 is the base point, of prime order.
+        let mut nine = [0; 32];
+        nine[0] = 9;
+        assert!(!low_order(&nine));
+    }
+
+    /// A key of low order is never trusted: not added, and left out of a store's text.
+    #[test]
+    fn a_key_of_low_order_is_never_trusted() {
+        let mut t = TrustStore::default();
+        assert!(t.add([1; 32], "honest"));
+        for hex in LOW_ORDER {
+            let key = from_hex::<32>(hex).unwrap();
+            assert!(!t.add(key, "low"), "{hex}");
+            assert!(!t.contains(&key));
+        }
+        assert_eq!(t.len(), 1);
+        let text = format!("{} low\n{} honest\n", LOW_ORDER[2], to_hex(&[1; 32]));
+        assert_eq!(
+            TrustStore::parse(&text).entries(),
+            [([1; 32], "honest".to_owned())]
+        );
     }
 
     /// Every change of the store is in its text: the store its text holds has the same

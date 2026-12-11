@@ -1139,6 +1139,8 @@ fn serve(args: Args, why: Why, moved: bool) -> Result<i32> {
     // Before any thread starts: it clears the variables that passed them.
     let passed = platform::sockets::take()?;
     init_log("info");
+    // Before the key is read: a crash leaves no file with it (see the function).
+    platform::no_core_dumps();
     if moved {
         info!("the autostart entry of 0.1 runs `prostir serve` from now on");
     }
