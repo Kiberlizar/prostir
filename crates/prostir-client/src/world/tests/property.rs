@@ -495,6 +495,16 @@ impl Trial {
         } else {
             anchor_at(&mp, p, sim.head.0, false)
         };
+        // On a wall the monitor is held square to it wherever the hand goes (see
+        // `World::drag`), so that is where it is dropped, not turned as the hand is.
+        let p = if sim.s.preset == Preset::Wall {
+            Placement {
+                rotation: Quat::from_rotation_y(sim.world.center.1),
+                ..p
+            }
+        } else {
+            p
+        };
         // Only a drop that cuts into nothing as dropped, hides nothing and is hidden by
         // nothing: what the magnet makes of it is what is checked.
         let moved: Vec<(Placement, f32)> = std::iter::once((p, mh))
@@ -1584,12 +1594,12 @@ fn the_magnet_cuts_into_nothing_on_many_desks() {
 }
 
 /// The magnet on a wall, with the PC's own displays hanging tilted under the monitors
-/// (one monitor taken alone, or the row). Not yet: on one desk of 300 a monitor carried
-/// earlier half a metre in front of the wall and over one of the PC's displays (which a
-/// hand had moved, so it stays), let go with no neighbour near enough to stick to,
-/// hides 55 % of it.
+/// (one monitor taken alone, or the row): what the magnet makes of a drop cuts into
+/// nothing and hides nothing that was not hidden. A drop is tried only where the monitor,
+/// held square to the wall as a hand holds it there, hides nothing as dropped: a monitor
+/// let go with no neighbour near enough to stick to stays where the hand put it, and
+/// what it hides there is the hand's doing, not the magnet's.
 #[test]
-#[ignore = "known: a monitor let go well off the wall, over one of the PC's displays a hand put"]
 fn the_magnet_on_a_wall_with_the_pcs_displays_cuts_into_nothing() {
     holds_through(
         &[Step::Wall, Step::PcDisplays, Step::Drop, Step::DropOne],
