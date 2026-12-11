@@ -101,7 +101,7 @@ An issue that waits for others (GitHub's "blocked by", or "Depends on: #N" and
 "After #N" under "## Dependencies" in its text) can be taken once they are closed, and
 until then stays out of Next; the reply names the open ones and which of them are free.
 
-- Without write access to the repository you hold at most 2 open issues at a time, taken
+- Without write access to the repository you hold at most 5 open issues at a time, taken
   with `/take` or by a pull request. Claims of people with write access never expire.
 - A claim lasts until the date of its plan. On that day the bot asks how it is going,
   and the issue becomes free 3 days later. A comment from you on the issue moves that to
@@ -125,7 +125,7 @@ until then stays out of Next; the reply names the open ones and which of them ar
 `/take` and `/drop` work the same way in the organisation's other repositories
 ([windows-drivers](https://github.com/prostir-app/windows-drivers) and
 [site](https://github.com/prostir-app/site)), and their issues are on the same board.
-Each repository counts on its own: the limit of 2 open issues and write access are those
+Each repository counts on its own: the limit of 5 open issues and write access are those
 of the repository the issue is in.
 
 The [project board](https://github.com/orgs/prostir-app/projects/1) shows where each

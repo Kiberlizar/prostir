@@ -208,7 +208,8 @@ test('/take refusals and their reasons', () => {
   assert.deepEqual(take({ otherPrs: [30] }), { action: 'refuse', reason: 'pr-open', prs: [30] });
   assert.deepEqual(take({ labels: ['needs decision'] }), { action: 'refuse', reason: 'needs-decision' });
   assert.deepEqual(take({ openSubIssues: [{ number: 3, assignees: [] }] }), { action: 'refuse', reason: 'parent' });
-  assert.deepEqual(take({ openAssigned: [4, 5] }), { action: 'refuse', reason: 'limit', others: [4, 5] });
+  assert.deepEqual(take({ openAssigned: [4, 5, 6, 7, 8] }), { action: 'refuse', reason: 'limit', others: [4, 5, 6, 7, 8] });
+  assert.equal(take({ openAssigned: [4, 5, 6, 7] }).action, 'assign');
 });
 
 test('an issue that waits for open ones: refused, but a maintainer may take it', () => {
