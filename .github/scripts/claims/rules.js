@@ -21,8 +21,9 @@ const LABELS = Object.freeze({
 });
 
 // A person who is not a maintainer holds at most this many open issues at once, so
-// that one eager newcomer cannot lock up the issues meant for newcomers.
-const CLAIM_LIMIT = 2;
+// that no one locks up the issues meant for newcomers; with an AI assistant a few at a
+// time is a normal pace.
+const CLAIM_LIMIT = 5;
 
 // A pull request by someone without write access claims at most this many issues; the
 // rest of its references are read as mentions, so one stranger's pull request cannot

@@ -190,11 +190,12 @@ test('/take on a held issue is refused and changes nothing', async () => {
   assert.match(comments(repo.writes)[0], /, bob is already working/);
 });
 
-test('/take by a newcomer with two open issues is refused; a maintainer is not', async () => {
-  const issues = [{ number: 1 }, { number: 2, assignees: ['ann', 'max'] }, { number: 3, assignees: ['ann', 'max'] }];
+test('/take by a newcomer with five open issues is refused; a maintainer is not', async () => {
+  const held = [2, 3, 4, 5, 6].map((number) => ({ number, assignees: ['ann', 'max'] }));
+  const issues = [{ number: 1 }, ...held];
   const repo = fakeRepo({ issues, maintainers: ['max'] });
   await handlers.onComment(repo.ctx, commentEvent(1, 'ann', '/take 2w'));
-  assert.match(comments(repo.writes)[0], /#2, #3/);
+  assert.match(comments(repo.writes)[0], /#2, #3, #4, #5, #6/);
   assert.deepEqual(repo.issue(1).assignees, []);
   await handlers.onComment(repo.ctx, commentEvent(1, 'max', '/take 2w'));
   assert.deepEqual(repo.issue(1).assignees, ['max']);
@@ -292,7 +293,8 @@ test('a pull request does not claim or review an issue someone else holds, and s
 });
 
 test('a pull request claim keeps the limit of new contributors', async () => {
-  const issues = [{ number: 1 }, { number: 2 }, { number: 3 }, { number: 4, assignees: ['ann'] }];
+  const held = [4, 5, 6, 7].map((number) => ({ number, assignees: ['ann'] }));
+  const issues = [{ number: 1 }, { number: 2 }, { number: 3 }, ...held];
   const repo = fakeRepo({ issues });
   await handlers.onPullRequest(repo.ctx, prEvent('opened', { body: 'Fixes #1\nFixes #2\nFixes #3' }));
   assert.deepEqual(repo.issue(1).assignees, ['ann']);
@@ -304,8 +306,8 @@ test('a pull request claim keeps the limit of new contributors', async () => {
     [3, 'Backlog'],
   ]);
   const note = comments(repo.writes)[0];
-  assert.match(note, /- #2: you already hold 2/);
-  assert.match(note, /- #3: you already hold 2/);
+  assert.match(note, /- #2: you already hold 5/);
+  assert.match(note, /- #3: you already hold 5/);
 });
 
 test('a maintainer has no limit for pull request claims', async () => {
@@ -327,13 +329,14 @@ test('a pull request does not claim an issue that needs a decision or has open p
 test('a pull request by someone without write access counts for its first five issues', async () => {
   const issues = [1, 2, 3, 4, 5, 6].map((number) => ({ number }));
   const repo = fakeRepo({ issues });
-  // The limit of 2 would stop it anyway; what matters is what is looked at and moved.
+  // What matters is what is looked at and moved: #1, the sixth, is left alone.
   await handlers.onPullRequest(repo.ctx, prEvent('opened', { body: [6, 5, 4, 3, 2, 1].map((n) => `Fixes #${n}`).join('\n') }));
   assert.deepEqual(
     repo.board.writes.map((w) => w[0]),
     [6, 5, 4, 3, 2],
   );
-  assert.doesNotMatch(comments(repo.writes)[0], /#1:/);
+  assert.deepEqual(repo.issue(1).assignees, []);
+  assert.ok(!comments(repo.writes).some((c) => /#1:/.test(c)));
 });
 
 test('a maintainer\'s pull request counts for every issue it names', async () => {
