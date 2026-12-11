@@ -724,7 +724,15 @@ impl Brain {
             Request::ForgetHeadset { headset } => self.forget(&headset),
             Request::SetInput { headset, on } => self.input_of(&headset, on),
             Request::ForgetAll => {
+                // As the tray's item, which waits for the disk: said done only once it
+                // is there, as forgetting one headset is.
                 self.tray(platform::TrayCommand::ForgetHeadsets);
+                if !self.store.trust_saved() {
+                    return CtlReply::failed(
+                        ApiError::Other,
+                        t("pc-control-headsets-forgotten-not-saved"),
+                    );
+                }
                 done()
             }
             Request::ShowSettings => match open_settings() {
@@ -1002,10 +1010,18 @@ impl Brain {
             Ok(key) => key,
             Err(reply) => return reply,
         };
-        match self.set_input(&key, on) {
-            Some(_) => done(),
-            None => CtlReply::failed(ApiError::BadArgument, t("pc-local-access-line-mistyped")),
+        if self.set_input(&key, on).is_none() {
+            return CtlReply::failed(ApiError::BadArgument, t("pc-local-access-line-mistyped"));
         }
+        // Turned off, said done only once it is on disk, like forgetting: else a restart
+        // would give the headset the mouse and keyboard again. Asked again while it is
+        // off already, the person hears whether it is on disk now. Not saved, it stays
+        // off while Prostir runs, and the writer tries again until it is.
+        if !on && !self.store.headsets_saved() {
+            warn!("turning the headset's mouse and keyboard off was not saved");
+            return CtlReply::failed(ApiError::Other, t("pc-local-input-off-not-saved"));
+        }
+        done()
     }
 
     /// The paired headset `which` names: its fingerprint, its whole key, or else its

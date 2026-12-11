@@ -33,6 +33,11 @@ pub fn notify_and_wait(title: &str, body: &str) -> bool {
     false
 }
 
+pub fn notify_within(title: &str, body: &str, _within: std::time::Duration) -> bool {
+    notify(title, body);
+    false
+}
+
 /// A notification with buttons: in the log, and a test "presses" the first button
 /// by writing `click` to `$XDG_RUNTIME_DIR/fake-notice` (another with `click N`,
 /// from 0), or closes it with `close`.

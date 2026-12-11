@@ -215,6 +215,7 @@ pc-main-port-taken = Port { $port } is taken by another program.
 # $why: what the window said
 pc-main-window-failed = The settings window stopped: { $why }
 pc-main-a-monitor-or-encoder-stopped = A virtual monitor or encoder stopped on the PC
+pc-main-headsets-not-saved-at-quit = Prostir quit before a change to the paired headsets was saved: after a restart, a forgotten headset may be trusted again, or a headset may have the mouse and keyboard again. Check them in the Prostir window, under Headsets, after the next start
 
 ## src/platform/linux/tray.rs
 
@@ -342,6 +343,7 @@ pc-local-no-paired-headset = No paired headset: { $which }
 pc-local-several-headsets-have-this-name-give = Several headsets have this name: give its key
 pc-local-access-line-mistyped = This headset's access line in headsets.txt has a mistake: correct it first
 pc-local-forgetting-not-saved = The headset is forgotten, but this is not saved yet: Prostir keeps trying, and until it succeeds a restart would trust the headset again. Check that the disk has room and the settings folder can be written
+pc-local-input-off-not-saved = The mouse and keyboard are off for this headset, but this is not saved yet: Prostir keeps trying, and until it succeeds a restart would allow them again. Check that the disk has room and the settings folder can be written
 pc-local-the-headset-s-system-does-not = The headset's system does not let it record its microphone
 # $pid (Number): the program's process number
 pc-local-prostir-is-already-running-pid = Prostir is already running (process { $pid }), but not on this session bus: its window opens from the session it was started in

@@ -654,6 +654,12 @@
   control loop.
   The first start moves `paired_headsets`, `find_secret_owed` and the `access` lines of
   `settings.txt` of earlier builds into it, and removes the old files.
+- Turning a headset's mouse and keyboard off (`prostir ctl input off`, the settings
+  window) and `prostir ctl forget --all` are said done only once `headsets.txt` is on
+  disk, as forgetting one headset is. Quitting while a forget or such a change is still
+  being written (a slow disk) waits up to 10 s for it, while the desktop puts the
+  monitors back, and shows a notification when it is still not saved. systemd gives
+  `prostir.service` 15 s to stop (it was 8 s).
 - The connection is also protected against quantum computers of the future: its keys
   come from both X25519 and ML-KEM-768 (FIPS 203), so a connection recorded today stays
   unreadable even if one of them is broken later. A headset with Prostir 0.1 is told to
