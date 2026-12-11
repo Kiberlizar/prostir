@@ -218,6 +218,9 @@ pub struct Displays {
     /// Follows the sound system while sound or the microphone is there; its changes
     /// go to `sound_to` (the control loop).
     sound_events: Option<audio::Watcher>,
+    /// A watcher was started again after its thread panicked (see
+    /// [`Displays::sound_watch_ended`]): not a second time.
+    sound_watch_restarted: bool,
     sound_to: Option<EventSink>,
     /// The sound as last written in the log.
     sound_logged: Option<SoundStatus>,
@@ -263,6 +266,9 @@ pub struct Displays {
     levels_next: Option<Instant>,
     /// The sound thread (after `mic`: its share of the microphone goes last).
     sound: Sound,
+    /// The sound thread was started again after it panicked (see
+    /// [`Displays::sound_broke`]): not a second time.
+    sound_restarted: bool,
     /// The input from the headsets (see `crate::input`): before the worker, so its
     /// devices go first.
     input: crate::input::Input,
@@ -390,6 +396,7 @@ impl Displays {
             mic_failed: None,
             recording: false,
             sound_events: None,
+            sound_watch_restarted: false,
             sound_to: Some(events.clone()),
             sound_logged: None,
             choices: Vec::new(),
@@ -418,6 +425,7 @@ impl Displays {
             keyframes: crate::keyframes::Keyframes::default(),
             levels_next: None,
             sound,
+            sound_restarted: false,
             input,
             input_places: Arc::default(),
             desk,
@@ -751,7 +759,7 @@ impl Displays {
             Done::Settled(upto) => self.desk.settled(upto),
             // Said after everything else of this worker; the control loop looks at it
             // before this (see `Brain::desk`).
-            Done::Gone => {}
+            Done::Gone { .. } => {}
         }
         DeskNews::None
     }

@@ -221,6 +221,21 @@ fn telling(sink: &SinkSlot) -> impl FnMut(CursorEvent) + use<> {
     }
 }
 
+/// The hub's state, its sessions closed once its thread ends, however it ends: also
+/// when it panics, or every output would leave the pointer out of its frames while
+/// nothing tells the headsets where it is, the pointer gone from their view. Closed,
+/// the pointer is in the frames again, as when the compositor offers no sessions. Not
+/// started again: the hub is made with the desktop's connection, and a new one comes
+/// with the next. A panic writes nothing more to the log: it is there already (the
+/// panic hook).
+pub(super) struct HubEnd(pub(super) State);
+
+impl Drop for HubEnd {
+    fn drop(&mut self) {
+        self.0.close_all();
+    }
+}
+
 impl State {
     pub(super) fn new(sink: SinkSlot, waker: Arc<Waker>) -> Self {
         Self {
@@ -278,7 +293,7 @@ impl State {
         w.tap.end(telling(&self.sink));
     }
 
-    pub(super) fn close_all(&mut self) {
+    fn close_all(&mut self) {
         let ids: Vec<u32> = self.watched.keys().copied().collect();
         for id in ids {
             self.unwatch(id);
@@ -800,6 +815,25 @@ pub(super) fn run(
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// A hub whose thread panics puts the pointer back in the frames of every output
+    /// it watched, as one that ends.
+    #[test]
+    fn a_hub_that_panics_puts_the_pointer_back_in_the_frames() {
+        let works: [fn(); 2] = [|| panic!("a bug in a session"), || {}];
+        for work in works {
+            let overlay = Arc::new(Overlay::default());
+            let mut state = State::new(SinkSlot::default(), Arc::new(Waker::new().unwrap()));
+            state.watch("Prostir-1".into(), Arc::clone(&overlay));
+            overlay.ask(true);
+            // On this thread: the hub's state holds what stays on its own thread.
+            let _ = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
+                let _hub = HubEnd(state);
+                work();
+            }));
+            assert!(!overlay.asked(), "the pointer is in the frames");
+        }
+    }
 
     /// A session the compositor stops is opened again later and later, at most 5 s.
     #[test]

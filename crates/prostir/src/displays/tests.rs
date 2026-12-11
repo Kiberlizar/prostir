@@ -344,3 +344,47 @@ fn focus_and_headsets_that_do_not_say_where_they_look() {
     displays.levels_active(Some(b));
     assert_eq!(gate_b.level(), Level::Full);
 }
+
+/// A sound thread that panicked is started again once, and what it made is forgotten:
+/// the sound it sent to the headset is off. The second time it stays down.
+#[test]
+fn a_sound_thread_that_panics_is_started_again_once() {
+    use crate::platform::sound::{OutputDevice, Route};
+    let (events, _told) = crate::events::channel();
+    let mut displays = Displays::idle(&events);
+    let started = std::cell::Cell::new(0);
+    let start = || {
+        started.set(started.get() + 1);
+        Some(Sound::idle())
+    };
+    displays.audio = Some((Route::HeadsetOnly, OutputDevice("Prostir".into())));
+    displays.sound_broke(start);
+    assert_eq!(started.get(), 1, "started again");
+    assert_eq!(
+        displays.sound_status().route,
+        None,
+        "its sound went with it"
+    );
+    displays.sound_broke(start);
+    assert_eq!(started.get(), 1, "not a second time");
+}
+
+/// The end of an earlier displays' sound watcher is no news of this one's: only its own
+/// watcher's end, not asked for, uses up the one restart.
+#[test]
+fn a_stale_sound_watcher_end_is_ignored() {
+    let (events, _told) = crate::events::channel();
+    let mut displays = Displays::idle(&events);
+    // No sound wanted: no watcher starts, so no `pactl` either.
+    displays.streaming = false;
+    let own = displays.generation();
+    displays.sound_watch_ended(own + 1, false);
+    assert!(
+        !displays.sound_watch_restarted,
+        "an earlier displays' watcher"
+    );
+    displays.sound_watch_ended(own, true);
+    assert!(!displays.sound_watch_restarted, "ended as asked");
+    displays.sound_watch_ended(own, false);
+    assert!(displays.sound_watch_restarted, "its own, started again");
+}

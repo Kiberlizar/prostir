@@ -526,6 +526,11 @@ impl Brain {
                 self.end_session(key, None, why, result);
             }
             Event::Sound(sound) => self.sound(sound),
+            Event::SoundWatchEnded { generation, asked } => {
+                if let Some(displays) = &mut self.displays {
+                    displays.sound_watch_ended(generation, asked);
+                }
+            }
             Event::Tray(command) => self.tray(command),
             Event::Ctl(request, reply) => self.ctl(request, reply),
             Event::PairTurn { ask, reply } => self.pairing.ask(ask, reply, Instant::now()),
@@ -2611,6 +2616,50 @@ mod tests {
         assert!(
             the_loop.brain.leaves_at(until + first_wait * 2),
             "it leaves once the pause is over"
+        );
+    }
+
+    /// The control loop ends the program, to be started again, when the desktop's
+    /// worker of its screens panics; not when one let go before does, nor when one
+    /// ends without a panic (no desktop).
+    #[test]
+    fn the_loop_quits_when_the_desktop_worker_panics() {
+        let mut the_loop = Loop::new("desk-panics");
+        let displays = Displays::idle(&the_loop.events);
+        // A headset's connection, as the router has it.
+        let outbox = Arc::new(crate::outbox::Outbox::default());
+        let route = crate::router::Route {
+            tx: Arc::clone(&outbox),
+            headset: prostir_proto::state::HeadsetCaps::default(),
+            worn: true,
+            published: std::collections::BTreeSet::new(),
+        };
+        let routes = displays.router.routes().with(1, route);
+        displays.router.set_routes(Arc::new(routes));
+        the_loop.brain.displays = Some(displays);
+        let gone = |panicked| crate::worker::Done::Gone { panicked };
+        the_loop.events.send(Event::Desk(1, gone(true)));
+        the_loop.events.send(Event::Desk(0, gone(false)));
+        the_loop.settle();
+        assert!(
+            !the_loop.brain.quit,
+            "not the worker of its screens, or no panic"
+        );
+        assert!(outbox.sent().is_empty(), "nothing said");
+        the_loop.events.send(Event::Desk(0, gone(true)));
+        the_loop.settle();
+        assert!(the_loop.brain.quit && the_loop.brain.desk_gave_up);
+        // Said before the loop leaves, and so before the goodbye.
+        let sent = outbox.sent();
+        assert!(
+            matches!(
+                sent.as_slice(),
+                [prostir_proto::HostMsg::Problem {
+                    error: prostir_proto::state::ErrorCode::DESKTOP,
+                    ..
+                }]
+            ),
+            "{sent:?}"
         );
     }
 }

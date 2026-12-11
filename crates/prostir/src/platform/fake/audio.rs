@@ -354,11 +354,11 @@ impl SinkVolume {
 
 /// Follows the fake sound system with the same watcher as the real one (or the
 /// real one through `pactl`).
-pub fn watch(events: EventSink) -> Option<Watcher> {
+pub fn watch(events: EventSink, generation: u64) -> Option<Watcher> {
     if real_pactl() {
-        return Watcher::start(crate::platform::pulse::Pactl::headset(), events);
+        return Watcher::start(crate::platform::pulse::Pactl::headset(), events, generation);
     }
-    Watcher::start(Fake, events)
+    Watcher::start(Fake, events, generation)
 }
 
 struct Fake;

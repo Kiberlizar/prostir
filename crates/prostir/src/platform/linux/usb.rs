@@ -51,6 +51,11 @@ static WAITING: AtomicBool = AtomicBool::new(false);
 /// may leave (the next event of the device has it wait again).
 const PATIENCE: Duration = Duration::from_secs(60);
 
+/// A tracker that lasted this long ran well: a panic of its reading after that is
+/// met as the first again (see [`TrackEnd`]), so two panics far apart do not stop
+/// `adb reverse` for the rest of the login session.
+const RAN_WELL: Duration = Duration::from_secs(60);
+
 /// Whether a Quest on USB waits for its `adb reverse` now.
 pub fn usb_waiting() -> bool {
     WAITING.load(Ordering::Relaxed)
@@ -110,8 +115,9 @@ enum Note {
     Usb,
     /// The devices `track-devices` number `n` lists now: serial and state.
     Devices(u64, Vec<(String, String)>),
-    /// `track-devices` number `n` ended.
-    TrackEnded(u64),
+    /// `track-devices` number `n` ended, or (`panicked`) the thread reading its lists
+    /// panicked (see [`TrackEnd`]).
+    TrackEnded { n: u64, panicked: bool },
     /// Stop (tests only).
     #[cfg(test)]
     Stop,
@@ -356,6 +362,8 @@ struct Follow {
     events: bool,
     /// How long after a headset came, or changed its state, it is waited for.
     patience: Duration,
+    /// [`RAN_WELL`], or a test's.
+    ran_well: Duration,
     /// Where it says whether one is waited for now ([`WAITING`], or a test's).
     waiting: &'static AtomicBool,
     /// Where it keeps the reverses it set up ([`SET_UP`], or a test's).
@@ -366,12 +374,61 @@ struct Follow {
 struct Tracker {
     n: u64,
     child: Child,
+    /// When it started.
+    since: Instant,
 }
 
 impl Drop for Tracker {
     fn drop(&mut self) {
         let _ = self.child.kill();
         let _ = self.child.wait();
+    }
+}
+
+/// Reads the lists of `track-devices` number `n` on a thread of its own (`adb-devices`):
+/// `read` hands each to the function it is given, which says whether to go on. Then
+/// [`TrackEnd`] says that it ended.
+fn reading_lists(
+    n: u64,
+    notes: Sender<Note>,
+    read: impl FnOnce(&mut dyn FnMut(Vec<(String, String)>) -> bool) + Send + 'static,
+) -> std::io::Result<()> {
+    std::thread::Builder::new()
+        .name("adb-devices".into())
+        .spawn(move || {
+            let mut end = TrackEnd {
+                n,
+                notes,
+                panicked: true,
+            };
+            read(&mut |list| end.notes.send(Note::Devices(n, list)).is_ok());
+            end.panicked = false;
+        })
+        .map(drop)
+}
+
+/// Tells the adb thread that the lists of a tracker ended, however they end
+/// ([`Note::TrackEnded`]): also when the thread reading them panics, or a headset on
+/// USB would get no `adb reverse` from then on, and nobody would know. The adb thread
+/// starts a tracker again once after a panic, as after the adb server ended: it is no
+/// security boundary, and a new tracker reads every device again. Not a second time:
+/// one that panicked twice may do so with each list; the adb thread then stops (see
+/// `Follow::run`). It writes nothing to the log: a panic is there already (the panic
+/// hook).
+struct TrackEnd {
+    n: u64,
+    notes: Sender<Note>,
+    /// The reading did not return: the thread unwinds.
+    panicked: bool,
+}
+
+impl Drop for TrackEnd {
+    fn drop(&mut self) {
+        // Once the adb thread is gone, this goes nowhere.
+        let _ = self.notes.send(Note::TrackEnded {
+            n: self.n,
+            panicked: self.panicked,
+        });
     }
 }
 
@@ -391,14 +448,12 @@ impl Follow {
             .stderr(Stdio::null())
             .spawn()?;
         let out = child.stdout.take().expect("piped above");
-        let notes = notes.clone();
-        let tracker = Tracker { n, child };
-        std::thread::Builder::new()
-            .name("adb-devices".into())
-            .spawn(move || {
-                read_lists(out, |list| notes.send(Note::Devices(n, list)).is_ok());
-                let _ = notes.send(Note::TrackEnded(n));
-            })?;
+        let tracker = Tracker {
+            n,
+            child,
+            since: Instant::now(),
+        };
+        reading_lists(n, notes.clone(), move |on_list| read_lists(out, on_list))?;
         Ok(tracker)
     }
 
@@ -414,6 +469,9 @@ impl Follow {
     /// Follows the headsets on USB until told to stop (never, but in tests).
     fn run(&self, notes: &Receiver<Note>, sender: &Sender<Note>) {
         let mut tracker: Option<Tracker> = None;
+        // The thread reading a tracker's lists panicked once since a tracker last
+        // ran well (see [`TrackEnd`]).
+        let mut broke = false;
         let mut last = 0;
         // Ready devices (`device`) from the last list, and those reversed.
         let mut ready: Vec<String> = Vec::new();
@@ -529,10 +587,31 @@ impl Follow {
                     // The server answers: a later end waits from the start again.
                     restart = None;
                 }
-                Some(Note::TrackEnded(n)) if tracker.as_ref().is_some_and(|t| t.n == n) => {
+                Some(Note::TrackEnded { n, panicked })
+                    if tracker.as_ref().is_some_and(|t| t.n == n) =>
+                {
+                    if tracker
+                        .as_ref()
+                        .is_some_and(|t| t.since.elapsed() >= self.ran_well)
+                    {
+                        broke = false;
+                    }
+                    if panicked && std::mem::replace(&mut broke, true) {
+                        log::error!(
+                            "following the devices adb sees stopped again: a headset on USB \
+                             gets no adb reverse until Prostir starts again"
+                        );
+                        self.waiting.store(false, Ordering::Relaxed);
+                        return;
+                    }
                     // The adb server ended (restarted by another tool, say): its
-                    // reverses went with it.
-                    info!("the adb server ended: following the devices again");
+                    // reverses went with it. Or the thread reading it panicked: it
+                    // starts again, once, as after an end.
+                    if panicked {
+                        warn!("following the devices adb sees stopped: started again");
+                    } else {
+                        info!("the adb server ended: following the devices again");
+                    }
                     tracker = None;
                     ready.clear();
                     reversed.clear();
@@ -574,6 +653,7 @@ pub fn keep_adb_reverse(port: u16) {
         spec,
         events,
         patience: PATIENCE,
+        ran_well: RAN_WELL,
         waiting: &WAITING,
         set_up: &SET_UP,
     };
@@ -785,6 +865,7 @@ exit 1
             spec: "tcp:47830".into(),
             events: true,
             patience: PATIENCE,
+            ran_well: RAN_WELL,
             waiting: &WAITING,
             set_up: &SET_UP,
         };
@@ -863,6 +944,7 @@ exit 1
             spec: "tcp:47830".into(),
             events: true,
             patience: Duration::from_millis(400),
+            ran_well: RAN_WELL,
             waiting: &WAITING,
             set_up: &SET_UP,
         };
@@ -921,6 +1003,7 @@ exit 1
             spec: "tcp:47830".into(),
             events: true,
             patience: PATIENCE,
+            ran_well: RAN_WELL,
             waiting: &WAITING,
             set_up: &SET_UP,
         };
@@ -953,5 +1036,154 @@ exit 1
             assert_eq!(lines("reversed"), ["R3Q"], "none after the quit");
         });
         std::fs::remove_dir_all(&dir).unwrap();
+    }
+
+    /// What the adb thread hears of tracker 4 within 5 s: whether its reading
+    /// panicked. Panics on any other note, or none.
+    fn track_ended(notes: &Receiver<Note>) -> bool {
+        match notes.recv_timeout(Duration::from_secs(5)) {
+            Ok(Note::TrackEnded { n: 4, panicked }) => panicked,
+            Ok(_) => panic!("another note"),
+            Err(e) => panic!("the adb thread was not told: {e}"),
+        }
+    }
+
+    /// The reading thread is gone with its sender: nothing more comes.
+    fn nothing_more(notes: &Receiver<Note>) {
+        assert_eq!(
+            notes.recv_timeout(Duration::from_secs(5)).err(),
+            Some(mpsc::RecvTimeoutError::Disconnected)
+        );
+    }
+
+    /// A thread reading a tracker's lists that panics tells the adb thread, once.
+    #[test]
+    fn a_reading_that_panics_tells_the_adb_thread() {
+        let (sender, notes) = mpsc::channel();
+        reading_lists(4, sender, |_| panic!("a bug in a list")).unwrap();
+        assert!(track_ended(&notes), "it panicked");
+        nothing_more(&notes);
+    }
+
+    /// A reading that ends says so once, after its lists, not as a panic.
+    #[test]
+    fn a_reading_that_ends_says_so_once() {
+        let (sender, notes) = mpsc::channel();
+        reading_lists(4, sender, |on_list| {
+            on_list(Vec::new());
+        })
+        .unwrap();
+        assert!(matches!(
+            notes.recv_timeout(Duration::from_secs(5)),
+            Ok(Note::Devices(4, _))
+        ));
+        assert!(!track_ended(&notes), "it ended");
+        nothing_more(&notes);
+    }
+
+    /// A follower of one Meta headset on USB, whose fake adb lists it ready with each
+    /// tracker and stays, with `ran_well` as its [`RAN_WELL`], running while `check`
+    /// runs: `check` gets what sends it notes, how many trackers started, and whether
+    /// it stopped.
+    fn trackers_that_panic(
+        name: &str,
+        ran_well: Duration,
+        waiting: &'static AtomicBool,
+        set_up: &'static SetUp,
+        check: impl FnOnce(&Sender<Note>, &dyn Fn() -> u32, &dyn Fn() -> bool),
+    ) {
+        let dir = std::env::temp_dir().join(format!("prostir-adb-{name}-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        let usb = dir.join("usb");
+        std::fs::create_dir_all(usb.join("1-2")).unwrap();
+        std::fs::write(usb.join("1-2/idVendor"), "2833\n").unwrap();
+        for n in 1..=4 {
+            std::fs::write(
+                dir.join(format!("track-{n}")),
+                format!("{}; exec sleep 30\n", list("R3Q\tdevice\n")),
+            )
+            .unwrap();
+        }
+        let follow = Follow {
+            adb: fake_adb(&dir),
+            devices: usb,
+            spec: "tcp:47830".into(),
+            events: true,
+            patience: PATIENCE,
+            ran_well,
+            waiting,
+            set_up,
+        };
+        let (sender, notes) = mpsc::channel();
+        let stopper = sender.clone();
+        let starts = || {
+            std::fs::read_to_string(dir.join("starts"))
+                .ok()
+                .and_then(|s| s.trim().parse::<u32>().ok())
+                .unwrap_or(0)
+        };
+        /// Stops the follower however the test ends, so a failure does not hang it.
+        struct Stop(Sender<Note>);
+        impl Drop for Stop {
+            fn drop(&mut self) {
+                let _ = self.0.send(Note::Stop);
+            }
+        }
+        std::thread::scope(|s| {
+            let running = s.spawn(move || follow.run(&notes, &sender));
+            let _stop = Stop(stopper.clone());
+            wait_for("the first tracker", Duration::from_secs(5), || {
+                starts() == 1
+            });
+            check(&stopper, &starts, &|| running.is_finished());
+        });
+        std::fs::remove_dir_all(&dir).unwrap();
+    }
+
+    /// What a tracker's reading that panicked says.
+    fn broke(n: u64) -> Note {
+        Note::TrackEnded { n, panicked: true }
+    }
+
+    /// A tracker whose reading panicked is started again, once: the second time the
+    /// adb thread stops, waiting for nothing.
+    #[test]
+    fn a_tracker_whose_reading_panics_is_started_again_once() {
+        static WAITING: AtomicBool = AtomicBool::new(false);
+        static SET_UP: SetUp = Mutex::new(Some(BTreeSet::new()));
+        let check = |notes: &Sender<Note>, starts: &dyn Fn() -> u32, stopped: &dyn Fn() -> bool| {
+            notes.send(broke(1)).unwrap();
+            wait_for("started again", Duration::from_secs(5), || starts() == 2);
+            notes.send(broke(2)).unwrap();
+            wait_for("stopped", Duration::from_secs(5), stopped);
+            assert!(!WAITING.load(Ordering::Relaxed), "waits for nothing");
+            assert_eq!(starts(), 2, "not a second time");
+        };
+        trackers_that_panic("panics", RAN_WELL, &WAITING, &SET_UP, check);
+    }
+
+    /// A panic after a tracker ran well counts as the first again: two panics far
+    /// apart do not stop the adb thread, two in a row still do.
+    #[test]
+    fn a_tracker_that_ran_well_forgets_the_panic_before() {
+        static WAITING: AtomicBool = AtomicBool::new(false);
+        static SET_UP: SetUp = Mutex::new(Some(BTreeSet::new()));
+        let ran_well = Duration::from_secs(2);
+        let check = |notes: &Sender<Note>, starts: &dyn Fn() -> u32, stopped: &dyn Fn() -> bool| {
+            notes.send(broke(1)).unwrap();
+            wait_for("started again", Duration::from_secs(5), || starts() == 2);
+            std::thread::sleep(ran_well + Duration::from_millis(500));
+            notes.send(broke(2)).unwrap();
+            wait_for(
+                "started again after it ran well",
+                Duration::from_secs(5),
+                || starts() == 3,
+            );
+            assert!(!stopped());
+            notes.send(broke(3)).unwrap();
+            wait_for("stopped", Duration::from_secs(5), stopped);
+            assert_eq!(starts(), 3, "not after two in a row");
+        };
+        trackers_that_panic("ran-well", ran_well, &WAITING, &SET_UP, check);
     }
 }

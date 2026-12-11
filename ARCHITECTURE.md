@@ -535,7 +535,9 @@ is told in their language.
   and the first frames of its backtrace (`panic_log`, started first in `main`; on the
   headset it goes to the Android log, where stderr goes nowhere). The `input` thread
   additionally wraps each pass in `catch_unwind` and lets go of every held key and
-  button, so a bug never leaves a key pressed.
+  button, so a bug never leaves a key pressed. The local API's threads do their work
+  again once under `catch_unwind` (`platform/local_api.rs`): what they work from is
+  theirs alone and would go with a thread that ended.
 - **On the headset**, video failures are typed (`video.rs`): a passing one recreates
   the codec after a pause growing from 0.2 s to 5 s and asks for a keyframe, never
   giving up; a lasting one is said once with its reason. A failure of the system (the

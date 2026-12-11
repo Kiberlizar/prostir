@@ -2,8 +2,8 @@
 //! brings them to the wanted state one step at a time (see `mod.rs`).
 
 use std::collections::BTreeMap;
-use std::sync::Arc;
 use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::{Arc, PoisonError};
 use std::time::{Duration, Instant};
 
 use anyhow::{Context, Result, anyhow, bail};
@@ -84,38 +84,83 @@ pub struct Shared {
 /// Starts the worker's thread: once the worker `before` is gone, it connects and works
 /// until asked to end; then `gone` is set.
 pub fn spawn(shared: Shared, start: Start, before: Option<Gone>, gone: &Gone) {
-    let mark_gone = {
-        let gone = gone.clone();
-        move || {
-            let (lock, ring) = &*gone;
-            *lock.lock().unwrap() = true;
-            ring.notify_all();
+    let (events, generation) = (shared.events.clone(), shared.generation);
+    let spawned = desk_thread(Arc::clone(gone), events, generation, move || {
+        if let Some(before) = before {
+            // A step like any other: a worker before that hangs shows here too.
+            shared
+                .steps
+                .begin("waiting for the last desktop worker to finish");
+            let (lock, ring) = &*before;
+            let _done = ring.wait_while(lock.lock().unwrap(), |done| !*done);
+            shared.steps.end();
         }
-    };
-    let spawned = std::thread::Builder::new()
-        .name("desk".into())
-        .spawn(move || {
-            let (events, generation) = (shared.events.clone(), shared.generation);
-            if let Some(before) = before {
-                // A step like any other: a worker before that hangs shows here too.
-                shared
-                    .steps
-                    .begin("waiting for the last desktop worker to finish");
-                let (lock, ring) = &*before;
-                let _done = ring.wait_while(lock.lock().unwrap(), |done| !*done);
-                shared.steps.end();
-            }
-            if let Some(worker) = Worker::connect(shared, &start) {
-                worker.run();
-            }
-            mark_gone();
-            events.send(Event::Desk(generation, Done::Gone));
-        });
+        if let Some(worker) = Worker::connect(shared, &start) {
+            worker.run();
+        }
+    });
     if let Err(e) = spawned {
         error!("no thread for the desktop: {e}");
-        let (lock, ring) = &**gone;
-        *lock.lock().unwrap() = true;
-        ring.notify_all();
+        mark_gone(gone);
+    }
+}
+
+/// The worker's thread, doing `work` (see [`spawn`]) with [`EndDesk`] to say its end.
+fn desk_thread(
+    gone: Gone,
+    events: EventSink,
+    generation: u64,
+    work: impl FnOnce() + Send + 'static,
+) -> std::io::Result<()> {
+    std::thread::Builder::new()
+        .name("desk".into())
+        .spawn(move || {
+            let mut end = EndDesk {
+                gone,
+                events,
+                generation,
+                panicked: true,
+            };
+            work();
+            end.panicked = false;
+        })
+        .map(drop)
+}
+
+/// Sets `gone`: the worker is gone, and the next one may start.
+fn mark_gone(gone: &Gone) {
+    let (lock, ring) = &**gone;
+    *lock.lock().unwrap_or_else(PoisonError::into_inner) = true;
+    ring.notify_all();
+}
+
+/// Says that the worker ended, however it ends: also when it panics, or the next
+/// worker would wait for it forever, quitting would wait for it, and the control loop
+/// would go on handing work to nobody. Sets `gone`, then tells the control loop
+/// ([`Done::Gone`]), which ends the program when the worker of its screens panicked
+/// (see `Brain::desk`). Not started again in this process: the worker owns the
+/// outputs and encoders, which went with it unwound, while the control loop's model of
+/// the screens still has them, and the desktop was not put back; the watchdog ends the
+/// program for a worker that cannot go on already (`watch.rs`). It writes nothing to
+/// the log: a panic is there already (the panic hook).
+struct EndDesk {
+    gone: Gone,
+    events: EventSink,
+    generation: u64,
+    /// The work did not return: the thread unwinds.
+    panicked: bool,
+}
+
+impl Drop for EndDesk {
+    fn drop(&mut self) {
+        mark_gone(&self.gone);
+        // Once the control loop is gone (the program quits), this goes nowhere.
+        self.events.send(Event::Desk(
+            self.generation,
+            Done::Gone {
+                panicked: self.panicked,
+            },
+        ));
     }
 }
 

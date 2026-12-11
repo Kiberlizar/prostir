@@ -95,13 +95,14 @@ impl Capture {
             std::thread::Builder::new()
                 .name(format!("capture-{output}"))
                 .spawn(move || {
+                    let _end = CaptureEnd {
+                        overlay: Arc::clone(&overlay),
+                        closed,
+                    };
                     overlay.capture(Some(paused.clone()));
                     if let Err(e) = run(&output, &appsrc, &paused, &stop, dmabuf, &overlay) {
                         warn!("capture of {output} stopped: {e:#}");
                     }
-                    overlay.capture(None);
-                    overlay.not_pushing();
-                    closed.store(true, Ordering::Relaxed);
                 })?
         };
         Ok(Self {
@@ -115,6 +116,25 @@ impl Capture {
     /// The output is gone or cannot be captured any more.
     pub fn closed(&self) -> bool {
         self.closed.load(Ordering::Relaxed)
+    }
+}
+
+/// Marks the capture closed once its thread ends, however it ends: also when it
+/// panics, or the output would look captured while no frame comes, its picture frozen
+/// in the headset. The worker meets a closed capture as an output the desktop closed
+/// (`OutputHealth::Closed`) and makes it and its stream again, as it does for any
+/// such output. A panic writes nothing more to the log: it is there already (the
+/// panic hook).
+struct CaptureEnd {
+    overlay: Arc<Overlay>,
+    closed: Arc<AtomicBool>,
+}
+
+impl Drop for CaptureEnd {
+    fn drop(&mut self) {
+        self.overlay.capture(None);
+        self.overlay.not_pushing();
+        self.closed.store(true, Ordering::Relaxed);
     }
 }
 
@@ -989,5 +1009,24 @@ mod tests {
         );
         assert_eq!(modifiers_for("XB24", &va).len(), 1);
         assert!(modifiers_for("AR30", &va).is_empty());
+    }
+
+    /// A capture whose thread panics is closed, as one that ends.
+    #[test]
+    fn a_capture_that_panics_is_closed() {
+        let works: [fn(); 2] = [|| panic!("a bug with a frame"), || {}];
+        for work in works {
+            let closed = Arc::new(AtomicBool::new(false));
+            let end = CaptureEnd {
+                overlay: Arc::new(Overlay::default()),
+                closed: Arc::clone(&closed),
+            };
+            let _ = std::thread::spawn(move || {
+                let _end = end;
+                work();
+            })
+            .join();
+            assert!(closed.load(Ordering::Relaxed));
+        }
     }
 }

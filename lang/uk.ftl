@@ -385,6 +385,7 @@ pc-session-the-headset-takes-no-commands = Шолом не виконує ком
 pc-session-the-headset-does-not-answer = Шолом не відповідає
 pc-session-the-headset-disconnected = Шолом відключився
 pc-session-the-desktop-does-not-respond = Стільниця не відповідає
+pc-deskside-the-desktop-worker-stopped = Робота Prostir зі стільницею на ПК зупинилася: монітори зникли, доки Prostir не запуститься знову
 
 ## src/input/mod.rs
 

@@ -80,6 +80,41 @@ fn sleep_until_said(connection: BorrowedFd<'_>, wake: BorrowedFd<'_>) -> bool {
     n > 0 && fds[0].revents != 0
 }
 
+/// Closes every stream once the thread reading KWin's events ends without being
+/// asked to, however it ends: KWin went away, the connection broke, or the thread
+/// panicked. Every stream is over then, and the worker makes the outputs again on a
+/// fresh connection, as it does when KWin restarts: a panic is met the same way, with
+/// no limit of its own, since each fresh connection has a thread of its own. Without
+/// this, a panic left every stream looking alive, its picture frozen. A panic writes
+/// nothing more to the log: it is there already (the panic hook).
+struct KwinLost {
+    shared: Arc<Shared>,
+    stop: Arc<AtomicBool>,
+    /// The thread did not end its loop: it unwinds.
+    panicked: bool,
+}
+
+impl Drop for KwinLost {
+    fn drop(&mut self) {
+        if self.stop.load(Ordering::Relaxed) {
+            return;
+        }
+        if !self.panicked {
+            warn!("lost the connection to KWin");
+        }
+        let mut streams = self
+            .shared
+            .streams
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner);
+        for s in streams.values_mut() {
+            s.closed = true;
+        }
+        drop(streams);
+        self.shared.changed.notify_all();
+    }
+}
+
 #[derive(Default)]
 struct StreamState {
     node: Option<u32>,
@@ -403,6 +438,11 @@ impl Screencast {
             std::thread::Builder::new()
                 .name("wayland".into())
                 .spawn(move || {
+                    let mut end = KwinLost {
+                        shared: Arc::clone(&state.shared),
+                        stop: Arc::clone(&stop),
+                        panicked: true,
+                    };
                     while !stop.load(Ordering::Relaxed) {
                         if queue.dispatch_pending(&mut state).is_err() || queue.flush().is_err() {
                             break;
@@ -416,17 +456,7 @@ impl Screencast {
                             break;
                         }
                     }
-                    // KWin went away (or the connection broke): every stream is over,
-                    // so the outputs get recreated on a fresh connection.
-                    if !stop.load(Ordering::Relaxed) {
-                        warn!("lost the connection to KWin");
-                        let mut streams = state.shared.streams.lock().unwrap();
-                        for s in streams.values_mut() {
-                            s.closed = true;
-                        }
-                        drop(streams);
-                        state.shared.changed.notify_all();
-                    }
+                    end.panicked = false;
                 })?
         };
         Ok(Self {
@@ -1288,5 +1318,36 @@ mod tests {
         assert_eq!(resized(made, Some((1440, 2560))), None);
         assert_eq!(resized(made, Some((320, 240))), Some((320, 240)));
         assert_eq!(resized(made, Some((2560, 1440))), Some((2560, 1440)));
+    }
+
+    /// The thread reading KWin's events that panics closes every stream; stopped as
+    /// asked, it closes none.
+    #[test]
+    fn a_kwin_thread_that_panics_closes_every_stream() {
+        let ended = |stop: bool, work: fn()| {
+            let shared = Arc::new(Shared::default());
+            shared
+                .streams
+                .lock()
+                .unwrap()
+                .insert(1, StreamState::default());
+            let end = KwinLost {
+                shared: Arc::clone(&shared),
+                stop: Arc::new(AtomicBool::new(stop)),
+                panicked: true,
+            };
+            let _ = std::thread::spawn(move || {
+                let mut end = end;
+                work();
+                end.panicked = false;
+            })
+            .join();
+            shared.streams.lock().unwrap()[&1].closed
+        };
+        assert!(
+            ended(false, || panic!("a bug with an event")),
+            "it panicked"
+        );
+        assert!(!ended(true, || {}), "it was stopped");
     }
 }

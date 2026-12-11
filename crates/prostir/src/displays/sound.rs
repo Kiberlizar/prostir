@@ -113,8 +113,40 @@ impl Displays {
                     worker::sound::let_go_of_mic(share);
                 }
             }
+            // As asked: the thread goes only with these displays.
+            SoundDone::Gone { panicked: false } => {}
+            SoundDone::Gone { panicked: true } => {
+                let events = self.sound_to.clone();
+                let (router, generation) = (Arc::clone(&self.router), self.generation());
+                self.sound_broke(move || {
+                    events.map(|events| Sound::start(router, events, generation))
+                });
+            }
         }
         self.sync_audio();
+    }
+
+    /// The sound thread panicked (see `worker::sound::EndSound`): the sound and the
+    /// microphone it made went with it, and the thread `start` gives takes its place,
+    /// once (none: the displays send no events, in some tests). The second time the
+    /// sound and the microphone stay off.
+    pub(super) fn sound_broke(&mut self, start: impl FnOnce() -> Option<Sound>) {
+        self.audio = None;
+        self.mic_tap.set(None);
+        if let Some(share) = self.mic.take() {
+            worker::sound::let_go_of_mic(share);
+        }
+        if std::mem::replace(&mut self.sound_restarted, true) {
+            log::error!(
+                "the sound thread stopped again: no PC sound or microphone in the headset \
+                 until Prostir starts again"
+            );
+        } else {
+            warn!("the sound thread stopped: started again");
+            if let Some(sound) = start() {
+                self.sound = sound;
+            }
+        }
     }
 
     /// Where the PC's sound goes, and the headset microphone on the PC.
@@ -144,7 +176,7 @@ impl Displays {
             && self.sound_events.is_none()
             && let Some(events) = &self.sound_to
         {
-            self.sound_events = audio::watch(events.clone());
+            self.sound_events = audio::watch(events.clone(), self.generation());
         }
         if !audio {
             self.audio = None;
@@ -177,6 +209,29 @@ impl Displays {
             info!("sound: {status}");
             self.sound_logged = Some(status);
         }
+    }
+
+    /// The thread following the sound system of the displays `generation` ended (see
+    /// `platform::sound_events`): one of these that ended on its own (a panic) is
+    /// started again once, at once if sound or the microphone is wanted. Not a second
+    /// time: that watcher is kept, ended, until sound and the microphone are off (the
+    /// headset taken off, say), and the next time they are on a new one starts. The
+    /// end of an earlier displays' watcher is no news of this one's.
+    pub fn sound_watch_ended(&mut self, generation: u64, asked: bool) {
+        if asked || generation != self.generation() {
+            return;
+        }
+        if std::mem::replace(&mut self.sound_watch_restarted, true) {
+            log::error!(
+                "the sound system is no longer followed: the headset's volume and \
+                 recordings from its microphone are not seen until the headset is taken \
+                 off and put on again"
+            );
+            return;
+        }
+        warn!("the sound system's watcher stopped: started again");
+        self.sound_events = None;
+        self.sync_audio();
     }
 
     /// Where the sessions' readers put the headset's microphone.
