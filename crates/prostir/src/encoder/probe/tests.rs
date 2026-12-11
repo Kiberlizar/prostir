@@ -321,3 +321,74 @@ fn the_fingerprint_is_stable() {
     assert_eq!(fnv1a(b"a"), 0xaf63_dc4c_8601_ec8c);
     assert_ne!(fnv1a(b"1.28.9"), fnv1a(b"1.28.8"));
 }
+
+/// A shared place for a catalog of a test's own, apart from the program's.
+fn own_shared() -> &'static Shared {
+    Box::leak(Box::new(Shared {
+        catalog: Mutex::new(None),
+        found: Condvar::new(),
+    }))
+}
+
+/// What `shared` gives within 5 s to one who waits for its catalog: the encoders not
+/// installed it lists. Panics where none comes.
+fn waited(shared: &'static Shared) -> usize {
+    let (tx, rx) = mpsc::channel();
+    std::thread::spawn(move || {
+        let _ = tx.send(found(shared).missing.len());
+    });
+    rx.recv_timeout(Duration::from_secs(5))
+        .expect("a catalog for whoever waits")
+}
+
+/// Finding the encoders panics: whoever waits for the catalog goes on, with none.
+#[test]
+fn a_finder_that_panics_leaves_an_empty_catalog() {
+    let shared = own_shared();
+    finding(shared, |_| panic!("a bug in finding the encoders"));
+    assert_eq!(waited(shared), 0);
+    assert!(found(shared).encoders.is_empty());
+}
+
+/// Finding the encoders ends: the catalog it published stays as it is.
+#[test]
+fn a_finder_that_ends_keeps_its_catalog() {
+    let shared = own_shared();
+    finding(shared, |s| {
+        let mut catalog = Catalog::default();
+        let why = "not installed".to_owned();
+        catalog.missing.push((Backend::X264, Codec::H264, why));
+        publish_to(s, catalog);
+    });
+    assert_eq!(waited(shared), 1);
+}
+
+/// A probe whose thread panics is answered by its own thread as failed (not counted as
+/// one that ran out of time or gave no answer), and one that ends with its own result.
+#[test]
+fn a_probe_that_panics_is_answered_as_failed() {
+    let asked = [(Backend::X264, None, Codec::H264)];
+    let probed = probe_with(&asked, |_, _| panic!("a bug in a probe"));
+    let failed = Probed::Failed("the probe stopped abnormally".to_owned());
+    assert_eq!(probed, [(asked[0], failed)]);
+    let probed = probe_with(&asked, |_, _| Probed::Missing("x".to_owned()));
+    assert_eq!(probed, [(asked[0], Probed::Missing("x".to_owned()))]);
+}
+
+/// A probe that ends sends one answer, its own.
+#[test]
+fn a_probe_that_ends_answers_once() {
+    let (sender, answers) = mpsc::channel();
+    std::thread::spawn(move || {
+        let mut end = ProbeEnd {
+            sender,
+            index: 3,
+            answered: false,
+        };
+        end.answer(Probed::Missing("x".to_owned()));
+    })
+    .join()
+    .unwrap();
+    let all: Vec<_> = answers.iter().collect();
+    assert_eq!(all, [(3, Probed::Missing("x".to_owned()))]);
+}

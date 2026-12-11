@@ -23,6 +23,7 @@ use gstreamer_video as gst_video;
 use log::{debug, error, info, warn};
 use prostir_proto::Codec;
 
+mod bus;
 mod choice;
 mod gate;
 mod gpu;
@@ -995,9 +996,10 @@ impl Encoder {
             let encoded = encoded.clone();
             let resumed = resumed.clone();
             let gate = gate.clone();
-            std::thread::Builder::new()
-                .name(format!("gst-bus-{node}"))
-                .spawn(move || {
+            bus::spawn(
+                format!("gst-bus-{node}"),
+                Arc::clone(&on_event),
+                move |on_event| {
                     // Sleeps until a message comes: dropping the encoder posts one.
                     while !stop.load(Ordering::Relaxed) {
                         let Some(msg) = bus.timed_pop(gst::ClockTime::NONE) else {
@@ -1074,7 +1076,8 @@ impl Encoder {
                             _ => {}
                         }
                     }
-                })?
+                },
+            )?
         };
 
         let restart_on_resume = pipeline.by_name("src").is_none();
