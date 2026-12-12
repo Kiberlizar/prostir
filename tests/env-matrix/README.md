@@ -86,3 +86,34 @@ row is padded at those widths: a future AMD check should use a width such as 136
 and offset from its chunk; the unit test `a_padded_buffer_reads_by_its_own_stride_and_offset`
 gives it a buffer whose rows are longer than its pixels and whose picture starts past
 the start of its memory.
+
+2026-12-12 (#346): which multi-plane formats (NV12, I420) a producer sends to the PipeWire
+reader is not known from a run; what is known says none, but it is not verified.
+Prostir reads PipeWire only on KWin (`zkde_screencast_unstable_v1`) and Mutter
+(`RecordVirtual`, `RecordMonitor`); Hyprland, Sway, Wayfire and labwc go through
+screencopy, and no portal is used, so only KWin and Mutter choose a format. Prostir offers
+what the converter before the encoder takes (`pipewire/format.rs`): with VA-API, GPU
+buffers first, `vapostproc`'s list, NV12 before the RGB formats (GStreamer 1.28.9 on AMD:
+NV12, YV12, YU12, P010, ..., AR24, XB24, XR24, AR30), then the same in plain memory; with
+x264 or NVENC (and in the container checks), `videoconvert`'s formats in plain memory,
+NV12 and I420 among them. The size holder of GNOME (`pipewire/hold.rs`) offers BGRx only.
+So the producer decides. KWin: a README of a third-party OBS plugin says KWin 6.7 "publishes
+only 8-bit (BGRx/BGRA) screencast formats"
+([kwin-screen-capture](https://codeberg.org/marvin1099/kwin-screen-capture)), a post on
+Plasma 6.5.5 says the screencast lists "only 8-bit DRM formats"
+([discuss.kde.org](https://discuss.kde.org/t/kwin-hdr-10-bit-screencast-support-how-to-debug-a-plugin/43983)),
+and OBS logs in KDE bugs show BGRA ([bug 488560](https://bugs.kde.org/show_bug.cgi?id=488560));
+no KWin release note or merge request found adds a YUV format to screen casting (the bug
+on NV12, [502844](https://bugs.kde.org/show_bug.cgi?id=502844), is about buffers clients
+give KWin). Mutter: the merge requests "screen-cast-stream-src: Always advertise support for
+BGRA" ([!3617](https://gitlab.gnome.org/GNOME/mutter/-/merge_requests/3617)) and
+"Alpha-composited window screencasts" ([!3175](https://gitlab.gnome.org/GNOME/mutter/-/merge_requests/3175),
+monitor and virtual casts keep opaque formats) speak of BGRx and BGRA only; their pages
+were read through search summaries, not in full. Inferred: KWin and Mutter send BGRx or
+BGRA (8 bit, one plane), so the multi-plane path of `Slots::frame` is not reached today.
+Unverified: KWin 6.8 (no screencast node existed on the 6.8.3 host to look at with
+`pw-dump`), Mutter 46 to 51, and NVIDIA. The KWin check in the container logs the format
+agreed (`RUST_LOG` has `prostir=debug`): the line `the stream sends` in Prostir's log there,
+and the same line from `scripts/check-gnome.sh host` run with `RUST_LOG=prostir=debug`
+(its container runs do not pass `RUST_LOG` in), answer it.
+If a producer ever sends NV12 or I420, #346's test of padded rows for each plane is due.
