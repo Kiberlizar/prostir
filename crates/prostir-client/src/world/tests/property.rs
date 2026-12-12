@@ -236,6 +236,7 @@ fn wide_bounds() -> layout::Bounds {
     layout::Bounds {
         angle: wide,
         arc: wide,
+        tall: wide,
         ..layout::Bounds::default()
     }
 }

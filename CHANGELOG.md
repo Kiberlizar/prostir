@@ -353,7 +353,8 @@
   you: turning the hand or the controller turns it around you at the same distance;
   only reaching in or out takes it nearer or further. It stops softly between 0.35 m
   and 6 m from the eye, and a hand keeps it no wider than 90° as seen (120° when it is
-  curved, as far as its arc may span) and no lower than 70° below eye level, never
+  curved, as far as its arc may span; no taller than 90° either way) and no lower than
+  70° below eye level, never
   pushing it into another monitor. A monitor the layout put further than 6 m or wider
   than these angles stays where it is when taken and goes no further out. For now the
   bounds apply only to what a hand or a controller does: the layouts, "Line up",

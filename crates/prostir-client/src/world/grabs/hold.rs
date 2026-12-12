@@ -380,6 +380,7 @@ impl World {
                     far_m: f32::INFINITY,
                     angle: std::f32::consts::PI,
                     arc: std::f32::consts::PI,
+                    tall: std::f32::consts::PI,
                     ..bounds
                 }
             } else {

@@ -331,11 +331,23 @@ fn a_resize_stops_at_the_widest_for_the_shape() {
 /// them where it stands.
 #[test]
 fn a_hand_keeps_monitors_within_the_bounds() {
+    keeps_within_the_bounds(crate::settings::Curve::Flat, false);
+}
+
+/// As [`a_hand_keeps_monitors_within_the_bounds`], with the monitors curved: the
+/// widest they may look is the curved one, their height keeps the flat one.
+#[test]
+fn a_hand_keeps_curved_monitors_within_the_bounds() {
+    keeps_within_the_bounds(crate::settings::Curve::Gentle, true);
+}
+
+fn keeps_within_the_bounds(curve: crate::settings::Curve, curved: bool) {
     let mut sim = Sim::at_desk();
+    sim.s.curve = curve;
     // The way that carries a row.
     sim.s.drag = Drag::Row;
     let head = sim.head.0;
-    let bounds = layout::Bounds::default();
+    let bounds = layout::Bounds::default().shaped(curved);
     let aspect = 1440.0 / 2560.0;
     let mut rng = crate::test_rng::Rng(11);
     let mut f = move || rng.unit();
@@ -707,6 +719,7 @@ fn a_row_takes_the_pcs_displays_no_lower_than_the_bounds() {
                 far_m: f32::INFINITY,
                 angle: std::f32::consts::PI,
                 arc: std::f32::consts::PI,
+                tall: std::f32::consts::PI,
                 ..sim.world.bounds.loosened_for(&was[&k(n)], aspect, eye)
             };
             let p = sim.place(k(n));

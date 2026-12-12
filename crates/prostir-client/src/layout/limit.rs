@@ -1,8 +1,9 @@
 //! Where a monitor may stand (step 8.3, plans/step-8-interaction.md, section 5): its
 //! nearest point no nearer the eye than 0.35 m, its middle no further than 6 m, 0.2 to
 //! 8 m wide (a portrait one no taller) and, as seen, no wider than 90° flat or 120°
-//! curved (one rule for every hand and handle), its middle no lower than 70° below eye
-//! level (or, where the floor is known, its lower edge 5 cm above it). The numbers are [`Feel`]'s. What a hand or a controller does to a
+//! curved and no taller than 90° (one rule for every hand and handle), its middle no
+//! lower than 70° below eye level (or, where the floor is known, its lower edge 5 cm
+//! above it). The numbers are [`Feel`]'s. What a hand or a controller does to a
 //! monitor goes through [`limit`]; the presets, "Line up" and the magnet keep their
 //! own rules (rows within 40° of eye level, glued edges, nothing cut or hidden), and
 //! what they make outside these bounds (a "1:1" monitor of many pixels, many monitors
@@ -32,6 +33,9 @@ pub struct Bounds {
     pub angle: f32,
     /// The widest a curved monitor may look, in radians.
     pub arc: f32,
+    /// The tallest a monitor may look, in radians, whatever its shape: a curved one
+    /// curves only across, so up and down it keeps the flat limit.
+    pub tall: f32,
     /// The lowest its middle may be below eye level, in radians.
     pub below: f32,
     /// How far above the floor its lower edge stays.
@@ -47,6 +51,7 @@ impl Bounds {
             width_max_m: f.width_max_m,
             angle: f.bound_flat_deg.to_radians(),
             arc: f.bound_arc_deg.to_radians(),
+            tall: f.bound_flat_deg.to_radians(),
             below: f.bound_below_deg.to_radians(),
             floor_gap_m: f.bound_floor_m,
         }
@@ -75,14 +80,15 @@ impl Bounds {
         if !to.is_finite() || !height.is_finite() {
             return *self;
         }
-        let seen = seen_angle(was, height, eye);
+        let (across, up) = seen_angles(was, height, eye);
         Self {
             near_m: self.near_m.min(nearest(was, height, eye)),
             far_m: self.far_m.max(to.length()),
             width_min_m: self.width_min_m.min(was.width),
             width_max_m: self.width_max_m.max(was.width.max(height)),
-            angle: self.angle.max(seen),
-            arc: self.arc.max(seen),
+            angle: self.angle.max(across),
+            arc: self.arc.max(across),
+            tall: self.tall.max(up),
             below: self.below.max(-elevation(to)),
             floor_gap_m: self.floor_gap_m,
         }
@@ -118,12 +124,27 @@ pub fn nearest(p: &Placement, height: f32, eye: Vec3) -> f32 {
 
 /// How wide the monitor at `p`, `height` high, looks from `eye` (radians): across, or
 /// up and down if that is more.
-pub fn seen_angle(p: &Placement, height: f32, eye: Vec3) -> f32 {
+#[cfg(test)]
+fn seen_angle(p: &Placement, height: f32, eye: Vec3) -> f32 {
+    let (across, up) = seen_angles(p, height, eye);
+    across.max(up)
+}
+
+/// How wide the monitor at `p`, `height` high, looks from `eye` across and up and
+/// down (radians).
+fn seen_angles(p: &Placement, height: f32, eye: Vec3) -> (f32, f32) {
     let at = |x: f32, y: f32| p.position + p.rotation * Vec3::new(x, y, 0.0) - eye;
     let (w, h) = (p.width / 2.0, height / 2.0);
     let across = at(-w, 0.0).angle_between(at(w, 0.0));
     let up = at(0.0, -h).angle_between(at(0.0, h));
-    across.max(up)
+    (across, up)
+}
+
+/// Whether the monitor at `p`, `height` high, looks no wider across than `b` allows
+/// for its shape and no taller than the flat limit, from `eye`; to `slack` radians.
+fn seen_within(p: &Placement, height: f32, eye: Vec3, b: &Bounds, slack: f32) -> bool {
+    let (across, up) = seen_angles(p, height, eye);
+    across <= b.angle + slack && up <= b.tall + slack
 }
 
 /// Whether `p` (`aspect`: its height over its width) stands within `b` seen from
@@ -139,7 +160,7 @@ pub fn within(p: &Placement, aspect: f32, eye: Vec3, floor: Option<f32>, b: &Bou
         && p.width <= widest(b, aspect) + 1e-4
         && to.length() <= b.far_m + 1e-4
         && nearest(p, height, eye) >= b.near_m - 1e-4
-        && seen_angle(p, height, eye) <= b.angle + 1e-3
+        && seen_within(p, height, eye, b, 1e-3)
         && low
 }
 
@@ -165,7 +186,7 @@ pub fn limit(
     p.width = p.width.clamp(b.width_min_m, widest(b, aspect));
     let fits = |p: &Placement| {
         let h = p.width * aspect;
-        nearest(p, h, eye) >= b.near_m && seen_angle(p, h, eye) <= b.angle
+        nearest(p, h, eye) >= b.near_m && seen_within(p, h, eye, b, 0.0)
     };
     // Further away, as little as it takes: along the line from the eye (over a
     // known floor, level, so it does not go down into it).
@@ -291,6 +312,29 @@ mod tests {
             rotation: facing(position, EYE),
             width,
         }
+    }
+
+    /// A curved monitor may look up to 120° wide, but no taller than a flat one: a
+    /// cylinder curves only across. A wide landscape one fits curved and not flat; a
+    /// portrait one too tall is made smaller until it looks 90° tall.
+    #[test]
+    fn a_curved_monitor_is_wider_but_no_taller() {
+        let b = Bounds::default();
+        let curved = b.shaped(true);
+        let wide = at(Vec3::new(0.0, 1.6, -1.0), 2.6);
+        assert!(within(&wide, 0.25, EYE, None, &curved));
+        assert!(!within(&wide, 0.25, EYE, None, &b));
+        let portrait = 16.0 / 9.0;
+        let tall = at(Vec3::new(0.0, 1.6, -0.6), 1.0);
+        assert!(!within(&tall, portrait, EYE, None, &curved));
+        let p = limit(tall, portrait, EYE, None, &curved, Keep::Place);
+        let (_, up) = seen_angles(&p, p.width * portrait, EYE);
+        assert!(
+            (up.to_degrees() - 90.0).abs() < 0.1,
+            "{p:?}: {}",
+            up.to_degrees()
+        );
+        assert_eq!(p.position, tall.position);
     }
 
     /// A monitor within the bounds stays as it was.

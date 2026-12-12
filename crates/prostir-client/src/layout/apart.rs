@@ -562,8 +562,8 @@ impl<K: Key> Apart<K> {
     /// as one piece go together, but when one of them is resized itself or held. What may
     /// stay as it is, `rule` says. Whether all that fits, each one pushed where `fits`
     /// (its home, where it goes, its height over its width, whether it is drawn curved)
-    /// lets it stand, with no more work than allowed; where not, nothing changed. Where those that make room begin,
-    /// `begin` says.
+    /// lets it stand, with no more work than allowed; where not, nothing changed. Where
+    /// those that make room begin, `begin` says.
     pub fn step(
         &mut self,
         rule: Rule,
