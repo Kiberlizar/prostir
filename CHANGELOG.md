@@ -557,7 +557,9 @@
   no picture stays frozen; on Sway and Hyprland, a stopped capture thread has its
   output and stream made again, and a stopped pointer thread puts the pointer back into
   the pictures. The "New headset nearby" notice no longer counts as shown after its
-  thread stops, so Prostir can still leave when idle.
+  thread stops, so Prostir can still leave when idle. A stopped encoder bus thread
+  makes that monitor's stream again, as after an encoder error, and a search for
+  encoders that crashed leaves an empty list of encoders instead of a hang.
 - When the system starts the PC app (the headset connecting, a Quest plugged in), each
   line of its log in the journal has its own priority, so `journalctl -p warning` shows
   the warnings and errors and nothing else.
