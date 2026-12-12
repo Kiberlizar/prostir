@@ -117,3 +117,11 @@ agreed (`RUST_LOG` has `prostir=debug`): the line `the stream sends` in Prostir'
 and the same line from `scripts/check-gnome.sh host` run with `RUST_LOG=prostir=debug`
 (its container runs do not pass `RUST_LOG` in), answer it.
 If a producer ever sends NV12 or I420, #346's test of padded rows for each plane is due.
+
+2026-12-12 (#533): where the minimum versions in the README's table of desktops come from.
+KDE Plasma: README "Requirements" and "Troubleshooting and FAQ"; 6.8 is the only version
+tried, and #200 is open for the rest. Hyprland 0.57: README "Requirements". GNOME: the
+Mutter checks of 2026-12-03 above (46.2 passed 4 of 6 runs), and #201. Sway: the checks of
+2026-11-26 and 2026-12-02 above, and `design/linux-desktops.md`. Wayfire, labwc and X11:
+`crates/prostir/src/platform/linux/desktop.rs` detects Hyprland, Sway and GNOME and
+otherwise tries KDE, which works only on Wayland.
